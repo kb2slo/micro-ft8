@@ -7144,7 +7144,9 @@ function slotKeyOf(slot) {
 var liveGen = 0;
 var historyFilling = false;
 var HISTORY_PAGE_ROWS = 24;  // the main board's most a page (kHeardPageRows)
-var HISTORY_PAGES_MAX = 12;
+// Enough for two minutes of full slots with FT8 and FT4 both, 8 + 16 slots of RX_MAX_DECODES (32): 768 rows. A
+// stop against a runaway read, not a budget: 12 cut a busy band's window short after a wake (bench, 2026-11-28).
+var HISTORY_PAGES_MAX = 32;
 async function fillDecodeHistory() {
   if (historyFilling) return;
   historyFilling = true;
