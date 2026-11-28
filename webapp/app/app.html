@@ -6965,7 +6965,30 @@ function batchSlots(decodes, si, sl) {
 function flushDecodeBatch(batch) {
   var decodes = batch.decodes;
   if (!decodes.length) return;
-  batchSlots(decodes, batch.si, batch.sl).forEach(function (slot) { decodeSlots.unshift(slot); });
+  // A slot whose decodes ran across two polls closes in two batches: the second joins the first, not a second slot
+  // with the same time (bench, 2026-11-28: one slot listed twice, and in the history after it aged).
+  batchSlots(decodes, batch.si, batch.sl).forEach(function (slot) {
+    var key = slotKeyOf(slot);
+    var same = key && decodeSlots.filter(function (s) { return slotKeyOf(s) === key && s.freqKhz === slot.freqKhz; })[0];
+    if (same) {
+      // Only messages it lacks: the fill may have read the slot from the ring before its events arrived, and a
+      // message is never listed twice in one slot (the main board's list dedupes them too).
+      var have = {};
+      same.forEach(function (d) { have[d.x] = true; });
+      slot.forEach(function (d) {
+        if (have[d.x]) {
+          // The newer copy wins: a live event carries the decode ID a reply needs, which a row from the ring lacks,
+          // and what the log knows of its sender now.
+          same.forEach(function (o) { if (o.x === d.x) Object.assign(o, d); });
+        } else {
+          same.push(d);
+        }
+      });
+      same.sort(decodeSortCmp);
+    } else {
+      decodeSlots.unshift(slot);
+    }
+  });
   decodeSlots = trimDecodeSlots(decodeSlots);
   recordDecodeBatch(decodes.length);
   batch.decodes = [];
@@ -7115,7 +7138,10 @@ function updateResetHold(hold, of) {
 function heardRowEvent(r, myCall) {
   var first = String(r.x || '').split(/\s+/)[0].replace(/^<|>$/g, '').toUpperCase();
   return { d: 1, x: r.x, snr: r.snr, hz: r.hz, dt: r.dt, cq: r.cq ? 1 : 0, wk: r.wk | 0, si: r.si, sl: r.sl,
-           fq: r.fq, id: 0, me: myCall && first === String(myCall).toUpperCase() ? 1 : 0, rq: 0, t: 0 };
+           // The dial in kHz to 0.1, as applyEvent() keeps a live decode's: the ring's is in Hz (bench, 2026-11-28: a
+           // slot from the ring was headed "FT8 · 14074.000 MHz", with no band, and never matched its live twin).
+           fq: r.fq ? Math.round(r.fq / 100) / 10 : 0,
+           id: 0, me: myCall && first === String(myCall).toUpperCase() ? 1 : 0, rq: 0, t: 0 };
 }
 // The list's slots for ring rows: those of slots not already kept (`have`, 'si:sl' keys) that ended after
 // `fromTs`. A row with no slot (the main board's clock unset) has no place in the list.

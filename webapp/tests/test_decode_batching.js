@@ -73,6 +73,7 @@ const extracted = [
   extractVarLine(src, 'liveGen'),
   extractFunction(src, 'trimDecodeSlots'),
   extractFunction(src, 'batchSlots'),
+  extractFunction(src, 'slotKeyOf'),
   extractVarLine(src, 'queue'),
   extractVarLine(src, 'queueOrder'),
   extractVarLine(src, 'txHud'),
@@ -212,6 +213,34 @@ check('decodes before any SLOT_STATE is seen do not crash or wrongly split', () 
 
   assert.strictEqual(sb.decodeSlots.length, 1);
   assert.strictEqual(sb.decodeSlots[0].length, 2);
+});
+
+// ---- A slot whose decodes run across two polls is one slot (bench, 2026-11-28: listed twice) ----
+check('a slot whose decodes arrive across two polls stays one slot', () => {
+  const sb = freshSandbox();
+  const ev = (id, snr) => decodeEvt(id, 0.1, 1000 + id, snr, 'CQ A' + id + 'AA FN20', { si: 500, sl: 150, fq: 14074000 });
+  [ev(1, -5), ev(2, -9)].forEach(sb.applyEvent);
+  sb.flushDecodeBatches();  // the first poll ends partway through the slot's burst
+  [ev(3, 4), ev(4, -12)].forEach(sb.applyEvent);
+  sb.flushDecodeBatches();
+  assert.strictEqual(sb.decodeSlots.length, 1, 'one slot');
+  assert.strictEqual(sb.decodeSlots[0].length, 4, 'with all four decodes');
+  assert.deepStrictEqual(Array.from(sb.decodeSlots[0], (d) => d.snr), [4, -5, -9, -12], 'sorted together');
+});
+
+check('a slot the fill read from the ring before its events arrived takes only what it lacks', () => {
+  const sb = freshSandbox();
+  // As fillDecodeHistory() leaves it: the slot from the ring, no decode IDs.
+  const ring = [{ x: 'CQ A1AA FN20', snr: -5, id: 0, cq: 1 }, { x: 'CQ A2AA FN20', snr: -9, id: 0, cq: 1 }];
+  sb.decodeSlots = sb.batchSlots(ring, 500, 150);
+  sb.decodeSlots[0].freqKhz = '14074';
+  [decodeEvt(7, 0.1, 1000, -5, 'CQ A1AA FN20', { si: 500, sl: 150, fq: 14074000 }),
+   decodeEvt(8, 0.1, 1100, -9, 'CQ A2AA FN20', { si: 500, sl: 150, fq: 14074000 }),
+   decodeEvt(9, 0.1, 1200, 2, 'CQ A3AA FN20', { si: 500, sl: 150, fq: 14074000 })].forEach(sb.applyEvent);
+  sb.flushDecodeBatches();
+  assert.strictEqual(sb.decodeSlots.length, 1, 'one slot');
+  assert.deepStrictEqual(Array.from(sb.decodeSlots[0], (d) => d.x).sort(), ['CQ A1AA FN20', 'CQ A2AA FN20', 'CQ A3AA FN20'], 'each message once');
+  assert.ok(sb.decodeSlots[0].every((d) => d.id > 0), 'and each with the decode ID its live event carried');
 });
 
 // ---- The two-minute window holds across the extra flush point -------

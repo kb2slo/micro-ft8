@@ -5,6 +5,7 @@
 #include "decode_fields.h"
 #include "decode_sync.h"
 #include "heard_grid.h"
+#include "porta_proto.h"
 
 #include <cmath>
 #include <cstdio>
@@ -606,6 +607,13 @@ static DECODE_PSRAM_BSS HeardRecord s_heard_records[kHeardRecords];
 static DECODE_PSRAM_BSS HeardCallSlot s_heard_calls[kHeardCalls];
 static DECODE_PSRAM_BSS uint16_t s_heard_scratch[kHeardRecords];
 
+// A slot index the ring may keep: 0 for one counted on an unset clock, or before it was set, by the rule DECODE
+// is sent with (porta_proto_dated_slot_idx()), or a restart before the browser set the clock reads as 1970.
+static uint32_t heard_dated_slot(int64_t slot_idx, uint8_t slot_len_ds) {
+  const uint32_t epoch = rtc_is_set() ? (uint32_t)(rtc_now_ms() / 1000) : 0;
+  return porta_proto_dated_slot_idx(epoch, slot_idx, slot_len_ds);
+}
+
 static HeardRing* heard_ring() {
   static HeardRing ring{};
   static bool ready = false;
@@ -717,7 +725,7 @@ static void apply_slot_result(DecodeSlotResult& r) {
       HeardDecode h{};
       h.text = e.text;
       h.sender = e.field2;
-      h.slot_idx = (uint32_t)emit_slot_idx;
+      h.slot_idx = heard_dated_slot(emit_slot_idx, (uint8_t)(emit_slot_ms / 100));
       h.dial_hz = dial_hz;
       h.offset_hz = (uint16_t)(e.offset_hz < 0 ? 0 : (e.offset_hz > 65535 ? 65535 : e.offset_hz));
       const long centis = (long)(e.time_s * 100.0f);
