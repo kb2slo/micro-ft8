@@ -14,6 +14,7 @@ run(async (st) => {
 
   // Opened after the decodes went by: nothing of them is in this page's own decode list's past.
   const A = await st.browser('A');
+  await A.setViewportSize({ width: 375, height: 812 });  // a phone, where a row used to wrap
   await A.evaluate((c) => showCallInfo(c), PARTNER);
   const read = await until(async () => /Heard \(\d+\) · since \d{2}:\d{2}z/.test(await A.textContent('#ciHeard')), 10000);
   const card = await A.textContent('#ciHeard');
@@ -21,10 +22,21 @@ run(async (st) => {
   check('with a line for the band and mode', /20m FT8 ×\d+ · [^·]+ · [-+]?\d+ dB now, median [-+]?\d+, best [-+]?\d+/.test(card), card);
   // The trend needs two hours with decodes, which a run of a few minutes never has (test_callinfo_heard.js draws it).
   check('no trend from one hour', !(await A.$('#ciHeard svg.ci-spark')));
-  check('and the decodes themselves', /\d{2}:\d{2}:\d{2}z · 20m FT8 · [-+]?\d+ dB · \d+ Hz · .*N6HAN/.test(card), card);
+  check('and the decodes themselves, under their band and mode', /20m FT8/.test(await A.textContent('#ciHeardRows .ci-hband')) &&
+    /^\d+[smhd]( \d+[smh])?[-+]?\d+[A-Z<].*N6HAN/.test(await A.textContent('#ciHeardRows .ci-hrow')), card);
+  // Each decode on one line at a phone's width (maintainer, 2026-11-28).
+  const lines = await A.evaluate(() => Array.from(document.querySelectorAll('#ciHeardRows .ci-hrow')).map((el) => {
+    const lh = parseFloat(getComputedStyle(el).fontSize) * 1.6;
+    return el.getBoundingClientRect().height < lh * 1.5;
+  }));
+  check('each decode on one line', lines.length > 0 && lines.every(Boolean), lines);
+  check('its UTC time and offset in the tooltip, not the row', await A.evaluate(() => {
+    const r = document.querySelector('#ciHeardRows .ci-hrow');
+    return r.children.length === 3 && / Hz · /.test(r.title) && /^\d{2}:\d{2}:\d{2}z · /.test(r.title);
+  }));
 
   const total = await heard();
-  const rows = async () => A.evaluate(() => document.querySelectorAll('#ciHeardRows .ci-heard').length);
+  const rows = async () => A.evaluate(() => document.querySelectorAll('#ciHeardRows .ci-hrow').length);
   if (total > 10) {
     check('a page of ten', (await rows()) === 10, await rows());
     await A.click('#ciHeardMore');
@@ -33,9 +45,8 @@ run(async (st) => {
     check('every decode on one page', (await rows()) === total, { rows: await rows(), total });
     check('no Show more', !(await A.$('#ciHeardMore')));
   }
-  const texts = await A.evaluate(() => Array.from(document.querySelectorAll('#ciHeardRows .ci-heard')).map((e) => e.textContent));
-  const times = texts.map((t) => t.slice(0, 9));
-  check('newest first', times.every((t, i) => i === 0 || times[i - 1] >= t), times);
+  const ages = await A.evaluate(() => Array.from(document.querySelectorAll('#ciHeardRows .ci-hrow .hage')).map((e) => +e.getAttribute('data-ts')));
+  check('newest first', ages.every((t, i) => i === 0 || ages[i - 1] >= t), ages);
 
   await A.evaluate(() => CallInfo.hide());
   await A.evaluate(() => showCallInfo('DL1AA'));

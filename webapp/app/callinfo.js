@@ -268,7 +268,14 @@ function heardGroupText(g) {
   return parts.join(' · ');
 }
 // One decode: "16:41:15z · 20m FT8 · -7 dB · 1500 Hz · CQ K1ABC FN42", the time its slot started.
-function heardRowText(r) {
+// One decode, in the parts its row shows on one line: its age · SNR · message, its band and mode in the header
+// above it, its UTC time and offset in the tooltip only (maintainer, 2026-11-28: a row wrapped to two lines on a
+// phone; without the offset a long message fits whole; an age reads at a glance where a clock time needs sums).
+// The age counts from the slot's end, as Operate's slot headers do.
+function heardRowAge(endMs, nowMs) {
+  return endMs ? fmtDuration(((nowMs || Date.now()) - endMs) / 1000) : '';
+}
+function heardRowParts(r) {
   var start = r.si ? r.si * (r.sl || 150) / 10 : 0;
   var when = '';
   if (start) {
@@ -277,8 +284,14 @@ function heardRowText(r) {
       String(d.getUTCSeconds()).padStart(2, '0') + 'z';
   }
   var band = r.fq ? khzToBandName(r.fq / 1000) : '';
-  return [when, [band, heardModeName(r.sl)].filter(function (x) { return x; }).join(' '), fmtDb(r.snr),
-          r.hz ? r.hz + ' Hz' : '', r.x].filter(function (x) { return x; }).join(' · ');
+  return { when: when, endMs: start ? (start + (r.sl || 150) / 10) * 1000 : 0,
+           band: [band, heardModeName(r.sl)].filter(function (x) { return x; }).join(' '),
+           snr: (r.snr > 0 ? '+' : '') + r.snr, hz: r.hz ? String(r.hz) : '', msg: r.x };
+}
+// The whole of one decode as text, for its row's tooltip: "16:41:15z · 20m FT8 · -7 dB · 1500 Hz · CQ K1ABC FN42".
+function heardRowText(r) {
+  var p = heardRowParts(r);
+  return [p.when, p.band, p.snr + ' dB', p.hz ? p.hz + ' Hz' : '', p.msg].filter(function (x) { return x; }).join(' \u00b7 ');
 }
 // The section's label: "Heard (46) · since 14:02z", since being where the ring's history starts (a restart, or
 // its oldest decode once it has wrapped), dated when not today (UTC).
@@ -337,7 +350,7 @@ async function fetchCallHeard(call, before) {
 // mode, then a page of decodes and Show more while there are more. Touches the card only while it is still open
 // on the same call.
 function fillCallHeard(call) {
-  var shown = 0, cursor = 0;
+  var shown = 0, cursor = 0, lastBand = null;
   function stillOpen() {
     var modal = document.getElementById('callInfoModal');
     return !modal.hidden && document.getElementById('callInfoCallName').textContent === call &&
@@ -360,9 +373,24 @@ function fillCallHeard(call) {
       var list = document.getElementById('ciHeardRows');
       if (!list) return;
       rows.forEach(function (r) {
+        var p = heardRowParts(r);
+        // The band and mode head the rows below them, wherever they change (as QSOs heads each day).
+        if (p.band !== lastBand) {
+          var h = document.createElement('div');
+          h.className = 'ci-hband';
+          h.textContent = p.band;
+          list.appendChild(h);
+          lastBand = p.band;
+        }
         var el = document.createElement('div');
-        el.className = 'ci-heard';
-        el.textContent = heardRowText(r);
+        el.className = 'ci-hrow';
+        el.title = heardRowText(r);
+        [heardRowAge(p.endMs), p.snr, p.msg].forEach(function (t, k) {
+          var c = document.createElement('span');
+          c.textContent = t;
+          if (k === 0 && p.endMs) { c.className = 'hage'; c.setAttribute('data-ts', String(p.endMs)); }
+          el.appendChild(c);
+        });
         list.appendChild(el);
       });
       shown += rows.length;
@@ -735,6 +763,12 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
   '.ci-row{padding:.5rem 0;border-top:1px solid color-mix(in srgb, GrayText 20%, transparent);font-size:.85rem}' +
   '.ci-label{font-size:.7rem;color:GrayText;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.15rem}' +
   '.ci-heard{font-family:ui-monospace,monospace;font-size:.75rem;padding:.15rem 0}' +
+  // A heard decode on one line: its age and SNR in fixed columns, the message the rest, cut with … if long.
+  '.ci-hrow{display:grid;grid-template-columns:6ch 2.2em minmax(0,1fr);column-gap:.45em;align-items:baseline;' +
+    'font-family:ui-monospace,monospace;font-size:.75rem;padding:.1rem 0;white-space:nowrap}' +
+  '.ci-hrow span:nth-child(1),.ci-hrow span:nth-child(2){text-align:right}' +
+  '.ci-hrow span:last-child{overflow:hidden;text-overflow:ellipsis}' +
+  '.ci-hband{font-size:.68rem;color:GrayText;padding:.35rem 0 .05rem}' +
   '.ci-more{margin-top:.35rem;font-size:.8rem;padding:.3rem .7rem}' +
   '.ci-spark{display:block;color:var(--accent, #1d4ed8);margin:.05rem 0 .25rem}' +
   '.ci-link{display:inline-block;margin-top:.3rem;color:var(--accent, #1d4ed8);font-size:.8rem}' +
@@ -894,6 +928,9 @@ setInterval(function () {
   modal.querySelectorAll('.ci-heard .ago[data-ts]').forEach(function (el) {
     el.textContent = fmtAgo(parseInt(el.getAttribute('data-ts'), 10));
   });
+  modal.querySelectorAll('.ci-hrow .hage[data-ts]').forEach(function (el) {
+    el.textContent = heardRowAge(parseInt(el.getAttribute('data-ts'), 10));
+  });
 }, 5000);
 
 // Injected at load, not lazily on first show() -- map.html's own lighter
@@ -915,6 +952,7 @@ if (document.readyState === 'loading') {
 loadGeoData();
 
 window.CallInfo = { logSummaryText: logSummaryText, heardGroupText: heardGroupText, heardRowText: heardRowText,
+  heardRowParts: heardRowParts, heardRowAge: heardRowAge,
   heardLabelText: heardLabelText, heardSparkSvg: heardSparkSvg, callSummaryText: callSummaryText, callQsoText: callQsoText,
                     setDistUnit: setDistUnit, learnCq: learnCq, heardCqFor: heardCqFor, loadActiveSpots: loadActiveSpots, activeSpotFor: activeSpotFor, show: show, hide: hide, learnGrid: learnGrid, cachedGrid: cachedGrid, shortLocation: shortLocation, countryCode: countryCode, gridLink: gridLink, qrzUrl: qrzUrl };
 })();

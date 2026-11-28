@@ -39,6 +39,20 @@ assert.strictEqual(C.heardRowText({ s: 9, x: 'K1ABC W9XYZ RR73', snr: 2, hz: 900
 assert.strictEqual(C.heardRowText({ s: 9, x: 'CQ K1ABC FN42', snr: -7, hz: 1500, si: 0, sl: 150, fq: 0 }),
   'FT8 · -7 dB · 1500 Hz · CQ K1ABC FN42', 'no clock and no dial: neither shown');
 
+// A decode's row, in the parts it shows on one line, its band and mode for the header above.
+assert.deepStrictEqual(JSON.parse(JSON.stringify(C.heardRowParts({ s: 9, x: 'CQ K1ABC FN42', snr: -7, hz: 1500, si: slot, sl: 150, fq: 14074000 }))),
+  { when: '16:41:15z', endMs: (slot + 1) * 15000, band: '20m FT8', snr: '-7', hz: '1500', msg: 'CQ K1ABC FN42' });
+// Its age, from the slot's end: what the row shows.
+const endMs = (slot + 1) * 15000;
+assert.strictEqual(C.heardRowAge(endMs, endMs + 45000), '45s');
+assert.strictEqual(C.heardRowAge(endMs, endMs + 135000), '2m 15s', 'seconds while under five minutes');
+assert.strictEqual(C.heardRowAge(endMs, endMs + 12 * 60000 + 9000), '12m');
+assert.strictEqual(C.heardRowAge(endMs, endMs + 65 * 60000), '1h 5m');
+assert.strictEqual(C.heardRowAge(0, endMs), '', 'no clock: no age');
+assert.strictEqual(C.heardRowParts({ x: 'CQ', snr: 0, si: 2 * slot + 1, sl: 75, fq: 0 }).endMs, (2 * slot + 2) * 7500, 'an FT4 period\'s end');
+assert.strictEqual(C.heardRowParts({ x: 'K1ABC W9XYZ RR73', snr: 2, hz: 0, si: 0, sl: 75, fq: 0 }).snr, '+2', '+ on a positive SNR');
+assert.strictEqual(C.heardRowParts({ x: 'K1ABC W9XYZ RR73', snr: 2, hz: 0, si: 0, sl: 75, fq: 0 }).band, 'FT4', 'no dial: the mode alone');
+
 // The label.
 const now = Date.UTC(2026, 10, 27, 17, 0, 0);
 assert.strictEqual(C.heardLabelText({ total: 46, since: t1402 }, now), 'Heard (46) · since 14:02z');
