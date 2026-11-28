@@ -13,6 +13,7 @@
 #include "app_name.h"
 #include "autoseq.h"
 #include "decode_pipeline.h"
+#include "decode_fields.h"
 #include "decode_sync.h"
 #include "debug_log.h"
 #include "decode_tx_state.h"
@@ -1533,6 +1534,12 @@ const char *porta_host_heard_page(const porta_heard_page_req_t &req) {
         wire.slot_len_ds = r.slot_len_ds;
         wire.flags = r.flags & PORTA_HEARD_CQ;
         std::snprintf(wire.text, sizeof(wire.text), "%s", r.text);
+        // What the log knows of the sender now, as a live decode carries it (station_worked()): the sender is
+        // field2, split from the text as the decoder splits it (decode_fields_fill()).
+        RxDecodeEntry split = {};
+        std::snprintf(split.text, sizeof(split.text), "%s", r.text);
+        decode_fields_fill(&split);
+        wire.worked = split.field2[0] ? station_worked(split.field2) : 0;
         porta_emit_heard_row(wire);
     }
     const HeardSummary sum = heard_ring_summary(ring, call, heard_band_of);

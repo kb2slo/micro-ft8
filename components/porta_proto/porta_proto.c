@@ -1640,7 +1640,7 @@ bool porta_proto_parse_heard_page_req(const porta_frame_t *f, porta_heard_page_r
 }
 
 // data_kind(1)=HEARD | seq(4) | slot_idx(4) | dial_hz(4) | offset_hz(2) | dt_centis(2) | snr(1) |
-// slot_len_ds(1) | flags(1) | text_len(1) | text...
+// slot_len_ds(1) | flags(1) | worked(1) | text_len(1) | text...
 size_t porta_proto_encode_heard_row(const porta_heard_row_t *r, uint8_t *out, size_t out_cap)
 {
     if (!r) {
@@ -1650,7 +1650,7 @@ size_t porta_proto_encode_heard_row(const porta_heard_row_t *r, uint8_t *out, si
     if (text_n > PORTA_HEARD_TEXT_MAX) {
         return 0;
     }
-    uint8_t payload[22 + PORTA_HEARD_TEXT_MAX];
+    uint8_t payload[23 + PORTA_HEARD_TEXT_MAX];
     size_t p = 0;
     payload[p++] = PORTA_FILE_DATA_HEARD;
     put_u32(&payload[p], r->seq);
@@ -1666,6 +1666,7 @@ size_t porta_proto_encode_heard_row(const porta_heard_row_t *r, uint8_t *out, si
     payload[p++] = (uint8_t)r->snr;
     payload[p++] = r->slot_len_ds;
     payload[p++] = r->flags;
+    payload[p++] = r->worked;
     payload[p++] = (uint8_t)text_n;
     memcpy(&payload[p], r->text, text_n);
     p += text_n;
@@ -1674,7 +1675,7 @@ size_t porta_proto_encode_heard_row(const porta_heard_row_t *r, uint8_t *out, si
 
 bool porta_proto_parse_heard_row(const porta_frame_t *f, porta_heard_row_t *out)
 {
-    if (!f || !out || f->type != PORTA_MSG_FILE_DATA || f->len < 22 || f->payload[0] != PORTA_FILE_DATA_HEARD) {
+    if (!f || !out || f->type != PORTA_MSG_FILE_DATA || f->len < 23 || f->payload[0] != PORTA_FILE_DATA_HEARD) {
         return false;
     }
     memset(out, 0, sizeof(*out));
@@ -1692,6 +1693,7 @@ bool porta_proto_parse_heard_row(const porta_frame_t *f, porta_heard_row_t *out)
     out->snr = (int8_t)f->payload[p++];
     out->slot_len_ds = f->payload[p++];
     out->flags = f->payload[p++];
+    out->worked = f->payload[p++];
     const uint8_t text_n = f->payload[p++];
     if (text_n > PORTA_HEARD_TEXT_MAX || p + text_n != f->len) {
         return false;

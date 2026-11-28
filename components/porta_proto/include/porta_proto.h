@@ -151,7 +151,10 @@ extern "C" {
 // a page newest first, of one sender's or of every decode, older than a cursor, answered by FILE_DATA's
 // HEARD rows, a HEARD_GROUP per band and mode, a HEARD_SUMMARY and the ACK. A v27 host NAKs it as unknown.
 // Both ends are flashed together.
-#define PORTA_PROTO_VERSION 28u
+// v29 (2026-11-28): each HEARD row carries what the log knows of its sender now (PORTA_WORKED_*, as
+// DECODE's), so Operate's slots filled from the ring are marked as its live ones are. A v28 peer's shorter
+// row is refused. Both ends are flashed together.
+#define PORTA_PROTO_VERSION 29u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -959,7 +962,8 @@ typedef struct {
     int16_t  dt_centis;
     int8_t   snr;
     uint8_t  slot_len_ds;
-    uint8_t  flags;  // PORTA_HEARD_CQ
+    uint8_t  flags;   // PORTA_HEARD_CQ
+    uint8_t  worked;  // PORTA_WORKED_*: what the log knows of the sender when the row is read, not when heard
     char     text[PORTA_HEARD_TEXT_MAX + 1];
 } porta_heard_row_t;
 
