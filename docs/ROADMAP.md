@@ -8,7 +8,6 @@ How things work now: `architecture/` (start at [architecture/system.md](architec
 
 | ID | Item | Why / constraint |
 | --- | --- | --- |
-| uuet | <a id="uuet"></a>CQ POTA/SOTA sightings from the decode history | **Now by exception** (maintainer, 2026-11-27, with health over budget). `learnCq()` keeps one sighting per call in each browser, so a CQ decoded while no page listened is missed and a second phone has none ([webapp.md](architecture/webapp.md)). The card's "Called CQ POTA here" reads the main board's heard ring ([decode.md](architecture/decode.md), **The heard ring**), and the browser's store goes. **Done-when:** host tests; a CQ POTA decoded with no page open shows on the card of a page opened after (field). |
 
 ## Backlog
 
