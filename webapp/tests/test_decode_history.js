@@ -68,10 +68,12 @@ function sandbox() {
 // A ring row of FT8 slot `si`, its `s` the ring's seq.
 const row = (s, si, x, extra) => Object.assign({ s, d: 1, x, snr: -8, hz: 1200, dt: 0.1, cq: x.startsWith('CQ ') ? 1 : 0,
   wk: 0, si, sl: 150, fq: 14074000 }, extra || {});
-// A slot the page holds, as the snapshot gave it: decode events of slot `si` with IDs.
+// A slot the page holds, as the snapshot gave it and applyEvent() keeps it: decodes of slot `si` with IDs, and
+// no si or sl on them (bench, 2026-11-28: a key read from the decodes found none, and every snapshot slot came
+// again from the ring).
 function heldSlot(box, si, n) {
   const decodes = [];
-  for (let k = 0; k < n; k++) decodes.push({ d: 1, id: 100 + si * 10 + k, x: 'CQ H' + k + 'HH FN20', cq: 1, snr: -5, si, sl: 150, fq: 14074000 });
+  for (let k = 0; k < n; k++) decodes.push({ d: 1, id: 100 + si * 10 + k, x: 'CQ H' + k + 'HH FN20', cq: 1, snr: -5, fq: 14074000 });
   return box.batchSlots(decodes, si, 150)[0];
 }
 
@@ -111,6 +113,17 @@ function heldSlot(box, si, n) {
     assert.strictEqual(box.decodeRowReplyable(slot.find((d) => d.cq), slot, slot.ts + 1000, null), false, 'a ring row is not replyable');
     const held = box.decodeSlots[0];
     assert.strictEqual(box.decodeRowReplyable(held[0], held, held.ts + 1000, null), true, 'a live one still is');
+  }
+
+  // ---- An FT4 slot the snapshot gave is not added again from the ring ----
+  {
+    const box = sandbox();
+    const held = box.batchSlots([{ d: 1, id: 7, x: 'CQ F4AA JN18', cq: 1, snr: -2, fq: 14080000 }], 239449600, 75)[0];
+    box.decodeSlots = [held];
+    box.pages = [{ ok: true, decodes: [row(9, 239449600, 'CQ F4AA JN18', { sl: 75 }), row(8, 239449598, 'CQ G4BB IO91', { sl: 75 })], more: 0 }];
+    await box.fillDecodeHistory();
+    assert.deepStrictEqual(Array.from(box.decodeSlots, (sl) => sl.length + (sl[0].id ? ' live' : ' ring')), ['1 live', '1 ring'],
+      'the held period once, and the one before it from the ring');
   }
 
   // ---- The reads stop once a page reaches before the window ----

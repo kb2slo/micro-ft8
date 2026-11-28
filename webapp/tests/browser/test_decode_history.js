@@ -23,6 +23,10 @@ run(async (st) => {
     { s: 37, d: 1, x: 'CQ DL1AA JO31', snr: -18, hz: 1900, dt: 0.3, cq: 1, wk: 4, si: oldest - 3, sl, fq: 14074000 },
     { s: 36, d: 1, x: 'CQ JA1OLD PM95', snr: -20, hz: 2100, dt: 0.1, cq: 1, wk: 0, si: oldest - 30, sl, fq: 14074000 },
   ];
+  // A real ring also holds the snapshot's own slots, newest first, before the older ones.
+  const again = live.slice().sort((a, b) => b.si - a.si).map((e, k) => ({ s: 100 - k, d: 1, x: e.x, snr: e.snr, hz: e.hz,
+    dt: e.dt, cq: e.cq, wk: e.wk || 0, si: e.si, sl: e.sl || sl, fq: e.fq }));
+  rows.unshift(...again);
   let reads = 0;
   await A.route('**/api/heard**', (r) => { reads++; return r.fulfill({ contentType: 'application/json',
     body: JSON.stringify({ ok: true, decodes: rows, groups: [], total: rows.length, more: 0, lost: 0 }) }); });
@@ -33,6 +37,13 @@ run(async (st) => {
   check('the ring\'s slots inside the two minutes show', shown && /CQ W1AW FN31/.test(text) && /CQ VE3XYZ FN03/.test(text), text);
   check('not one from before them', !/JA1OLD/.test(text), text);
   check('the snapshot\'s decodes are still there', live.every((e) => text.includes(e.x)), live.map((e) => e.x));
+  const counts = await A.evaluate(() => {
+    const c = {};
+    document.querySelectorAll('#opDecodeRows [data-id]').forEach((el) => { const t = el.querySelector('.txt').textContent; c[t] = (c[t] || 0) + 1; });
+    return c;
+  });
+  const twice = Object.keys(counts).filter((t) => counts[t] > 1 && live.some((e) => t.includes(e.x)));
+  check('a slot the snapshot gave is not shown again from the ring', twice.length === 0, twice);
   const headers = await A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .dslot .day')).length);
   check('more than three slots now', headers >= new Set(live.map((e) => e.si)).size + 3, headers);
 

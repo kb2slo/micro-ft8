@@ -7116,9 +7116,12 @@ function historySlots(rows, have, fromTs, myCall) {
   keys.forEach(function (k) { slots = slots.concat(batchSlots(groups[k].decodes, groups[k].si, groups[k].sl)); });
   return slots;
 }
+// A slot's 'si:sl' key, from its end time and length: a live decode in the list keeps neither its si nor its
+// sl (applyEvent()), so a slot is named by what both a live slot and one from the ring carry. '' for a slot the
+// host did not name (lenMs 0), which no ring row can repeat.
 function slotKeyOf(slot) {
-  var d = slot[0];
-  return d && d.si ? d.si + ':' + (d.sl || 150) : '';
+  if (!slot.lenMs) return '';
+  return (Math.round(slot.ts / slot.lenMs) - 1) + ':' + slot.lenMs / 100;
 }
 // Reads ring pages, newest first, until a row's slot ended before the window, and adds the slots the page
 // does not hold. Dropped if the live state was read again meanwhile (liveGen).
