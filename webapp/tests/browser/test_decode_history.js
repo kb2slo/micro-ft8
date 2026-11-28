@@ -46,6 +46,8 @@ run(async (st) => {
   check('a slot the snapshot gave is not shown again from the ring', twice.length === 0, twice);
   const headers = await A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .dslot .day')).length);
   check('more than three slots now', headers >= new Set(live.map((e) => e.si)).size + 3, headers);
+  const heads = await A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .dslot .day > span:first-child')).map((e) => e.textContent));
+  check('every slot headed with its band and its dial in MHz, the ring\'s too', heads.length > 0 && heads.every((h) => /^20m FT[48] · 14\.0\d\d MHz$/.test(h)), heads);
 
   const ringRow = async (msg) => A.evaluate((m) => {
     const row = Array.from(document.querySelectorAll('#opDecodeRows [data-id]'))

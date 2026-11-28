@@ -86,6 +86,7 @@ function heldSlot(box, si, n) {
     assert.strictEqual(e.me, 1, 'addressed to us, by its first call, <> and case aside');
     assert.strictEqual(e.wk, 6, 'its worked mark, as the main board read it');
     assert.strictEqual(e.id, 0, 'no decode ID');
+    assert.strictEqual(e.fq, 14074, 'its dial in kHz, as a live decode\'s');
     assert.strictEqual(box.heardRowEvent(row(8, 500, 'W9XYZ KB2SLO -05'), 'KB2SLO').me, 0, 'from us is not to us');
     assert.strictEqual(box.heardRowEvent(row(9, 500, 'CQ K1ABC FN42'), '').me, 0, 'no call of ours: never to us');
   }
@@ -105,6 +106,7 @@ function heldSlot(box, si, n) {
     assert.deepStrictEqual(sis, [111, 110, 109, 108, 107, 106, 105, 104], 'the two minutes before the newest, newest first');
     assert.strictEqual(box.decodeSlots[0][0].id > 0, true, 'the snapshot\'s slots kept as they were');
     assert.strictEqual(box.decodeSlots[4].length, 2, 'a slot from the ring with both its rows');
+    assert.strictEqual(box.decodeSlots[4].freqKhz, '14074', 'headed with its dial in kHz, as a live slot is');
     assert.ok(box.decodeSlots[4].every((d) => d.id === 0), 'and no decode ID on them');
     assert.ok(box.decodeSlots[4].some((d) => d.wk === 2), 'worked marks kept');
     assert.strictEqual(box.renders, 1);
