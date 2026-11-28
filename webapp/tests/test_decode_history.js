@@ -45,6 +45,9 @@ function sandbox() {
     LIVE_POLL_TIMEOUT_MS: 10000, SLOT_MS: 15000,
     decodeSlots: [], renders: 0, saves: 0, urls: [], pages: [],
     renderDecodes() { box.renders++; },
+    appended: [],
+    appendOlder(slots, sents) { box.appended.push({ slots, sents }); box.olderSlots = box.olderSlots.concat(slots); box.olderSent = box.olderSent.concat(sents); },
+    renderOlderMore() {},
     saveStateCache() { box.saves++; },
     decodeColorClass() { return ''; },
   };
@@ -58,9 +61,15 @@ function sandbox() {
   vm.runInContext([
     extractVar(src, 'DECODE_WINDOW_MS'), extractVar(src, 'liveGen'), extractVar(src, 'historyFilling'),
     extractVar(src, 'HISTORY_PAGE_ROWS'), extractVar(src, 'HISTORY_PAGES_MAX'), extractVar(src, 'replyOpenDrawn'),
+    extractVar(src, 'sentTx'), extractVar(src, 'SENT_TX_MAX'), extractVar(src, 'RING_SENT_STATE'),
+    extractVar(src, 'olderSlots'), extractVar(src, 'olderSent'), extractVar(src, 'olderBefore'), extractVar(src, 'olderDone'),
+    extractVar(src, 'olderLoading'), extractVar(src, 'olderSince'), extractVar(src, 'olderMoreInView'),
+    extractVar(src, 'OLDER_ROWS_WANTED'), extractVar(src, 'OLDER_PAGES_MAX'), extractVar(src, 'olderCarry'),
+    extractVar(src, 'SENT_RECENT_MS'),
     ...['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory',
       'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable',
-      'replyOpenSlots', 'expireReplyRows']
+      'replyOpenSlots', 'expireReplyRows', 'mergeRingSent',
+      'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown']
       .map((n) => extractFunction(src, n)),
   ].join('\n'), box);
   return box;
@@ -189,6 +198,139 @@ function heldSlot(box, si, n) {
     box.replyOpenDrawn += 1;  // as drawn when one more slot was open
     box.expireReplyRows();
     assert.strictEqual(box.renders, 1, 'a window closed since: one redraw');
+  }
+
+  // ---- Our transmissions from the ring: sent lines in the window, never decodes ----
+  {
+    const box = sandbox();
+    box.decodeSlots = [heldSlot(box, 600, 1)];
+    // A line the page saw live for slot 599, with its reason; the ring has 599 (sent) and 597 (stopped), and 560,
+    // before the window.
+    box.sentTx = [{ x: 'K1ABC KB2SLO R-07', hz: 1200, md: 'FT8', ts: 600 * 15000, lenMs: 15000, st: 'stopped', reason: 'SWR protection' }];
+    box.pages = [{ ok: true, more: 0, decodes: [
+      row(9, 599, 'K1ABC KB2SLO R-07', { tx: 1 }), row(8, 598, 'KB2SLO K1ABC -09'), row(7, 597, 'K1ABC KB2SLO EM10', { tx: 2 }),
+      row(6, 596, 'CQ K1ABC FN42'), row(5, 560, 'CQ KB2SLO EM10', { tx: 1 })] }];
+    await box.fillDecodeHistory();
+    const sent = Array.from(box.sentTx, (l) => (l.ts / 15000 - 1) + ' ' + l.st + (l.ring ? ' ring' : '') + (l.reason ? ' ' + l.reason : ''));
+    assert.deepStrictEqual(sent, ['597 stopped ring', '599 stopped SWR protection'],
+      'the ring\'s line for a slot the page has none, the page\'s own kept with its reason, none before the window');
+    const texts = [].concat(...Array.from(box.decodeSlots, (sl) => Array.from(sl, (d) => d.x)));
+    assert.ok(!texts.includes('K1ABC KB2SLO R-07') && !texts.includes('K1ABC KB2SLO EM10'), 'no transmission among the decodes');
+    assert.ok(texts.includes('KB2SLO K1ABC -09') && texts.includes('CQ K1ABC FN42'), 'the decodes around them are');
+    assert.strictEqual(box.renders, 1);
+  }
+  {
+    const box = sandbox();
+    const many = [];
+    for (let k = 0; k < 20; k++) many.push(row(100 - k, 800 - k, 'CQ KB2SLO EM10', { tx: 1, sl: 75 }));
+    const merged = box.mergeRingSent([], many);
+    assert.strictEqual(merged.length, box.SENT_TX_MAX, 'at most SENT_TX_MAX');
+    assert.strictEqual(merged[merged.length - 1].ts, 801 * 7500, 'the newest kept, last');
+    assert.strictEqual(merged[0].md, 'FT4');
+    assert.deepStrictEqual(Array.from(box.mergeRingSent([], [row(1, 5, 'X', { tx: 3 })]), (l) => l.st), ['notkeyed'], 'not keyed');
+  }
+
+  // ---- The history: what a page of the ring gives it ----
+  {
+    const box = sandbox();
+    const liveOldest = 700 * 15000;  // the live list's oldest slot is 699
+    const rows = [row(30, 700, 'CQ L1VE FN20'), row(29, 699, 'CQ L2VE FN20'), row(28, 698, 'CQ O1LD FN20'),
+      row(27, 698, 'K1ABC KB2SLO R-07', { tx: 1 }), row(26, 697, 'CQ O2LD FN20'), row(25, 696, 'CQ O3LD FN20', { sl: 150 })];
+    const add = box.olderFromRows(rows, liveOldest, { '696:150': true }, [], 'KB2SLO');
+    assert.deepStrictEqual(Array.from(add.slots, (sl) => sl.ts / 15000 - 1), [698, 697], 'older than the live list, and not held');
+    assert.deepStrictEqual(Array.from(add.sents, (l) => l.ts / 15000 - 1 + ' ' + l.st), ['698 sent'], 'our transmission as a sent line');
+    const many = [];
+    for (let k = 0; k < 30; k++) many.push(row(100 - k, 600 - k, 'CQ KB2SLO EM10', { tx: 1 }));
+    assert.strictEqual(box.mergeRingSentAll([], many).length, 30, 'the history keeps every line, no cap');
+    assert.strictEqual(box.mergeRingSentAll([{ ts: 601 * 15000, md: 'FT8' }], many).length, 29, 'but not one already shown');
+  }
+
+  // ---- The history's loader: reads past the live list to rows it can show, then stops at the end ----
+  {
+    const box = sandbox();
+    box.decodeSlots = [heldSlot(box, 900, 1), heldSlot(box, 899, 1)];
+    const page = (from, n, more) => {
+      const out = [];
+      for (let k = 0; k < n; k++) out.push(row(10000 - from - k, 900 - Math.floor((from + k) / 4), 'CQ T' + (from + k) + 'X FN20'));
+      return { ok: true, decodes: out, more: more ? 1 : 0, since: 1795800000 };
+    };
+    // Eight rows in the live list's slots, then older ones: the first page shows none, the next ones do.
+    box.pages = [page(0, 8, true), page(8, 24, true), page(32, 24, true), page(56, 10, false)];
+    box.OLDER_ROWS_WANTED = 24;
+    await box.loadOlderDecodes();
+    assert.deepStrictEqual(Array.from(box.urls), ['/api/heard?take=24', '/api/heard?take=24&before=9993', '/api/heard?take=24&before=9969'],
+      'on past the live rows to a page\'s worth it can show, the oldest slot of each held for the next');
+    assert.strictEqual(box.olderDone, false);
+    const first = box.olderSlots.length;
+    assert.ok(first > 0 && box.olderSlots.every((sl) => sl.ts < 899 * 15000 + 1), 'only slots older than the live list');
+    box.olderMoreInView = false;
+    await box.loadOlderDecodes();
+    await box.loadOlderDecodes();
+    assert.strictEqual(box.olderDone, true, 'the ring\'s end reached');
+    assert.strictEqual(box.olderSince, 1795800000, 'and where it starts');
+    const keys = box.olderSlots.map((sl) => sl.ts);
+    assert.strictEqual(new Set(keys).size, keys.length, 'no slot twice');
+    const n = box.urls.length;
+    await box.loadOlderDecodes();
+    assert.strictEqual(box.urls.length, n, 'nothing more read once done');
+  }
+
+  // ---- A slot leaving the two minutes goes to the history's top, once the history has begun ----
+  {
+    const box = sandbox();
+    const inserted = [];
+    box.document = { getElementById: () => ({ insertAdjacentHTML: (where, html) => inserted.push({ where, html }) }) };
+    box.decodeDrawCtx = () => ({});
+    box.decodeViewKey = () => 'k';
+    box.olderViewKey = 'k';
+    box.decodeShownSlots = (slots) => ({ slots: slots.map((slot) => ({ slot, shown: slot })) });
+    box.decodeListOrder = (slots, sents) => slots.map((e) => 'slot ' + (e.slot.ts / 15000 - 1)).concat(sents.map((l) => 'sent ' + (l.ts / 15000 - 1)));
+    box.decodeEntriesHtml = (entries) => entries.join(',');
+    const dropped = [heldSlot(box, 500, 1)];
+    box.ageIntoOlder(dropped);
+    assert.strictEqual(inserted.length, 0, 'no history begun: nothing kept, the page holds the two minutes alone');
+    box.olderSlots = [heldSlot(box, 480, 1)];
+    box.olderSent = [{ ts: 479 * 15000 + 15000, md: 'FT8' }];
+    box.sentTx = [{ ts: 499 * 15000 + 15000, md: 'FT8', x: 'a' }, { ts: 501 * 15000 + 15000, md: 'FT8', x: 'b' },
+                  { ts: 470 * 15000 + 15000, md: 'FT8', x: 'old' }];
+    box.ageIntoOlder([heldSlot(box, 500, 1), heldSlot(box, 499, 1)]);
+    assert.deepStrictEqual(inserted, [{ where: 'afterbegin', html: 'slot 500,slot 499,sent 499' }],
+      'the slots and the sent line beside them, on top; not a line still in the window, nor one already there');
+    assert.deepStrictEqual(Array.from(box.olderSlots, (sl) => sl.ts / 15000 - 1), [500, 499, 480], 'newest first');
+    assert.deepStrictEqual(Array.from(box.olderSent, (l) => l.ts / 15000 - 1), [479, 499], 'newest last');
+  }
+
+  // ---- A slot whose rows run across two pages arrives whole (bench, 2026-11-28: its rest was dropped) ----
+  {
+    const box = sandbox();
+    box.decodeSlots = [heldSlot(box, 1000, 1)];
+    // Slots 999..990, three rows each, 7 rows a page: every page boundary falls inside a slot.
+    const all = [];
+    let s = 500;
+    for (let si = 999; si >= 990; si--) for (let k = 0; k < 3; k++) all.push(row(s--, si, 'CQ S' + si + 'X' + k + ' FN20'));
+    const pages = [];
+    for (let i = 0; i < all.length; i += 7) pages.push({ ok: true, decodes: all.slice(i, i + 7), more: i + 7 < all.length ? 1 : 0 });
+    box.pages = pages;
+    box.OLDER_ROWS_WANTED = 1000;
+    await box.loadOlderDecodes();
+    assert.strictEqual(box.olderDone, true);
+    assert.deepStrictEqual(Array.from(box.olderSlots, (sl) => sl.length), [3, 3, 3, 3, 3, 3, 3, 3, 3, 3], 'every slot with all three rows');
+  }
+
+  // ---- A line the page holds but no longer shows goes in the history; a ring Stopped line has no note ----
+  {
+    const box = sandbox();
+    const now = Date.now();
+    const si = Math.floor(now / 15000);
+    box.decodeSlots = [heldSlot(box, si - 1, 1)];
+    box.sentTx = [{ x: 'K0MDS KB2SLO 73', md: 'FT8', ts: (si - 10) * 15000, lenMs: 15000, st: 'sent', ring: 1 }];  // 2.5 min old
+    box.pages = [{ ok: true, more: 0, decodes: [row(9, si - 11, 'K0MDS KB2SLO 73', { tx: 1 }), row(8, si - 12, 'KB2SLO K0MDS RRR')] }];
+    box.OLDER_ROWS_WANTED = 1000;
+    await box.loadOlderDecodes();
+    assert.deepStrictEqual(Array.from(box.olderSent, (l) => l.x), ['K0MDS KB2SLO 73'], 'the 73 past the two minutes, in the history');
+    const model = vm.runInContext('(' + extractFunction(src, 'sentLineModel') + ')', vm.createContext({ fmtUtcSecs: () => '' }));
+    assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, ring: 1 }, false).note, '', 'a ring Stopped line: no note');
+    assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, endMs: 6000 }, false).note, 'Ended 6 s in', 'a live one keeps its time');
   }
 
   console.log('test_decode_history: ok');
