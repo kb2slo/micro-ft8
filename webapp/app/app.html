@@ -6525,6 +6525,21 @@ var decodesDeferred = false;
 function decodeRedrawHeld(nowMs, touch) {
   return touch.down || nowMs - touch.upAt < DECODE_HOLD_MS || nowMs - touch.scrollAt < DECODE_HOLD_MS;
 }
+// The events that change what the decode list shows (renderDecodesNow()): a decode, a queue entry (its marks), a
+// TX HUD (the sent lines).
+function decodeListEvent(e) {
+  return e.d === 1 || e.d === 2 || e.d === 4;
+}
+// How many kept slots are still open for a reply: when it drops, a row's › must go, with no event to redraw for.
+function replyOpenSlots(slots, nowMs) {
+  var n = 0;
+  slots.forEach(function (slot) { if (slotReplyOpen(slot, nowMs)) n++; });
+  return n;
+}
+var replyOpenDrawn = 0;
+function expireReplyRows() {
+  if (replyOpenSlots(decodeSlots, Date.now()) !== replyOpenDrawn) renderDecodes();
+}
 function renderDecodes(force) {
   if (!force && decodeRedrawHeld(Date.now(), decodeTouch)) {
     decodesDeferred = true;
@@ -6555,6 +6570,7 @@ function flushDeferredDecodes() {
 function renderDecodesNow() {
   var rows = document.getElementById('opDecodeRows');
   var nowMs = Date.now();
+  replyOpenDrawn = replyOpenSlots(decodeSlots, nowMs);
   var hidden = 0;
   var actRefs = parseActRefs(lastCfg);
   var qcalls = showQueueMarks ? queuedCalls() : [], myCall = lastCfg.call;
@@ -7223,7 +7239,9 @@ async function pollEvents() {
       // flushed early if this poll's events crossed a real slot boundary.
       flushDecodeBatches();
     }
-    if (gotEvents || fresh) renderDecodes();
+    // Only what the list shows redraws it: band activity and the slot state arrive every second and change
+    // nothing on it, and a redraw of two minutes of slots held the slot bar's ticks (bench, 2026-11-28).
+    if (fresh || (gotEvents && j.events.some(decodeListEvent))) renderDecodes();
     // Runs every tick, not just when this poll carried events -- a quiet
     // poll (nothing new) is exactly when a previously-missed IDLE needs to
     // still be caught by the staleness sweep.
@@ -9071,6 +9089,7 @@ function tick() {
   updateLinkFreshness();
   expireStaleTxHud();
   expireSentLines();
+  expireReplyRows();
   renderRadioBar();
   updateDecodeRate();
   setTimeout(tick, 1000);

@@ -57,9 +57,10 @@ function sandbox() {
   vm.createContext(box);
   vm.runInContext([
     extractVar(src, 'DECODE_WINDOW_MS'), extractVar(src, 'liveGen'), extractVar(src, 'historyFilling'),
-    extractVar(src, 'HISTORY_PAGE_ROWS'), extractVar(src, 'HISTORY_PAGES_MAX'),
+    extractVar(src, 'HISTORY_PAGE_ROWS'), extractVar(src, 'HISTORY_PAGES_MAX'), extractVar(src, 'replyOpenDrawn'),
     ...['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory',
-      'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable']
+      'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable',
+      'replyOpenSlots', 'expireReplyRows']
       .map((n) => extractFunction(src, n)),
   ].join('\n'), box);
   return box;
@@ -172,6 +173,20 @@ function heldSlot(box, si, n) {
     const added = box.historySlots([row(5, 400, 'CQ H0HH FN20'), row(4, 399, 'CQ Z9ZZ FN20'), row(3, 0, 'CQ NO1CLK')],
       { '400:150': true }, (400 - 8) * 15000, 'KB2SLO');
     assert.deepStrictEqual(Array.from(added, (sl) => sl.ts / 15000 - 1), [399], 'only the slot not held, and none without a slot');
+  }
+
+  // ---- A slot's reply window closing redraws the list, with no event to do it ----
+  {
+    const box = sandbox();
+    const now = Date.now();
+    const si = Math.floor(now / 15000) - 1;  // the slot just ended: open for a reply for 30 s
+    box.decodeSlots = [heldSlot(box, si, 1), heldSlot(box, si - 1, 1)];
+    box.replyOpenDrawn = box.replyOpenSlots(box.decodeSlots, now);
+    box.expireReplyRows();
+    assert.strictEqual(box.renders, 0, 'nothing closed since the list was drawn: no redraw');
+    box.replyOpenDrawn += 1;  // as drawn when one more slot was open
+    box.expireReplyRows();
+    assert.strictEqual(box.renders, 1, 'a window closed since: one redraw');
   }
 
   console.log('test_decode_history: ok');

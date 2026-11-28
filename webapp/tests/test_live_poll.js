@@ -87,7 +87,7 @@ function page() {
   };
   box.pendingTimers = () => timers.length;
   vm.createContext(box);
-  vm.runInContext(['pollEvents', 'pollLiveStatus'].map((n) => extractFunction(src, n)).join('\n'), box);
+  vm.runInContext(['pollEvents', 'pollLiveStatus', 'decodeListEvent'].map((n) => extractFunction(src, n)).join('\n'), box);
   return box;
 }
 
@@ -147,6 +147,17 @@ async function resyncWhenLost() {
   assert.deepStrictEqual(p.urls.slice(2), ['/api/events?since=901']);
   assert.strictEqual(resets, 1, 'not lost: nothing cleared');
   assert.deepStrictEqual(applied.slice(2), [901]);
+  // Only events the decode list shows redraw it: not band activity or the slot state (bench, 2026-11-28).
+  let renders = 0;
+  p.renderDecodes = () => { renders++; };
+  p.answers.push({ events: [{ s: 902, d: 8 }, { s: 903, d: 3 }], seq: 903, hold: 0, hold_of: 10 });
+  p.pollEvents();
+  await settle();
+  assert.strictEqual(renders, 0, 'activity and slot state: no redraw');
+  p.answers.push({ events: [{ s: 904, d: 8 }, { s: 905, d: 1 }], seq: 905, hold: 0, hold_of: 10 });
+  p.pollEvents();
+  await settle();
+  assert.strictEqual(renders, 1, 'a decode among them: one redraw');
   assert.strictEqual(p.filled, 1, 'not lost: no read of the ring');
 }
 
