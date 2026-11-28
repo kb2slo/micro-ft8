@@ -154,7 +154,10 @@ extern "C" {
 // v29 (2026-11-28): each HEARD row carries what the log knows of its sender now (PORTA_WORKED_*, as
 // DECODE's), so Operate's slots filled from the ring are marked as its live ones are. A v28 peer's shorter
 // row is refused. Both ends are flashed together.
-#define PORTA_PROTO_VERSION 29u
+// v30 (2026-11-28): the heard ring holds the station's own transmissions too, each a HEARD row with
+// PORTA_HEARD_TX and how it ended, so every page shows the same transcript of what was sent. A v29 page reads
+// one as a decode. Both ends are flashed together.
+#define PORTA_PROTO_VERSION 30u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -954,6 +957,9 @@ bool porta_proto_parse_heard_page_req(const porta_frame_t *f, porta_heard_page_r
 // One decode, with what DECODE carries of it (`slot_idx`, `slot_len_ds`, `dial_hz` as there).
 #define PORTA_HEARD_TEXT_MAX 37u  // WSJT-X's longest message (heard_ring.h, kHeardTextChars)
 #define PORTA_HEARD_CQ 0x01u
+#define PORTA_HEARD_TX 0x02u             // the station's own transmission, not a decode
+#define PORTA_HEARD_TX_STOPPED 0x04u     // with PORTA_HEARD_TX: keyed, and ended early
+#define PORTA_HEARD_TX_NOT_KEYED 0x08u   // with PORTA_HEARD_TX: its slot came and the radio was not keyed
 typedef struct {
     uint32_t seq;
     uint32_t slot_idx;
@@ -962,7 +968,7 @@ typedef struct {
     int16_t  dt_centis;
     int8_t   snr;
     uint8_t  slot_len_ds;
-    uint8_t  flags;   // PORTA_HEARD_CQ
+    uint8_t  flags;   // PORTA_HEARD_CQ; PORTA_HEARD_TX and how it ended
     uint8_t  worked;  // PORTA_WORKED_*: what the log knows of the sender when the row is read, not when heard
     char     text[PORTA_HEARD_TEXT_MAX + 1];
 } porta_heard_row_t;

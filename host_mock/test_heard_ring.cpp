@@ -324,6 +324,44 @@ static void test_summary_groups()
     CHECK(s.group[0].band == kHeardSummaryGroups + 2, "the newest band first");
 }
 
+// The station's own transmissions: in the ring's pages of every record, with their outcome, but found by no call
+// and counted in no summary.
+static void test_transmissions()
+{
+    Rig rig(64, 64);
+    std::vector<Added> model;
+    add(rig, model, "CQ K1ABC FN42", "K1ABC", 100, -9);
+    auto tx = [&](const char* text, uint8_t outcome, uint32_t slot) {
+        HeardDecode d{};
+        d.text = text;
+        d.sender = "KB2SLO";  // a transmission has no sender, whatever is passed
+        d.slot_idx = slot;
+        d.dial_hz = 14074000;
+        d.offset_hz = 1200;
+        d.slot_len_ds = 150;
+        d.tx = kHeardTx | outcome;
+        return heard_ring_add(&rig.ring, d);
+    };
+    const uint32_t sent = tx("K1ABC KB2SLO EM10", 0, 101);
+    add(rig, model, "KB2SLO K1ABC -09", "K1ABC", 102, -7);
+    const uint32_t stopped = tx("K1ABC KB2SLO R-07", kHeardTxStopped, 103);
+    const uint32_t skipped = tx("K1ABC KB2SLO R-07", kHeardTxNotKeyed, 105);
+
+    const HeardRecord* out[8];
+    HeardPage p = heard_ring_page(&rig.ring, "", 0, out, 8);
+    CHECK(p.count == 5, "every record, transmissions included");
+    CHECK(heard_ring_at(&rig.ring, sent)->flags == kHeardTx, "sent whole: the flag alone");
+    CHECK(heard_ring_at(&rig.ring, stopped)->flags == (kHeardTx | kHeardTxStopped), "stopped");
+    CHECK(heard_ring_at(&rig.ring, skipped)->flags == (kHeardTx | kHeardTxNotKeyed), "not keyed");
+    CHECK(heard_ring_at(&rig.ring, sent)->prev == 0, "linked to no one");
+    p = heard_ring_page(&rig.ring, "K1ABC", 0, out, 8);
+    CHECK(p.count == 2 && out[0]->seq == 3 && out[1]->seq == 1, "K1ABC's decodes only, not ours to K1ABC");
+    CHECK(heard_ring_page(&rig.ring, "KB2SLO", 0, out, 8).count == 0, "nor under our own call");
+    HeardSummary all = heard_ring_summary(&rig.ring, "", nullptr);
+    CHECK(all.count == 2 && all.groups == 1 && all.group[0].count == 2, "the summary counts decodes alone");
+    CHECK(all.group[0].snr_now == -7 && all.group[0].snr_best == -7, "and its SNRs are theirs, not a transmission's");
+}
+
 int main()
 {
     test_init();
@@ -336,6 +374,7 @@ int main()
     test_summary_example();
     test_summary_random();
     test_summary_groups();
+    test_transmissions();
     if (g_fails) {
         fprintf(stderr, "heard_ring: %d failure(s)\n", g_fails);
         return 1;

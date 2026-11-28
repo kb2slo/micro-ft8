@@ -50,6 +50,8 @@ struct Scenario {
     // Each decode as it is emitted, with its sender (field2): the live server keeps a heard ring of them,
     // as the main board does. Unset in host_test.
     std::function<void(const porta_decode_event_t&, const std::string& sender)> on_decode;
+    // Each transmission as it goes out, sent whole: the live server keeps it in the ring too, as the main board does.
+    std::function<void(const std::string& text, uint32_t slot_idx, uint16_t offset_hz)> on_tx;
 };
 
 void scenario_begin(Scenario& s, const TestData& data);

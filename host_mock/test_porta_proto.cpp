@@ -1551,6 +1551,27 @@ static void test_heard_page()
                                    "\"more\":1,\"lost\":0",
           "the summary's members");
     check(porta_event_json_heard_group(json, 40, &g) == 0, "a group that does not fit writes nothing");
+    porta_heard_row_t txr = {};
+    txr.seq = 9;
+    txr.slot_idx = 119721034;
+    txr.dial_hz = 14074000;
+    txr.offset_hz = 1200;
+    txr.slot_len_ds = 150;
+    txr.flags = PORTA_HEARD_TX | PORTA_HEARD_TX_STOPPED;
+    std::snprintf(txr.text, sizeof(txr.text), "%s", "K1ABC KB2SLO R-07");
+    check(porta_event_json_heard_row(json, sizeof(json), &txr) > 0 &&
+              std::string(json) == "{\"s\":9,\"d\":1,\"x\":\"K1ABC KB2SLO R-07\",\"snr\":0,\"hz\":1200,\"dt\":0.00,"
+                                   "\"cq\":0,\"wk\":0,\"si\":119721034,\"sl\":150,\"fq\":14074000,\"tx\":2}",
+          "a transmission says so, stopped");
+    txr.flags = PORTA_HEARD_TX;
+    check(porta_event_json_heard_row(json, sizeof(json), &txr) > 0 && std::string(json).find(",\"tx\":1}") != std::string::npos,
+          "sent whole");
+    txr.flags = PORTA_HEARD_TX | PORTA_HEARD_TX_NOT_KEYED;
+    check(porta_event_json_heard_row(json, sizeof(json), &txr) > 0 && std::string(json).find(",\"tx\":3}") != std::string::npos,
+          "not keyed");
+    char tight[200];
+    const size_t plain = porta_event_json_heard_row(tight, sizeof(tight), &txr);
+    check(plain > 0 && porta_event_json_heard_row(tight, plain, &txr) == 0, "a transmission that does not fit writes nothing");
 }
 
 static void test_log_page_and_set()

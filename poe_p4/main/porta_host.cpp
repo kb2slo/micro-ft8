@@ -1508,7 +1508,8 @@ static_assert(kHeardPageRows + kHeardSummaryGroups + 2 + 8 <= PORTA_OUT_QUEUE_LE
               "a heard page, its groups, summary and ACK, and room for events, fit the queue");
 static_assert(PORTA_HEARD_TEXT_MAX == kHeardTextChars && PORTA_HEARD_HOURS == kHeardHours &&
                   PORTA_HEARD_NO_SNR == kHeardNoSnr && PORTA_HEARD_CQ == kHeardCq &&
-                  PORTA_HEARD_GROUPS_MAX == kHeardSummaryGroups,
+                  PORTA_HEARD_GROUPS_MAX == kHeardSummaryGroups && PORTA_HEARD_TX == kHeardTx &&
+                  PORTA_HEARD_TX_STOPPED == kHeardTxStopped && PORTA_HEARD_TX_NOT_KEYED == kHeardTxNotKeyed,
               "the wire's heard rows are the ring's");
 
 // A page of the heard ring newest first, of one sender or of every decode, with what the filter adds up to,
@@ -1532,14 +1533,14 @@ const char *porta_host_heard_page(const porta_heard_page_req_t &req) {
         wire.dt_centis = r.dt_centis;
         wire.snr = r.snr;
         wire.slot_len_ds = r.slot_len_ds;
-        wire.flags = r.flags & PORTA_HEARD_CQ;
+        wire.flags = r.flags & (PORTA_HEARD_CQ | PORTA_HEARD_TX | PORTA_HEARD_TX_STOPPED | PORTA_HEARD_TX_NOT_KEYED);
         std::snprintf(wire.text, sizeof(wire.text), "%s", r.text);
         // What the log knows of the sender now, as a live decode carries it (station_worked()): the sender is
         // field2, split from the text as the decoder splits it (decode_fields_fill()).
         RxDecodeEntry split = {};
         std::snprintf(split.text, sizeof(split.text), "%s", r.text);
         decode_fields_fill(&split);
-        wire.worked = split.field2[0] ? station_worked(split.field2) : 0;
+        wire.worked = (split.field2[0] && !(r.flags & kHeardTx)) ? station_worked(split.field2) : 0;
         porta_emit_heard_row(wire);
     }
     const HeardSummary sum = heard_ring_summary(ring, call, heard_band_of);
