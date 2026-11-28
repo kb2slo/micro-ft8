@@ -64,3 +64,10 @@ bool decode_pipeline_heard_grid(const std::string& dxcall_norm, std::string* gri
 // Every decode the main board has made since boot, newest last (heard_ring.h; docs/architecture/decode.md, The heard ring). The main loop's:
 // decode_pipeline_apply() adds to it, and only the main loop may read it.
 const HeardRing* decode_pipeline_heard(void);
+
+// The station's own transmission, kept in the heard ring when it ends (docs/architecture/decode.md, The heard
+// ring): its message, its slot in its mode's slots (kept as 0 when counted on an unset clock), the dial and
+// offset it went out on, and how it ended (0 sent whole, kHeardTxStopped, kHeardTxNotKeyed). The main loop's, as
+// the ring is.
+void decode_pipeline_heard_tx(const char* text, int64_t slot_idx, uint8_t slot_len_ds, uint32_t dial_hz,
+                              int offset_hz, uint8_t outcome);

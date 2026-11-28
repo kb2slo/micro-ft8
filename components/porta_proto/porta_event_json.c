@@ -203,7 +203,8 @@ size_t porta_event_json_undecoded(char *out, size_t cap, uint32_t seq,
     return finish(out, cap, n);
 }
 
-// GET /api/heard's rows: /api/events' decode shape, `s` the ring's seq, `t` 0 (the slot names the time).
+// GET /api/heard's rows: /api/events' decode shape, `s` the ring's seq, `t` 0 (the slot names the time). The
+// station's own transmission says so with `tx`: 1 sent whole, 2 stopped, 3 not keyed.
 size_t porta_event_json_heard_row(char *out, size_t cap, const porta_heard_row_t *r)
 {
     char esc[PORTA_HEARD_TEXT_MAX * 6 + 1];
@@ -217,6 +218,12 @@ size_t porta_event_json_heard_row(char *out, size_t cap, const porta_heard_row_t
                            r->seq, esc, r->snr, (unsigned)r->offset_hz, r->dt_centis / 100.0,
                            (r->flags & PORTA_HEARD_CQ) ? 1 : 0, (unsigned)r->worked, r->slot_idx,
                            (unsigned)r->slot_len_ds, r->dial_hz);
+    if (n > 0 && (size_t)n < cap && (r->flags & PORTA_HEARD_TX)) {
+        // Written over the closing brace.
+        const int tx = (r->flags & PORTA_HEARD_TX_NOT_KEYED) ? 3 : (r->flags & PORTA_HEARD_TX_STOPPED) ? 2 : 1;
+        const int m = snprintf(out + n - 1, cap - (size_t)(n - 1), ",\"tx\":%d}", tx);
+        return m > 0 ? finish(out, cap, n - 1 + m) : 0;
+    }
     return finish(out, cap, n);
 }
 

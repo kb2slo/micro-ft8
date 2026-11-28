@@ -626,6 +626,19 @@ static HeardRing* heard_ring() {
 
 const HeardRing* decode_pipeline_heard(void) { return heard_ring(); }
 
+void decode_pipeline_heard_tx(const char* text, int64_t slot_idx, uint8_t slot_len_ds, uint32_t dial_hz,
+                              int offset_hz, uint8_t outcome) {
+  HeardDecode h{};
+  h.text = text;
+  h.sender = "";
+  h.slot_idx = heard_dated_slot(slot_idx, slot_len_ds);
+  h.dial_hz = dial_hz;
+  h.offset_hz = (uint16_t)(offset_hz < 0 ? 0 : (offset_hz > 65535 ? 65535 : offset_hz));
+  h.slot_len_ds = slot_len_ds;
+  h.tx = (uint8_t)(kHeardTx | (outcome & (kHeardTxStopped | kHeardTxNotKeyed)));
+  heard_ring_add(heard_ring(), h);
+}
+
 // One channel's slot, on the main loop.
 static void apply_slot_result(DecodeSlotResult& r) {
   const int64_t wait_ms = (esp_timer_get_time() - r.published_us) / 1000;

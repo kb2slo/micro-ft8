@@ -23,6 +23,11 @@ inline constexpr size_t kHeardCallChars = 15;
 inline constexpr size_t kHeardProbe = 64;
 
 inline constexpr uint8_t kHeardCq = 0x01;  // the message is a CQ
+// The station's own transmission, not a decode (docs/architecture/decode.md, The heard ring), and how it ended:
+// sent whole when neither bit is set. Found by no call, and counted in no summary.
+inline constexpr uint8_t kHeardTx = 0x02;
+inline constexpr uint8_t kHeardTxStopped = 0x04;   // keyed, and ended early (a Stop, SWR protection, the watchdog)
+inline constexpr uint8_t kHeardTxNotKeyed = 0x08;  // its slot came and the radio was not keyed
 
 // One decode, 64 bytes, so 65,536 of them are 4 MB.
 struct HeardRecord {
@@ -35,7 +40,7 @@ struct HeardRecord {
     int16_t dt_centis;
     int8_t snr;
     uint8_t slot_len_ds;  // 150 FT8, 75 FT4: the mode
-    uint8_t flags;        // kHeardCq
+    uint8_t flags;        // kHeardCq; kHeardTx and its outcome
     uint8_t reserved[3];
 };
 static_assert(sizeof(HeardRecord) == 64, "a heard record is 64 bytes");
@@ -64,7 +69,7 @@ struct HeardRing {
     uint32_t too_long;  // messages longer than kHeardTextChars, kept cut short (none is expected)
 };
 
-// What a caller adds: one decode. `sender` is its sender's call as the decode list has it (field2), with
+// What a caller adds: one decode, or one of the station's own transmissions (`tx`). `sender` is its sender's call as the decode list has it (field2), with
 // or without <> around it; empty, or "..." for a hashed call not resolved, adds the record unindexed.
 struct HeardDecode {
     const char* text;
@@ -76,6 +81,7 @@ struct HeardDecode {
     int8_t snr;
     uint8_t slot_len_ds;
     bool is_cq;
+    uint8_t tx;  // 0 for a decode; for our own transmission, kHeardTx with its outcome bits, and no sender
 };
 
 // False, and the ring unusable, when a count is 0 or not a power of two, or a pointer is null. Clears both
@@ -130,6 +136,6 @@ struct HeardSummary {
     bool wrapped;         // older records were written over, so "since" is where the ring begins
 };
 
-// The summary of `call`'s records (empty: every record). band_of maps a dial to a band index; records
+// The summary of `call`'s decodes (empty: every decode; the station's transmissions are counted in none). band_of maps a dial to a band index; records
 // with no clock (slot_idx 0) count but have no time and no hour.
 HeardSummary heard_ring_summary(const HeardRing* ring, const char* call, uint8_t (*band_of)(uint32_t dial_hz));

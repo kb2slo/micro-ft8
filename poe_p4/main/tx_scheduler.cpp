@@ -445,10 +445,22 @@ static void stop_station(void) {
     }
 }
 
+// The armed transmission into the heard ring as it ends, or as its slot passes unkeyed: what every page shows as
+// a sent line, whoever opens it (docs/architecture/decode.md, The heard ring). Its slot in its mode's slots.
+static void heard_note_tx(int64_t slot_idx, const ProtocolConfig *proto, uint8_t outcome) {
+    if (!s_pending_tx_valid || s_pending_tx.text.empty()) {
+        return;
+    }
+    decode_pipeline_heard_tx(s_pending_tx.text.c_str(), slot_idx,
+                             (uint8_t)(proto->slot_time_ms / 100), s_pending_tx.channel.dial_hz,
+                             s_pending_tx.offset_hz, outcome);
+}
+
 // The radio's lock ended this transmission. Handled like a TX cancel (docs/architecture/autoseq.md,
 // The slot cycle): not counted, no try charged, the entry re-armed for its next slot, which the
 // trigger skips this one. A second trip in a row leaves the lock set and stops the station.
 static void tx_swr_tripped(void) {
+    heard_note_tx(s_tx_slot_idx, s_tx_proto, kHeardTxStopped);
     radio_control_end_tx();
     autoseq_on_tx_cancelled();
     decode_tx_state_set_tx_active(false);
@@ -612,6 +624,7 @@ static void tx_tick(void) {
 
     if (s_tx_cancel_requested) {
         ESP_LOGI(TAG, "tx_tick: TX cancelled at tone %d", s_tx_tone_idx);
+        heard_note_tx(s_tx_slot_idx, s_tx_proto, kHeardTxStopped);
         radio_control_end_tx();
         autoseq_on_tx_cancelled();
         decode_tx_state_set_tx_active(false);
@@ -643,6 +656,7 @@ static void tx_tick(void) {
             return;
         }
         ESP_LOGI(TAG, "tx_tick: TX complete, all %d tones sent", s_tx_proto->total_symbols);
+        heard_note_tx(s_tx_slot_idx, s_tx_proto, 0);
         radio_control_end_tx();
         autoseq_mark_sent(s_tx_slot_idx);
         swr_trip_on_clean(s_swr_trip);
@@ -734,6 +748,7 @@ static void check_slot_boundary(void) {
                     s_tx_skip_until_ms = (slot_idx + 1) * slot_period;
                     s_not_keyed_until_ms = s_tx_skip_until_ms;
                     s_not_keyed_reason = skip_reason;
+                    heard_note_tx(slot_idx, proto, kHeardTxNotKeyed);
                     ESP_LOGW(TAG, "TX slot %lld skipped, not counted: %s", (long long)slot_idx,
                              skip_reason.c_str());
                     debug_log_line("TX slot " + std::to_string((long long)slot_idx) +

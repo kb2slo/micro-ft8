@@ -380,6 +380,7 @@ static std::string period_tx(Scenario& s, int p, int slot_parity, int64_t period
         s.hud_active = true;
         s.last_offset = s.hud_hz;
         emit_hud_row(s, true);
+        if (s.on_tx) s.on_tx(pending.text, s.slot_idx, s.hud_hz);
     } else {
         printf("[Period %d] (no TX)\n", p);
         s.last_offset = 0;

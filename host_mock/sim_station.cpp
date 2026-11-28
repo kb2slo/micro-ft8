@@ -316,6 +316,19 @@ static void heard_note(const porta_decode_event_t& ev, const std::string& sender
     heard_ring_add(&g_heard, d);
 }
 
+static void heard_note_tx(const std::string& text, uint32_t slot_idx, uint16_t offset_hz)
+{
+    HeardDecode d{};
+    d.text = text.c_str();
+    d.sender = "";
+    d.slot_idx = slot_idx;
+    d.dial_hz = g_scenario.dial_hz;
+    d.offset_hz = offset_hz;
+    d.slot_len_ds = 150;
+    d.tx = kHeardTx;
+    heard_ring_add(&g_heard, d);
+}
+
 static const char* const kSimBands[] = {"160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"};
 static const uint32_t kSimBandLowKhz[] = {1800, 3500, 5330, 7000, 10100, 14000, 18068, 21000, 24890, 28000, 50000};
 static const uint32_t kSimBandHighKhz[] = {2000, 4000, 5410, 7300, 10150, 14350, 18168, 21450, 24990, 29700, 54000};
@@ -375,9 +388,9 @@ static std::string heard_json(const std::string& call, uint32_t before, unsigned
         w.dt_centis = r.dt_centis;
         w.snr = r.snr;
         w.slot_len_ds = r.slot_len_ds;
-        w.flags = r.flags & PORTA_HEARD_CQ;
+        w.flags = r.flags & (PORTA_HEARD_CQ | PORTA_HEARD_TX | PORTA_HEARD_TX_STOPPED | PORTA_HEARD_TX_NOT_KEYED);
         std::snprintf(w.text, sizeof(w.text), "%s", r.text);
-        w.worked = heard_worked(r.text);
+        w.worked = (r.flags & kHeardTx) ? 0 : heard_worked(r.text);
         if (porta_event_json_heard_row(piece, sizeof(piece), &w)) body += (i ? "," : "") + std::string(piece);
     }
     const HeardSummary sum = heard_ring_summary(&g_heard, call.c_str(), sim_band_of);
@@ -910,6 +923,7 @@ int main(int argc, char** argv)
                                g_heard_calls.size(), g_heard_scratch.data()});
     scenario_begin(g_scenario, td);
     g_scenario.on_decode = heard_note;
+    g_scenario.on_tx = heard_note_tx;
     g_scenario.wall_slots = true;
     g_scenario.check_expect = false;
     scenario_emit_usb(g_scenario, true);

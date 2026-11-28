@@ -98,6 +98,10 @@ function freshSandbox() {
     // opportunistic callsign->grid cache, and the slot bar's band tally.
     lastCfg: { band_name: '15m', freq_khz: '21074' },
     recordDecodeBatch: function () {},
+    // The history under the live list (its own test, test_decode_history.js): what leaves the window goes there.
+    aged: [],
+    ageIntoOlder: function (dropped) { sandbox.aged = sandbox.aged.concat(dropped); },
+    resetOlderDecodes: function () {},
     learnCallsignGrid: function () {},
     band: {},
     noteBandEvent: function () {},
@@ -250,6 +254,7 @@ check('decodeSlots keeps the slots of the two minutes before its newest, FT8 and
   for (let si = 100; si < 112; si++) sb.applyEvent(decodeEvt(si, 0.1, 800, 10, 'CQ N0CALL AA00', { si: si, sl: 150, fq: 14074000 }));
   sb.flushDecodeBatches();
   assert.deepStrictEqual(Array.from(sb.decodeSlots, (s) => s.ts / 15000 - 1), [111, 110, 109, 108, 107, 106, 105, 104]);
+  assert.deepStrictEqual(Array.from(sb.aged, (s) => s.ts / 15000 - 1).sort(), [100, 101, 102, 103], 'the four that left go to the history');
   // FT4 beside it: its 7.5 s periods in the same two minutes stay too, all of them, newest first by end time.
   for (let si = 216; si < 224; si++) sb.applyEvent(decodeEvt(1000 + si, 0.1, 900, -3, 'CQ C1CC FN20', { si: si, sl: 75, fq: 14080000 }));
   sb.flushDecodeBatches();

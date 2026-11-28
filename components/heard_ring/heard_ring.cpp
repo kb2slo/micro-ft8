@@ -137,10 +137,11 @@ uint32_t heard_ring_add(HeardRing* ring, const HeardDecode& d)
     r.dt_centis = d.dt_centis;
     r.snr = d.snr;
     r.slot_len_ds = d.slot_len_ds;
-    r.flags = d.is_cq ? kHeardCq : 0;
+    r.flags = d.tx ? (uint8_t)(d.tx & (kHeardTx | kHeardTxStopped | kHeardTxNotKeyed)) | kHeardTx
+                   : (d.is_cq ? kHeardCq : 0);
 
     char call[kHeardCallChars + 1];
-    if (normalize(d.sender, call)) {
+    if (!d.tx && normalize(d.sender, call)) {
         HeardCallSlot* s = find(ring, call);
         if (s) {
             r.prev = heard_ring_at(ring, s->newest) ? s->newest : 0;
@@ -229,6 +230,7 @@ HeardSummary heard_ring_summary(const HeardRing* ring, const char* call, uint8_t
     uint16_t* scratch = ring->buf.scratch;
     size_t n = 0;
     for (const HeardRecord* r = walk.next(); r; r = walk.next()) {
+        if (r->flags & kHeardTx) continue;  // ours, not heard
         ++sum.count;
         const uint8_t band = band_of ? band_of(r->dial_hz) : 0;
         size_t g = 0;
