@@ -672,7 +672,10 @@ static void file_entries_json_add(const porta_qso_entry_row_t *e)
               sizeof(esc_my_grid) + sizeof(esc_comment) + sizeof(esc_mode) +
               sizeof(esc_station_callsign) + sizeof(esc_my_pota_ref) + sizeof(esc_my_sota_ref) + 200];
     lock_take();
-    if (!s_file_entries_gathering) {
+    // Once a row was left out for want of room, so is every row after it: the page ends at its last row whole,
+    // and the next is asked from it. A shorter row further on could still fit, and a page with a hole in it lost
+    // the row in the hole for good (bench, 2026-11-28, decodes missing from the heard ring's pages).
+    if (!s_file_entries_gathering || s_file_entries_cut) {
         lock_give();
         return;
     }
@@ -836,7 +839,8 @@ static void heard_json_add(const porta_heard_row_t *r)
 {
     static char piece[PORTA_HEARD_TEXT_MAX * 6 + 200];
     lock_take();
-    if (s_file_entries_gathering) {
+    // Once a row was left out, every later one is too (file_entries_json_add()'s note).
+    if (s_file_entries_gathering && !s_file_entries_cut) {
         size_t n = porta_event_json_heard_row(piece + 1, sizeof(piece) - 1, r);
         if (n > 0) {
             piece[0] = ',';
