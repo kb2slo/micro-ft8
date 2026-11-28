@@ -222,20 +222,23 @@ check('the list keeps the newest few', () => {
   assert.strictEqual(l[l.length - 1].ts, (T0 + 30 * (SENT_TX_MAX + 2) + 15) * 1000);
 });
 
-check('lines shown: back to the oldest decode slot kept, or the newest max on a quiet band', () => {
+check('lines shown: the last two minutes, as the decodes are, or back to the oldest decode slot kept', () => {
   const slot = (endS) => Object.assign([], { ts: endS * 1000 });
   const sent = [1, 2, 3, 4, 5].map((k) => ({ ts: (T0 + 30 * k) * 1000 }));
-  const kept = [slot(T0 + 135), slot(T0 + 105), slot(T0 + 75)];
   const now = (T0 + 150) * 1000;
-  assert.deepStrictEqual(sentShown(sent, kept, 3, now).map((s) => s.ts / 1000 - T0), [90, 120, 150]);
-  assert.deepStrictEqual(sentShown(sent, [slot(T0 + 135)], 3, now).map((s) => s.ts / 1000 - T0), [90, 120, 150]);
-  assert.deepStrictEqual(sentShown(sent.slice(0, 2), [], 3, now).map((s) => s.ts / 1000 - T0), [30, 60]);
+  // Every line of the last two minutes, whatever decode slots are kept.
+  assert.deepStrictEqual(sentShown(sent, [slot(T0 + 135), slot(T0 + 105), slot(T0 + 75)], now).map((s) => s.ts / 1000 - T0),
+    [30, 60, 90, 120, 150]);
+  assert.deepStrictEqual(sentShown(sent, [], now).map((s) => s.ts / 1000 - T0), [30, 60, 90, 120, 150]);
+  // Two minutes on, only the lines since the oldest decode slot kept, or of the last two minutes.
+  assert.deepStrictEqual(sentShown(sent, [slot(T0 + 135)], (T0 + 220) * 1000).map((s) => s.ts / 1000 - T0), [120, 150]);
+  assert.deepStrictEqual(sentShown(sent, [slot(T0 + 75)], (T0 + 220) * 1000).map((s) => s.ts / 1000 - T0), [90, 120, 150]);
 });
 
-check('with fewer decode slots than max, a line shows while recent or while a decode slot that old is kept', () => {
+check('with few decode slots, a line shows while recent or while a decode slot that old is kept', () => {
   const slot = (endS) => Object.assign([], { ts: endS * 1000 });
   const sent = [1, 2, 3].map((k) => ({ ts: (T0 + 30 * k) * 1000 }));  // slots ending at T0+30, +60, +90
-  const shown = (slots, nowS) => sentShown(sent, slots, 3, nowS * 1000).map((s) => s.ts / 1000 - T0);
+  const shown = (slots, nowS) => sentShown(sent, slots, nowS * 1000).map((s) => s.ts / 1000 - T0);
   // Three CQs nobody answers, every other slot: all three stay up to the fourth's end.
   assert.deepStrictEqual(shown([], T0 + 120), [30, 60, 90]);
   // The station goes quiet: each line leaves two minutes after its slot ended, and none is left.

@@ -391,10 +391,14 @@ function fillCallHeard(call) {
 // directly from the shared localStorage key rather than depending on the
 // host page to hand it over, since this is exactly the kind of "same
 // everywhere" data this file exists to own.
+// The cache parsed once for as long as its stored text is the same: Operate asks once or twice a decode row, and
+// parsing it each time was a tenth of a redraw. Read from storage every call, so a write from another tab counts.
+var gridCacheRaw = null, gridCacheParsed = null;
 function cachedGrid(call) {
   try {
     var raw = localStorage.getItem('microft8_callsign_grids_v1');
-    var cache = raw ? JSON.parse(raw) : null;
+    if (raw !== gridCacheRaw) { gridCacheParsed = raw ? JSON.parse(raw) : null; gridCacheRaw = raw; }
+    var cache = gridCacheParsed;
     var entry = cache && cache[call];
     if (!entry) return '';
     return typeof entry === 'string' ? entry : (entry.grid || '');

@@ -5690,17 +5690,16 @@ function noteSentTx(list, e, ctx) {
 // SENT_RECENT_MS: three CQs every other FT8 slot span 90 s. Past that, with no decodes around it,
 // it is no part of what the list shows now (a phone back from sleep, a station left idle).
 var SENT_RECENT_MS = 2 * 60 * 1000;
-function sentShown(sent, slots, max, nowMs) {
+function sentShown(sent, slots, nowMs) {
   var oldest = slots.length ? Math.min.apply(null, slots.map(function (s) { return s.ts; })) : Infinity;
-  var from = slots.length < max ? Math.min(oldest, nowMs - SENT_RECENT_MS) : oldest;
-  var shown = sent.filter(function (s) { return s.ts >= from; });
-  return slots.length < max ? shown.slice(-max) : shown;
+  var from = Math.min(oldest, nowMs - SENT_RECENT_MS);
+  return sent.filter(function (s) { return s.ts >= from; });
 }
 
 // A line that ages out goes with no event to redraw for, as on a station gone quiet: tick() asks.
 var sentDrawn = 0;
 function expireSentLines() {
-  if (sentShown(sentTx, decodeSlots, DECODE_SLOTS_MAX, Date.now()).length !== sentDrawn) renderDecodes();
+  if (sentShown(sentTx, decodeSlots, Date.now()).length !== sentDrawn) renderDecodes();
 }
 
 // What a line says: the label, with the mode while two channels are listened to; a note under it for
@@ -5871,11 +5870,24 @@ document.getElementById('opQueueRows').addEventListener('scroll', renderQueueMor
 
 // Array of slot batches, newest first, each already decode_sort.h-ordered
 // within itself. One batch per poll tick that carried new decodes -- see
-// decodeSortGroup()'s comment -- capped to the last DECODE_SLOTS_MAX slots
-// rather than a flat row count, so the operator reads slot-by-slot instead
-// of an undifferentiated scroll.
+// decodeSortGroup()'s comment -- kept by slot rather than a flat row count, so the operator reads
+// slot-by-slot instead of an undifferentiated scroll.
 var decodeSlots = [];
-var DECODE_SLOTS_MAX = 3;
+// Operate keeps every slot that ended within DECODE_WINDOW_MS of its newest (maintainer, 2026-11-28): a whole
+// QSO in view, FT8 and FT4 alike, where three slots were 45 s of FT8 or a slot of FT8 between two of FT4. From
+// the newest slot, not the clock, so a band gone quiet still shows the last two minutes it heard.
+var DECODE_WINDOW_MS = 2 * 60 * 1000;
+// What /api/state is asked for: the sidekick's snapshot holds four slots (EVENT_STATE_SLOTS_CAP); the rest of
+// the window comes from the main board's heard ring (fillDecodeHistory()).
+var DECODE_STATE_SLOTS = 4;
+
+// The slots of the window, newest first: those that ended within DECODE_WINDOW_MS of the newest.
+function trimDecodeSlots(slots) {
+  if (!slots.length) return slots;
+  var sorted = slots.slice().sort(function (a, b) { return b.ts - a.ts; });
+  var from = sorted[0].ts - DECODE_WINDOW_MS;
+  return sorted.filter(function (slot) { return slot.ts > from; });
+}
 
 // ===================== Operate: decode rate (header) =====================
 // A different question from CAT/Audio/Link: those ask "is the hardware/wire
@@ -6490,7 +6502,8 @@ function renderActLine() {
 // open for a reply (slotReplyOpen()), and not already sending or queued from that row. A refused
 // reply can be tried again.
 function decodeRowReplyable(d, slot, nowMs, st) {
-  if (!slotReplyOpen(slot, nowMs) || !isReplyableDecode(d)) return false;
+  // A decode read from the heard ring carries no decode ID for the main board to reply to.
+  if (!d.id || !slotReplyOpen(slot, nowMs) || !isReplyableDecode(d)) return false;
   return !st || st.phase === 'refused';
 }
 
@@ -6511,6 +6524,21 @@ var decodeTouch = { down: false, upAt: 0, scrollAt: 0 };
 var decodesDeferred = false;
 function decodeRedrawHeld(nowMs, touch) {
   return touch.down || nowMs - touch.upAt < DECODE_HOLD_MS || nowMs - touch.scrollAt < DECODE_HOLD_MS;
+}
+// The events that change what the decode list shows (renderDecodesNow()): a decode, a queue entry (its marks), a
+// TX HUD (the sent lines).
+function decodeListEvent(e) {
+  return e.d === 1 || e.d === 2 || e.d === 4;
+}
+// How many kept slots are still open for a reply: when it drops, a row's › must go, with no event to redraw for.
+function replyOpenSlots(slots, nowMs) {
+  var n = 0;
+  slots.forEach(function (slot) { if (slotReplyOpen(slot, nowMs)) n++; });
+  return n;
+}
+var replyOpenDrawn = 0;
+function expireReplyRows() {
+  if (replyOpenSlots(decodeSlots, Date.now()) !== replyOpenDrawn) renderDecodes();
 }
 function renderDecodes(force) {
   if (!force && decodeRedrawHeld(Date.now(), decodeTouch)) {
@@ -6542,6 +6570,7 @@ function flushDeferredDecodes() {
 function renderDecodesNow() {
   var rows = document.getElementById('opDecodeRows');
   var nowMs = Date.now();
+  replyOpenDrawn = replyOpenSlots(decodeSlots, nowMs);
   var hidden = 0;
   var actRefs = parseActRefs(lastCfg);
   var qcalls = showQueueMarks ? queuedCalls() : [], myCall = lastCfg.call;
@@ -6560,7 +6589,7 @@ function renderDecodesNow() {
   document.getElementById('dvBar').hidden = !decodeBarShown(decodeSlots);
   // What we sent, among them by time (webapp.md, What we sent): no filter hides it, and it takes no tap.
   var bothModes = decodeModeFilterOn(lastCfg);
-  var sents = sentShown(sentTx, decodeSlots, DECODE_SLOTS_MAX, nowMs);
+  var sents = sentShown(sentTx, decodeSlots, nowMs);
   sentDrawn = sents.length;
   rows.innerHTML = decodeListOrder(shownSlots, sents).map(function (entry, i) {
     var divider = i > 0 ? '<div class=dslotdiv></div>' : '';
@@ -6892,9 +6921,11 @@ function flushDecodeBatches() {
   pendingBatches = {};
 }
 
-function flushDecodeBatch(batch) {
-  var decodes = batch.decodes, si = batch.si, sl = batch.sl;
-  if (!decodes.length) return;
+// One slot's decodes as the list's slots: one per dial frequency they were heard on, each sorted, with its end
+// time, length, frequency and band. Shared by a live batch and a slot read from the heard ring.
+function batchSlots(decodes, si, sl) {
+  var slots = [];
+  if (!decodes.length) return slots;
   // The slot's end time, on the :00/:15/:30/:45 grid, when the host names the
   // slot (Port A v2), so a batch that just arrived reads "0 s ago" (operator
   // decision 2026-09-28); the arrival time otherwise.
@@ -6926,9 +6957,16 @@ function flushDecodeBatch(batch) {
     slot.lenMs = si ? (sl || 150) * 100 : 0;
     slot.freqKhz = k !== '0' ? k : (lastCfg.freq_khz || '');
     slot.band = k !== '0' ? '' : (lastCfg.band_name || ''); // '' = named from freqKhz when drawn
-    decodeSlots.unshift(slot);
+    slots.push(slot);
   });
-  if (decodeSlots.length > DECODE_SLOTS_MAX) decodeSlots.length = DECODE_SLOTS_MAX;
+  return slots;
+}
+
+function flushDecodeBatch(batch) {
+  var decodes = batch.decodes;
+  if (!decodes.length) return;
+  batchSlots(decodes, batch.si, batch.sl).forEach(function (slot) { decodeSlots.unshift(slot); });
+  decodeSlots = trimDecodeSlots(decodeSlots);
   recordDecodeBatch(decodes.length);
   batch.decodes = [];
   batch.sp = null;
@@ -7071,11 +7109,91 @@ function updateResetHold(hold, of) {
   }
 }
 
+// ---- The rest of the window from the heard ring (docs/architecture/decode.md, The heard ring) ----
+// A ring row as a decode event, in /api/events' shape. It carries no decode ID, so it is never offered for a
+// reply (decodeRowReplyable()); `me` comes from its text, the call it is addressed to being its first.
+function heardRowEvent(r, myCall) {
+  var first = String(r.x || '').split(/\s+/)[0].replace(/^<|>$/g, '').toUpperCase();
+  return { d: 1, x: r.x, snr: r.snr, hz: r.hz, dt: r.dt, cq: r.cq ? 1 : 0, wk: r.wk | 0, si: r.si, sl: r.sl,
+           fq: r.fq, id: 0, me: myCall && first === String(myCall).toUpperCase() ? 1 : 0, rq: 0, t: 0 };
+}
+// The list's slots for ring rows: those of slots not already kept (`have`, 'si:sl' keys) that ended after
+// `fromTs`. A row with no slot (the main board's clock unset) has no place in the list.
+function historySlots(rows, have, fromTs, myCall) {
+  var groups = {}, keys = [];
+  rows.forEach(function (r) {
+    if (!r.si) return;
+    var sl = r.sl || 150, key = r.si + ':' + sl;
+    if (have[key] || (r.si + 1) * sl * 100 <= fromTs) return;
+    if (!groups[key]) { groups[key] = { si: r.si, sl: sl, decodes: [] }; keys.push(key); }
+    groups[key].decodes.push(heardRowEvent(r, myCall));
+  });
+  var slots = [];
+  keys.forEach(function (k) { slots = slots.concat(batchSlots(groups[k].decodes, groups[k].si, groups[k].sl)); });
+  return slots;
+}
+// A slot's 'si:sl' key, from its end time and length: a live decode in the list keeps neither its si nor its
+// sl (applyEvent()), so a slot is named by what both a live slot and one from the ring carry. '' for a slot the
+// host did not name (lenMs 0), which no ring row can repeat.
+function slotKeyOf(slot) {
+  if (!slot.lenMs) return '';
+  return (Math.round(slot.ts / slot.lenMs) - 1) + ':' + slot.lenMs / 100;
+}
+// Reads ring pages, newest first, until a row's slot ended before the window, and adds the slots the page
+// does not hold. Dropped if the live state was read again meanwhile (liveGen).
+var liveGen = 0;
+var historyFilling = false;
+var HISTORY_PAGE_ROWS = 24;  // the main board's most a page (kHeardPageRows)
+// Enough for two minutes of full slots with FT8 and FT4 both, 8 + 16 slots of RX_MAX_DECODES (32): 768 rows. A
+// stop against a runaway read, not a budget: 12 cut a busy band's window short after a wake (bench, 2026-11-28).
+var HISTORY_PAGES_MAX = 32;
+async function fillDecodeHistory() {
+  if (historyFilling) return;
+  historyFilling = true;
+  var gen = liveGen;
+  try {
+    var newest = decodeSlots.length ? trimDecodeSlots(decodeSlots)[0].ts : Date.now();
+    var fromTs = newest - DECODE_WINDOW_MS;
+    var rows = [], before = 0;
+    for (var page = 0; page < HISTORY_PAGES_MAX; page++) {
+      var ac = new AbortController();
+      var timer = setTimeout(function () { ac.abort(); }, LIVE_POLL_TIMEOUT_MS);
+      var j;
+      try {
+        var r = await fetch('/api/heard?take=' + HISTORY_PAGE_ROWS + (before ? '&before=' + before : ''),
+                            { cache: 'no-store', signal: ac.signal });
+        j = await r.json();
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!j || !j.ok || gen !== liveGen) return;
+      var got = j.decodes || [];
+      rows = rows.concat(got);
+      if (!got.length || !(j.more || j.cut)) break;
+      var last = got[got.length - 1];
+      before = last.s;
+      if (last.si && (last.si + 1) * (last.sl || 150) * 100 <= fromTs) break;
+    }
+    var have = {};
+    decodeSlots.forEach(function (slot) { var k = slotKeyOf(slot); if (k) have[k] = true; });
+    var added = historySlots(rows, have, fromTs, lastCfg.call);
+    if (!added.length || gen !== liveGen) return;
+    decodeSlots = trimDecodeSlots(decodeSlots.concat(added));
+    renderDecodes();
+    saveStateCache();
+  } catch (e) {
+    // No ring (a main board before v28, or no answer): the page keeps what the snapshot gave.
+  } finally {
+    historyFilling = false;
+  }
+}
+
 // The first poll after the page loads reads the station as it is now from the sidekick
-// (/api/state, docs/architecture/sidekick.md (Port A)): the newest DECODE_SLOTS_MAX slots, the
+// (/api/state, docs/architecture/sidekick.md (Port A)): the newest slots it holds (DECODE_STATE_SLOTS), the
 // live queue, and the last slot state and TX HUD, in /api/events' shape. That replaces whatever
 // loadStateCache() seeded, however old, and later polls follow from its `seq`.
 function resetLiveState() {
+  liveGen++;
   decodeSlots = [];
   pendingBatches = {};
   queue = {};
@@ -7102,7 +7220,7 @@ async function pollEvents() {
   var timer = setTimeout(function () { ac.abort(); }, LIVE_POLL_TIMEOUT_MS);
   try {
     var fresh = !evSeq;
-    var r = await fetch(fresh ? '/api/state?slots=' + DECODE_SLOTS_MAX : '/api/events?since=' + evSeq,
+    var r = await fetch(fresh ? '/api/state?slots=' + DECODE_STATE_SLOTS : '/api/events?since=' + evSeq,
                         { cache: 'no-store', signal: ac.signal });
     var j = await r.json();
     // `lost`: this page fell behind the sidekick's ring (a stall, a backgrounded tab), so the reply
@@ -7110,7 +7228,7 @@ async function pollEvents() {
     // under the same timeout (docs/architecture/sidekick.md, Port A).
     if (!fresh && j.lost) {
       fresh = true;
-      r = await fetch('/api/state?slots=' + DECODE_SLOTS_MAX, { cache: 'no-store', signal: ac.signal });
+      r = await fetch('/api/state?slots=' + DECODE_STATE_SLOTS, { cache: 'no-store', signal: ac.signal });
       j = await r.json();
     }
     if (fresh) resetLiveState();
@@ -7123,7 +7241,9 @@ async function pollEvents() {
       // flushed early if this poll's events crossed a real slot boundary.
       flushDecodeBatches();
     }
-    if (gotEvents || fresh) renderDecodes();
+    // Only what the list shows redraws it: band activity and the slot state arrive every second and change
+    // nothing on it, and a redraw of two minutes of slots held the slot bar's ticks (bench, 2026-11-28).
+    if (fresh || (gotEvents && j.events.some(decodeListEvent))) renderDecodes();
     // Runs every tick, not just when this poll carried events -- a quiet
     // poll (nothing new) is exactly when a previously-missed IDLE needs to
     // still be caught by the staleness sweep.
@@ -7137,6 +7257,8 @@ async function pollEvents() {
     }
     evSeq = j.seq;
     if (gotEvents || queueChanged || fresh) saveStateCache();
+    // The rest of the window, older than the snapshot holds, from the main board's heard ring.
+    if (fresh) fillDecodeHistory();
     updateResetHold(j.hold | 0, j.hold_of | 0);
   } catch (e) {
     // The sidekick restarting out from under a hold card is the reset itself.
@@ -8969,6 +9091,7 @@ function tick() {
   updateLinkFreshness();
   expireStaleTxHud();
   expireSentLines();
+  expireReplyRows();
   renderRadioBar();
   updateDecodeRate();
   setTimeout(tick, 1000);

@@ -54,7 +54,7 @@ function page() {
   const noop = () => {};
   const box = {
     LIVE_POLL_TIMEOUT_MS: EVENTS_MS, STATUS_POLL_TIMEOUT_MS: STATUS_MS, AbortController,
-    evPolling: false, cfgPolling: false, evSeq: 5, DECODE_SLOTS_MAX: 8, holdCardOpen: false,
+    evPolling: false, cfgPolling: false, evSeq: 5, DECODE_STATE_SLOTS: 4, fillDecodeHistory: function () { box.filled = (box.filled || 0) + 1; }, holdCardOpen: false,
     lastCfg: null, lastConfigOkMs: 0, lastCfgAt: 0, Date: { now: () => now },
     setTimeout: (fn, ms) => { const id = nextId++; timers.push({ id, at: now + (ms || 0), fn }); return id; },
     clearTimeout: (id) => { const k = timers.findIndex((t) => t.id === id); if (k >= 0) timers.splice(k, 1); },
@@ -87,7 +87,7 @@ function page() {
   };
   box.pendingTimers = () => timers.length;
   vm.createContext(box);
-  vm.runInContext(['pollEvents', 'pollLiveStatus'].map((n) => extractFunction(src, n)).join('\n'), box);
+  vm.runInContext(['pollEvents', 'pollLiveStatus', 'decodeListEvent'].map((n) => extractFunction(src, n)).join('\n'), box);
   return box;
 }
 
@@ -133,10 +133,11 @@ async function resyncWhenLost() {
   p.answers.push({ events: [{ s: 880, d: 3 }, { s: 899, d: 1 }], seq: 901, hold: 0, hold_of: 10 });
   p.pollEvents();
   await settle();
-  assert.deepStrictEqual(p.urls, ['/api/events?since=5', '/api/state?slots=8'], 'lost: the same poll reads /api/state');
+  assert.deepStrictEqual(p.urls, ['/api/events?since=5', '/api/state?slots=4'], 'lost: the same poll reads /api/state');
   assert.strictEqual(resets, 1, 'lost: what the page held is cleared');
   assert.deepStrictEqual(applied, [880, 899], 'lost: only the snapshot is applied, not the partial reply');
   assert.strictEqual(p.evSeq, 901, 'lost: later polls follow from the snapshot');
+  assert.strictEqual(p.filled, 1, 'lost: the rest of the window is read from the heard ring');
   assert.strictEqual(p.evPolling, false);
   assert.strictEqual(p.pendingTimers(), 0);
   // A reply that is not lost is applied as it is.
@@ -146,6 +147,18 @@ async function resyncWhenLost() {
   assert.deepStrictEqual(p.urls.slice(2), ['/api/events?since=901']);
   assert.strictEqual(resets, 1, 'not lost: nothing cleared');
   assert.deepStrictEqual(applied.slice(2), [901]);
+  // Only events the decode list shows redraw it: not band activity or the slot state (bench, 2026-11-28).
+  let renders = 0;
+  p.renderDecodes = () => { renders++; };
+  p.answers.push({ events: [{ s: 902, d: 8 }, { s: 903, d: 3 }], seq: 903, hold: 0, hold_of: 10 });
+  p.pollEvents();
+  await settle();
+  assert.strictEqual(renders, 0, 'activity and slot state: no redraw');
+  p.answers.push({ events: [{ s: 904, d: 8 }, { s: 905, d: 1 }], seq: 905, hold: 0, hold_of: 10 });
+  p.pollEvents();
+  await settle();
+  assert.strictEqual(renders, 1, 'a decode among them: one redraw');
+  assert.strictEqual(p.filled, 1, 'not lost: no read of the ring');
 }
 
 (async () => {

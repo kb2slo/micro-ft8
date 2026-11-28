@@ -1490,6 +1490,7 @@ static void test_heard_page()
     row.snr = -24;
     row.slot_len_ds = 150;
     row.flags = PORTA_HEARD_CQ;
+    row.worked = PORTA_WORKED_BAND | PORTA_WORKED_EVER;
     std::memset(row.text, 'A', PORTA_HEARD_TEXT_MAX);
     porta_decoder_init(&d);
     n = porta_proto_encode_heard_row(&row, buf, sizeof(buf));
@@ -1499,7 +1500,7 @@ static void test_heard_page()
     porta_heard_summary_t sb = {};
     check(got.size() == 1 && porta_proto_parse_heard_row(&got[0], &rb) && rb.seq == row.seq && rb.slot_idx == row.slot_idx &&
               rb.dial_hz == row.dial_hz && rb.offset_hz == 2428 && rb.dt_centis == -8 && rb.snr == -24 &&
-              rb.slot_len_ds == 150 && rb.flags == PORTA_HEARD_CQ && std::string(rb.text) == std::string(PORTA_HEARD_TEXT_MAX, 'A') &&
+              rb.slot_len_ds == 150 && rb.flags == PORTA_HEARD_CQ && rb.worked == (PORTA_WORKED_BAND | PORTA_WORKED_EVER) && std::string(rb.text) == std::string(PORTA_HEARD_TEXT_MAX, 'A') &&
               !porta_proto_parse_file_entry_row(&got[0], &qrow) && !porta_proto_parse_heard_summary(&got[0], &sb),
           "the longest heard row round-trips, and is no other row");
     row.text[PORTA_HEARD_TEXT_MAX] = 'A';  // 38 characters: unterminated within the field
@@ -1538,7 +1539,7 @@ static void test_heard_page()
     std::snprintf(row.text, sizeof(row.text), "%s", "CQ \"K1ABC\" FN42");
     check(porta_event_json_heard_row(json, sizeof(json), &row) > 0 &&
               std::string(json) == "{\"s\":4294967280,\"d\":1,\"x\":\"CQ \\\"K1ABC\\\" FN42\",\"snr\":-24,\"hz\":2428,"
-                                   "\"dt\":-0.08,\"cq\":1,\"si\":119721033,\"sl\":150,\"fq\":14074000}",
+                                   "\"dt\":-0.08,\"cq\":1,\"wk\":6,\"si\":119721033,\"sl\":150,\"fq\":14074000}",
           "a heard row's JSON is a decode's, escaped");
     std::snprintf(g.band, sizeof(g.band), "%s", "20m");
     check(porta_event_json_heard_group(json, sizeof(json), &g) > 0 &&

@@ -37,16 +37,17 @@ vm.runInContext([/var DECODE_HOLD_MS = \d+;/.exec(src)[0]].concat(['slotReplyOpe
 const now = Date.UTC(2026, 9, 25, 14, 2, 36);
 const slot = (endMs, lenMs) => Object.assign([], { ts: endMs, lenMs: lenMs || 15000 });
 const fresh = slot(now - 6000), previous = slot(now - 21000), old = slot(now - 31000);
-const cq = { x: 'CQ POTA K4XYZ EM85', cq: true };
-const rr73 = { x: 'W9ABC G4ABC RR73', cq: false };
-const report = { x: 'KB2SLO VE3ABC R-09', cq: false, me: true };
+const cq = { id: 11, x: 'CQ POTA K4XYZ EM85', cq: true };
+const rr73 = { id: 12, x: 'W9ABC G4ABC RR73', cq: false };
+const report = { id: 13, x: 'KB2SLO VE3ABC R-09', cq: false, me: true };
 const tap = (d, s, st) => sb.decodeRowReplyable(d, s, now, st);
 
 assert(tap(cq, fresh), 'a CQ in the slot just ended');
 assert(tap(cq, previous), 'and in the slot before it');
 assert(!tap(cq, old), 'not past two slot lengths');
 assert(tap(rr73, fresh), 'a closing RR73 is replyable');
-assert(tap({ x: 'W9ABC G4ABC 73', cq: false }, fresh), 'and a 73');
+assert(tap({ id: 14, x: 'W9ABC G4ABC 73', cq: false }, fresh), 'and a 73');
+assert(!tap({ id: 0, x: 'CQ POTA K4XYZ EM85', cq: true }, fresh), 'a decode read from the heard ring has no ID to reply to');
 assert(!tap(report, fresh), 'a report, even to us, is not a reply target');
 assert(tap(cq, slot(now - 14000, 7500)) === true && !tap(cq, slot(now - 16000, 7500)), 'FT4 halves the window');
 

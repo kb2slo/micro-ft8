@@ -329,6 +329,35 @@ static uint8_t sim_band_of(uint32_t dial_hz)
     return (uint8_t)kSimBandCount;
 }
 
+// A heard row's sender, as the decoder's field2 has it (decode_fields.h): the token after CQ and any
+// modifier, else the second.
+static std::string heard_sender(const char* text)
+{
+    std::vector<std::string> t;
+    std::istringstream in(text);
+    for (std::string w; in >> w;) t.push_back(w);
+    size_t i = 1;
+    if (!t.empty() && t[0] == "CQ") {
+        i = 1;
+        if (t.size() > 2 && std::none_of(t[1].begin(), t[1].end(), ::isdigit)) i = 2;
+    }
+    std::string c = i < t.size() ? t[i] : "";
+    if (!c.empty() && c.front() == '<') c.erase(0, 1);
+    if (!c.empty() && c.back() == '>') c.pop_back();
+    return c;
+}
+
+// What the log knows of a heard row's sender, as emit_decode() marks a live decode: every QSO the scenario
+// logs is today's, on its one band.
+static uint8_t heard_worked(const char* text)
+{
+    const std::string c = heard_sender(text);
+    for (const SimLogEntry& q : g_scenario.log) {
+        if (!c.empty() && q.call == c) return PORTA_WORKED_DUPE | PORTA_WORKED_BAND | PORTA_WORKED_EVER;
+    }
+    return 0;
+}
+
 static std::string heard_json(const std::string& call, uint32_t before, unsigned take)
 {
     if (take > 24) take = 24;  // the main board's kHeardPageRows
@@ -348,6 +377,7 @@ static std::string heard_json(const std::string& call, uint32_t before, unsigned
         w.slot_len_ds = r.slot_len_ds;
         w.flags = r.flags & PORTA_HEARD_CQ;
         std::snprintf(w.text, sizeof(w.text), "%s", r.text);
+        w.worked = heard_worked(r.text);
         if (porta_event_json_heard_row(piece, sizeof(piece), &w)) body += (i ? "," : "") + std::string(piece);
     }
     const HeardSummary sum = heard_ring_summary(&g_heard, call.c_str(), sim_band_of);

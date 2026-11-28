@@ -212,10 +212,11 @@ size_t porta_event_json_heard_row(char *out, size_t cap, const porta_heard_row_t
     }
     json_escape(r->text, esc, sizeof(esc));
     const int n = snprintf(out, cap,
-                           "{\"s\":%" PRIu32 ",\"d\":1,\"x\":\"%s\",\"snr\":%d,\"hz\":%u,\"dt\":%.2f,\"cq\":%d,"
+                           "{\"s\":%" PRIu32 ",\"d\":1,\"x\":\"%s\",\"snr\":%d,\"hz\":%u,\"dt\":%.2f,\"cq\":%d,\"wk\":%u,"
                            "\"si\":%" PRIu32 ",\"sl\":%u,\"fq\":%" PRIu32 "}",
                            r->seq, esc, r->snr, (unsigned)r->offset_hz, r->dt_centis / 100.0,
-                           (r->flags & PORTA_HEARD_CQ) ? 1 : 0, r->slot_idx, (unsigned)r->slot_len_ds, r->dial_hz);
+                           (r->flags & PORTA_HEARD_CQ) ? 1 : 0, (unsigned)r->worked, r->slot_idx,
+                           (unsigned)r->slot_len_ds, r->dial_hz);
     return finish(out, cap, n);
 }
 

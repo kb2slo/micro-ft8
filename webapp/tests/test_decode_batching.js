@@ -54,7 +54,7 @@ function extractFunction(text, name) {
 }
 
 // Extracts a single-line `var NAME = ...;` declaration verbatim (e.g. the
-// DECODE_SLOTS_MAX cap), so the test tracks the real constant instead of a
+// DECODE_WINDOW_MS window), so the test tracks the real constant instead of a
 // second hardcoded copy.
 function extractVarLine(text, name) {
   const re = new RegExp('var\\s+' + name + '\\b\\s*=[^\\n]*;');
@@ -69,7 +69,10 @@ const extracted = [
   extractFunction(src, 'flushDecodeBatches'),
   extractVarLine(src, 'slotState'),
   extractVarLine(src, 'decodeSlots'),
-  extractVarLine(src, 'DECODE_SLOTS_MAX'),
+  extractVarLine(src, 'DECODE_WINDOW_MS'),
+  extractVarLine(src, 'liveGen'),
+  extractFunction(src, 'trimDecodeSlots'),
+  extractFunction(src, 'batchSlots'),
   extractVarLine(src, 'queue'),
   extractVarLine(src, 'queueOrder'),
   extractVarLine(src, 'txHud'),
@@ -147,7 +150,7 @@ check('each mode still starts a new batch on its own next slot', () => {
   const sb = freshSandbox();
   const ft8 = (id, si) => decodeEvt(id, 0.1, 1000 + id, -5, 'CQ A1AA FN20', { si: si, sl: 150, fq: 14074000 });
   const ft4 = (id, si) => decodeEvt(id, 0.1, 1000 + id, -5, 'CQ C1CC FN20', { si: si, sl: 75, fq: 14080000 });
-  // FT4's next slot closes its first, with FT8's slot still open across both (DECODE_SLOTS_MAX is 3).
+  // FT4's next slot closes its first, with FT8's slot still open across both.
   [ft4(1, 200), ft8(2, 100), ft4(3, 201), ft8(4, 100)].forEach(sb.applyEvent);
   sb.flushDecodeBatches();
   assert.strictEqual(sb.decodeSlots.length, 3, 'one FT8 slot and two FT4 slots');
@@ -211,18 +214,21 @@ check('decodes before any SLOT_STATE is seen do not crash or wrongly split', () 
   assert.strictEqual(sb.decodeSlots[0].length, 2);
 });
 
-// ---- DECODE_SLOTS_MAX cap still holds across the extra flush point -------
-check('decodeSlots stays capped at DECODE_SLOTS_MAX after a multi-slot poll', () => {
+// ---- The two-minute window holds across the extra flush point -------
+check('decodeSlots keeps the slots of the two minutes before its newest, FT8 and FT4 alike', () => {
   const sb = freshSandbox();
-  const events = [];
-  for (let slot = 0; slot < sb.DECODE_SLOTS_MAX + 2; slot++) {
-    events.push(slotStateEvt(slot % 2));
-    events.push(decodeEvt(slot, 0, 800, 10, 'CQ N0CALL AA00'));
-  }
-  events.forEach(sb.applyEvent);
+  // Twelve FT8 slots in one poll: the eight that ended within two minutes of the newest stay.
+  for (let si = 100; si < 112; si++) sb.applyEvent(decodeEvt(si, 0.1, 800, 10, 'CQ N0CALL AA00', { si: si, sl: 150, fq: 14074000 }));
   sb.flushDecodeBatches();
-
-  assert.strictEqual(sb.decodeSlots.length, sb.DECODE_SLOTS_MAX);
+  assert.deepStrictEqual(Array.from(sb.decodeSlots, (s) => s.ts / 15000 - 1), [111, 110, 109, 108, 107, 106, 105, 104]);
+  // FT4 beside it: its 7.5 s periods in the same two minutes stay too, all of them, newest first by end time.
+  for (let si = 216; si < 224; si++) sb.applyEvent(decodeEvt(1000 + si, 0.1, 900, -3, 'CQ C1CC FN20', { si: si, sl: 75, fq: 14080000 }));
+  sb.flushDecodeBatches();
+  const ends = Array.from(sb.decodeSlots, (s) => s.ts);
+  assert.deepStrictEqual(ends, ends.slice().sort((a, b) => b - a), 'newest first');
+  assert.strictEqual(sb.decodeSlots.filter((s) => s.lenMs === 7500).length, 8, 'every FT4 period of the window');
+  assert.strictEqual(sb.decodeSlots.filter((s) => s.lenMs === 15000).length, 8, 'and the FT8 slots still in it');
+  assert.ok(ends.every((t) => t > ends[0] - sb.DECODE_WINDOW_MS), 'none older than two minutes before the newest');
 });
 
 // ---- Port A v2: the host names each decode's slot and dial frequency -----
