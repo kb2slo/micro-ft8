@@ -6039,11 +6039,13 @@ function fmtDuration(totalSeconds) {
 // again on every tick() while its view is on screen (refreshVisibleAgo()
 // below) so it keeps counting up instead of freezing at whatever it read
 // when the row last rendered.
-// The heard-you mark's words (webapp.md, Who hears me): whole minutes since the spot, as the maintainer asked
-// (2026-11-28), "Heard you 3m ago"; under a minute, "Heard you <1m ago".
-function heardMarkText(ts, nowMs) {
+// The heard-you mark's words (webapp.md, Who hears me): the SNR they heard us at and whole minutes since the spot
+// (maintainer, 2026-11-28 and 29), "Heard you (-11 dB) 3m ago"; the brackets keep it apart from the row's own dB, how
+// we hear them. Under a minute "<1m"; a report with no SNR (snr null) leaves it out.
+function heardMarkText(snr, ts, nowMs) {
   var m = Math.floor((nowMs - ts) / 60000);
-  return 'Heard you ' + (m < 1 ? '<1m' : m + 'm') + ' ago';
+  var at = typeof snr === 'number' ? '(' + (snr > 0 ? '+' : '') + snr + ' dB) ' : '';
+  return 'Heard you ' + at + (m < 1 ? '<1m' : m + 'm') + ' ago';
 }
 function fmtAgo(ts) {
   var secs = (Date.now() - ts) / 1000;
@@ -6748,10 +6750,10 @@ function decodeEntriesHtml(entries, ctx, leadingDivider) {
       var mark = senderCall && showWorkedMarks ? workedMark(d.wk) : '';
       if (mark) flags += '<span class="wflag wflag-' + mark + '">' + WORKED_MARK_TEXT[mark] + '</span>';
       // When PSKReporter last had the sender hearing us on this band (webapp.md, Who hears me); the age counts on.
-      var heardT = senderCall && showHeardMarks ? PskrCore.heardOn(PskrLive.state(), senderCall, slotBand, nowMs) : null;
-      if (heardT !== null) {
-        flags += '<span class="wflag wflag-heard hago" data-ts="' + heardT + '" title="PSKReporter: this station heard you">' +
-          heardMarkText(heardT, nowMs) + '</span>';
+      var heard = senderCall && showHeardMarks ? PskrCore.heardOn(PskrLive.state(), senderCall, slotBand, nowMs) : null;
+      if (heard) {
+        flags += '<span class="wflag wflag-heard hago" data-ts="' + heard.t + '" data-snr="' + (heard.snr === null ? '' : heard.snr) +
+          '" title="PSKReporter: this station heard you">' + heardMarkText(heard.snr, heard.t, nowMs) + '</span>';
       }
       if (actRefs.length && senderCall) {
         var badge = spotBadgeLabel(CallInfo.activeSpotFor(senderCall), actRefs);
@@ -9492,7 +9494,8 @@ function refreshVisibleAgo() {
       el.textContent = fmtAgo(parseInt(el.getAttribute('data-ts'), 10));
     });
   VIEW_CONTAINERS[currentView].querySelectorAll('.hago[data-ts]').forEach(function (el) {
-    el.textContent = heardMarkText(parseInt(el.getAttribute('data-ts'), 10), Date.now());
+    var snr = el.getAttribute('data-snr');
+    el.textContent = heardMarkText(snr === '' ? null : Number(snr), parseInt(el.getAttribute('data-ts'), 10), Date.now());
   });
 }
 

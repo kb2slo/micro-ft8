@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The heard-you mark on decodes (docs/architecture/webapp.md, Who hears me), in one browser on a simulated station:
-// a PSKReporter spot of us by a decode's sender, on that decode's band, marks its rows "Heard you 3m ago"; one on
+// a PSKReporter spot of us by a decode's sender, on that decode's band, marks its rows "Heard you (-12 dB) 3m ago";
+// one with no SNR, "Heard you 3m ago"; one on
 // another band, or older than half an hour, does not. The Rows panel's Heard you, off,
 // takes the mark away, and the station keeps the switch. The feed is not reached: the spots go into the page's own
 // copy (PskrLive.state()) as the feed's would.
@@ -27,10 +28,11 @@ run(async (st) => {
   check('its band is known', /^\d+c?m$/.test(band), band);
   const other = band === '20m' ? '40m' : '20m';
 
-  const spot = (rx, b, agoMs) => A.evaluate(([rx, b, agoMs]) => {
-    PskrCore.addSpots(PskrLive.state(), [{ rx, grid: '', band: b, mode: 'FT8', snr: -12, hz: 0, t: Date.now() - agoMs }]);
+  // snr: what the report gave, -12 unless said; null for a report with none.
+  const spot = (rx, b, agoMs, snr = -12) => A.evaluate(([rx, b, agoMs, snr]) => {
+    PskrCore.addSpots(PskrLive.state(), [{ rx, grid: '', band: b, mode: 'FT8', snr, hz: 0, t: Date.now() - agoMs }]);
     renderDecodes();
-  }, [rx, b, agoMs]);
+  }, [rx, b, agoMs, snr]);
   // The heard-you mark of each listed row from that sender ('' for none), found by the decode each row draws.
   const heardOn = () => A.evaluate((call) => {
     const byId = {};
@@ -48,8 +50,14 @@ run(async (st) => {
   check('a spot on another band, or 40 minutes old, marks nothing', none.length > 0 && none.every((t) => t === ''), none);
 
   await spot(call, band, 3.5 * 60000);
-  const marked = await until(async () => (await heardOn()).some((t) => t === 'Heard you 3m ago'), 5000);
-  check("a spot on the decode's band 3½ minutes ago reads Heard you 3m ago", marked, await heardOn());
+  const marked = await until(async () => (await heardOn()).some((t) => t === 'Heard you (-12 dB) 3m ago'), 5000);
+  check("a spot at -12 dB on the decode's band 3½ minutes ago reads Heard you (-12 dB) 3m ago", marked, await heardOn());
+  const counts = await until(() => A.evaluate(() => { refreshVisibleAgo(); return [...document.querySelectorAll('#opDecodeRows .wflag-heard')]
+    .every((e) => /^Heard you \(-12 dB\) \dm ago$/.test(e.textContent)); }), 3000);
+  check('the age ticks on and keeps the SNR', counts, await heardOn());
+  await spot(call, band, 60000, null);
+  const plain = await until(async () => (await heardOn()).some((t) => t === 'Heard you 1m ago'), 5000);
+  check('a newer spot with no SNR reads Heard you 1m ago', plain, await heardOn());
 
   // The switch off: no mark, and the station keeps it.
   check('the switch starts On', await A.rowsOn('heard_marks'));
@@ -65,6 +73,6 @@ run(async (st) => {
   // Back on: the mark returns.
   await A.rowsTap('heard_marks');
   check('the station holds heard_marks=1', await until(async () => (await st.station()).heard_marks === '1', 5000));
-  check('on again: the mark is back', await until(async () => (await heardOn()).some((t) => /^Heard you \dm ago$/.test(t)), 15000),
+  check('on again: the mark is back', await until(async () => (await heardOn()).some((t) => /^Heard you (\(-12 dB\) )?\dm ago$/.test(t)), 15000),
     await heardOn());
 });
