@@ -24,9 +24,9 @@ run(async (st) => {
   };
   const A = await st.browser('A', { relay });
   await A.evaluate(() => { showView('log'); });
-  await until(() => A.evaluate(() => qrz.phase === 'idle' && !!qrz.result), 20000);
-  await A.evaluate(() => qrzRun(true, true));
-  const sent = await until(async () => A.relayCalls.some((r) => r.path === '/qrz/insert') && await A.evaluate(() => qrz.phase === 'idle'), 20000);
+  await until(() => A.evaluate(() => QrzUi.qrz.phase === 'idle' && !!QrzUi.qrz.result), 20000);
+  await A.evaluate(() => QrzUi.qrzRun(true, true));
+  const sent = await until(async () => A.relayCalls.some((r) => r.path === '/qrz/insert') && await A.evaluate(() => QrzUi.qrz.phase === 'idle'), 20000);
   check('A sends the QSO to QRZ', sent, A.relayCalls.map((r) => r.path));
   const after = await unsent();
   check('the station marks it: nothing unsent', after.total === 0 && after.entries.length === 0, after);
