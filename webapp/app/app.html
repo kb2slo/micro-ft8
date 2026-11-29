@@ -6523,6 +6523,11 @@ function placeDvPanel() {
   st.setProperty('--dvf-caret', Math.round(pill.left + pill.width / 2 - bar.left - 8) + 'px');
 }
 window.addEventListener('resize', placeDvPanel);
+// Whether a tap landed on the pill, which sits under the open panel's clear layer.
+function dvTapOnPill(ev, pill) {
+  var r = pill.getBoundingClientRect();
+  return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+}
 function closeDvPanel(apply) {
   if (!dvOpen) return;
   var o = dvOpen;
@@ -6541,12 +6546,15 @@ Object.keys(DV_PANELS).forEach(function (pillId) {
   rows.forEach(function (b) {
     b.onclick = function () { panel.tap(rows, b); if (panel.menu) closeDvPanel(true); };
   });
-  if (panel.menu || panel.live) {
-    // The sheet itself is the clear layer over the bar and the dimmed area below it.
-    sheet.addEventListener('click', function (ev) {
-      if (ev.target === sheet || ev.target.classList.contains('dvpback')) closeDvPanel(false);
-    });
-  } else {
+  // The sheet itself is the clear layer over the bar and the dimmed area below it. A tap on the open panel's own
+  // pill, under that layer, closes it unchanged, as a second tap on a menu's button does (maintainer, 2026-11-28);
+  // Filter's ticks then go as Cancel's do. Elsewhere outside, Sort and Rows close and Filter waits.
+  sheet.addEventListener('click', function (ev) {
+    if (ev.target !== sheet && !ev.target.classList.contains('dvpback')) return;
+    if (dvOpen && dvOpen.sheet === sheet && dvTapOnPill(ev, dvOpen.pill)) { closeDvPanel(false); return; }
+    if (panel.menu || panel.live) closeDvPanel(false);
+  });
+  if (!(panel.menu || panel.live)) {
     sheet.querySelector('[data-act=apply]').onclick = function () { closeDvPanel(true); };
     sheet.querySelector('[data-act=cancel]').onclick = function () { closeDvPanel(false); };
   }

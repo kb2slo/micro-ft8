@@ -3,7 +3,8 @@
 // that live on the station), in one browser whose config replies come back 1.5 s after the station answered, as a
 // busy link can hold them. A switch moves in the frame its tap is drawn in, and three taps in quick succession redraw
 // the list once, after the last (ROWS_SETTLE_MS); two switches tapped in quick succession never jump back while the
-// first one's re-read, which left the station before the second write landed, arrives.
+// first one's re-read, which left the station before the second write landed, arrives. A tap on Sort's, Filter's or
+// Rows' pill while its panel is open closes it unchanged.
 'use strict';
 const { run, check, until, sleep } = require('./harness');
 
@@ -65,4 +66,22 @@ run(async (st) => {
   check('the station holds both', c.show_bearing === '1' && c.queue_marks === '0', c);
   check('and the page agrees once nothing is pending', await A.evaluate(() =>
     Object.keys(prefPending).length === 0 && showBearing === true && showQueueMarks === false));
+
+  // The open panel's own pill closes it. It sits under the panel's clear layer, so the tap goes where it is drawn.
+  await A.keyboard.press('Escape');
+  await A.waitForSelector('#dvRowsSheet', { state: 'hidden' });
+  const tapPill = async (id) => {
+    const r = await A.evaluate((x) => { const b = document.getElementById(x).getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, id);
+    await A.mouse.click(r.x, r.y);
+  };
+  for (const [pill, sheet] of [['dvSort', 'dvSortSheet'], ['dvFilter', 'dvFilterSheet'], ['dvRows', 'dvRowsSheet']]) {
+    await A.click('#' + pill);
+    await A.waitForSelector('#' + sheet + '.open');
+    if (pill === 'dvFilter') await A.click('#dvFilterSheet [data-key=reply]');  // a tick not applied
+    await tapPill(pill);
+    const shut = await until(() => A.evaluate((x) => document.getElementById(x).hidden, sheet), 2000);
+    check('a tap on ' + pill + ' while its panel is open closes it', shut);
+  }
+  check('the tick made before closing Filter that way is not applied', await A.evaluate(() => !decodeView.reply));
 });
