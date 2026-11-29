@@ -276,7 +276,8 @@ var PskrCore = (function () {
   // How long a spot of us marks its receiver's decodes (webapp.md, Who hears me): a station that copied us half an
   // hour ago on this band likely still can; the same station on another band, or longer ago, says little.
   var HEARD_MARK_MS = 30 * 60000;
-  // The newest time `call` reported us on `band` within HEARD_MARK_MS of `now`, or null: the mark on its decode row.
+  // The newest spot of `call` reporting us on `band` within HEARD_MARK_MS of `now`, { t, snr } (snr null when the
+  // report gave none), or null: the mark on its decode row.
   // Only ever a yes: no spot means not known (no page listened, or it did not report), never "cannot hear you".
   // A '/' in a call is matched to the feed's '.' (topicFor()).
   function heardOn(state, call, band, now) {
@@ -285,7 +286,9 @@ var PskrCore = (function () {
     for (var i = 0; i < state.spots.length; i++) { // newest first
       var sp = state.spots[i];
       if (now - sp.t > HEARD_MARK_MS) return null;
-      if (sp.t <= now && String(sp.rx).replace(/\//g, '.') === c && String(sp.band).toLowerCase() === b) return sp.t;
+      if (sp.t <= now && String(sp.rx).replace(/\//g, '.') === c && String(sp.band).toLowerCase() === b) {
+        return { t: sp.t, snr: typeof sp.snr === 'number' ? sp.snr : null };
+      }
     }
     return null;
   }
