@@ -10,11 +10,12 @@ extern "C" {
 //
 // The web build names each script and data file by its content: a page asks for
 // `callinfo.js?v=<tag>`, the tag being the first ASSET_TAG_HEX hex digits of the SHA-256 of the file
-// as shipped (webapp/tools/build.py, stamp_assets()). A reply to that request can be kept for good,
-// since a changed file is asked for under another tag. Everything else is not kept at all, as
-// before: a page, a request with no tag, and a tag that is not the one of the bytes being sent,
-// which a page left open across an update asks for. Sent as kept, those bytes would be served to a
-// later page of the build that tag did belong to.
+// as shipped (webapp/tools/build.py, stamp_assets()), and the pack carries each file's tag beside
+// it (app_pack.h), so nothing is hashed here. A reply to that request can be kept for good, since a
+// changed file is asked for under another tag. Everything else is not kept at all, as before: a
+// page, a request with no tag, and a tag that is not the one of the bytes being sent, which a page
+// left open across an update asks for. Sent as kept, those bytes would be served to a later page of
+// the build that tag did belong to.
 
 #define ASSET_TAG_HEX 16
 #define ASSET_CACHE_KEPT "public, max-age=31536000, immutable"
@@ -26,9 +27,11 @@ extern "C" {
 // to the end of `uri`.
 const char *asset_tag_asked(const char *name, const char *uri);
 
-// The Cache-Control for bytes whose SHA-256 is `sha256`, asked for with `tag` (asset_tag_asked()'s,
-// or NULL): ASSET_CACHE_KEPT when the tag is that hash's, ASSET_CACHE_NONE otherwise.
-const char *asset_cache_control(const char *tag, const uint8_t sha256[32]);
+// The Cache-Control for an asset whose tag in the pack is `packed` (ASSET_TAG_HEX / 2 bytes, or
+// NULL), asked for with `tag` (asset_tag_asked()'s, or NULL): ASSET_CACHE_KEPT when the two are the
+// same tag, ASSET_CACHE_NONE otherwise. A packed tag of all zeros is an asset with none, and matches
+// nothing, a request for sixteen zeros included.
+const char *asset_cache_control(const char *tag, const uint8_t *packed);
 
 #ifdef __cplusplus
 }

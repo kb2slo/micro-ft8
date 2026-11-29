@@ -1,6 +1,6 @@
 // asset_tag: which of the web app's files the sidekick lets a browser keep (sidekick/main/asset_tag.h).
-// The tag is the web build's (webapp/tools/build.py, asset_tag()); webapp/tools/test_build.py holds that
-// side to the same bytes and the same tag as here.
+// The tag is the web build's (webapp/tools/build.py, asset_tag()), carried in the pack; test_app_pack.cpp
+// holds this to a pack the builder wrote, and webapp/tools/test_build.py the builder to the same tag as here.
 
 #include <cstdint>
 #include <cstdio>
@@ -18,13 +18,13 @@ static void check(bool ok, const char* what)
     }
 }
 
-// SHA-256 of "abc" (FIPS 180-2's example), and its tag.
-static const uint8_t kAbc[32] = {0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40,
-                                 0xde, 0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17,
-                                 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad};
+// The tag of the bytes "abc" as the pack carries it, the start of their SHA-256 (FIPS 180-2's example), and
+// as a request writes it.
+static const uint8_t kAbc[ASSET_TAG_HEX / 2] = {0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea};
 #define ABC_TAG "ba7816bf8f01cfea"
+static const uint8_t kNoTag[ASSET_TAG_HEX / 2] = {0};
 
-// The Cache-Control header for GET `uri`, answered with the file `name` whose hash is kAbc.
+// The Cache-Control header for GET `uri`, answered with the file `name` whose tag in the pack is kAbc.
 static std::string header(const char* name, const char* uri)
 {
     return asset_cache_control(asset_tag_asked(name, uri), kAbc);
@@ -59,7 +59,12 @@ int main()
     check(asset_tag_asked(nullptr, "/a.js?v=" ABC_TAG) == nullptr && asset_tag_asked("a.js", nullptr) == nullptr,
           "no name or no uri carries no tag");
     check(std::string(asset_cache_control(nullptr, kAbc)) == none, "no tag is not kept");
-    check(std::string(asset_cache_control(ABC_TAG, nullptr)) == none, "nor bytes that were not hashed");
+    check(std::string(asset_cache_control(ABC_TAG, nullptr)) == none, "nor an asset from outside a pack");
+    check(std::string(asset_cache_control(asset_tag_asked("a.js", "/a.js?v=0000000000000000"), kNoTag)) == none,
+          "an asset the pack has no tag for is not kept, asked for by zeros");
+    check(std::string(asset_cache_control(ABC_TAG, kNoTag)) == none, "nor by any other tag");
+    static const uint8_t kLowZeros[ASSET_TAG_HEX / 2] = {0, 0, 0, 0, 0, 0, 0, 1};
+    check(std::string(asset_cache_control("0000000000000001", kLowZeros)) == kept, "a tag that only starts with zeros is a tag");
 
     if (g_fails) {
         std::fprintf(stderr, "asset_tag: %d failure(s)\n", g_fails);

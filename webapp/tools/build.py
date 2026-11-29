@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import datetime
 import gzip
-import hashlib
 import json
 import os
 import re
@@ -67,8 +66,6 @@ GZIP_MAGIC = b"\x1f\x8b"
 # stylesheet. Never a page, which must be fetched each time to name them, and not the Home Screen
 # icon, which no load of a page fetches.
 TAGGED = (".js", ".json", ".css")
-# Hex digits of an asset's SHA-256 in its tag: ASSET_TAG_HEX, sidekick/main/asset_tag.h.
-TAG_HEX = 16
 
 
 def die(msg: str) -> None:
@@ -128,8 +125,9 @@ def compress(data: bytes, name: str) -> bytes:
 
 def asset_tag(shipped: bytes) -> str:
     """What names an asset's content in a reference to it: the start of the SHA-256 of its bytes as
-    shipped, which are the bytes the sidekick has to hash (sidekick/main/app_serve.c)."""
-    return hashlib.sha256(shipped).hexdigest()[:TAG_HEX]
+    shipped. The pack carries it beside those bytes, and the sidekick compares the two
+    (app_pack.py; sidekick/main/asset_tag.h)."""
+    return app_pack.tag_of(shipped)
 
 
 def tag_references(text: str, tags: dict[str, str]) -> str:
@@ -201,7 +199,7 @@ def build(version: str = "") -> None:
     for path in sorted(OUT.glob("*.json")):
         compact_json(path)
 
-    stamp_assets(OUT)
+    tags = stamp_assets(OUT)
 
     src_total = sum(p.stat().st_size for p in SRC.iterdir() if p.is_file())
     shipped = [p for p in OUT.iterdir() if p.is_file()]
@@ -210,14 +208,15 @@ def build(version: str = "") -> None:
           f"({out_total * 100 // max(1, src_total)}% of source; budget {BUNDLE_MAX})")
     if out_total > BUNDLE_MAX:
         die(f"the app is {out_total} bytes, over the {BUNDLE_MAX}-byte budget (see BUNDLE_MAX)")
-    write_pack(OUT, PACK, bid)
+    write_pack(OUT, PACK, bid, tags)
 
 
-def write_pack(root: Path, out: Path, bid: str) -> bytes:
-    """The pack: the assets, as shipped, in one file stamped with the build id. Left alone when it
-    would not change, so a build that embeds it relinks only when the app did."""
+def write_pack(root: Path, out: Path, bid: str, tags: dict[str, str] | None = None) -> bytes:
+    """The pack: the assets, as shipped, in one file stamped with the build id, each with the tag
+    stamp_assets() gave it. Left alone when it would not change, so a build that embeds it relinks
+    only when the app did."""
     try:
-        data = app_pack.pack_dir(root, bid)
+        data = app_pack.pack_dir(root, bid, tags=tags)
     except app_pack.PackError as e:
         die(str(e))
     app_pack.write_if_changed(out, data)

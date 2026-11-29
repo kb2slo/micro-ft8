@@ -56,7 +56,9 @@ REFUSALS = {
     "busy": "a firmware update is running; try again when it is done",
     "confirming": "the sidekick's last update is still being confirmed; try again in a minute",
     "size": "the pack does not fit the sidekick's spare firmware slot",
-    "pack": "the sidekick read back a pack it could not use; run it again",
+    "pack": "the sidekick could not use the pack. Its firmware may read an older pack format than this "
+            "checkout writes: flash it from here (cd sidekick && idf.py build flash). If it is on this "
+            "checkout's build, the write went wrong: run this again",
     "flash": "the sidekick could not write its flash",
 }
 

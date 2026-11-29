@@ -55,7 +55,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
         super().end_headers()
 
-    # --dist: the one exception, as on the sidekick (sidekick/main/asset_tag.h): a
+    # --dist: the one exception, as on the sidekick (sidekick/main/asset_tag.h; it
+    # reads the tag the pack carries, which is this hash, webapp/tools/app_pack.py): a
     # built script or data file asked for by its content's tag, `name?v=<tag>`, is
     # kept by the browser, only when the tag is that of the file served; a page,
     # a request with no tag and one with another build's tag are not.

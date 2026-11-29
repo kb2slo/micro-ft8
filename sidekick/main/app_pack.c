@@ -53,6 +53,11 @@ static bool build_ok(const uint8_t *field)
     return true;
 }
 
+// Where an entry's fields lie, after its name.
+#define ENTRY_TAG_AT    APP_PACK_NAME_MAX
+#define ENTRY_OFFSET_AT (APP_PACK_NAME_MAX + APP_PACK_TAG_LEN)
+#define ENTRY_SIZE_AT   (ENTRY_OFFSET_AT + 4u)
+
 static const uint8_t *entry_at(const app_pack_t *pack, uint16_t i)
 {
     return pack->data + APP_PACK_HEAD_LEN + (size_t)i * APP_PACK_ENTRY_LEN;
@@ -95,8 +100,8 @@ const char *app_pack_open(const uint8_t *data, size_t len, app_pack_t *out)
         if (!name_ok(e)) {
             return "name";
         }
-        const size_t offset = get_u32(e + APP_PACK_NAME_MAX);
-        const size_t size = get_u32(e + APP_PACK_NAME_MAX + 4);
+        const size_t offset = get_u32(e + ENTRY_OFFSET_AT);
+        const size_t size = get_u32(e + ENTRY_SIZE_AT);
         // Subtractions only: offset + size cannot be trusted not to wrap.
         if (offset < index_end || offset > total || size > total - offset) {
             return "bounds";
@@ -107,7 +112,8 @@ const char *app_pack_open(const uint8_t *data, size_t len, app_pack_t *out)
     return NULL;
 }
 
-bool app_pack_entry(const app_pack_t *pack, uint16_t i, const char **name, const uint8_t **bytes, size_t *size)
+bool app_pack_entry(const app_pack_t *pack, uint16_t i, const char **name, const uint8_t **bytes, size_t *size,
+                    const uint8_t **tag)
 {
     if (!pack || !pack->data || i >= pack->count) {
         return false;
@@ -117,22 +123,26 @@ bool app_pack_entry(const app_pack_t *pack, uint16_t i, const char **name, const
         *name = (const char *)e;
     }
     if (bytes) {
-        *bytes = pack->data + get_u32(e + APP_PACK_NAME_MAX);
+        *bytes = pack->data + get_u32(e + ENTRY_OFFSET_AT);
     }
     if (size) {
-        *size = get_u32(e + APP_PACK_NAME_MAX + 4);
+        *size = get_u32(e + ENTRY_SIZE_AT);
+    }
+    if (tag) {
+        *tag = e + ENTRY_TAG_AT;
     }
     return true;
 }
 
-bool app_pack_find(const app_pack_t *pack, const char *name, const uint8_t **bytes, size_t *size)
+bool app_pack_find(const app_pack_t *pack, const char *name, const uint8_t **bytes, size_t *size,
+                   const uint8_t **tag)
 {
     if (!pack || !pack->data || !name) {
         return false;
     }
     for (uint16_t i = 0; i < pack->count; ++i) {
         if (strcmp((const char *)entry_at(pack, i), name) == 0) {
-            return app_pack_entry(pack, i, NULL, bytes, size);
+            return app_pack_entry(pack, i, NULL, bytes, size, tag);
         }
     }
     return false;

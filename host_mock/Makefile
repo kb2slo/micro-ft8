@@ -428,7 +428,7 @@ $(AP_NAME_TARGET): $(AP_NAME_OBJ)
 # The pack reader, against a pack the builder wrote: app_pack_sample.bin is made here by the web
 # build's own packer, so the test reads what the other side of the format produces.
 PYTHON ?= python3
-APP_PACK_OBJ = app_pack.o test_app_pack.o
+APP_PACK_OBJ = app_pack.o asset_tag.o test_app_pack.o
 app_pack.o: ../sidekick/main/app_pack.c
 	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
 test_app_pack.o: test_app_pack.cpp

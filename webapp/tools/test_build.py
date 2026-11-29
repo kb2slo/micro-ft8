@@ -87,12 +87,34 @@ class Pack(unittest.TestCase):
 
     def test_refuses_what_the_reader_would(self):
         ok = [("app.html", b"x")]
-        for bad in ([], [("a/b.js", b"")], [(".hidden", b"")], [("n" * 56, b"")], ok + ok):
+        for bad in ([], [("a/b.js", b"")], [(".hidden", b"")], [("n" * 48, b"")], ok + ok):
             with self.assertRaises(app_pack.PackError):
                 app_pack.pack(bad, "d18f9b2")
         for bid in ("", 'say "hi"', "back\\slash", "x" * 48, "caf\u00e9"):
             with self.assertRaises(app_pack.PackError):
                 app_pack.pack(ok, bid)
+
+    def test_a_tag_must_be_its_assets_bytes(self):
+        ok = [("app.html", b"<p>"), ("bands.js", b"var BANDS=1;\n")]
+        # The same asset and tag as host_mock/test_app_pack.cpp reads from the sample.
+        self.assertEqual(app_pack.tag_of(b"var BANDS=1;\n"), "16a1256e779d4bf6")
+        _, entries = app_pack.read(app_pack.pack(ok, "d18f9b2", {"bands.js": "16a1256e779d4bf6"}))
+        self.assertEqual([(n, t) for n, _, t in entries], [("app.html", "0" * 16), ("bands.js", "16a1256e779d4bf6")])
+        for bad in ({"bands.js": "16a1256e779d4bf7"}, {"bands.js": "0" * 16}, {"bands.js": ""},
+                    {"bands.js": "16A1256E779D4BF6"}, {"gone.js": "16a1256e779d4bf6"}):
+            with self.assertRaises(app_pack.PackError, msg=bad):
+                app_pack.pack(ok, "d18f9b2", bad)
+
+    def test_a_name_must_fit_its_field(self):
+        app_pack.pack([("n" * 47, b"")], "d18f9b2")
+        with self.assertRaises(app_pack.PackError):
+            app_pack.pack([("n" * 48, b"")], "d18f9b2")
+
+    def test_the_format_before_this_one_is_refused(self):
+        old = bytearray(self.data)
+        old[8] = 1
+        with self.assertRaisesRegex(app_pack.PackError, "format"):
+            app_pack.unpack(bytes(old))
 
     def test_unpack_refuses_a_pack_that_lies(self):
         for cut in (0, 10, len(self.data) - 1):
@@ -151,6 +173,17 @@ class TaggedReferences(unittest.TestCase):
     def test_a_script_names_the_data_it_fetches_and_its_own_tag_covers_that(self):
         script = self.shipped("load.js")
         self.assertIn(f"fetch('places.json?v={self.tags['places.json']}')", script)
+
+    def test_the_pack_carries_each_tag_beside_its_asset_and_zeros_for_the_rest(self):
+        data = build.write_pack(self.root, Path(self.tmp.name) / "out" / "app.pack", "d18f9b2 2026-11-29", self.tags)
+        _, entries = app_pack.read(data)
+        self.assertEqual({name: tag for name, _, tag in entries if int(tag, 16)}, self.tags)
+        self.assertEqual(sorted(name for name, _, tag in entries if not int(tag, 16)),
+                         ["app.html", "icon.png", "other.html"])
+        for name, body, tag in entries:
+            if name in self.tags:
+                self.assertEqual(tag, app_pack.tag_of(body), name)  # of the bytes the sidekick sends
+                self.assertIn(f"{name}?v={tag}", self.shipped("app.html") + self.shipped("load.js"))
 
     def test_what_is_not_a_reference_is_left_alone(self):
         page = self.shipped("app.html")

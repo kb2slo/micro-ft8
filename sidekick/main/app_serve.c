@@ -405,7 +405,8 @@ static esp_err_t serve_from(httpd_req_t *req, const char *name, const app_pack_t
     size_t         size = 0;
     const char    *text = NULL;
     const char    *tag = NULL;
-    if (pack && app_pack_find(pack, name, &bytes, &size)) {
+    const uint8_t *packed_tag = NULL;
+    if (pack && app_pack_find(pack, name, &bytes, &size, &packed_tag)) {
         tag = asset_tag_asked(name, req->uri);
         // The build ships an asset gzipped where that shrinks it, under its own name
         // (docs/architecture/webapp.md, Build), and refuses a plain one that starts with gzip's
@@ -426,14 +427,11 @@ static esp_err_t serve_from(httpd_req_t *req, const char *name, const app_pack_t
     // a browser checks before keeping a page in its back-forward cache (app.html's pageshow
     // handler is the other half: a restore from that cache asks for nothing at all).
     // A page's scripts and data it asks for by their content (asset_tag.h), and those a browser
-    // keeps: only when the tag asked for is the one of these bytes, hashed here as they are sent,
-    // so a page from before an update, asking by an old tag, is never given the new file to keep.
-    const char *cache = ASSET_CACHE_NONE;
-    uint8_t     digest[32];
-    if (tag && mbedtls_sha256(bytes, size, digest, 0) == 0) {
-        cache = asset_cache_control(tag, digest);
-    }
-    httpd_resp_set_hdr(req, "Cache-Control", cache);
+    // keeps: only when the tag asked for is the one the pack holds for these bytes, so a page from
+    // before an update, asking by an old tag, is never given the new file to keep. A bootstrap
+    // page has no tag.
+    _Static_assert(APP_PACK_TAG_LEN * 2 == ASSET_TAG_HEX, "the pack's tag is the one a request carries");
+    httpd_resp_set_hdr(req, "Cache-Control", asset_cache_control(tag, packed_tag));
     // One call, with its length, straight from mapped flash: nothing is copied to the heap, so a
     // large page cannot fail for want of one contiguous block, as a whole-file read once did.
     return httpd_resp_send(req, (const char *)bytes, (ssize_t)size);
