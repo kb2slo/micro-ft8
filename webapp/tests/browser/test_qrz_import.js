@@ -64,6 +64,6 @@ run(async (st) => {
 
   await A.settings('station');
   await A.click('#qrzImport');
-  await until(async () => /imported/.test((await A.textContent('#qrzImportLine')) || '') && !(await A.evaluate(() => qrzImporting)), 30000);
+  await until(async () => /imported/.test((await A.textContent('#qrzImportLine')) || '') && !(await A.evaluate(() => QrzUi.qrzImporting())), 30000);
   check('a second import adds nothing', (await page()).total === 3, (await page()).total);
 });

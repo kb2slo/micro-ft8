@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The QRZ row on QSOs and the line under the key on Settings (docs/architecture/webapp.md, QRZ sync):
-// runs app.html's own qrzRowModel() and qrzKeyLineModel(), which say what each reads, when it is amber,
+// runs qrz_ui.js's own qrzRowModel() and qrzKeyLineModel(), which say what each reads, when it is amber,
 // the one button the row shows and what a tap does. Also holds the markup to them: the row, the key, the
 // sentence that says where the key goes, and the switch for sending by itself with what it says it does.
 'use strict';
@@ -9,30 +9,12 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
+// The markup is app.html's; the models are qrz_ui.js's, which loads under node with no page.
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 const ctx = vm.createContext({});
-vm.runInContext(extractFunction(src, 'qrzRowModel'), ctx);
-vm.runInContext(extractFunction(src, 'qrzKeyLineModel'), ctx);
-vm.runInContext(/var QRZ_CLOCK_MARGIN_MS = \d+;/.exec(src)[0] + '\n' + extractFunction(src, 'qrzQsoSeen'), ctx);
-const row = (s) => JSON.parse(JSON.stringify(ctx.qrzRowModel(Object.assign({ key: true, live: false, phase: 'idle', sending: 0, result: null }, s))));
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'qrz_ui.js'), 'utf8'), ctx);
+const QrzUi = vm.runInContext('QrzUi', ctx);
+const row = (s) => JSON.parse(JSON.stringify(QrzUi.qrzRowModel(Object.assign({ key: true, live: false, phase: 'idle', sending: 0, result: null }, s))));
 const looked = (r) => ({ result: Object.assign({ ok: true, logbook: 'K1ABC', atQrz: 92, left: 0, otherCall: 0 }, r) });
 const plain = { tap: '', tone: '', glyph: '', act: '', chev: false };
 
@@ -74,12 +56,12 @@ assert.strictEqual(waiting(1, { result: { ok: false, error: 'unreachable' } }).t
 // A QSO's after-log check that runs late (the page slept) is not counted as waiting when a run since has
 // read the log (bench, 2026-11-20: "1 QSO waiting" for a QSO logged 15 min before the run that sent it).
 const T = Date.UTC(2026, 10, 20, 16, 4, 15);
-assert.strictEqual(ctx.qrzQsoSeen(T, T + 15 * 60000), true, 'read 15 min after it was logged');
-assert.strictEqual(ctx.qrzQsoSeen(T, T - 60000), false, 'a run that read before it was logged missed it');
-assert.strictEqual(ctx.qrzQsoSeen(T, T + 5000), false, 'within the clocks\' margin it still counts as waiting');
-assert.strictEqual(ctx.qrzQsoSeen(T, T + 11000), true, 'past the margin it is seen');
-assert.strictEqual(ctx.qrzQsoSeen(0, T), false, 'with no time from the station it counts as waiting');
-assert.strictEqual(ctx.qrzQsoSeen(T, 0), false, 'with no run yet it counts as waiting');
+assert.strictEqual(QrzUi.qrzQsoSeen(T, T + 15 * 60000), true, 'read 15 min after it was logged');
+assert.strictEqual(QrzUi.qrzQsoSeen(T, T - 60000), false, 'a run that read before it was logged missed it');
+assert.strictEqual(QrzUi.qrzQsoSeen(T, T + 5000), false, 'within the clocks\' margin it still counts as waiting');
+assert.strictEqual(QrzUi.qrzQsoSeen(T, T + 11000), true, 'past the margin it is seen');
+assert.strictEqual(QrzUi.qrzQsoSeen(0, T), false, 'with no time from the station it counts as waiting');
+assert.strictEqual(QrzUi.qrzQsoSeen(T, 0), false, 'with no run yet it counts as waiting');
 
 // A problem is amber, in words and a glyph as well as the tint; a tap leads somewhere only when the fix is
 // there (the key, pairing), and otherwise the row looks again by itself.
@@ -101,7 +83,7 @@ assert.strictEqual(row(looked({ atQrz: 80, left: 3, otherCall: 5 })).text, '3 to
 assert.strictEqual(row(looked({ atQrz: 80, left: 0, otherCall: 5 })).text, 'Up to date');
 
 // The line under the key.
-const line = (s) => JSON.parse(JSON.stringify(ctx.qrzKeyLineModel(s)));
+const line = (s) => JSON.parse(JSON.stringify(QrzUi.qrzKeyLineModel(s)));
 assert.deepStrictEqual(line({ state: 'none' }), { text: '', warn: false });
 assert.deepStrictEqual(line({ state: 'checking' }), { text: 'Checking…', warn: false });
 assert.deepStrictEqual(line({ state: 'ok', book: 'KB2SLO', count: 1310 }), { text: 'KB2SLO logbook · 1,310 QSOs', warn: false });
@@ -117,7 +99,7 @@ for (const piece of ['<button id=qrzRow type=button class=navrow>', '<span class
   '<span>Send new QSOs to QRZ</span>', '<select id=qrzLive class=onoff>',
   'As they are logged, while the app is open on a paired phone or computer, within about five minutes. QSOs logged before this was turned on wait for Send on the QSOs tab.',
   'id=tabQrz class=tabdot',
-  '<script src=qrz_sync_core.js></script>']) {
+  '<script src=qrz_sync_core.js></script>', '<script src=qrz_ui.js></script>']) {
   assert.ok(src.includes(piece), 'app.html holds: ' + piece);
 }
 // The row sits in the QSOs tab, above the list; the key in the Station page.

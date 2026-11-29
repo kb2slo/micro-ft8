@@ -121,7 +121,7 @@ run(async (st) => {
   check('B sent a QSO to QRZ by itself', sent, B.relayCalls.map((r) => r.path));
   check('every call B made carried the key whole', B.relayCalls.length > 0 && B.relayCalls.every((r) => r.body.key === KEY1),
     B.relayCalls.map((r) => r.body.key));
-  await until(() => B.evaluate(() => qrz.phase === 'idle'), 5000);
+  await until(() => B.evaluate(() => QrzUi.qrz.phase === 'idle'), 5000);
   // Up to date, or a QSO the simulator logged since, waiting out the gap between runs: neither is a problem.
   check('B\'s row is up to date or waiting, not amber', /Up to date|waiting/.test(await B.textContent('#qrzRowText'))
     && !(await B.evaluate(() => document.getElementById('qrzRow').classList.contains('t-amber'))), await B.textContent('#qrzRowText'));
@@ -134,9 +134,9 @@ run(async (st) => {
   const unmark = () => fetch(st.origin + '/api/log/entries?id=1', { method: 'PATCH', headers: { 'X-MicroFT8-Token': TOKEN },
     body: '<app_qrzlog_logid:0><qrzcom_qso_upload_status:0>' });
   await unmark();
-  await C.evaluate(() => { qrz.result = null; showView('log'); return loadConfig().catch(() => {}); });
-  await until(() => C.evaluate(() => qrz.phase === 'idle'), 10000);
-  await C.evaluate(() => qrzRun(false, true));
+  await C.evaluate(() => { QrzUi.qrz.result = null; showView('log'); return loadConfig().catch(() => {}); });
+  await until(() => C.evaluate(() => QrzUi.qrz.phase === 'idle'), 10000);
+  await C.evaluate(() => QrzUi.qrzRun(false, true));
   check('C\'s row asks to pair', (await C.textContent('#qrzRowText')) === 'Pair this browser to reach QRZ', await C.textContent('#qrzRowText'));
   check('C made no relay call', C.relayCalls.length === 0, C.relayCalls);
   await C.click('#qrzRow');
@@ -154,7 +154,7 @@ run(async (st) => {
   // A run asks QRZ only for what the station holds unsent.
   await unmark();
   const n = A.relayCalls.length;
-  await A.evaluate(() => { qrz.result = null; return qrzRun(false, true); });
+  await A.evaluate(() => { QrzUi.qrz.result = null; return QrzUi.qrzRun(false, true); });
   const fresh = A.relayCalls.slice(n);
   check('A\'s next run uses the new key whole', fresh.length > 0 && fresh.every((r) => r.body.key === KEY2), fresh.map((r) => r.body.key));
 
