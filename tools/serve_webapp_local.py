@@ -9,6 +9,7 @@ Bins/manifest are not in git; this proxies them from the live R2 mirror.
 
   python3 tools/serve_webapp_local.py --dist   # /app/ from the built bundle
     (run python3 webapp/tools/build.py first; docs/architecture/webapp.md, Build)
+    --dist-dir DIR serves another copy of the build, as the browser check does to change one
 
   python3 tools/serve_webapp_local.py --sim   # /api/* from a scripted QSO
     open http://127.0.0.1:8787/app/app.html
@@ -16,7 +17,9 @@ Bins/manifest are not in git; this proxies them from the live R2 mirror.
 from __future__ import annotations
 
 import atexit
+import hashlib
 import http.client
+import re
 import ssl
 import subprocess
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -47,10 +50,27 @@ class Handler(SimpleHTTPRequestHandler):
     # browser reused an earlier build's app.html after a code change, and the
     # preview checked the old code (2026-09-28).
     def end_headers(self) -> None:
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", self._cache_control())
         if self._gzipped:
             self.send_header("Content-Encoding", "gzip")
         super().end_headers()
+
+    # --dist: the one exception, as on the sidekick (sidekick/main/asset_tag.h): a
+    # built script or data file asked for by its content's tag, `name?v=<tag>`, is
+    # kept by the browser, only when the tag is that of the file served; a page,
+    # a request with no tag and one with another build's tag are not.
+    def _cache_control(self) -> str:
+        url = urlparse(self.path)
+        tag = re.fullmatch(r"v=([0-9a-f]{16})", url.query)
+        if not (SERVE_DIST and tag and url.path.startswith("/app/")) or url.path.endswith(".html"):
+            return "no-store"
+        try:
+            served = (DIST_APP / unquote(url.path[len("/app/"):])).read_bytes()
+        except OSError:
+            return "no-store"
+        if hashlib.sha256(served).hexdigest()[:16] != tag[1]:
+            return "no-store"
+        return "public, max-age=31536000, immutable"
 
     # --dist: the build gzips an asset where that shrinks it, and the sidekick
     # tells one by its first two bytes (sidekick/main/app_serve.c); do the same.
@@ -195,11 +215,12 @@ def _start_sim(scale: str, scenario: Path) -> None:
 
 
 def main() -> None:
-    global SERVE_DIST, SIM, PORT, SIM_PORT
+    global SERVE_DIST, DIST_APP, SIM, PORT, SIM_PORT
     import argparse
 
     ap = argparse.ArgumentParser(description="Local preview of webapp/.")
     ap.add_argument("--dist", action="store_true", help="serve /app/ from webapp/dist/app (the built bundle)")
+    ap.add_argument("--dist-dir", type=Path, help="with --dist, the built app to serve instead of webapp/dist/app")
     ap.add_argument("--sim", action="store_true", help="proxy /api/* to sim_station (a scripted QSO, no radio)")
     ap.add_argument("--scale", default="1", help="with --sim, divide the 15s period by this (default 1, real time)")
     ap.add_argument("--scenario", default=str(ROOT.parent / "host_mock" / "test_qso.json"),
@@ -210,6 +231,8 @@ def main() -> None:
     PORT = args.port
     SIM_PORT = args.sim_port
     SERVE_DIST = args.dist
+    if args.dist_dir:
+        DIST_APP = args.dist_dir.resolve()
     SIM = args.sim
     if not ROOT.is_dir():
         raise SystemExit(f"missing {ROOT}")

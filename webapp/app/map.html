@@ -409,9 +409,11 @@ if (window.matchMedia) {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { renderLogMap(); });
 }
 
+// The app's own files, which the build names by their content (docs/architecture/webapp.md, Build): the
+// browser's copy is used when it has one, so no `cache: 'no-store'` here.
 async function fetchLogMapLayer(url) {
   try {
-    var r = await fetch(url, { cache: 'no-store' });
+    var r = await fetch(url);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.json();
   } catch (e) { return null; }

@@ -61,9 +61,9 @@ function check(name, ok, detail) {
   console.log('FAIL  ' + name + (detail !== undefined ? '  -- ' + JSON.stringify(detail) : ''));
 }
 
-// One station: the preview server serving the built app (webapp/dist/app) and proxying /api/ to the
-// simulator, at `scale` times real time. Returns its origin and helpers to read and write it as the
-// sidekick would.
+// One station: the preview server serving the built app (webapp/dist/app, or the copy of it at opts.dist) and
+// proxying /api/ to the simulator, at `scale` times real time. Returns its origin and helpers to read and write
+// it as the sidekick would, and .served, every request the server has answered.
 async function start(opts) {
   opts = opts || {};
   const chrome = findChrome();
@@ -77,9 +77,21 @@ async function start(opts) {
   const port = await freePort();
   const simPort = await freePort();
   const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  const server = spawn(python, [path.join(ROOT, 'tools', 'serve_webapp_local.py'), '--dist', '--sim',
-    '--scale', String(opts.scale || 15), '--port', String(port), '--sim-port', String(simPort)],
-  { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'] });
+  // -u: its log reaches .served as each request is answered. Its threads' lines can run together, so requests
+  // are picked out of the text, each as `GET /app/app.html 200`.
+  const server = spawn(python, ['-u', path.join(ROOT, 'tools', 'serve_webapp_local.py'), '--dist', '--sim',
+    '--scale', String(opts.scale || 15), '--port', String(port), '--sim-port', String(simPort)]
+    .concat(opts.dist ? ['--dist-dir', opts.dist] : []),
+  { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
+  const served = [];
+  let logTail = '';
+  server.stdout.setEncoding('utf8');
+  server.stdout.on('data', (d) => {
+    const text = logTail + d;
+    const whole = text.lastIndexOf('\n') + 1;
+    logTail = text.slice(whole);
+    for (const m of text.slice(0, whole).matchAll(/"([A-Z]+) (\S+) HTTP\/[\d.]+" (\d+)/g)) served.push(m[1] + ' ' + m[2] + ' ' + m[3]);
+  });
   const origin = 'http://127.0.0.1:' + port;
   const station = async () => (await fetch(origin + '/api/config')).json();
   const up = await until(async () => { try { return (await station()).ok === true; } catch (e) { return false; } }, 15000);
@@ -97,12 +109,20 @@ async function start(opts) {
 
   // A browser of its own (its own storage, so its own pairing), on app.html. paired false: it never
   // gets the token. relay(path, body) answers the site's /qrz/* and /pskr/* calls, each relayDelay ms late;
-  // every call is in .relayCalls.
+  // every call is in .relayCalls. cache true: a browser that keeps what it is allowed to between loads. A
+  // route turns Chrome's cache off, so this browser has none: the site's calls fail in the page instead, as with
+  // no internet, and paired false, slowConfig and route are not for it.
   async function browser(name, bopts) {
     bopts = bopts || {};
     const ctx = await b.newContext();
     const relayCalls = [];
-    await ctx.route('https://micro-ft8.kalikstein.com/**', async (route) => {
+    if (bopts.cache) {
+      await ctx.addInitScript(() => {
+        const real = window.fetch;
+        window.fetch = (u, o) => (/^https:/.test(String(u && u.url || u)) ? Promise.reject(new TypeError('no internet')) : real(u, o));
+      });
+    }
+    if (!bopts.cache) await ctx.route('https://micro-ft8.kalikstein.com/**', async (route) => {
       const p = new URL(route.request().url()).pathname;
       if (!/^\/(qrz|pskr)\//.test(p) || !bopts.relay) return route.fulfill({ status: 404, body: '' });
       const body = JSON.parse(route.request().postData() || '{}');
@@ -168,7 +188,7 @@ async function start(opts) {
   }
 
   return {
-    origin, browser, stop, errors, pages, station,
+    origin, browser, stop, errors, pages, station, served,
     put: (body) => fetch(origin + '/api/config', { method: 'PUT', headers: { 'X-MicroFT8-Token': TOKEN }, body }),
   };
 }

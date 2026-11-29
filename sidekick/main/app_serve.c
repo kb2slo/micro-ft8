@@ -20,6 +20,7 @@
 
 #include "app_pack.h"
 #include "app_push.h"
+#include "asset_tag.h"
 #include "fw_update.h"
 #include "http_worker.h"
 #include "pairing_http.h"
@@ -403,7 +404,9 @@ static esp_err_t serve_from(httpd_req_t *req, const char *name, const app_pack_t
     const uint8_t *bytes = NULL;
     size_t         size = 0;
     const char    *text = NULL;
+    const char    *tag = NULL;
     if (pack && app_pack_find(pack, name, &bytes, &size)) {
+        tag = asset_tag_asked(name, req->uri);
         // The build ships an asset gzipped where that shrinks it, under its own name
         // (docs/architecture/webapp.md, Build), and refuses a plain one that starts with gzip's
         // magic, so the bytes say which they are. Every browser accepts gzip, so Accept-Encoding
@@ -418,11 +421,19 @@ static esp_err_t serve_from(httpd_req_t *req, const char *name, const app_pack_t
     }
 
     httpd_resp_set_type(req, mime_for(name));
-    // What is served changes with the image; a browser must not keep a copy across an update.
+    // What is served changes with the image; a browser must not keep a page across an update.
     // no-store, not no-cache: there is no ETag to revalidate against, and it is one of the signals
     // a browser checks before keeping a page in its back-forward cache (app.html's pageshow
     // handler is the other half: a restore from that cache asks for nothing at all).
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    // A page's scripts and data it asks for by their content (asset_tag.h), and those a browser
+    // keeps: only when the tag asked for is the one of these bytes, hashed here as they are sent,
+    // so a page from before an update, asking by an old tag, is never given the new file to keep.
+    const char *cache = ASSET_CACHE_NONE;
+    uint8_t     digest[32];
+    if (tag && mbedtls_sha256(bytes, size, digest, 0) == 0) {
+        cache = asset_cache_control(tag, digest);
+    }
+    httpd_resp_set_hdr(req, "Cache-Control", cache);
     // One call, with its length, straight from mapped flash: nothing is copied to the heap, so a
     // large page cannot fail for want of one contiguous block, as a whole-file read once did.
     return httpd_resp_send(req, (const char *)bytes, (ssize_t)size);

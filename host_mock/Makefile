@@ -516,6 +516,22 @@ url_query_clean:
 	rm -f $(URL_QUERY_OBJ) $(URL_QUERY_TARGET)
 .PHONY: url_query_clean
 
+# Which of the web app's files the sidekick lets a browser keep. Its whole build is this block, `all` and
+# `clean` included.
+ASSET_TAG_TARGET = host_test_asset_tag
+ASSET_TAG_OBJ = asset_tag.o test_asset_tag.o
+all: $(ASSET_TAG_TARGET)
+asset_tag.o: ../sidekick/main/asset_tag.c
+	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
+test_asset_tag.o: test_asset_tag.cpp
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(ASSET_TAG_TARGET): $(ASSET_TAG_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: asset_tag_clean
+asset_tag_clean:
+	rm -f $(ASSET_TAG_OBJ) $(ASSET_TAG_TARGET)
+.PHONY: asset_tag_clean
+
 # The heard ring. Its whole build is this block, `all` and `clean` included.
 HEARD_RING_TARGET = host_test_heard_ring
 HEARD_RING_OBJ = heard_ring.o test_heard_ring.o

@@ -10,7 +10,7 @@ const STANDALONE = "Object.defineProperty(Navigator.prototype, 'standalone', { g
 
 // Holds updates.js, one of the scripts the app waits for, for `ms` each load while hold.ms is set.
 function slowScript(hold) {
-  return (ctx) => ctx.route('**/app/updates.js', async (r) => {
+  return (ctx) => ctx.route('**/app/updates.js*', async (r) => {  // the page asks for it by its tag, updates.js?v=…
     if (hold.ms) await sleep(hold.ms);
     return r.continue();
   });

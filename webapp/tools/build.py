@@ -6,7 +6,8 @@ docs/architecture/webapp.md (Build). Steps, in order:
   2. stamp the build id into app.html (its __APP_BUILD__ placeholder);
   3. minify HTML and JS and compile-check every script (minify.mjs);
   4. compact the JSON data files;
-  5. gzip each asset where that shrinks it, keeping its name;
+  5. gzip each asset where that shrinks it, keeping its name, and put each script's and data file's
+     content hash in every reference to it (callinfo.js?v=<tag>), which is what lets a browser keep it;
   6. fail if the app breaks the size budget (compressed bytes);
   7. write webapp/dist/app.pack: the assets as one file (app_pack.py; sidekick/main/app_pack.h).
 
@@ -29,8 +30,10 @@ from __future__ import annotations
 
 import datetime
 import gzip
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,6 +63,12 @@ BUNDLE_MAX = 800 * 1024
 # gzip's magic. The pack carries no flag for it, so the sidekick tells a compressed asset by these
 # first two bytes and serves it with Content-Encoding: gzip (sidekick/main/app_serve.c).
 GZIP_MAGIC = b"\x1f\x8b"
+# The assets a page asks for by their content, so a browser may keep them: scripts, data and the
+# stylesheet. Never a page, which must be fetched each time to name them, and not the Home Screen
+# icon, which no load of a page fetches.
+TAGGED = (".js", ".json", ".css")
+# Hex digits of an asset's SHA-256 in its tag: ASSET_TAG_HEX, sidekick/main/asset_tag.h.
+TAG_HEX = 16
 
 
 def die(msg: str) -> None:
@@ -105,21 +114,61 @@ def compact_json(path: Path) -> None:
         path.write_text(compact, encoding="utf-8")
 
 
-def compress_assets(root: Path) -> None:
-    """gzip every asset in place, keeping its name; one compressing would not shrink ships as it is.
+def compress(data: bytes, name: str) -> bytes:
+    """`data` as it ships: gzipped, or as it is when compressing would not shrink it.
 
     mtime=0 and no file name in the header, so the same input builds the same
     bytes. A plain asset that already starts with gzip's magic would be served
     as compressed, so the build refuses one."""
-    for path in sorted(root.iterdir()):
-        if not path.is_file():
-            continue
-        data = path.read_bytes()
-        if data[:2] == GZIP_MAGIC:
-            die(f"{path.name} starts with gzip's magic bytes; the sidekick would serve it as compressed")
-        packed = gzip.compress(data, compresslevel=9, mtime=0)
-        if len(packed) < len(data):
-            path.write_bytes(packed)
+    if data[:2] == GZIP_MAGIC:
+        die(f"{name} starts with gzip's magic bytes; the sidekick would serve it as compressed")
+    packed = gzip.compress(data, compresslevel=9, mtime=0)
+    return packed if len(packed) < len(data) else data
+
+
+def asset_tag(shipped: bytes) -> str:
+    """What names an asset's content in a reference to it: the start of the SHA-256 of its bytes as
+    shipped, which are the bytes the sidekick has to hash (sidekick/main/app_serve.c)."""
+    return hashlib.sha256(shipped).hexdigest()[:TAG_HEX]
+
+
+def tag_references(text: str, tags: dict[str, str]) -> str:
+    """`text`, a page or a script, with each reference to an asset in `tags` given its tag:
+    `name?v=<tag>`. A reference is the name alone as an unquoted src or href, or as a whole quoted
+    string, which is how the pages write them (<script src=callinfo.js>, fetch('licences.json')).
+    A name built at run time, or written any other way, is left as it is, and is then fetched on
+    every load as before."""
+    if not tags:
+        return text
+    names = "|".join(re.escape(n) for n in sorted(tags, key=len, reverse=True))
+    text = re.sub(rf"(\b(?:src|href)=)({names})(?=[\s>])", lambda m: f"{m[1]}{m[2]}?v={tags[m[2]]}", text)
+    return re.sub(rf"""(["'])({names})\1""", lambda m: f"{m[1]}{m[2]}?v={tags[m[2]]}{m[1]}", text)
+
+
+def stamp_assets(root: Path) -> dict[str, str]:
+    """Leaves every asset in `root` as it ships, and returns the tag of each one a page asks for by
+    its content (TAGGED).
+
+    An asset's tag is of its bytes as shipped, and those hold the tags of what it refers to, so the
+    order is: data and the stylesheet, which refer to nothing; then scripts, which fetch data; then
+    everything else, the pages, which name both. A script naming another script is not handled,
+    and none does."""
+    tags: dict[str, str] = {}
+    files = sorted(p for p in root.iterdir() if p.is_file())
+    data = [p for p in files if p.suffix in TAGGED and p.suffix != ".js"]
+    scripts = [p for p in files if p.suffix == ".js"]
+    rest = [p for p in files if p.suffix not in TAGGED]
+    for tier in (data, scripts, rest):
+        known = dict(tags)
+        for path in tier:
+            raw = path.read_bytes()
+            if path.suffix in (".js", ".html"):
+                raw = tag_references(raw.decode("utf-8"), known).encode("utf-8")
+            shipped = compress(raw, path.name)
+            path.write_bytes(shipped)
+            if path.suffix in TAGGED:
+                tags[path.name] = asset_tag(shipped)
+    return tags
 
 
 def build(version: str = "") -> None:
@@ -152,7 +201,7 @@ def build(version: str = "") -> None:
     for path in sorted(OUT.glob("*.json")):
         compact_json(path)
 
-    compress_assets(OUT)
+    stamp_assets(OUT)
 
     src_total = sum(p.stat().st_size for p in SRC.iterdir() if p.is_file())
     shipped = [p for p in OUT.iterdir() if p.is_file()]
