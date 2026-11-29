@@ -428,7 +428,7 @@ $(AP_NAME_TARGET): $(AP_NAME_OBJ)
 # The pack reader, against a pack the builder wrote: app_pack_sample.bin is made here by the web
 # build's own packer, so the test reads what the other side of the format produces.
 PYTHON ?= python3
-APP_PACK_OBJ = app_pack.o test_app_pack.o
+APP_PACK_OBJ = app_pack.o asset_tag.o test_app_pack.o
 app_pack.o: ../sidekick/main/app_pack.c
 	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
 test_app_pack.o: test_app_pack.cpp
@@ -515,6 +515,22 @@ clean: url_query_clean
 url_query_clean:
 	rm -f $(URL_QUERY_OBJ) $(URL_QUERY_TARGET)
 .PHONY: url_query_clean
+
+# Which of the web app's files the sidekick lets a browser keep. Its whole build is this block, `all` and
+# `clean` included.
+ASSET_TAG_TARGET = host_test_asset_tag
+ASSET_TAG_OBJ = asset_tag.o test_asset_tag.o
+all: $(ASSET_TAG_TARGET)
+asset_tag.o: ../sidekick/main/asset_tag.c
+	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
+test_asset_tag.o: test_asset_tag.cpp
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(ASSET_TAG_TARGET): $(ASSET_TAG_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: asset_tag_clean
+asset_tag_clean:
+	rm -f $(ASSET_TAG_OBJ) $(ASSET_TAG_TARGET)
+.PHONY: asset_tag_clean
 
 # The heard ring. Its whole build is this block, `all` and `clean` included.
 HEARD_RING_TARGET = host_test_heard_ring

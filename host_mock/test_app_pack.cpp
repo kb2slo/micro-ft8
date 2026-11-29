@@ -7,6 +7,7 @@
 // a pointer served out of flash.
 
 #include "app_pack.h"
+#include "asset_tag.h"
 
 #include <cstdio>
 #include <cstring>
@@ -54,8 +55,20 @@ static std::string why(const std::vector<uint8_t> &v)
 }
 
 static const size_t ENTRY0 = APP_PACK_HEAD_LEN;
-static const size_t OFFSET_AT = APP_PACK_NAME_MAX;
-static const size_t SIZE_AT = APP_PACK_NAME_MAX + 4;
+static const size_t OFFSET_AT = APP_PACK_NAME_MAX + APP_PACK_TAG_LEN;
+static const size_t SIZE_AT = OFFSET_AT + 4;
+
+// What the sidekick answers GET `uri` with from `pack`, as serve_from() chooses it (sidekick/main/app_serve.c).
+static std::string cache_control(const app_pack_t &pack, const char *name, const char *uri)
+{
+    const uint8_t *bytes = nullptr;
+    const uint8_t *tag = nullptr;
+    size_t size = 0;
+    if (!app_pack_find(&pack, name, &bytes, &size, &tag)) {
+        return "404";
+    }
+    return asset_cache_control(asset_tag_asked(name, uri), tag);
+}
 
 int main()
 {
@@ -80,24 +93,47 @@ int main()
 
     const uint8_t *bytes = nullptr;
     size_t size = 0;
-    check(app_pack_find(&pack, "app.html", &bytes, &size) && size == 2 + 768, "app.html: its size");
+    check(app_pack_find(&pack, "app.html", &bytes, &size, nullptr) && size == 2 + 768, "app.html: its size");
     bool same = size == 770 && bytes[0] == 0x1f && bytes[1] == 0x8b;
     for (size_t i = 0; same && i < 768; ++i) {
         same = bytes[2 + i] == (uint8_t)(i & 0xff);
     }
     check(same, "app.html: every byte, the gzip magic first");
     check(bytes >= sample.data() && bytes + size <= sample.data() + sample.size(), "served from the pack's own bytes");
-    check(app_pack_find(&pack, "bands.js", &bytes, &size) && size == 13 && std::memcmp(bytes, "var BANDS=1;\n", 13) == 0,
+    check(app_pack_find(&pack, "bands.js", &bytes, &size, nullptr) && size == 13 && std::memcmp(bytes, "var BANDS=1;\n", 13) == 0,
           "bands.js: its bytes");
-    check(app_pack_find(&pack, "empty.json", &bytes, &size) && size == 0, "an empty asset is found, with no bytes");
-    check(!app_pack_find(&pack, "missing.js", &bytes, &size), "a name not in the pack is not found");
-    check(!app_pack_find(&pack, "app.htm", &bytes, &size), "nor a prefix of one that is");
-    check(!app_pack_find(&pack, "", &bytes, &size), "nor the empty name");
+    check(app_pack_find(&pack, "empty.json", &bytes, &size, nullptr) && size == 0, "an empty asset is found, with no bytes");
+    check(!app_pack_find(&pack, "missing.js", &bytes, &size, nullptr), "a name not in the pack is not found");
+    check(!app_pack_find(&pack, "app.htm", &bytes, &size, nullptr), "nor a prefix of one that is");
+    check(!app_pack_find(&pack, "", &bytes, &size, nullptr), "nor the empty name");
+
+    // The tags the builder wrote: bands.js is the sample's one tagged asset, its tag the start of the
+    // SHA-256 of its bytes (app_pack.py, SAMPLE_TAGGED; webapp/tools/test_build.py holds the same digits).
+    static const uint8_t kBandsTag[APP_PACK_TAG_LEN] = {0x16, 0xa1, 0x25, 0x6e, 0x77, 0x9d, 0x4b, 0xf6};
+    static const uint8_t kNoTag[APP_PACK_TAG_LEN] = {0};
+    const uint8_t *tag = nullptr;
+    check(app_pack_find(&pack, "bands.js", &bytes, &size, &tag) && tag && std::memcmp(tag, kBandsTag, APP_PACK_TAG_LEN) == 0,
+          "bands.js: the tag the builder gave it");
+    check(app_pack_find(&pack, "app.html", &bytes, &size, &tag) && tag && std::memcmp(tag, kNoTag, APP_PACK_TAG_LEN) == 0,
+          "app.html: a page has none, zeros");
+    check(app_pack_find(&pack, "empty.json", &bytes, &size, &tag) && tag && std::memcmp(tag, kNoTag, APP_PACK_TAG_LEN) == 0,
+          "empty.json: nor an asset the builder was given no tag for");
+    check(app_pack_entry(&pack, 1, nullptr, nullptr, nullptr, &tag) && std::memcmp(tag, kBandsTag, APP_PACK_TAG_LEN) == 0,
+          "an entry by its index gives the same tag");
+    const std::string kept = ASSET_CACHE_KEPT, none = ASSET_CACHE_NONE;
+    check(cache_control(pack, "bands.js", "/bands.js?v=16a1256e779d4bf6") == kept, "asked for by that tag, it is kept");
+    check(cache_control(pack, "bands.js", "/bands.js?v=16a1256e779d4bf7") == none, "by another build's tag, not");
+    check(cache_control(pack, "bands.js", "/bands.js") == none, "nor with no tag");
+    check(cache_control(pack, "empty.json", "/empty.json?v=0000000000000000") == none,
+          "an asset with no tag is not kept, asked for by zeros");
+    check(cache_control(pack, "empty.json", "/empty.json?v=e3b0c44298fc1c14") == none,
+          "nor by the tag its bytes would have had");
+    check(cache_control(pack, "app.html", "/app.html?v=0000000000000000") == none, "nor a page");
 
     const char *name = nullptr;
-    check(app_pack_entry(&pack, 0, &name, &bytes, &size) && std::strcmp(name, "app.html") == 0, "entries in name order: 0");
-    check(app_pack_entry(&pack, 2, &name, &bytes, &size) && std::strcmp(name, "empty.json") == 0, "entries in name order: 2");
-    check(!app_pack_entry(&pack, 3, &name, &bytes, &size), "no entry past the count");
+    check(app_pack_entry(&pack, 0, &name, &bytes, &size, nullptr) && std::strcmp(name, "app.html") == 0, "entries in name order: 0");
+    check(app_pack_entry(&pack, 2, &name, &bytes, &size, nullptr) && std::strcmp(name, "empty.json") == 0, "entries in name order: 2");
+    check(!app_pack_entry(&pack, 3, &name, &bytes, &size, nullptr), "no entry past the count");
 
     // A pack in a flash slot: more bytes may be readable than the pack is long.
     std::vector<uint8_t> v = sample;
@@ -118,8 +154,12 @@ int main()
     check(why(v) == "magic", "another magic");
     check(app_pack_claimed_len(v.data()) == 0, "and its header claims no length");
     v = sample;
-    v[8] = 2;
-    check(why(v) == "format", "another format");
+    v[8] = 1;
+    check(why(v) == "format", "the format before this one, whose entries had no tag");
+    check(app_pack_claimed_len(v.data()) == 0, "and its header claims no length");
+    v = sample;
+    v[8] = 3;
+    check(why(v) == "format", "a format after it");
     v = sample;
     std::memset(&v[16], 'x', APP_PACK_BUILD_MAX);
     check(why(v) == "build", "a build id with no end");
