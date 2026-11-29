@@ -46,9 +46,9 @@ vm.createContext(sandbox);
 vm.runInContext([extractVar(src, 'SENT_TX_MAX'), extractVar(src, 'SENT_FULL_MS'), extractVar(src, 'SENT_RECENT_MS')].join('\n') + '\n' +
   "function esc(s) { return String(s == null ? '' : s).replace(/[&<>]/g, function (c) {" +
   " return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }\n" +
-  ['noteSentTx', 'sentShown', 'sentLineModel', 'fmtUtcSecs', 'decodeListOrder', 'sentLineHtml', 'fmtDuration', 'fmtAgo']
+  ['noteSentTx', 'sentShown', 'sentKept', 'sentLineModel', 'fmtUtcSecs', 'decodeListOrder', 'sentLineHtml', 'fmtDuration', 'fmtAgo']
     .map((n) => extractFunction(src, n)).join('\n'), sandbox);
-const { noteSentTx, sentShown, sentLineModel, decodeListOrder, sentLineHtml, SENT_TX_MAX } = sandbox;
+const { noteSentTx, sentShown, sentKept, sentLineModel, decodeListOrder, sentLineHtml, SENT_TX_MAX } = sandbox;
 
 let failed = 0;
 function check(name, fn) {
@@ -269,6 +269,12 @@ check('the line\'s time carries its age, counted from its slot\'s end as a decod
   const end = Date.now() - 12000;
   const html = sentLineHtml({ x: 'CQ KB2SLO EM10', md: 'FT8', ts: end, lenMs: 15000, st: 'sent' }, false);
   assert(html.indexOf('<span class=ago data-ts="' + end + '">12s ago</span>') !== -1, html);
+});
+
+check("Rows' What you sent off keeps only the lines not sent, which say why a slot was not counted", () => {
+  const lines = ['on', 'sent', 'stopped', 'notkeyed'].map((st, i) => ({ st: st, ts: i }));
+  assert.deepStrictEqual(sentKept(lines, true).map((l) => l.st), ['on', 'sent', 'stopped', 'notkeyed']);
+  assert.deepStrictEqual(sentKept(lines, false).map((l) => l.st), ['notkeyed']);
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

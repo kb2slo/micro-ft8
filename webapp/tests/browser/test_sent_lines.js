@@ -71,6 +71,15 @@ run(async (st) => {
   }, 10000);
   check('after a reload the lines are still there', !!kept, await listed(A));
 
+  // The Rows panel's What you sent, off: no line of ours is drawn, on B too; on again, they are back.
+  await A.rowsTap('show_sent');
+  const sentLines = (p) => p.evaluate(() => document.querySelectorAll('#opDecodeRows .dsent .sentline:not(.s-notkeyed)').length);
+  check('off: A draws no line of what we sent', await until(async () => (await sentLines(A)) === 0, 5000), await listed(A));
+  check('B follows the station', await until(async () => (await sentLines(B)) === 0, 20000), await listed(B));
+  await A.rowsTap('show_sent');
+  check('on again: the lines are back', await until(async () => (await sentLines(A)) > 0, 5000), await listed(A));
+  check('and B follows', await until(() => B.evaluate(() => showSent), 20000));
+
   // A station gone quiet keeps no decode slots: a line from long before is not drawn with none around it.
   const quiet = await B.evaluate(() => {
     const line = (x, agoMs) => ({ x: x, hz: 1000, md: 'FT8', ts: Date.now() - agoMs, lenMs: 15000, st: 'sent', reason: '' });

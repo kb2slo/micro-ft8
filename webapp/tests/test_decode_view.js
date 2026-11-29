@@ -127,6 +127,14 @@ assert.strictEqual(sandbox.decodeViewInForce(view({ mode: 'FT4' }), {}).mode, 'F
 sandbox.listening = [{ mode: 'FT8' }];
 assert.strictEqual(sandbox.decodeViewInForce(view({ mode: 'FT4' }), {}).mode, 'all', 'one channel: set aside');
 assert.strictEqual(sandbox.decodeModeFilterOn({}), false, 'and not offered');
+// With the worked marks off (Settings' Mark worked stations on decodes), the filter on them is set aside: a row it
+// hid shows, and the pill no longer names it.
+sandbox.listening = both;
+const offView = sandbox.decodeViewInForce(view({ need: 'new', mode: 'FT4' }), {}, false);
+eq([offView.need, offView.mode], ['all', 'FT4'], 'worked marks off: the marks filter set aside, the mode kept');
+eq(sandbox.decodeFilterLabel(offView), 'FT4 only', 'worked marks off: the pill names only what is in force');
+eq(sandbox.decodeViewInForce(view({ need: 'new' }), {}, true).need, 'new', 'worked marks on: in force');
+sandbox.listening = [{ mode: 'FT8' }];
 // The pill's label, and the sheet's pick.
 assert.strictEqual(sandbox.decodeFilterLabel(view({ mode: 'FT4' })), 'FT4 only');
 assert.strictEqual(sandbox.decodeFilterLabel(view({ mode: 'FT8', need: 'nodupes' })), 'Filters · 2');

@@ -65,11 +65,11 @@ function sandbox() {
     extractVar(src, 'olderSlots'), extractVar(src, 'olderSent'), extractVar(src, 'olderBefore'), extractVar(src, 'olderDone'),
     extractVar(src, 'olderLoading'), extractVar(src, 'olderSince'), extractVar(src, 'olderMoreInView'),
     extractVar(src, 'OLDER_ROWS_WANTED'), extractVar(src, 'OLDER_PAGES_MAX'), extractVar(src, 'olderCarry'),
-    extractVar(src, 'SENT_RECENT_MS'),
+    extractVar(src, 'SENT_RECENT_MS'), extractVar(src, 'olderViewKey'),
     ...['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory',
       'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable',
       'replyOpenSlots', 'expireReplyRows', 'mergeRingSent',
-      'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown']
+      'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown', 'dropOlderNowLive']
       .map((n) => extractFunction(src, n)),
   ].join('\n'), box);
   return box;
@@ -331,6 +331,43 @@ function heldSlot(box, si, n) {
     const model = vm.runInContext('(' + extractFunction(src, 'sentLineModel') + ')', vm.createContext({ fmtUtcSecs: () => '' }));
     assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, ring: 1 }, false).note, '', 'a ring Stopped line: no note');
     assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, endMs: 6000 }, false).note, 'Ended 6 s in', 'a live one keeps its time');
+  }
+
+  // ---- A slot the history took before the window's fill made it live leaves the history ----
+  {
+    const box = sandbox();
+    box.decodeSlots = [111, 110].map((si) => heldSlot(box, si, 1));
+    box.olderSlots = [109, 108, 100].map((si) => heldSlot(box, si, 1));  // the history's first read got there first
+    box.olderViewKey = 'drawn';
+    box.olderSent = [{ x: 'K1ABC KB2SLO 73', md: 'FT8', ts: 109 * 15000 + 15000, lenMs: 15000, st: 'sent', ring: 1 },
+      { x: 'CQ KB2SLO FN20', md: 'FT8', ts: 101 * 15000, lenMs: 15000, st: 'sent', ring: 1 }];
+    box.sentTx = [box.olderSent[0]];  // the fill merged the ring's line into the live list's
+    const ring = [];
+    let s = 10;
+    for (let si = 111; si >= 104; si--) ring.push(row(s--, si, 'CQ R' + si + 'A FN20'));
+    box.pages = [{ ok: true, decodes: ring, more: 0 }];
+    await box.fillDecodeHistory();
+    assert.deepStrictEqual(Array.from(box.decodeSlots, (sl) => sl.ts / 15000 - 1), [111, 110, 109, 108, 107, 106, 105, 104],
+      'the fill puts the window in the live list');
+    assert.deepStrictEqual(Array.from(box.olderSlots, (sl) => sl.ts / 15000 - 1), [100], 'and the history keeps only what is older');
+    assert.deepStrictEqual(Array.from(box.olderSent, (l) => l.x), ['CQ KB2SLO FN20'], 'and the sent line the live list shows');
+    assert.strictEqual(box.olderViewKey, '', 'so the history is drawn again');
+  }
+
+  // ---- A slot aging out of the two minutes that the history already holds takes that place, not a second ----
+  {
+    const box = sandbox();
+    vm.runInContext('ageIntoOlder = ' + extractFunction(src, 'ageIntoOlder') + ';', box);
+    box.decodeDrawCtx = () => ({});
+    box.decodeViewKey = () => 'k';
+    box.renderOlderDecodes = () => { box.redrawn = true; };
+    box.olderSlots = [heldSlot(box, 104, 1), heldSlot(box, 100, 1)];
+    box.olderViewKey = 'k';
+    const live = heldSlot(box, 104, 2);
+    box.ageIntoOlder([live]);
+    assert.deepStrictEqual(Array.from(box.olderSlots, (sl) => sl.ts / 15000 - 1), [104, 100], 'once, not twice');
+    assert.strictEqual(box.olderSlots[0], live, 'the live copy, which carries the decode IDs');
+    assert.strictEqual(box.redrawn, true, 'and the history is drawn again');
   }
 
   console.log('test_decode_history: ok');

@@ -214,6 +214,20 @@ same(P.heardBy(s, 'near'), [
 same(P.heardBy(s, 'W1AW'), [], 'heard by: a station that never reported us');
 same(P.heardBy(null, 'NEAR'), [], 'heard by: no call set');
 
+// The mark on a decode row: this band, within half an hour, newest first; never a spot from the future.
+same(P.heardOn(s, 'near', '20m', T0 + 10 * MIN), T0 + 9 * MIN, 'heard on: the newest spot on the band');
+same(P.heardOn(s, 'NEAR', '40M', T0 + 10 * MIN), T0 + 7 * MIN, 'heard on: the band matched in any case');
+same(P.heardOn(s, 'NEAR', '15m', T0 + 10 * MIN), null, 'heard on: not on another band');
+same(P.heardOn(s, 'W1AW', '20m', T0 + 10 * MIN), null, 'heard on: a station that never reported us');
+same(P.heardOn(s, 'NEAR', '20m', T0 + 9 * MIN + P.HEARD_MARK_MS), T0 + 9 * MIN, 'heard on: still at half an hour');
+same(P.heardOn(s, 'NEAR', '20m', T0 + 9 * MIN + P.HEARD_MARK_MS + 1), null, 'heard on: gone after half an hour');
+same(P.heardOn(null, 'NEAR', '20m', T0), null, 'heard on: no call set');
+{
+  const p = P.newState('KB2SLO');
+  P.addSpots(p, [{ rx: 'F5OYA.P', grid: '', band: '20m', mode: 'FT8', snr: -3, hz: 0, t: T0 }]);
+  same(P.heardOn(p, 'f5oya/p', '20m', T0 + MIN), T0, "heard on: a '/' in the decode's call is the feed's '.'");
+}
+
 s = P.newState('KB2SLO');
 P.noteTx(s, T0);
 P.listenStart(s, T0 + 5 * MIN);

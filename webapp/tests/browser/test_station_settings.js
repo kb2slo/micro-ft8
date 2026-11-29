@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Settings that live on the station (docs/architecture/webapp.md, Settings that live on the station), end to
-// end in three browsers on one simulated station: A and B paired, C never. The display settings and the CQ
-// row's mode set in one show in the others; theme stays in its browser; a browser that is not paired cannot
+// end in three browsers on one simulated station: A and B paired, C never. The display settings (Settings'
+// units, the Decodes bar's Rows panel) and the CQ row's mode set in one show in the others; theme stays in its browser; a browser that is not paired cannot
 // change them and is put back; the QRZ key is masked on every open config read, read whole only with the
 // token, and sent whole to the relay, which is stood in for, by a paired browser alone.
 'use strict';
@@ -25,19 +25,24 @@ run(async (st) => {
   // A fresh station's defaults.
   const A = await st.browser('A', { relay });
   await A.settings('device');
-  check('defaults: km, bearing off, queue marks on', (await A.inputValue('#dist_unit')) === 'km'
-    && !(await A.isChecked('#show_bearing')) && (await A.isChecked('#show_queue_marks')));
+  check('defaults: km', (await A.inputValue('#dist_unit')) === 'km');
   check('the page is headed Display', (await A.textContent('#setp-device h2')) === 'Display');
+  check('Display says where the row options went', /Rows/.test(await A.textContent('#setp-device')));
+  check('defaults: bearing off, queue marks and what we sent on', !(await A.rowsOn('show_bearing'))
+    && (await A.rowsOn('queue_marks')) && (await A.rowsOn('show_sent')));
 
-  // A changes the three; the station keeps them. Theme stays in A.
+  // A changes four; the station keeps them. Theme stays in A.
+  await A.settings('device');
   await A.selectOption('#dist_unit', 'mi');
-  await A.click('label:has(#show_bearing)');
-  await A.click('label:has(#show_queue_marks)');
+  await A.rowsTap('show_bearing');
+  await A.rowsTap('queue_marks');
+  await A.rowsTap('show_sent');
   const kept = await until(async () => {
     const c = await st.station();
-    return c.dist_unit === 'mi' && c.show_bearing === '1' && c.queue_marks === '0';
+    return c.dist_unit === 'mi' && c.show_bearing === '1' && c.queue_marks === '0' && c.show_sent === '0';
   }, 5000);
-  check('the station holds mi, bearing on, marks off', kept, await st.station());
+  check('the station holds mi, bearing on, marks off, sent lines off', kept, await st.station());
+  await A.settings('device');
   await A.selectOption('#theme_pref', 'dark');
   check('theme is not sent to the station', (await st.station()).theme === undefined);
 
@@ -47,8 +52,9 @@ run(async (st) => {
   // sending by itself never sent, leaving "1 to send").
   const B = await st.browser('B', { relay, slowConfig: 1500, relayDelay: 1500 });
   await B.settings('device');
-  check('B shows mi, bearing on, marks off', (await B.inputValue('#dist_unit')) === 'mi'
-    && (await B.isChecked('#show_bearing')) && !(await B.isChecked('#show_queue_marks')));
+  check('B shows mi', (await B.inputValue('#dist_unit')) === 'mi');
+  check('B shows bearing on, marks off, sent lines off', (await B.rowsOn('show_bearing'))
+    && !(await B.rowsOn('queue_marks')) && !(await B.rowsOn('show_sent')));
   check('B keeps its own theme', (await B.evaluate(() => document.documentElement.getAttribute('data-theme'))) === null
     && (await A.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark');
   await B.evaluate(() => showView('operate'));
