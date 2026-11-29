@@ -612,6 +612,7 @@ button.dlink{border:0;background:transparent;padding:0;font:inherit;cursor:point
 .wflag-dupe{background:color-mix(in srgb, GrayText 20%, transparent);color:GrayText}
 .wflag-worked{color:GrayText;border:1px solid color-mix(in srgb, GrayText 40%, transparent)}
 .wflag-newband,.wflag-new{background:color-mix(in srgb, LinkText 14%, transparent);color:LinkText}
+.wflag-heard{color:var(--accent);border:1px solid color-mix(in srgb, var(--accent) 45%, transparent);font-weight:600}
 
 /* ---- settings ---- */
 /* Same flat, hairline-divided list language as Operate's #opQueue/#opDecodes
@@ -1256,6 +1257,12 @@ function bootDone() {
         <div class=setrow>
           <label class=fld><span>Mark decodes about stations in the queue</span><input type=checkbox class=sw id=show_queue_marks></label>
         </div>
+        <div class=setrow>
+          <label class=fld><span>Mark worked stations on decodes</span><input type=checkbox class=sw id=show_worked_marks></label>
+        </div>
+        <div class=setrow>
+          <label class=fld><span>Mark stations that heard you (PSKReporter)</span><input type=checkbox class=sw id=show_heard_marks></label>
+        </div>
         <p class=setnote>Saved on the station, so every phone shows the same.</p>
 
         <div class="hd sep">Appearance</div>
@@ -1592,7 +1599,9 @@ function bootDone() {
     <h2 id=dvFilterTitle>Filter decodes</h2>
     <button type=button class=dvfopt data-key=reply role=checkbox aria-checked=false><span class=dvfbox></span><span class=dvftext>Replyable<small>CQs and closing 73s</small></span></button>
     <button type=button class=dvfopt data-key=park role=checkbox aria-checked=false><span class=dvfbox></span><span class=dvftext>POTA/SOTA<small>CQ POTA and CQ SOTA only</small></span></button>
-    <!-- The marks on decodes (workedMark()), one choice: each hides what the one before it hid. -->
+    <!-- The marks on decodes (workedMark()), one choice: each hides what the one before it hid. Hidden with the marks
+         (Settings' Mark worked stations on decodes). -->
+    <div id=dvFilterWorked>
     <div id=dvFilterNeed role=radiogroup aria-label="Worked before">
       <button type=button class="dvfopt dvfseg" data-need=all role=radio aria-checked=true>All</button>
       <button type=button class="dvfopt dvfseg" data-need=nodupes role=radio aria-checked=false>No dupes</button>
@@ -1601,6 +1610,7 @@ function bootDone() {
     </div>
     <p id=dvNeedNote class=dvfnote></p>
     <p class=dvfnote>FT8 and FT4 count as one mode. QSOs imported from QRZ count too.</p>
+    </div>
     <!-- Shown only while both channels are listened to (decodeModeFilterOn()): one row of three, pick one. -->
     <div id=dvFilterMode role=radiogroup aria-label=Mode hidden>
       <button type=button class="dvfopt dvfseg" data-mode=all role=radio aria-checked=true>Both</button>
@@ -4950,6 +4960,8 @@ function enableWrites(on) {
 document.getElementById('dist_unit').onchange = function () { setDistUnit(this.value); };
 document.getElementById('show_bearing').onchange = function () { setShowBearing(this.checked); };
 document.getElementById('show_queue_marks').onchange = function () { setShowQueueMarks(this.checked); };
+document.getElementById('show_worked_marks').onchange = function () { setShowWorkedMarks(this.checked); };
+document.getElementById('show_heard_marks').onchange = function () { setShowHeardMarks(this.checked); };
 // The station's, like the display switches: a write that does not land puts back what it holds.
 document.getElementById('pskr_report').onchange = function () {
   putStationPref('pskr_report=' + (this.value === '1' ? '1' : '0'), 'Setting PSKReporter…');
@@ -5976,6 +5988,12 @@ function fmtDuration(totalSeconds) {
 // again on every tick() while its view is on screen (refreshVisibleAgo()
 // below) so it keeps counting up instead of freezing at whatever it read
 // when the row last rendered.
+// The heard-you mark's words (webapp.md, Who hears me): whole minutes since the spot, as the maintainer asked
+// (2026-11-28), "Heard you 3m ago"; under a minute, "Heard you <1m ago".
+function heardMarkText(ts, nowMs) {
+  var m = Math.floor((nowMs - ts) / 60000);
+  return 'Heard you ' + (m < 1 ? '<1m' : m + 'm') + ' ago';
+}
 function fmtAgo(ts) {
   var secs = (Date.now() - ts) / 1000;
   return secs < 1 ? 'just now' : fmtDuration(secs) + ' ago';
@@ -6086,9 +6104,11 @@ var DV_NEED_HIDES = { all: [], nodupes: ['dupe'], needed: ['dupe', 'worked'], ne
 function decodeModeFilterOn(cfg) {
   return listenedChannels(cfg).length > 1;
 }
-// The view decodes are drawn with: the saved one, its mode filter set aside while one channel is listened to.
-function decodeViewInForce(view, cfg) {
-  return decodeModeFilterOn(cfg) ? view : Object.assign({}, view, { mode: 'all' });
+// The view decodes are drawn with: the saved one, its mode filter set aside while one channel is listened to, and
+// its filter on the worked marks while they are not shown (workedOn false: Settings' Mark worked stations on decodes).
+function decodeViewInForce(view, cfg, workedOn) {
+  var v = decodeModeFilterOn(cfg) ? view : Object.assign({}, view, { mode: 'all' });
+  return workedOn === false ? Object.assign({}, v, { need: 'all' }) : v;
 }
 
 // The bar shows once any decode is listed, counting rows a filter hides: shown only
@@ -6368,6 +6388,7 @@ var DV_PANELS = {
     // The mode rows are a radio group inside the pick-any sheet, there only while both channels are listened to.
     fill: function (rows) {
       document.getElementById('dvFilterMode').hidden = !decodeModeFilterOn(lastCfg);
+      document.getElementById('dvFilterWorked').hidden = !showWorkedMarks;
       rows.forEach(function (b) {
         var on = b.dataset.mode ? decodeView.mode === b.dataset.mode
           : b.dataset.need ? decodeView.need === b.dataset.need : !!decodeView[b.dataset.key];
@@ -6472,7 +6493,7 @@ function renderDecodeControls() {
   var sort = document.getElementById('dvSort');
   sort.textContent = DV_SORT_LABELS[decodeView.sort] || 'Sort';
   sort.setAttribute('aria-pressed', decodeView.sort !== 'default' ? 'true' : 'false');
-  renderDecodeFilter(document.getElementById('dvFilter'), decodeViewInForce(decodeView, lastCfg));
+  renderDecodeFilter(document.getElementById('dvFilter'), decodeViewInForce(decodeView, lastCfg, showWorkedMarks));
 }
 
 // ===================== Operate: activation progress (webapp.md, Activation progress) =====================
@@ -6577,7 +6598,7 @@ function flushDeferredDecodes() {
 // What a draw of the decode list reads, the same for the live two minutes and the history under it.
 function decodeDrawCtx(nowMs) {
   return { nowMs: nowMs, actRefs: parseActRefs(lastCfg), qcalls: showQueueMarks ? queuedCalls() : [], myCall: lastCfg.call,
-           viewNow: decodeViewInForce(decodeView, lastCfg), bothModes: decodeModeFilterOn(lastCfg) };
+           viewNow: decodeViewInForce(decodeView, lastCfg, showWorkedMarks), bothModes: decodeModeFilterOn(lastCfg) };
 }
 // The slots as the view shows them, each with the rows its filters keep; `hidden` counts the rest.
 function decodeShownSlots(slots, ctx) {
@@ -6624,8 +6645,14 @@ function decodeEntriesHtml(entries, ctx, leadingDivider) {
       // its own fetch, so the badge just appears on a later redraw.
       var shortLoc = theirGrid ? CallInfo.shortLocation(theirGrid) : '';
       var flags = '';
-      var mark = senderCall ? workedMark(d.wk) : '';
+      var mark = senderCall && showWorkedMarks ? workedMark(d.wk) : '';
       if (mark) flags += '<span class="wflag wflag-' + mark + '">' + WORKED_MARK_TEXT[mark] + '</span>';
+      // When PSKReporter last had the sender hearing us on this band (webapp.md, Who hears me); the age counts on.
+      var heardT = senderCall && showHeardMarks ? PskrCore.heardOn(PskrLive.state(), senderCall, slotBand, nowMs) : null;
+      if (heardT !== null) {
+        flags += '<span class="wflag wflag-heard hago" data-ts="' + heardT + '" title="PSKReporter: this station heard you">' +
+          heardMarkText(heardT, nowMs) + '</span>';
+      }
       if (actRefs.length && senderCall) {
         var badge = spotBadgeLabel(CallInfo.activeSpotFor(senderCall), actRefs);
         if (badge) flags += '<span class="wflag wflag-act">' + esc(badge) + '</span>';
@@ -7179,7 +7206,7 @@ var OLDER_ROWS_WANTED = 72;
 var OLDER_PAGES_MAX = 40;                   // two minutes of full slots are 32 pages: past them in one load
 
 function decodeViewKey(ctx) {
-  return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks]);
+  return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks, showWorkedMarks, showHeardMarks]);
 }
 function olderStarted() {
   return olderSlots.length > 0 || olderSent.length > 0;
@@ -7629,20 +7656,31 @@ function greatCircle(a, b) {
 var distUnit = 'km'; // 'km' or 'mi'
 var showBearing = false;
 var showQueueMarks = true;
+// Whether decode rows carry the worked marks (workedMark()), and with them the Decodes filter on them; and whether they
+// say when PSKReporter last had the sender hearing us (heardMarkText()).
+var showWorkedMarks = true;
+var showHeardMarks = true;
 // Takes the settings from a config reply, and redraws what they change; at boot (`quiet`), before
 // anything is drawn, it only takes them.
 function applyStationPrefs(cfg, quiet) {
   var unit = cfg.dist_unit === 'mi' ? 'mi' : 'km';
   var bearing = cfg.show_bearing === '1';
   var marks = cfg.queue_marks !== '0';
-  var changed = unit !== distUnit || bearing !== showBearing || marks !== showQueueMarks;
+  var worked = cfg.worked_marks !== '0';
+  var heard = cfg.heard_marks !== '0';
+  var changed = unit !== distUnit || bearing !== showBearing || marks !== showQueueMarks ||
+    worked !== showWorkedMarks || heard !== showHeardMarks;
   distUnit = unit;
   showBearing = bearing;
   showQueueMarks = marks;
+  showWorkedMarks = worked;
+  showHeardMarks = heard;
   CallInfo.setDistUnit(distUnit);
   document.getElementById('dist_unit').value = distUnit;
   document.getElementById('show_bearing').checked = showBearing;
   document.getElementById('show_queue_marks').checked = showQueueMarks;
+  document.getElementById('show_worked_marks').checked = showWorkedMarks;
+  document.getElementById('show_heard_marks').checked = showHeardMarks;
   document.getElementById('pskr_report').value = cfg.pskr_report === '1' ? '1' : '0';
   if (cfg.cq_mode === 'FT8' || cfg.cq_mode === 'FT4') cqMode = cfg.cq_mode;
   if (changed && !quiet) {
@@ -7673,6 +7711,16 @@ function setShowQueueMarks(on) {
   renderDecodes();
   renderQueue();
   putStationPref('queue_marks=' + (showQueueMarks ? '1' : '0'), 'Setting queue marks…');
+}
+function setShowWorkedMarks(on) {
+  showWorkedMarks = !!on;
+  renderDecodes();
+  putStationPref('worked_marks=' + (showWorkedMarks ? '1' : '0'), 'Setting worked marks…');
+}
+function setShowHeardMarks(on) {
+  showHeardMarks = !!on;
+  renderDecodes();
+  putStationPref('heard_marks=' + (showHeardMarks ? '1' : '0'), 'Setting heard-you marks…');
 }
 function setDistUnit(v) {
   if (v !== 'km' && v !== 'mi') return;
@@ -8104,7 +8152,11 @@ function renderPskr() {
 PskrLive.start({
   call: function () { return lastCfg.call; },
   want: function () { return currentView === 'tools' || pskrListOpen(); },
-  changed: renderPskr
+  // A new spot can mark a decode already listed (heardMarkText()).
+  changed: function (what) {
+    renderPskr(what);
+    if (what === 'spots' && showHeardMarks) renderDecodes();
+  }
 });
 
 // ---- Callsign info modal (Operate + QSOs) ----
@@ -9301,6 +9353,9 @@ function refreshVisibleAgo() {
     .forEach(function (el) {
       el.textContent = fmtAgo(parseInt(el.getAttribute('data-ts'), 10));
     });
+  VIEW_CONTAINERS[currentView].querySelectorAll('.hago[data-ts]').forEach(function (el) {
+    el.textContent = heardMarkText(parseInt(el.getAttribute('data-ts'), 10), Date.now());
+  });
 }
 
 // Flips CAT/Audio/Link to the "stale" glyph once we've gone too long since

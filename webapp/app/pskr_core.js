@@ -273,6 +273,23 @@ var PskrCore = (function () {
       .map(function (r) { return { band: r.band, snr: r.snr, t: r.t, count: r.count, grid: r.grid }; });
   }
 
+  // How long a spot of us marks its receiver's decodes (webapp.md, Who hears me): a station that copied us half an
+  // hour ago on this band likely still can; the same station on another band, or longer ago, says little.
+  var HEARD_MARK_MS = 30 * 60000;
+  // The newest time `call` reported us on `band` within HEARD_MARK_MS of `now`, or null: the mark on its decode row.
+  // Only ever a yes: no spot means not known (no page listened, or it did not report), never "cannot hear you".
+  // A '/' in a call is matched to the feed's '.' (topicFor()).
+  function heardOn(state, call, band, now) {
+    if (!state || !call || !band) return null;
+    var c = String(call).toUpperCase().replace(/\//g, '.'), b = String(band).toLowerCase();
+    for (var i = 0; i < state.spots.length; i++) { // newest first
+      var sp = state.spots[i];
+      if (now - sp.t > HEARD_MARK_MS) return null;
+      if (sp.t <= now && String(sp.rx).replace(/\//g, '.') === c && String(sp.band).toLowerCase() === b) return sp.t;
+    }
+    return null;
+  }
+
   function hm(ms) {
     var d = new Date(ms);
     return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
@@ -291,6 +308,7 @@ var PskrCore = (function () {
     spotOf: spotOf, spotKey: spotKey,
     newState: newState, restore: restore, addSpots: addSpots, noteTx: noteTx, listenStart: listenStart,
     listenAlive: listenAlive, prune: prune, wanted: wanted, gaps: gaps, rows: rows,
-    sortBands: sortBands, bandsIn: bandsIn, hourFacts: hourFacts, receivers: receivers, heardBy: heardBy, gapLabel: gapLabel
+    sortBands: sortBands, bandsIn: bandsIn, hourFacts: hourFacts, receivers: receivers, heardBy: heardBy, gapLabel: gapLabel,
+    HEARD_MARK_MS: HEARD_MARK_MS, heardOn: heardOn
   };
 })();
