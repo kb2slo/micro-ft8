@@ -208,6 +208,7 @@ enum class StationKey {
     QueueMarks,
     WorkedMarks,
     HeardMarks,
+    ShowSent,
     PskrReport,
     Unknown,
 };
@@ -242,6 +243,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "queue_marks") return StationKey::QueueMarks;
     if (name == "worked_marks") return StationKey::WorkedMarks;
     if (name == "heard_marks") return StationKey::HeardMarks;
+    if (name == "show_sent") return StationKey::ShowSent;
     if (name == "pskr_report") return StationKey::PskrReport;
     return StationKey::Unknown;
 }
@@ -279,6 +281,7 @@ const char* pref_check(StationKey key, const std::string& v)
         case StationKey::QueueMarks:
         case StationKey::WorkedMarks:
         case StationKey::HeardMarks:
+        case StationKey::ShowSent:
         case StationKey::PskrReport:
             return v == "0" || v == "1" ? nullptr : "the switch is 0 or 1";
         default:
@@ -395,6 +398,7 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
         case StationKey::QueueMarks:
         case StationKey::WorkedMarks:
         case StationKey::HeardMarks:
+        case StationKey::ShowSent:
         case StationKey::PskrReport: {
             // A bad value keeps the old; the main board refuses it before it gets here
             // (station_pref_refusal()).
@@ -411,6 +415,7 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
             if (key == StationKey::QueueMarks) io->queue_marks = (v == "1");
             if (key == StationKey::WorkedMarks) io->worked_marks = (v == "1");
             if (key == StationKey::HeardMarks) io->heard_marks = (v == "1");
+            if (key == StationKey::ShowSent) io->show_sent = (v == "1");
             if (key == StationKey::PskrReport) io->pskr_report = (v == "1");
             break;
         }
@@ -576,6 +581,7 @@ std::string station_serialize(const StationSettings& in)
     put_int(out, "queue_marks", in.queue_marks ? 1 : 0);
     put_int(out, "worked_marks", in.worked_marks ? 1 : 0);
     put_int(out, "heard_marks", in.heard_marks ? 1 : 0);
+    put_int(out, "show_sent", in.show_sent ? 1 : 0);
     put_int(out, "pskr_report", in.pskr_report ? 1 : 0);
     return out;
 }

@@ -803,6 +803,7 @@ function bootDone() {
       <div id=dvBar aria-label=Decodes role=toolbar hidden>
         <button id=dvSort type=button aria-pressed=false aria-haspopup=dialog>Sort</button>
         <button id=dvFilter type=button aria-pressed=false aria-haspopup=dialog>Filter</button>
+        <button id=dvRows type=button aria-pressed=false aria-haspopup=dialog>Rows</button>
         <span id=dvHidden></span>
       </div>
       <div id=opDecodeRows></div>
@@ -1251,19 +1252,8 @@ function bootDone() {
             </select>
           </label>
         </div>
-        <div class=setrow>
-          <label class=fld><span>Show the bearing on decode rows</span><input type=checkbox class=sw id=show_bearing></label>
-        </div>
-        <div class=setrow>
-          <label class=fld><span>Mark decodes about stations in the queue</span><input type=checkbox class=sw id=show_queue_marks></label>
-        </div>
-        <div class=setrow>
-          <label class=fld><span>Mark worked stations on decodes</span><input type=checkbox class=sw id=show_worked_marks></label>
-        </div>
-        <div class=setrow>
-          <label class=fld><span>Mark stations that heard you (PSKReporter)</span><input type=checkbox class=sw id=show_heard_marks></label>
-        </div>
-        <p class=setnote>Saved on the station, so every phone shows the same.</p>
+        <p class=setnote>Saved on the station, so every phone shows the same. What decode rows show is under
+          <b>Rows</b>, beside Sort and Filter on Operate.</p>
 
         <div class="hd sep">Appearance</div>
         <div class=setrow>
@@ -1590,6 +1580,20 @@ function bootDone() {
       <button type=button class=dvfopt data-key=near role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Nearest<small>Closest to your grid first</small></span></button>
       <button type=button class=dvfopt data-key=far role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Farthest<small>Farthest first, for DX</small></span></button>
     </div>
+  </div>
+</div>
+<!-- What decode rows show (DV_ROW_PREFS): the station's, each taking effect when touched, so no Apply. -->
+<div id=dvRowsSheet class=dvpanel role=dialog aria-modal=true aria-labelledby=dvRowsTitle hidden>
+  <div class=dvpback></div>
+  <div class=dvpcaret></div>
+  <div class=dvpcard>
+    <h2 id=dvRowsTitle>Decode rows</h2>
+    <button type=button class=dvfopt data-pref=show_bearing role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>Bearing<small>Beside the distance</small></span></button>
+    <button type=button class=dvfopt data-pref=queue_marks role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>Queue marks<small>Decodes about stations in your queue, kept in view</small></span></button>
+    <button type=button class=dvfopt data-pref=worked_marks role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>Worked marks<small>Dupe, Worked, New on band, New, and the filter on them</small></span></button>
+    <button type=button class=dvfopt data-pref=heard_marks role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>Heard you<small>Stations PSKReporter says heard you, and how long ago</small></span></button>
+    <button type=button class=dvfopt data-pref=show_sent role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>What you sent<small>Your transmissions among the decodes. Not sent always shows</small></span></button>
+    <p class=dvfnote>Saved on the station, so every phone shows the same.</p>
   </div>
 </div>
 <div id=dvFilterSheet class=dvpanel role=dialog aria-modal=true aria-labelledby=dvFilterTitle hidden>
@@ -4958,10 +4962,6 @@ function enableWrites(on) {
   document.getElementById('apReset').disabled = !on;
 }
 document.getElementById('dist_unit').onchange = function () { setDistUnit(this.value); };
-document.getElementById('show_bearing').onchange = function () { setShowBearing(this.checked); };
-document.getElementById('show_queue_marks').onchange = function () { setShowQueueMarks(this.checked); };
-document.getElementById('show_worked_marks').onchange = function () { setShowWorkedMarks(this.checked); };
-document.getElementById('show_heard_marks').onchange = function () { setShowHeardMarks(this.checked); };
 // The station's, like the display switches: a write that does not land puts back what it holds.
 document.getElementById('pskr_report').onchange = function () {
   putStationPref('pskr_report=' + (this.value === '1' ? '1' : '0'), 'Setting PSKReporter…');
@@ -5723,6 +5723,11 @@ function expireSentLines() {
 
 // What a line says: the label, with the mode while two channels are listened to; a note under it for
 // one that did not go out whole; and its slot's start, as WSJT-X's UTC column has it.
+// The lines drawn: all of them, or with Rows' What you sent off only those not sent, which say why a slot was not
+// counted (webapp.md, What we sent).
+function sentKept(sents, on) {
+  return on ? sents : sents.filter(function (s) { return s.st === 'notkeyed'; });
+}
 function sentLineModel(s, both) {
   var word = { on: 'Sending', sent: 'Sent', stopped: 'Stopped', notkeyed: 'Not sent' }[s.st] || 'Sent';
   var note = s.st === 'notkeyed' ? 'Not counted: ' + (s.reason || 'could not key')
@@ -6372,8 +6377,24 @@ var DV_SORT_LABELS = { default: 'Sort', snr: 'Strongest', near: 'Nearest', far: 
 
 // A panel holds its choices in the rows' aria-checked; fill() and apply() move them between the rows and
 // decodeView. Sort is pick-one and a menu (menu: true): a tap on a row sets it and closes, a tap outside
-// closes unchanged. Filter is pick-any and waits for Apply or Cancel; a tap outside does nothing.
+// closes unchanged. Filter is pick-any and waits for Apply or Cancel; a tap outside does nothing. Rows is the
+// station's settings (live: true): each switch acts when touched, as Operate's controls do, and a tap outside
+// closes it.
 var DV_PANELS = {
+  dvRows: {
+    sheet: 'dvRowsSheet',
+    live: true,
+    fill: function (rows) {
+      var prefs = rowPrefs();
+      rows.forEach(function (b) { b.setAttribute('aria-checked', prefs[b.dataset.pref] ? 'true' : 'false'); });
+    },
+    tap: function (rows, b) {
+      var on = b.getAttribute('aria-checked') !== 'true';
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+      setRowPref(b.dataset.pref, on);
+    },
+    apply: function () {},
+  },
   dvSort: {
     sheet: 'dvSortSheet',
     menu: true,
@@ -6474,7 +6495,7 @@ Object.keys(DV_PANELS).forEach(function (pillId) {
   rows.forEach(function (b) {
     b.onclick = function () { panel.tap(rows, b); if (panel.menu) closeDvPanel(true); };
   });
-  if (panel.menu) {
+  if (panel.menu || panel.live) {
     // The sheet itself is the clear layer over the bar and the dimmed area below it.
     sheet.addEventListener('click', function (ev) {
       if (ev.target === sheet || ev.target.classList.contains('dvpback')) closeDvPanel(false);
@@ -6494,6 +6515,7 @@ function renderDecodeControls() {
   sort.textContent = DV_SORT_LABELS[decodeView.sort] || 'Sort';
   sort.setAttribute('aria-pressed', decodeView.sort !== 'default' ? 'true' : 'false');
   renderDecodeFilter(document.getElementById('dvFilter'), decodeViewInForce(decodeView, lastCfg, showWorkedMarks));
+  document.getElementById('dvRows').setAttribute('aria-pressed', decodeRowsChanged(rowPrefs()) ? 'true' : 'false');
 }
 
 // ===================== Operate: activation progress (webapp.md, Activation progress) =====================
@@ -6697,8 +6719,9 @@ function renderDecodesNow() {
   document.getElementById('dvHidden').textContent = total ? (total - shown.hidden) + '/' + total : '';
   document.getElementById('dvBar').hidden = !decodeBarShown(decodeSlots);
   // What we sent, among them by time (webapp.md, What we sent): no filter hides it, and it takes no tap.
-  var sents = sentShown(sentTx, decodeSlots, nowMs);
-  sentDrawn = sents.length;
+  var allSents = sentShown(sentTx, decodeSlots, nowMs);
+  sentDrawn = allSents.length;  // all of them, as the tick counts them, so hiding them does not redraw every tick
+  var sents = sentKept(allSents, showSent);
   rows.innerHTML = decodeEntriesHtml(decodeListOrder(shown.slots, sents), ctx, false);
   // The history is drawn once, but again when the view it was drawn under changes (a filter, the sort, a setting).
   if (olderViewKey !== decodeViewKey(ctx)) renderOlderDecodes(ctx);
@@ -7206,7 +7229,7 @@ var OLDER_ROWS_WANTED = 72;
 var OLDER_PAGES_MAX = 40;                   // two minutes of full slots are 32 pages: past them in one load
 
 function decodeViewKey(ctx) {
-  return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks, showWorkedMarks, showHeardMarks]);
+  return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks, showWorkedMarks, showHeardMarks, showSent]);
 }
 function olderStarted() {
   return olderSlots.length > 0 || olderSent.length > 0;
@@ -7229,7 +7252,7 @@ function renderOlderDecodes(ctx) {
   var el = document.getElementById('opDecodeOlder');
   if (!el) return;
   el.innerHTML = olderSlots.length || olderSent.length
-    ? decodeEntriesHtml(decodeListOrder(decodeShownSlots(olderSlots, ctx).slots, olderSent), ctx, true) : '';
+    ? decodeEntriesHtml(decodeListOrder(decodeShownSlots(olderSlots, ctx).slots, sentKept(olderSent, showSent)), ctx, true) : '';
 }
 function renderOlderMore() {
   var more = document.getElementById('opDecodeMore');
@@ -7660,6 +7683,18 @@ var showQueueMarks = true;
 // say when PSKReporter last had the sender hearing us (heardMarkText()).
 var showWorkedMarks = true;
 var showHeardMarks = true;
+// Whether the decode list shows our transmissions (webapp.md, What we sent); Not sent shows either way (sentKept()).
+var showSent = true;
+// The Rows panel's options, as the station keys them, and each one's default: the pill is filled while any differs.
+var DV_ROW_PREFS = { show_bearing: false, queue_marks: true, worked_marks: true, heard_marks: true, show_sent: true };
+function rowPrefs() {
+  return { show_bearing: showBearing, queue_marks: showQueueMarks, worked_marks: showWorkedMarks,
+           heard_marks: showHeardMarks, show_sent: showSent };
+}
+// How many of `prefs` differ from DV_ROW_PREFS.
+function decodeRowsChanged(prefs) {
+  return Object.keys(DV_ROW_PREFS).filter(function (k) { return !!prefs[k] !== DV_ROW_PREFS[k]; }).length;
+}
 // Takes the settings from a config reply, and redraws what they change; at boot (`quiet`), before
 // anything is drawn, it only takes them.
 function applyStationPrefs(cfg, quiet) {
@@ -7668,19 +7703,18 @@ function applyStationPrefs(cfg, quiet) {
   var marks = cfg.queue_marks !== '0';
   var worked = cfg.worked_marks !== '0';
   var heard = cfg.heard_marks !== '0';
+  var sent = cfg.show_sent !== '0';
   var changed = unit !== distUnit || bearing !== showBearing || marks !== showQueueMarks ||
-    worked !== showWorkedMarks || heard !== showHeardMarks;
+    worked !== showWorkedMarks || heard !== showHeardMarks || sent !== showSent;
   distUnit = unit;
   showBearing = bearing;
   showQueueMarks = marks;
   showWorkedMarks = worked;
   showHeardMarks = heard;
+  showSent = sent;
   CallInfo.setDistUnit(distUnit);
   document.getElementById('dist_unit').value = distUnit;
-  document.getElementById('show_bearing').checked = showBearing;
-  document.getElementById('show_queue_marks').checked = showQueueMarks;
-  document.getElementById('show_worked_marks').checked = showWorkedMarks;
-  document.getElementById('show_heard_marks').checked = showHeardMarks;
+  if (dvOpen && dvOpen.panel === DV_PANELS.dvRows) dvOpen.panel.fill(dvRows(dvOpen.sheet));
   document.getElementById('pskr_report').value = cfg.pskr_report === '1' ? '1' : '0';
   if (cfg.cq_mode === 'FT8' || cfg.cq_mode === 'FT4') cqMode = cfg.cq_mode;
   if (changed && !quiet) {
@@ -7701,26 +7735,19 @@ function putStationPref(line, busyMsg) {
       renderCqRow();
     });
 }
-function setShowBearing(on) {
-  showBearing = !!on;
+// A Rows switch (DV_ROW_PREFS's key): shown at once, then written to the station.
+function setRowPref(key, on) {
+  on = !!on;
+  if (key === 'show_bearing') showBearing = on;
+  else if (key === 'queue_marks') showQueueMarks = on;
+  else if (key === 'worked_marks') showWorkedMarks = on;
+  else if (key === 'heard_marks') showHeardMarks = on;
+  else if (key === 'show_sent') showSent = on;
+  else return;
+  renderDecodeControls();
   renderDecodes();
-  putStationPref('show_bearing=' + (showBearing ? '1' : '0'), 'Setting the bearing…');
-}
-function setShowQueueMarks(on) {
-  showQueueMarks = !!on;
-  renderDecodes();
-  renderQueue();
-  putStationPref('queue_marks=' + (showQueueMarks ? '1' : '0'), 'Setting queue marks…');
-}
-function setShowWorkedMarks(on) {
-  showWorkedMarks = !!on;
-  renderDecodes();
-  putStationPref('worked_marks=' + (showWorkedMarks ? '1' : '0'), 'Setting worked marks…');
-}
-function setShowHeardMarks(on) {
-  showHeardMarks = !!on;
-  renderDecodes();
-  putStationPref('heard_marks=' + (showHeardMarks ? '1' : '0'), 'Setting heard-you marks…');
+  if (key === 'queue_marks') renderQueue();
+  putStationPref(key + '=' + (on ? '1' : '0'), 'Setting decode rows…');
 }
 function setDistUnit(v) {
   if (v !== 'km' && v !== 'mi') return;

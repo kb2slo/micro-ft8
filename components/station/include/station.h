@@ -75,6 +75,7 @@ struct StationSettings {
     bool queue_marks = true;       // decodes about a queued station are marked and sorted next
     bool worked_marks = true;      // decode rows carry what the log knows of the sender, and its filter shows
     bool heard_marks = true;       // decode rows say when PSKReporter last had the sender hearing us
+    bool show_sent = true;         // the decode list shows our transmissions among the decodes
     bool pskr_report = false;      // the web app reports what the station hears to PSKReporter
 };
 
@@ -102,7 +103,8 @@ int station_listen(const StationSettings& s, int band);
 bool station_key_known(const char* name);
 
 // The refusal for a CONFIG write of one of the web app's settings (qrz_key, qrz_book, qrz_live,
-// dist_unit, cq_mode, show_bearing, queue_marks, worked_marks, heard_marks, pskr_report) whose value station_parse() would not take, or
+// dist_unit, cq_mode, show_bearing, queue_marks, worked_marks, heard_marks, show_sent,
+// pskr_report) whose value station_parse() would not take, or
 // nullptr. nullptr too for any other key: those are checked where they are used.
 const char* station_pref_refusal(const char* key, const std::string& value);
 

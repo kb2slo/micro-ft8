@@ -148,6 +148,21 @@ async function start(opts) {
     page.configReads = configReads;
     page.toasts = () => page.evaluate(() => window.__toasts.slice());
     page.settings = (pg) => page.evaluate((x) => { showSetPage(x); showView('settings'); }, pg);
+    // The Decodes bar's Rows panel, on Operate once a decode is listed: rowsOn(key) reads a switch, rowsTap(key)
+    // taps it; each opens the panel and closes it again with a tap outside, as the operator would.
+    const withRows = async (fn) => {
+      await page.evaluate(() => showView('operate'));
+      await page.waitForSelector('#dvRows', { state: 'visible', timeout: 60000 });
+      await page.click('#dvRows');
+      await page.waitForSelector('#dvRowsSheet.open');
+      const v = await fn();
+      await page.click('#dvRowsSheet .dvpback', { position: { x: 5, y: 5 } });
+      await page.waitForSelector('#dvRowsSheet', { state: 'hidden' });
+      return v;
+    };
+    page.rowsOn = (key) => withRows(() => page.getAttribute('#dvRowsSheet [data-pref=' + key + ']', 'aria-checked'))
+      .then((v) => v === 'true');
+    page.rowsTap = (key) => withRows(() => page.click('#dvRowsSheet [data-pref=' + key + ']'));
     pages.push(page);
     return page;
   }

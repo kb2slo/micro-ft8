@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The heard-you mark on decodes (docs/architecture/webapp.md, Who hears me), in one browser on a simulated station:
 // a PSKReporter spot of us by a decode's sender, on that decode's band, marks its rows "Heard you 3m ago"; one on
-// another band, or older than half an hour, does not. Settings' Mark stations that heard you (PSKReporter), off,
+// another band, or older than half an hour, does not. The Rows panel's Heard you, off,
 // takes the mark away, and the station keeps the switch. The feed is not reached: the spots go into the page's own
 // copy (PskrLive.state()) as the feed's would.
 'use strict';
@@ -52,24 +52,19 @@ run(async (st) => {
   check("a spot on the decode's band 3½ minutes ago reads Heard you 3m ago", marked, await heardOn());
 
   // The switch off: no mark, and the station keeps it.
-  await A.settings('device');
-  check('the switch starts On', await A.isChecked('#show_heard_marks'));
-  await A.click('label:has(#show_heard_marks)');
+  check('the switch starts On', await A.rowsOn('heard_marks'));
+  await A.rowsTap('heard_marks');
   check('the station holds heard_marks=0', await until(async () => (await st.station()).heard_marks === '0', 5000),
     await st.station());
-  await A.evaluate(() => showView('operate'));
   check('no row carries the mark', await until(async () => (await A.$$('#opDecodeRows .wflag-heard')).length === 0, 5000));
 
   // A second browser reads the station's switch.
   const B = await st.browser('B');
-  await B.settings('device');
-  check('B shows the switch off', !(await B.isChecked('#show_heard_marks')));
+  check('B shows the switch off', !(await B.rowsOn('heard_marks')));
 
   // Back on: the mark returns.
-  await A.settings('device');
-  await A.click('label:has(#show_heard_marks)');
+  await A.rowsTap('heard_marks');
   check('the station holds heard_marks=1', await until(async () => (await st.station()).heard_marks === '1', 5000));
-  await A.evaluate(() => showView('operate'));
   check('on again: the mark is back', await until(async () => (await heardOn()).some((t) => /^Heard you \dm ago$/.test(t)), 15000),
     await heardOn());
 });
