@@ -7698,6 +7698,7 @@ function decodeRowsChanged(prefs) {
 // Takes the settings from a config reply, and redraws what they change; at boot (`quiet`), before
 // anything is drawn, it only takes them.
 function applyStationPrefs(cfg, quiet) {
+  cfg = prefsWithPending(cfg, prefPending);
   var unit = cfg.dist_unit === 'mi' ? 'mi' : 'km';
   var bearing = cfg.show_bearing === '1';
   var marks = cfg.queue_marks !== '0';
@@ -7724,12 +7725,30 @@ function applyStationPrefs(cfg, quiet) {
     renderQueue();
   }
 }
+// The station's settings with a write on its way, key -> { value, n }: n writes of that key not yet answered, value
+// the newest one sent.
+var prefPending = {};
+// cfg as the page shows it: a key with a write on its way keeps the value written. A config reply that left the
+// station before that write landed (the re-read after another setting's write, say) would otherwise put the old
+// value back until the write's own re-read came, and the switch jumped back and forth (maintainer, 2026-11-28: toggling Rows felt laggy).
+function prefsWithPending(cfg, pending) {
+  var keys = Object.keys(pending);
+  if (!keys.length) return cfg;
+  var out = Object.assign({}, cfg);
+  keys.forEach(function (k) { out[k] = pending[k].value; });
+  return out;
+}
 // Each shows at once, and is then written to the station. A write that does not land (refused, not
 // paired, no main board) puts back what the station last said, with the toast saying why.
 function putStationPref(line, busyMsg) {
+  var key = line.slice(0, line.indexOf('='));
+  var p = prefPending[key] || (prefPending[key] = { value: '', n: 0 });
+  p.value = line.slice(line.indexOf('=') + 1);
+  p.n++;
   putConfigLine(line, busyMsg, false)
     .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); return false; })
     .then(function (ok) {
+      if (--p.n === 0 && prefPending[key] === p) delete prefPending[key];
       if (ok) return;
       applyStationPrefs(lastCfg);
       renderCqRow();
@@ -7744,10 +7763,24 @@ function setRowPref(key, on) {
   else if (key === 'heard_marks') showHeardMarks = on;
   else if (key === 'show_sent') showSent = on;
   else return;
-  renderDecodeControls();
-  renderDecodes();
-  if (key === 'queue_marks') renderQueue();
+  redrawRowsAfterPaint(key === 'queue_marks');
   putStationPref(key + '=' + (on ? '1' : '0'), 'Setting decode rows…');
+}
+// Redrawing the list and its history takes a phone a noticeable moment (146 ms for 285 rows at a 4x CPU slowdown,
+// 2026-11-28), and the switch would not move until it was done: the redraw waits for the frame that shows it.
+var rowsRedraw = null;  // { queue } while a redraw waits
+function redrawRowsAfterPaint(queue) {
+  if (rowsRedraw) { rowsRedraw.queue = rowsRedraw.queue || queue; return; }
+  rowsRedraw = { queue: queue };
+  requestAnimationFrame(function () {
+    setTimeout(function () {
+      var r = rowsRedraw;
+      rowsRedraw = null;
+      renderDecodeControls();
+      renderDecodes();
+      if (r.queue) renderQueue();
+    }, 0);
+  });
 }
 function setDistUnit(v) {
   if (v !== 'km' && v !== 'mi') return;
