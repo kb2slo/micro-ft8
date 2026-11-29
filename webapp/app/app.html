@@ -7280,6 +7280,12 @@ function ageIntoOlder(dropped) {
   var sents = sentTx.filter(function (l) {
     return l.ts > top && l.ts <= upTo && !olderSent.some(function (o) { return o.ts === l.ts && o.md === l.md; });
   });
+  // A slot the history already holds takes the live copy's place there, never a second place (dropOlderNowLive()).
+  var keys = {};
+  dropped.forEach(function (sl) { var k = slotKeyOf(sl); if (k) keys[k] = true; });
+  var held = olderSlots.length;
+  olderSlots = olderSlots.filter(function (sl) { return !keys[slotKeyOf(sl)]; });
+  if (olderSlots.length !== held) olderViewKey = '';
   olderSlots = dropped.concat(olderSlots).sort(function (a, b) { return b.ts - a.ts; });
   olderSent = olderSent.concat(sents).sort(function (a, b) { return a.ts - b.ts; });
   var ctx = decodeDrawCtx(Date.now());
@@ -7404,6 +7410,23 @@ function mergeRingSent(sent, rows) {
 // A slot's 'si:sl' key, from its end time and length: a live decode in the list keeps neither its si nor its
 // sl (applyEvent()), so a slot is named by what both a live slot and one from the ring carry. '' for a slot the
 // host did not name (lenMs 0), which no ring row can repeat.
+// The history's slots that the live list now holds go from the history, and its sent lines the live list shows: after the live state is read afresh, the
+// window's fill (fillDecodeHistory()) and the history's first read (loadOlderDecodes()) run side by side, and the
+// history could take a slot before the fill put it in the live list, which then showed it twice (2026-11-28,
+// webapp/tests/browser/test_decode_scrollback.js), and once it aged out, twice in the history (ageIntoOlder()). The
+// live copy is kept: it carries the decode ID a reply needs. The history is redrawn at the next redraw.
+function dropOlderNowLive() {
+  var live = {};
+  decodeSlots.forEach(function (sl) { var k = slotKeyOf(sl); if (k) live[k] = true; });
+  var kept = olderSlots.filter(function (sl) { return !live[slotKeyOf(sl)]; });
+  // And the sent lines the live list shows beside them, which the fill took from the ring too (mergeRingSent()).
+  var shown = sentShown(sentTx, decodeSlots, Date.now());
+  var keptSent = olderSent.filter(function (o) { return !shown.some(function (l) { return l.ts === o.ts && l.md === o.md; }); });
+  if (kept.length === olderSlots.length && keptSent.length === olderSent.length) return;
+  olderSlots = kept;
+  olderSent = keptSent;
+  olderViewKey = '';
+}
 function slotKeyOf(slot) {
   if (!slot.lenMs) return '';
   return (Math.round(slot.ts / slot.lenMs) - 1) + ':' + slot.lenMs / 100;
@@ -7451,6 +7474,7 @@ async function fillDecodeHistory() {
     if ((!added.length && !sentAdded) || gen !== liveGen) return;
     sentTx = sent;
     decodeSlots = trimDecodeSlots(decodeSlots.concat(added));
+    dropOlderNowLive();
     renderDecodes();
     saveStateCache();
   } catch (e) {

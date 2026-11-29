@@ -53,13 +53,20 @@ run(async (st) => {
   }
   check('the ring read to its start', await A.evaluate(() => olderDone), reads);
   // The hour this ring served: a slot of the simulator's own that ages out meanwhile goes to the history too.
-  const slots = await A.evaluate((top) => olderSlots.map((s) => s.ts).filter((ts) => ts / 15000 - 1 <= top), newest - 1);
+  // Each in the live list or the history, never both: after the station is read afresh, the window's fill and the
+  // history's first read run side by side, and which of the two takes the newest of them depends on timing.
+  const slots = await A.evaluate((top) => decodeSlots.concat(olderSlots).map((s) => s.ts)
+    .filter((ts) => ts / 15000 - 1 <= top), newest - 1);
   check('every slot of the hour, none twice', new Set(slots).size === slots.length && slots.length === SLOTS, { n: slots.length });
-  const sentLines = await A.evaluate(() => document.querySelectorAll('#opDecodeOlder .dsent').length);
+  // Counted in the live list and the history together, as the slots are above, once a redraw held for the scroll has
+  // run (decodeRedrawHeld()): until then the live list can still show a slot that just aged into the history.
+  await until(() => A.evaluate(() => !decodesDeferred), 3000);
+  const sentLines = await A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .dsent, #opDecodeOlder .dsent'))
+    .filter((e) => /R\d+AA AG6AQ CM97/.test(e.textContent)).length);
   check('every transmission a line', sentLines === SLOTS / 4, sentLines);
   check('the end says where the history starts', /The station’s history starts at \d\d:\d\d:\d\dz/.test(await A.textContent('#opDecodeMore')),
     await A.textContent('#opDecodeMore'));
-  const ringRows = () => A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeOlder .drow .txt')).filter((e) => /^CQ R\d+A[BCDEF] FN20/.test(e.textContent)).length);
+  const ringRows = () => A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .drow .txt, #opDecodeOlder .drow .txt')).filter((e) => /^CQ R\d+A[BCDEF] FN20/.test(e.textContent)).length);
   const rowsBefore = await ringRows();
   check('every older decode drawn, a slot split across pages whole', rowsBefore === SLOTS * 5, rowsBefore);
   check('none offers a reply', await A.evaluate(() => document.querySelectorAll('#opDecodeOlder .drow.tap').length === 0));
