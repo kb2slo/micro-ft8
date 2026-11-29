@@ -2779,9 +2779,12 @@ document.getElementById('opListenChips').onclick = function (ev) {
     var stops = change.ids.map(function (id) { return authPostQuiet('/api/queue/cancel', id); });
     if (txOn && change.ends.length) stops.push(authPostQuiet('/api/tx/cancel'));
     return Promise.all(stops).then(function () {
-      return putConfigLine('listen' + idx + '=' + tap.mask, 'Changing channels…', true);
+      var w = putConfigLine('listen' + idx + '=' + tap.mask, 'Changing channels…', true);
+      renderListenChips(lastCfg);  // the write is laid over the config now (beginConfigWrite())
+      return w;
     });
-  }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+  }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); })
+    .then(function () { renderListenChips(lastCfg); });
 };
 
 // A band is two taps: open the drawer, tap the band. The drawer closes once
@@ -4424,6 +4427,41 @@ function waitForSetupPage(opts) {
 // "saved, but" (a band or frequency the radio could not reach), so the form
 // is re-read either way. alertOnFail: the drawer's actions show a refusal in a
 // dialog; Settings' show it in a toast.
+// Config keys with a write on its way, key -> { value, n }: n writes of that key not yet answered, value the newest
+// one sent. lastCfg is the station's newest reply (stationCfg) with these laid over it (prefsWithPending()), from the
+// moment a write is sent until its own re-read is back: what a control works out from the config (the channel chips'
+// next mask) builds on a tap not yet answered, and a reply that left the station before a write landed does not put
+// the old value back on screen. Without it two quick taps on the channel chips lost the second (2026-11-28,
+// webapp/tests/browser/test_config_bursts.js), and a Rows switch tapped after another jumped back (maintainer,
+// 2026-11-28: toggling Rows felt laggy).
+var prefPending = {};
+var stationCfg = null;  // the newest config reply as the station sent it; null before the first
+function takeConfig(cfg) {
+  stationCfg = cfg;
+  lastCfg = prefsWithPending(cfg, prefPending);
+  return lastCfg;
+}
+// A write's lines (key=value, one or more) laid over the config now; the returned list ends them (endConfigWrite()).
+function beginConfigWrite(line) {
+  var held = [];
+  String(line).split('\n').forEach(function (l) {
+    var eq = l.indexOf('=');
+    if (eq <= 0) return;
+    var key = l.slice(0, eq);
+    var p = prefPending[key] || (prefPending[key] = { value: '', n: 0 });
+    p.value = l.slice(eq + 1);
+    p.n++;
+    held.push({ key: key, p: p });
+  });
+  lastCfg = prefsWithPending(stationCfg || lastCfg, prefPending);
+  return held;
+}
+function endConfigWrite(held) {
+  if (held.ended) return;
+  held.ended = true;
+  held.forEach(function (h) { if (--h.p.n === 0 && prefPending[h.key] === h.p) delete prefPending[h.key]; });
+  lastCfg = prefsWithPending(stationCfg || lastCfg, prefPending);
+}
 async function putConfigLine(line, busyMsg, alertOnFail) {
   if (mainBoardAway()) {
     failMsg(noMainText());
@@ -4434,26 +4472,34 @@ async function putConfigLine(line, busyMsg, alertOnFail) {
     MicroFT8Pairing.needsReauth();
     return false;
   }
-  var r = await MicroFT8Pairing.authFetch('/api/config', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'text/plain' },
-    body: line
-  });
-  if (r.status == 401) {
-    MicroFT8Pairing.needsReauth();
-    failMsg('Press the pairing button');
-    return false;
+  var held = beginConfigWrite(line);
+  try {
+    var r = await MicroFT8Pairing.authFetch('/api/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'text/plain' },
+      body: line
+    });
+    if (r.status == 401) {
+      endConfigWrite(held);
+      MicroFT8Pairing.needsReauth();
+      failMsg('Press the pairing button');
+      return false;
+    }
+    var j = await r.json().catch(function () { return {}; });
+    if (!r.ok || j.ok === false) {
+      // Not written: the re-read shows what the station holds.
+      endConfigWrite(held);
+      var why = actionName(busyMsg) + ' failed: ' + (j.why || r.status);
+      await loadConfig().catch(function () { /* loadConfig reports it */ });
+      if (alertOnFail) alert(why);
+      else failMsg(why);
+      return false;
+    }
+    await loadConfig();
+    return true;
+  } finally {
+    endConfigWrite(held);
   }
-  var j = await r.json().catch(function () { return {}; });
-  if (!r.ok || j.ok === false) {
-    var why = actionName(busyMsg) + ' failed: ' + (j.why || r.status);
-    await loadConfig().catch(function () { /* loadConfig reports it */ });
-    if (alertOnFail) alert(why);
-    else failMsg(why);
-    return false;
-  }
-  await loadConfig();
-  return true;
 }
 
 // Auth'd POST without radioPost()'s failure toast and loadConfig() --
@@ -4745,7 +4791,7 @@ async function loadConfig() {
         ? 'The main board is not answering — check it and its Port A cable'
         : (cfg.why || 'config failed'));
     }
-    lastCfg = cfg;
+    cfg = takeConfig(cfg);
     lastConfigOkMs = Date.now();
     lastCfgAt = lastConfigOkMs;
     saveStateCache();
@@ -4798,7 +4844,7 @@ async function pollLiveStatus() {
       setMainBoardLive(false);
       return;
     }
-    lastCfg = cfg;
+    cfg = takeConfig(cfg);
     lastConfigOkMs = Date.now();
     lastCfgAt = lastConfigOkMs;
     saveStateCache();
@@ -6477,13 +6523,18 @@ function placeDvPanel() {
   st.setProperty('--dvf-caret', Math.round(pill.left + pill.width / 2 - bar.left - 8) + 'px');
 }
 window.addEventListener('resize', placeDvPanel);
+// Whether a tap landed on the pill, which sits under the open panel's clear layer.
+function dvTapOnPill(ev, pill) {
+  var r = pill.getBoundingClientRect();
+  return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+}
 function closeDvPanel(apply) {
   if (!dvOpen) return;
   var o = dvOpen;
   dvOpen = null;
   if (apply) {
     o.panel.apply(dvRows(o.sheet));
-    saveDecodeView(); renderDecodeControls(); renderDecodes();
+    saveDecodeView(); renderDecodeControls(); renderDecodes(true);
   }
   o.sheet.hidden = true;
   o.sheet.classList.remove('open');
@@ -6495,12 +6546,15 @@ Object.keys(DV_PANELS).forEach(function (pillId) {
   rows.forEach(function (b) {
     b.onclick = function () { panel.tap(rows, b); if (panel.menu) closeDvPanel(true); };
   });
-  if (panel.menu || panel.live) {
-    // The sheet itself is the clear layer over the bar and the dimmed area below it.
-    sheet.addEventListener('click', function (ev) {
-      if (ev.target === sheet || ev.target.classList.contains('dvpback')) closeDvPanel(false);
-    });
-  } else {
+  // The sheet itself is the clear layer over the bar and the dimmed area below it. A tap on the open panel's own
+  // pill, under that layer, closes it unchanged, as a second tap on a menu's button does (maintainer, 2026-11-28);
+  // Filter's ticks then go as Cancel's do. Elsewhere outside, Sort and Rows close and Filter waits.
+  sheet.addEventListener('click', function (ev) {
+    if (ev.target !== sheet && !ev.target.classList.contains('dvpback')) return;
+    if (dvOpen && dvOpen.sheet === sheet && dvTapOnPill(ev, dvOpen.pill)) { closeDvPanel(false); return; }
+    if (panel.menu || panel.live) closeDvPanel(false);
+  });
+  if (!(panel.menu || panel.live)) {
     sheet.querySelector('[data-act=apply]').onclick = function () { closeDvPanel(true); };
     sheet.querySelector('[data-act=cancel]').onclick = function () { closeDvPanel(false); };
   }
@@ -6590,13 +6644,37 @@ var replyOpenDrawn = 0;
 function expireReplyRows() {
   if (replyOpenSlots(decodeSlots, Date.now()) !== replyOpenDrawn) renderDecodes();
 }
-function renderDecodes(force) {
-  if (!force && decodeRedrawHeld(Date.now(), decodeTouch)) {
-    decodesDeferred = true;
+// One redraw of the decode list for everything that asks in a frame, after that frame is drawn: about 20 places
+// ask, a poll can ask several times, and each redraw takes a phone a noticeable moment (146 ms for 285 rows at a 4x
+// CPU slowdown, 2026-11-28), during which a tap waits. settleMs: a control tapped in bursts (Rows) waits that long
+// after its last tap. force: now, for what must show at once (a reply's Sending…) and for tests that read the list.
+var decodeRedraw = null;  // { at, timer } while a redraw waits
+function renderDecodes(force, settleMs) {
+  if (force) {
+    if (decodeRedraw) { clearTimeout(decodeRedraw.timer); decodeRedraw = null; }
+    decodesDeferred = false;
+    renderDecodesNow();
     return;
   }
-  decodesDeferred = false;
-  renderDecodesNow();
+  var at = Date.now() + (settleMs || 0);
+  if (decodeRedraw) {
+    if (!settleMs) return;  // one is already due, as soon or sooner than a frame
+    if (at <= decodeRedraw.at) return;
+    clearTimeout(decodeRedraw.timer);
+  }
+  // A job replaced or forced in the meantime finds it is no longer the one waiting, and does nothing.
+  var job = { at: at, timer: null };
+  decodeRedraw = job;
+  var run = function () {
+    if (decodeRedraw !== job) return;
+    decodeRedraw = null;
+    if (decodeRedrawHeld(Date.now(), decodeTouch)) { decodesDeferred = true; return; }
+    decodesDeferred = false;
+    renderDecodesNow();
+  };
+  job.timer = settleMs ? setTimeout(run, settleMs) : setTimeout(function () {
+    requestAnimationFrame(function () { if (decodeRedraw === job) job.timer = setTimeout(run, 0); });
+  }, 0);
 }
 function flushDeferredDecodes() {
   if (decodesDeferred && !decodeRedrawHeld(Date.now(), decodeTouch)) renderDecodes();
@@ -6920,7 +6998,7 @@ setInterval(function () {
 // same rule refuses it (slotReplyOpen()). Coming back to a tab that stayed
 // open redraws at once, so buttons from before the break never show.
 document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState === 'visible') renderDecodes();
+  if (document.visibilityState === 'visible') renderDecodes(true);
 });
 function replyTooOld(decodeId) {
   for (var i = 0; i < decodeSlots.length; i++) {
@@ -7722,7 +7800,6 @@ function decodeRowsChanged(prefs) {
 // Takes the settings from a config reply, and redraws what they change; at boot (`quiet`), before
 // anything is drawn, it only takes them.
 function applyStationPrefs(cfg, quiet) {
-  cfg = prefsWithPending(cfg, prefPending);
   var unit = cfg.dist_unit === 'mi' ? 'mi' : 'km';
   var bearing = cfg.show_bearing === '1';
   var marks = cfg.queue_marks !== '0';
@@ -7749,12 +7826,6 @@ function applyStationPrefs(cfg, quiet) {
     renderQueue();
   }
 }
-// The station's settings with a write on its way, key -> { value, n }: n writes of that key not yet answered, value
-// the newest one sent.
-var prefPending = {};
-// cfg as the page shows it: a key with a write on its way keeps the value written. A config reply that left the
-// station before that write landed (the re-read after another setting's write, say) would otherwise put the old
-// value back until the write's own re-read came, and the switch jumped back and forth (maintainer, 2026-11-28: toggling Rows felt laggy).
 function prefsWithPending(cfg, pending) {
   var keys = Object.keys(pending);
   if (!keys.length) return cfg;
@@ -7765,14 +7836,9 @@ function prefsWithPending(cfg, pending) {
 // Each shows at once, and is then written to the station. A write that does not land (refused, not
 // paired, no main board) puts back what the station last said, with the toast saying why.
 function putStationPref(line, busyMsg) {
-  var key = line.slice(0, line.indexOf('='));
-  var p = prefPending[key] || (prefPending[key] = { value: '', n: 0 });
-  p.value = line.slice(line.indexOf('=') + 1);
-  p.n++;
   putConfigLine(line, busyMsg, false)
     .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); return false; })
     .then(function (ok) {
-      if (--p.n === 0 && prefPending[key] === p) delete prefPending[key];
       if (ok) return;
       applyStationPrefs(lastCfg);
       renderCqRow();
@@ -7787,25 +7853,13 @@ function setRowPref(key, on) {
   else if (key === 'heard_marks') showHeardMarks = on;
   else if (key === 'show_sent') showSent = on;
   else return;
-  redrawRowsAfterPaint(key === 'queue_marks');
+  renderDecodeControls();
+  if (key === 'queue_marks') renderQueue();
+  renderDecodes(false, ROWS_SETTLE_MS);
   putStationPref(key + '=' + (on ? '1' : '0'), 'Setting decode rows…');
 }
-// Redrawing the list and its history takes a phone a noticeable moment (146 ms for 285 rows at a 4x CPU slowdown,
-// 2026-11-28), and the switch would not move until it was done: the redraw waits for the frame that shows it.
-var rowsRedraw = null;  // { queue } while a redraw waits
-function redrawRowsAfterPaint(queue) {
-  if (rowsRedraw) { rowsRedraw.queue = rowsRedraw.queue || queue; return; }
-  rowsRedraw = { queue: queue };
-  requestAnimationFrame(function () {
-    setTimeout(function () {
-      var r = rowsRedraw;
-      rowsRedraw = null;
-      renderDecodeControls();
-      renderDecodes();
-      if (r.queue) renderQueue();
-    }, 0);
-  });
-}
+// Taps on Rows come in bursts: the list is redrawn once, this long after the last (renderDecodes()).
+var ROWS_SETTLE_MS = 300;
 function setDistUnit(v) {
   if (v !== 'km' && v !== 'mi') return;
   distUnit = v;
