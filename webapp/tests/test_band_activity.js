@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The slot bar's band activity: runs app.html's own noteActivity(), activityStrip(),
+// The slot bar's band activity: runs op_clock.js's own noteActivity(), activityStrip(),
 // activityLabel() and the clock cue's functions, so ACTIVITY events (d 8) land in the right slot
 // and block, a later slot starts over, an earlier one is dropped, the frequency strip puts each
 // cell where the TX cursor would be for that frequency, as tall as the share of the slot it was
@@ -11,38 +11,20 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start), inStr = null, lc = false, bc = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (lc) { if (c === '\n') lc = false; continue; }
-    if (bc) { if (c === '/' && prev === '*') bc = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { lc = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { bc = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
+const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_clock.js'), 'utf8');  // op_clock.js, loaded whole
 
 const ctx = {};
 for (const name of ['PASSBAND_HZ_MIN', 'PASSBAND_HZ_MAX', 'ACTIVITY_STRIP_MIN', 'ACTIVITY_COUNT_CAP', 'ACTIVITY_LABEL_FROM_MS', 'ACTIVITY_LABEL_TO',
                     'ACTIVITY_QUIET_MAX', 'CLOCK_CUE_MIN_SIGNALS', 'CLOCK_CUE_SLOTS']) {
   const m = new RegExp('\\b' + name + ' = ([0-9.]+)').exec(src);
-  assert(m, name + ' not found in app.html');
+  assert(m, name + ' not found in op_clock.js');
   ctx[name] = Number(m[1]);
 }
 {
   // The label's floor is the main board's threshold said as an SNR: FT8_ACTIVITY_THRESHOLD_CODES in the
   // waterfall's 0.5 dB codes, in a 6.25 Hz bin, as dB in 2500 Hz, rounded.
   const m = /\bACTIVITY_MIN_SNR_DB = (-?\d+);/.exec(src);
-  assert(m, 'ACTIVITY_MIN_SNR_DB not found in app.html');
+  assert(m, 'ACTIVITY_MIN_SNR_DB not found in op_clock.js');
   ctx.ACTIVITY_MIN_SNR_DB = Number(m[1]);
   const hdr = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'ft8_audio_pipeline', 'include', 'ft8_block_activity.h'), 'utf8');
   const codes = Number(/#define FT8_ACTIVITY_THRESHOLD_CODES (\d+)/.exec(hdr)[1]);
@@ -50,7 +32,7 @@ for (const name of ['PASSBAND_HZ_MIN', 'PASSBAND_HZ_MAX', 'ACTIVITY_STRIP_MIN', 
     'the label names the threshold the main board counts at');
 }
 vm.createContext(ctx);
-vm.runInContext(['noteActivity', 'activityStrip', 'activityCount', 'activityLabel', 'clockCue', 'tallySlot', 'noteBandEvent'].map((n) => extractFunction(src, n)).join('\n'), ctx);
+vm.runInContext(src, ctx);
 
 const P = 15000;
 const SI = 119267489;
