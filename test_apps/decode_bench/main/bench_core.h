@@ -49,6 +49,9 @@ typedef struct {
     // 0 = decode where the firmware starts a slot that decodes alone (decode_trigger_blocks()); N = once N
     // blocks are in, for the decode-start sweep (docs/architecture/decode.md, Decoding later in the slot).
     int trigger_blocks;
+    // 0 = the firmware's 200-2900 Hz. Otherwise the waterfall's edges, for a search of one part of the band.
+    float f_min_hz;
+    float f_max_hz;
 } BenchConfig;
 
 #define BENCH_LOOKAHEAD_PASS BENCH_MAX_CANDIDATES

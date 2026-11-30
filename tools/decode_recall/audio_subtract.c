@@ -18,88 +18,119 @@
 
 void gfsk_pulse(int n_spsym, float symbol_bt, float* pulse);  // vendor/demo/gen_ft8.c
 
-#define ASUB_CHUNKS 16  // per symbol, for the frequency search: a chunk's sum stands for its samples
+// Kept cheap, since the P4 has to pay for it. The search runs on the signal mixed to DC at tone 0 and summed in
+// blocks of ASUB_DECIM samples: at modulation index 1 every tone turns a whole number of cycles in a symbol,
+// so each symbol's tone is a fixed table row there. The envelope is the full-rate product summed in blocks of
+// ASUB_ENV_BLOCK, smoothed at that rate and interpolated back. Sines come from a table. A fit of every sample
+// at full rate, 70 times the work, recalled less on the 2026-11-02 corpus (66.8% of jt9 against 67.7%).
 
-// Tone phase of the 79 symbols at `rate`, carrier left out: n_spsym * FT8_NN values, radians.
-static double* tone_phase(const uint8_t* tones, int n_spsym)
+#define ASUB_TABLE_BITS 12
+#define ASUB_TABLE (1 << ASUB_TABLE_BITS)
+#define ASUB_DECIM 15      // 6 kHz to 400 Hz: 64 samples a symbol
+#define ASUB_ENV_BLOCK 60  // 6 kHz to 100 Hz: 16 envelope points a symbol
+#define ASUB_SUB 8         // chunks a symbol in the frequency search
+
+static float s_cos[ASUB_TABLE + ASUB_TABLE / 4];
+static int s_table_ready;
+
+static void table_init(void)
 {
-    const int n_wave = FT8_NN * n_spsym;
-    double* dphi = (double*)calloc((size_t)(n_wave + 2 * n_spsym), sizeof(double));
-    float* pulse = (float*)malloc(sizeof(float) * 3 * (size_t)n_spsym);
-    double* phase = (double*)malloc(sizeof(double) * (size_t)n_wave);
-    if (dphi == NULL || pulse == NULL || phase == NULL) {
-        free(dphi);
+    if (s_table_ready) return;
+    for (int i = 0; i < ASUB_TABLE + ASUB_TABLE / 4; ++i) s_cos[i] = (float)cos(2.0 * M_PI * i / ASUB_TABLE);
+    s_table_ready = 1;
+}
+
+// cos and sin of a phase held as a 32-bit fraction of a turn.
+static inline float tcos(uint32_t ph) { return s_cos[ph >> (32 - ASUB_TABLE_BITS)]; }
+static inline float tsin(uint32_t ph) { return s_cos[((ph >> (32 - ASUB_TABLE_BITS)) + 3 * ASUB_TABLE / 4) & (ASUB_TABLE - 1)]; }
+
+static inline uint32_t turns(double cycles) { return (uint32_t)(int64_t)llround((cycles - floor(cycles)) * 4294967296.0); }
+
+// Tone phase of the 79 symbols per sample, as a fraction of a turn, carrier left out.
+static uint32_t* tone_turns(const uint8_t* tones, int n_spsym)
+{
+    static float* pulse;
+    static int pulse_spsym;
+    if (pulse == NULL || pulse_spsym != n_spsym) {
         free(pulse);
+        pulse = (float*)malloc(sizeof(float) * 3 * (size_t)n_spsym);
+        if (pulse == NULL) return NULL;
+        gfsk_pulse(n_spsym, 2.0f, pulse);
+        pulse_spsym = n_spsym;
+    }
+    const int n_wave = FT8_NN * n_spsym;
+    float* dphi = (float*)calloc((size_t)(n_wave + 2 * n_spsym), sizeof(float));
+    uint32_t* phase = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)n_wave);
+    if (dphi == NULL || phase == NULL) {
+        free(dphi);
         free(phase);
         return NULL;
     }
-    gfsk_pulse(n_spsym, 2.0f, pulse);
-    const double peak = 2.0 * M_PI / n_spsym;
     for (int i = 0; i < FT8_NN; ++i) {
-        for (int j = 0; j < 3 * n_spsym; ++j) dphi[i * n_spsym + j] += peak * tones[i] * pulse[j];
+        if (tones[i] == 0) continue;
+        for (int j = 0; j < 3 * n_spsym; ++j) dphi[i * n_spsym + j] += tones[i] * pulse[j];
     }
     for (int j = 0; j < 2 * n_spsym; ++j) {
-        dphi[j] += peak * pulse[j + n_spsym] * tones[0];
-        dphi[j + FT8_NN * n_spsym] += peak * pulse[j] * tones[FT8_NN - 1];
+        dphi[j] += pulse[j + n_spsym] * tones[0];
+        dphi[j + FT8_NN * n_spsym] += pulse[j] * tones[FT8_NN - 1];
     }
-    double phi = 0.0;
+    const double step = 4294967296.0 / n_spsym;  // one tone step: a turn a symbol
+    uint32_t phi = 0;
     for (int k = 0; k < n_wave; ++k) {
         phase[k] = phi;
-        phi = fmod(phi + dphi[k + n_spsym], 2.0 * M_PI);
+        phi += (uint32_t)(int64_t)llround((double)dphi[k + n_spsym] * step);
     }
     free(dphi);
-    free(pulse);
     return phase;
 }
 
-// Sum over symbols of |coherent sum over the symbol|^2, the signal starting at sample `start` on a carrier
-// of f0 + df. The carrier at f0 is applied per sample; df per chunk.
-static double sync_metric(const float* x, int count, const double* phase, int n_spsym, int start, double w0,
-                          const double* dfs, int n_df, int rate, double* best_df)
+// Sum over symbols of |symbol sum|^2 at decimated offset `t`, for each of `n_df` frequency offsets.
+static void fast_metric(const float* zre, const float* zim, const uint8_t* tones, int sps, int t,
+                        const float* dfs, int n_df, int rate_d, float* out)
 {
-    const int chunk = n_spsym / ASUB_CHUNKS;
-    static double cre[FT8_NN * ASUB_CHUNKS], cim[FT8_NN * ASUB_CHUNKS];
-    for (int m = 0; m < FT8_NN * ASUB_CHUNKS; ++m) {
-        double re = 0.0, im = 0.0;
-        for (int j = 0; j < chunk; ++j) {
-            const int k = m * chunk + j;
-            const int n = start + k;
-            if (n < 0 || n >= count) continue;
-            const double th = w0 * k + phase[k];
-            re += x[n] * cos(th);
-            im -= x[n] * sin(th);
-        }
-        cre[m] = re;
-        cim[m] = im;
-    }
-    double best = -1.0;
-    for (int d = 0; d < n_df; ++d) {
-        const double wd = 2.0 * M_PI * dfs[d] * chunk / rate;
-        double total = 0.0;
-        for (int s = 0; s < FT8_NN; ++s) {
-            double re = 0.0, im = 0.0;
-            for (int c = 0; c < ASUB_CHUNKS; ++c) {
-                const int m = s * ASUB_CHUNKS + c;
-                const double cr = cos(wd * m), sr = sin(wd * m);
-                re += cre[m] * cr + cim[m] * sr;
-                im += cim[m] * cr - cre[m] * sr;
+    const int chunk = sps / ASUB_SUB;
+    static float cre[FT8_NN * ASUB_SUB], cim[FT8_NN * ASUB_SUB];
+    for (int k = 0; k < FT8_NN; ++k) {
+        const uint32_t tone_step = (uint32_t)(4294967296.0 * tones[k] / sps);
+        uint32_t ph = 0;
+        const float* re = zre + t + k * sps;
+        const float* im = zim + t + k * sps;
+        for (int c = 0; c < ASUB_SUB; ++c) {
+            float ar = 0.0f, ai = 0.0f;
+            for (int i = 0; i < chunk; ++i) {
+                const float cr = tcos(ph), sr = tsin(ph);
+                ar += re[c * chunk + i] * cr + im[c * chunk + i] * sr;
+                ai += im[c * chunk + i] * cr - re[c * chunk + i] * sr;
+                ph += tone_step;
             }
-            total += re * re + im * im;
-        }
-        if (total > best) {
-            best = total;
-            *best_df = dfs[d];
+            cre[k * ASUB_SUB + c] = ar;
+            cim[k * ASUB_SUB + c] = ai;
         }
     }
-    return best;
+    for (int d = 0; d < n_df; ++d) {
+        const uint32_t df_step = turns((double)dfs[d] * chunk / rate_d);
+        uint32_t ph = 0;
+        float total = 0.0f;
+        for (int k = 0; k < FT8_NN; ++k) {
+            float ar = 0.0f, ai = 0.0f;
+            for (int c = 0; c < ASUB_SUB; ++c) {
+                const float cr = tcos(ph), sr = tsin(ph);
+                ar += cre[k * ASUB_SUB + c] * cr + cim[k * ASUB_SUB + c] * sr;
+                ai += cim[k * ASUB_SUB + c] * cr - cre[k * ASUB_SUB + c] * sr;
+                ph += df_step;
+            }
+            total += ar * ar + ai * ai;
+        }
+        out[d] = total;
+    }
 }
 
-// Two passes of a centred moving average of `half` samples each way, the pair a triangle 4 * half wide at
-// its base. `work` is count + 1 doubles.
-static void smooth(double* v, int count, int half, double* work)
+// Two passes of a centred moving average of `half` points each way, the pair a triangle 4 * half wide at its
+// base. `work` is count + 1 floats.
+static void smooth_f(float* v, int count, int half, float* work)
 {
     for (int pass = 0; pass < 2; ++pass) {
-        work[0] = 0.0;
+        work[0] = 0.0f;
         for (int i = 0; i < count; ++i) work[i + 1] = work[i] + v[i];
         for (int i = 0; i < count; ++i) {
             int lo = i - half, hi = i + half + 1;
@@ -115,99 +146,160 @@ int audio_subtract_one(float* x, int count, int rate, const uint8_t* tones, floa
 {
     const int n_spsym = (int)(0.5 + rate * FT8_SYMBOL_PERIOD);
     const int n_wave = FT8_NN * n_spsym;
-    double* phase = tone_phase(tones, n_spsym);
-    if (phase == NULL) return 0;
+    if (n_spsym % (ASUB_DECIM * ASUB_SUB) != 0 || n_spsym % ASUB_ENV_BLOCK != 0) return 0;
+    table_init();
 
-    // Refine: a coarse grid over the decoder's own resolution, then a fine one around its best point.
     int start = (int)lround(((double)t0 + p->time_bias_s) * rate);
     double f = f0;
     double metric = 0.0;
     if (p->refine) {
-        const int t_span = (int)(p->time_span_s * rate);
-        const int t_coarse = rate / 500;  // 2 ms
-        double dfs[64];
+        const int sps = n_spsym / ASUB_DECIM;
+        const int rate_d = rate / ASUB_DECIM;
+        const int span = (int)(p->time_span_s * rate_d + 0.5f);
+        const int m = FT8_NN * sps + 2 * span + 2;
+        float* zre = (float*)malloc(sizeof(float) * (size_t)m);
+        float* zim = (float*)malloc(sizeof(float) * (size_t)m);
+        if (zre == NULL || zim == NULL) {
+            free(zre);
+            free(zim);
+            return 0;
+        }
+        // Mixed to DC at tone 0, summed over ASUB_DECIM samples. Offset 0 is `span + 1` blocks before the start.
+        const int origin = start - (span + 1) * ASUB_DECIM;
+        const uint32_t carrier = turns((double)f0 / rate);
+        uint32_t ph = 0;
+        for (int i = 0; i < m; ++i) {
+            float ar = 0.0f, ai = 0.0f;
+            for (int j = 0; j < ASUB_DECIM; ++j) {
+                const int n = origin + i * ASUB_DECIM + j;
+                if (n >= 0 && n < count) {
+                    ar += x[n] * tcos(ph);
+                    ai -= x[n] * tsin(ph);
+                }
+                ph += carrier;
+            }
+            zre[i] = ar;
+            zim[i] = ai;
+        }
+        float dfs[40], vals[40];
         int n_df = 0;
-        for (double d = -p->freq_span_hz; d <= p->freq_span_hz + 1e-9 && n_df < 64; d += 0.5) dfs[n_df++] = d;
-        int best_start = start;
-        double best_df = 0.0;
-        for (int s = start - t_span; s <= start + t_span; s += t_coarse) {
-            double df = 0.0;
-            const double m = sync_metric(x, count, phase, n_spsym, s, 2.0 * M_PI * f0 / rate, dfs, n_df, rate, &df);
-            if (m > metric) {
-                metric = m;
-                best_start = s;
-                best_df = df;
+        for (float d = -p->freq_span_hz; d <= p->freq_span_hz + 1e-6f && n_df < 40; d += 1.0f) dfs[n_df++] = d;
+        int best_t = span + 1;
+        float best_df = 0.0f, best = -1.0f;
+        for (int t = 1; t <= 2 * span + 1; t += 2) {
+            fast_metric(zre, zim, tones, sps, t, dfs, n_df, rate_d, vals);
+            for (int d = 0; d < n_df; ++d) {
+                if (vals[d] > best) {
+                    best = vals[d];
+                    best_t = t;
+                    best_df = dfs[d];
+                }
             }
         }
-        f = f0 + best_df;
-        start = best_start;
         n_df = 0;
-        for (double d = -0.5; d <= 0.5 + 1e-9; d += 0.0625) dfs[n_df++] = d;
-        best_start = start;
-        best_df = 0.0;
-        metric = 0.0;
-        for (int s = start - t_coarse; s <= start + t_coarse; ++s) {
-            double df = 0.0;
-            const double m = sync_metric(x, count, phase, n_spsym, s, 2.0 * M_PI * f / rate, dfs, n_df, rate, &df);
-            if (m > metric) {
-                metric = m;
-                best_start = s;
-                best_df = df;
+        for (float d = -1.0f; d <= 1.0f + 1e-6f; d += 0.125f) dfs[n_df++] = best_df + d;
+        float at[3] = { 0.0f, 0.0f, 0.0f };
+        int fine_t = best_t, fine_d = 0;
+        best = -1.0f;
+        float all[3][40];
+        for (int o = -1; o <= 1; ++o) {
+            const int t = best_t + o;
+            if (t < 0 || t > 2 * span + 2) continue;
+            fast_metric(zre, zim, tones, sps, t, dfs, n_df, rate_d, all[o + 1]);
+            for (int d = 0; d < n_df; ++d) {
+                if (all[o + 1][d] > best) {
+                    best = all[o + 1][d];
+                    fine_t = t;
+                    fine_d = d;
+                }
             }
         }
-        f += best_df;
-        start = best_start;
+        // A parabola through the best offset and the ones beside it places the start inside a block.
+        float frac = 0.0f;
+        if (fine_t > 0 && fine_t < 2 * span + 2) {
+            for (int o = -1; o <= 1; ++o) {
+                float v[1];
+                fast_metric(zre, zim, tones, sps, fine_t + o, &dfs[fine_d], 1, rate_d, v);
+                at[o + 1] = v[0];
+            }
+            const float denom = at[0] - 2.0f * at[1] + at[2];
+            if (denom < 0.0f) frac = 0.5f * (at[0] - at[2]) / denom;
+            if (frac > 0.5f) frac = 0.5f;
+            if (frac < -0.5f) frac = -0.5f;
+        }
+        metric = best;
+        f = f0 + dfs[fine_d];
+        start = origin + (int)lround(((double)fine_t + frac) * ASUB_DECIM);
+        free(zre);
+        free(zim);
     }
 
-    // Envelope: mix to DC, low-pass, normalise by the same low-pass of "sample is inside the buffer".
-    double* re = (double*)malloc(sizeof(double) * (size_t)n_wave);
-    double* im = (double*)malloc(sizeof(double) * (size_t)n_wave);
-    double* in = (double*)malloc(sizeof(double) * (size_t)n_wave);
-    double* work = (double*)malloc(sizeof(double) * (size_t)(n_wave + 1));
-    if (re == NULL || im == NULL || in == NULL || work == NULL) {
-        free(re);
-        free(im);
-        free(in);
-        free(work);
+    uint32_t* phase = tone_turns(tones, n_spsym);
+    const int nb = n_wave / ASUB_ENV_BLOCK;
+    float* bre = (float*)calloc((size_t)nb, sizeof(float));
+    float* bim = (float*)calloc((size_t)nb, sizeof(float));
+    float* bin = (float*)calloc((size_t)nb, sizeof(float));
+    float* work = (float*)malloc(sizeof(float) * (size_t)(nb + 1));
+    if (phase == NULL || bre == NULL || bim == NULL || bin == NULL || work == NULL) {
         free(phase);
+        free(bre);
+        free(bim);
+        free(bin);
+        free(work);
         return 0;
     }
-    const double w = 2.0 * M_PI * f / rate;
+    const uint32_t carrier = turns(f / rate);
+    uint32_t ph = 0;
     for (int k = 0; k < n_wave; ++k) {
         const int n = start + k;
-        const int inside = n >= 0 && n < count;
-        const double th = w * k + phase[k];
-        re[k] = inside ? x[n] * cos(th) : 0.0;
-        im[k] = inside ? -x[n] * sin(th) : 0.0;
-        in[k] = inside ? 1.0 : 0.0;
+        phase[k] += ph;  // now the whole reference phase
+        ph += carrier;
+        if (n < 0 || n >= count) continue;
+        const int b = k / ASUB_ENV_BLOCK;
+        bre[b] += x[n] * tcos(phase[k]);
+        bim[b] -= x[n] * tsin(phase[k]);
+        bin[b] += 1.0f;
     }
-    int half = (int)(p->window_symbols * n_spsym / 4.0);
+    int half = (int)(p->window_symbols * (n_spsym / ASUB_ENV_BLOCK) / 4.0f);
     if (half < 1) half = 1;
-    smooth(re, n_wave, half, work);
-    smooth(im, n_wave, half, work);
-    smooth(in, n_wave, half, work);
+    smooth_f(bre, nb, half, work);
+    smooth_f(bim, nb, half, work);
+    smooth_f(bin, nb, half, work);
+    for (int b = 0; b < nb; ++b) {
+        const float scale = bin[b] > 0.0f ? 2.0f / bin[b] : 0.0f;
+        bre[b] *= scale;
+        bim[b] *= scale;
+    }
     double before = 0.0, after = 0.0, taken = 0.0;
     for (int k = 0; k < n_wave; ++k) {
         const int n = start + k;
-        if (n < 0 || n >= count || in[k] <= 0.0) continue;
-        const double th = w * k + phase[k];
-        const double s = 2.0 * (re[k] * cos(th) - im[k] * sin(th)) / in[k];
+        if (n < 0 || n >= count) continue;
+        // The envelope between block centres, held at the first and last.
+        float pos = ((float)k - 0.5f * (ASUB_ENV_BLOCK - 1)) / ASUB_ENV_BLOCK;
+        if (pos < 0.0f) pos = 0.0f;
+        if (pos > (float)(nb - 1)) pos = (float)(nb - 1);
+        int b = (int)pos;
+        if (b > nb - 2) b = nb - 2;
+        const float w = pos - (float)b;
+        const float er = bre[b] + w * (bre[b + 1] - bre[b]);
+        const float ei = bim[b] + w * (bim[b + 1] - bim[b]);
+        const float s = er * tcos(phase[k]) - ei * tsin(phase[k]);
         before += (double)x[n] * x[n];
-        x[n] -= (float)s;
+        x[n] -= s;
         after += (double)x[n] * x[n];
-        taken += s * s;
+        taken += (double)s * s;
     }
     if (fit != NULL) {
         fit->freq_hz = (float)f;
         fit->time_s = (float)start / rate;
         fit->metric = metric;
-        fit->signal_power = n_wave > 0 ? taken / n_wave : 0.0;
+        fit->signal_power = taken / n_wave;
         fit->removed_db = (before > 0.0 && after > 0.0) ? 10.0 * log10(before / after) : 0.0;
     }
-    free(re);
-    free(im);
-    free(in);
-    free(work);
     free(phase);
+    free(bre);
+    free(bim);
+    free(bin);
+    free(work);
     return 1;
 }

@@ -111,13 +111,33 @@ Truth is `jt9 -8 -d 3` from WSJT-X 3.0.0-rc1, the Linux package on the laptop th
 | --- | --- | --- | --- | --- | --- |
 | Firmware settings | 26.9 | 48.1% | 181 (7.5%) | 3,047 (71.2%) | 6 |
 | Firmware settings, no 32-decode cap | 27.0 | 48.1% | 181 (7.5%) | 3,048 (71.2%) | 6 |
-| Audio subtraction, 1 round | 35.6 | 63.6% | 951 (39.2%) | 3,314 (77.4%) | 12 |
-| **Audio subtraction, 3 rounds** | **37.5** | **66.8%** | **1,119 (46.1%)** | **3,361 (78.5%)** | **17** |
-| Audio subtraction, 6 rounds | 37.5 | 66.8% | 1,120 (46.2%) | 3,361 (78.5%) | 17 |
-| 3 rounds, no refinement of time and frequency | 29.7 | 53.1% | 389 (16.0%) | 3,170 (74.0%) | 9 |
+| Audio subtraction, 1 round | 36.4 | 64.8% | 1,018 (42.0%) | 3,331 (77.8%) | 14 |
+| Audio subtraction, 2 rounds | 37.8 | 67.4% | 1,153 (47.5%) | 3,365 (78.6%) | 20 |
+| **Audio subtraction, 3 rounds** | **38.0** | **67.7%** | **1,170 (48.2%)** | **3,368 (78.7%)** | **20** |
+| Audio subtraction, 6 rounds | 38.0 | 67.7% | 1,171 (48.3%) | 3,368 (78.7%) | 20 |
+| 3 rounds, no refinement of time and frequency | 29.6 | 52.8% | 374 (15.4%) | 3,167 (74.0%) | 9 |
 | `jt9 -d 1` (no OSD) | 41.7 | | | | |
 | `jt9 -d 2` | 52.7 | | | | |
 
-Three rounds gained 1,252 `jt9` messages over the firmware's settings and lost none. Each of the 17 extras carries a text, or both callsigns, that `jt9` decoded in another slot of the run. The one-round row was run with the amplitude filter 4 symbols wide; at 3 rounds, widths of 1, 2, 3, 4 and 6 symbols recalled 64.5%, 66.8%, 66.6%, 66.4% and 65.4%, and 2 is the default. 98 of `jt9`'s 6,707 were a-priori decodes. The same comparison on two other sets, each against the same `jt9`: the 38 slots of `20m_busy` ([decode.md](../../../../docs/architecture/decode.md), **Recall against jt9**) went from 68.3% to 79.4% (+116, none lost; crowded 7 to 80 of 184), and the 62 12 kHz WAVs under `components/ft8_lib/vendor/test/wav` from 68.5% to 77.7% (+135, none lost; crowded 16 to 97 of 247).
+Three rounds gained 1,310 `jt9` messages over the firmware's settings and lost none. Each of the 20 extras carries a text, or both callsigns, that `jt9` decoded in another slot of the run. With the amplitude filter 1, 2, 3 and 4 symbols wide, three rounds recalled 65.4%, 67.7%, 67.9% and 67.9% with 16, 20, 23 and 27 extras; 2 is the default. 98 of `jt9`'s 6,707 were a-priori decodes. The same comparison on two other sets, each against the same `jt9`: the 38 slots of `20m_busy` ([decode.md](../../../../docs/architecture/decode.md), **Recall against jt9**) went from 68.3% to 81.2% (+134, none lost; crowded 7 to 91 of 184), and the 62 12 kHz WAVs under `components/ft8_lib/vendor/test/wav` from 68.5% to 79.8% (+166, none lost; crowded 16 to 117 of 247).
 
-What it does not say: this subtracts every decode band-wide with a search over time and frequency for each, which took about 113 ms a signal on the laptop (4 s a slot), so it is a ceiling for the decoder as it is, not a cost the P4 can pay; and the P4's time is not measured.
+On the laptop a subtraction took 1.6 ms a signal, 60 ms a slot at 37 signals, and the decodes of all four searches 106 ms a slot against 20 ms for the firmware's one. A fit of every sample at full rate, tried first, took 113 ms a signal and recalled less (66.8%). The P4's time is not measured.
+
+### A reply beside a strong station
+
+The row's first slice, in a QSO: the partner's frequency is known, so only the decoded stations overlapping the partner's 50 Hz are taken out, and only that part of the band is searched again. `python3 tools/decode_bench/score_partner.py 20M_DIR/conv`: in each slot up to three decoded stations at 0 dB or better each get a synthetic reply placed −22, −9, +3, +9 and +22 Hz from them, 6 to 24 dB under them and starting within 0.3 s of them; 6,780 trials. **A** is the firmware's decode, **B** the slice (stations within 56 Hz taken out, then a search of the reply's frequency − 12.5 Hz to + 62.5 Hz), **C** every decoded station taken out and the whole band searched again, twice at most.
+
+| Reply | Trials | A | B | C |
+| --- | --- | --- | --- | --- |
+| All | 6,780 | 3.8% | 43.3% | 51.1% |
+| 6 dB under the station | 1,695 | 14.1% | 73.5% | 78.5% |
+| 12 dB under | 1,695 | 1.0% | 55.2% | 66.0% |
+| 18 dB under | 1,695 | 0.0% | 31.0% | 41.2% |
+| 24 dB under | 1,695 | 0.0% | 13.5% | 18.6% |
+| Nominal SNR 0 dB or more | 1,840 | 9.7% | 76.7% | 82.1% |
+| −1 to −6 dB | 1,640 | 4.6% | 52.1% | 63.3% |
+| −7 to −12 dB | 1,412 | 0.1% | 36.2% | 47.9% |
+| −13 to −18 dB | 1,144 | 0.0% | 13.0% | 19.4% |
+| −19 dB or less | 744 | 0.0% | 1.3% | 2.0% |
+
+Nominal SNR is the station's SNR as we report it less the reply's level under it. The offset matters little: B is 41.5% at +3 Hz and 44.6% at ±22 Hz. B took out one station in the median trial, and in 111 of the 6,524 trials A missed there was none to take out. What it does not say: how often the same reply decodes with no station beside it, so how much of what is left is the neighbour's residue and how much the band; and B's cost on the P4, where as built it computes the slot's waterfall again for a 75 Hz window.

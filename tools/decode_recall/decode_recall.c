@@ -56,11 +56,15 @@ typedef struct {
     RoundMessage messages[ROUND_MAX_MESSAGES];
     int count;
     int first_new;  // messages from this index on are this round's
+    int quiet;      // 1 = collect only; 0 = print each new message as on_message() does
+    const char* want;  // partner test: the message looked for
+    int found;
 } RoundList;
 
 static void on_round_message(void* context, const char* text, float freq_hz, float time_s, int snr)
 {
     RoundList* list = (RoundList*)context;
+    if (list->want != NULL && strcmp(list->want, text) == 0) list->found = 1;
     for (int i = 0; i < list->count; ++i) {
         if (strcmp(list->messages[i].text, text) == 0) return;
     }
@@ -70,7 +74,7 @@ static void on_round_message(void* context, const char* text, float freq_hz, flo
     m->freq_hz = freq_hz;
     m->time_s = time_s;
     m->snr = snr;
-    on_message(NULL, text, freq_hz, time_s, snr);
+    if (!list->quiet) on_message(NULL, text, freq_hz, time_s, snr);
 }
 
 static int by_snr_desc(const void* a, const void* b)
@@ -179,6 +183,30 @@ static int16_t* decimate_12k_to_6k(const int16_t* in, size_t in_count, size_t* o
 
 // A path "ft4:<file>" is decoded as FT4, with FT4's search cost unless one was given; any other as the run's
 // mode. One run can so mix both modes through the same decoder and helper thread, as the P4's two channels do.
+// One slot's samples at the configuration's rate: a 12 kHz file decimated when that is 6 kHz. NULL on failure.
+static int16_t* load_slot(const char* path, const BenchConfig* config, int* rate, size_t* count)
+{
+    int16_t* samples = read_wav(path, rate, count);
+    if (samples == NULL) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return NULL;
+    }
+    const int want = config->sample_rate > 0 ? config->sample_rate : BENCH_SAMPLE_RATE;
+    if (*rate == DECIM_FROM && want == BENCH_SAMPLE_RATE) {
+        int16_t* owned = decimate_12k_to_6k(samples, *count, count);
+        free(samples);
+        samples = owned;
+        if (samples == NULL) return NULL;
+        *rate = BENCH_SAMPLE_RATE;
+    }
+    if (*rate != want) {
+        fprintf(stderr, "%s: sample rate %d, want %d\n", path, *rate, want);
+        free(samples);
+        return NULL;
+    }
+    return samples;
+}
+
 static int decode_file(const char* arg, const BenchConfig* run_config, int search_given)
 {
     BenchConfig mixed = *run_config;
@@ -191,31 +219,14 @@ static int decode_file(const char* arg, const BenchConfig* run_config, int searc
     const BenchConfig* config = &mixed;
     int rate = 0;
     size_t count = 0;
-    int16_t* samples = read_wav(path, &rate, &count);
-    if (samples == NULL) {
-        fprintf(stderr, "cannot read %s\n", path);
-        return 1;
-    }
-    int16_t* owned = NULL;
-    const int want = config->sample_rate > 0 ? config->sample_rate : BENCH_SAMPLE_RATE;
-    if (rate == DECIM_FROM && want == BENCH_SAMPLE_RATE) {
-        owned = decimate_12k_to_6k(samples, count, &count);
-        free(samples);
-        samples = owned;
-        if (samples == NULL) return 1;
-        rate = BENCH_SAMPLE_RATE;
-    }
-    if (rate != want) {
-        fprintf(stderr, "%s: sample rate %d, want %d\n", path, rate, want);
-        free(samples);
-        return 1;
-    }
+    int16_t* samples = load_slot(path, config, &rate, &count);
+    if (samples == NULL) return 1;
     printf("FILE %s\n", arg);
     BenchResult result;
     int64_t t0 = clock_us();
     if (g_audio_rounds > 0 && !config->ft4) {
         static RoundList list;
-        list.count = 0;
+        memset(&list, 0, sizeof(list));
         float* audio = (float*)malloc(sizeof(float) * count);
         if (audio == NULL) return 1;
         for (size_t i = 0; i < count; ++i) audio[i] = samples[i];
@@ -419,6 +430,154 @@ static int synth_ft4(const char* dir)
     return 0;
 }
 
+// --partner-test (ROADMAP row kkap, first slice): a synthetic reply placed beside a strong station of a
+// recorded slot, as a QSO partner's reply lands on a crowded band, and decoded three ways:
+//   A  the firmware's decode;
+//   B  that, then the decoded stations overlapping the reply's 50 Hz taken out of the audio and a search of
+//      that part of the band alone (the reply's frequency is known: it is the partner's);
+//   C  that, then every decoded station taken out and the whole band searched again, twice at most.
+// One PT line per trial; tools/decode_bench/score_partner.py adds them up.
+#define PT_REPLY "KB2SLO K9ZZZ R-12"
+#define PT_STATIONS 3
+#define PT_OVERLAP_HZ 56.0f  // tone 0 this close: the two signals' 50 Hz share bins
+
+static void to_int16(const float* in, int16_t* out, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        float v = in[i];
+        if (v > 32767.0f) v = 32767.0f;
+        if (v < -32768.0f) v = -32768.0f;
+        out[i] = (int16_t)lrintf(v);
+    }
+}
+
+// Take out of `audio` the messages list[from..] within `near_hz` of `hz` (any when near_hz <= 0).
+static int subtract_listed(float* audio, size_t count, int rate, const RoundList* list, int from, float hz,
+                           float near_hz)
+{
+    int taken = 0;
+    for (int i = from; i < list->count; ++i) {
+        const RoundMessage* m = &list->messages[i];
+        if (near_hz > 0.0f && fabsf(m->freq_hz - hz) >= near_hz) continue;
+        ftx_message_t msg;
+        if (ftx_message_encode(&msg, NULL, m->text) != FTX_MESSAGE_RC_OK) continue;
+        uint8_t tones[FT8_NN];
+        ft8_encode(msg.payload, tones);
+        taken += audio_subtract_one(audio, (int)count, rate, tones, m->freq_hz, m->time_s, &g_asub, NULL);
+    }
+    return taken;
+}
+
+static int partner_test(const char* path, const BenchConfig* config)
+{
+    static const float offsets[] = { -22.0f, -9.0f, 3.0f, 9.0f, 22.0f };
+    static const int levels[] = { -6, -12, -18, -24 };
+    int rate = 0;
+    size_t count = 0;
+    int16_t* samples = load_slot(path, config, &rate, &count);
+    if (samples == NULL) return 1;
+    const int n_wave = (int)(0.5f + FT8_NN * FT8_SYMBOL_PERIOD * rate);
+    float* base = (float*)malloc(sizeof(float) * count);
+    float* work = (float*)malloc(sizeof(float) * count);
+    float* wave = (float*)malloc(sizeof(float) * (size_t)n_wave);
+    int16_t* trial = (int16_t*)malloc(sizeof(int16_t) * count);
+    static RoundList first, list;
+    BenchResult result;
+    ftx_message_t reply;
+    if (base == NULL || work == NULL || wave == NULL || trial == NULL ||
+        ftx_message_encode(&reply, NULL, PT_REPLY) != FTX_MESSAGE_RC_OK) return 1;
+    uint8_t reply_tones[FT8_NN];
+    ft8_encode(reply.payload, reply_tones);
+    for (size_t i = 0; i < count; ++i) base[i] = samples[i];
+
+    memset(&first, 0, sizeof(first));
+    first.quiet = 1;
+    bench_run_slot(config, samples, count, clock_us, on_round_message, &first, &result);
+    qsort(first.messages, (size_t)first.count, sizeof(RoundMessage), by_snr_desc);
+    int eligible = 0;
+    while (eligible < first.count && first.messages[eligible].snr >= 0) ++eligible;
+    int picks[PT_STATIONS] = { 0, eligible / 2, eligible - 1 };
+    g_rng = 0x5EED5EEDu;
+    for (const char* c = path; *c; ++c) g_rng = g_rng * 31u + (uint8_t)*c;
+
+    for (int pick = 0; pick < PT_STATIONS && eligible > 0; ++pick) {
+        if (pick > 0 && picks[pick] == picks[pick - 1]) continue;
+        const RoundMessage* station = &first.messages[picks[pick]];
+        ftx_message_t msg;
+        if (ftx_message_encode(&msg, NULL, station->text) != FTX_MESSAGE_RC_OK) continue;
+        uint8_t tones[FT8_NN];
+        ft8_encode(msg.payload, tones);
+        memcpy(work, base, sizeof(float) * count);
+        AsubFit fit;
+        if (!audio_subtract_one(work, (int)count, rate, tones, station->freq_hz, station->time_s, &g_asub, &fit)) continue;
+        for (size_t o = 0; o < sizeof(offsets) / sizeof(offsets[0]); ++o) {
+            const float hz = fit.freq_hz + offsets[o];
+            if (hz < 250.0f || hz > 2800.0f) continue;
+            for (size_t l = 0; l < sizeof(levels) / sizeof(levels[0]); ++l) {
+                // The reply: `levels[l]` dB under the station, starting within 0.3 s of it.
+                const float amplitude = sqrtf(2.0f * (float)fit.signal_power) * powf(10.0f, levels[l] / 20.0f);
+                const int start = (int)((fit.time_s + 0.6f * (urand() - 0.5f)) * rate);
+                synth_gfsk(reply_tones, FT8_NN, hz, 2.0f, FT8_SYMBOL_PERIOD, rate, wave);
+                memcpy(work, base, sizeof(float) * count);
+                for (int k = 0; k < n_wave; ++k) {
+                    const int n = start + k;
+                    if (n >= 0 && (size_t)n < count) work[n] += amplitude * wave[k];
+                }
+                to_int16(work, trial, count);
+                for (size_t i = 0; i < count; ++i) work[i] = trial[i];
+
+                memset(&list, 0, sizeof(list));
+                list.quiet = 1;
+                list.want = PT_REPLY;
+                bench_run_slot(config, trial, count, clock_us, on_round_message, &list, &result);
+                const int a = list.found;
+                int b = a, c = a, near = 0;
+                int64_t b_us = 0;
+                if (!a) {
+                    float* near_audio = (float*)malloc(sizeof(float) * count);
+                    if (near_audio == NULL) return 1;
+                    memcpy(near_audio, work, sizeof(float) * count);
+                    int64_t t0 = clock_us();
+                    near = subtract_listed(near_audio, count, rate, &list, 0, hz, PT_OVERLAP_HZ);
+                    if (near > 0) {
+                        to_int16(near_audio, trial, count);
+                        BenchConfig window = *config;
+                        window.f_min_hz = hz - 12.5f;
+                        window.f_max_hz = hz + 62.5f;
+                        RoundList* seen = (RoundList*)calloc(1, sizeof(RoundList));
+                        if (seen == NULL) return 1;
+                        seen->quiet = 1;
+                        seen->want = PT_REPLY;
+                        bench_run_slot(&window, trial, count, clock_us, on_round_message, seen, &result);
+                        b = seen->found;
+                        free(seen);
+                    }
+                    b_us = clock_us() - t0;
+                    free(near_audio);
+
+                    int from = 0;
+                    for (int round = 0; round < 2 && !list.found && from < list.count; ++round) {
+                        const int until = list.count;
+                        subtract_listed(work, count, rate, &list, from, 0.0f, 0.0f);
+                        from = until;
+                        to_int16(work, trial, count);
+                        bench_run_slot(config, trial, count, clock_us, on_round_message, &list, &result);
+                    }
+                    c = list.found;
+                }
+                printf("PT %s station_snr=%d offset=%+.0f level=%d a=%d b=%d c=%d near=%d b_us=%lld\n", path,
+                       station->snr, offsets[o], levels[l], a, b, c, near, (long long)b_us);
+            }
+        }
+    }
+    free(base);
+    free(work);
+    free(wave);
+    free(trial);
+    free(samples);
+    return 0;
+}
+
 static void usage(const char* argv0)
 {
     fprintf(stderr,
@@ -454,6 +613,7 @@ int main(int argc, char** argv)
     };
     const char* synth_dir = NULL;
     const char* synth_ft4_dir = NULL;
+    int partner = 0;
     int search_given = 0;
     int ft4_search_default = 0;
     static const struct option options[] = {
@@ -482,6 +642,7 @@ int main(int argc, char** argv)
         { "audio-window", required_argument, NULL, 'w' },
         { "audio-refine", required_argument, NULL, 'R' },
         { "audio-verbose", no_argument, NULL, 'v' },
+        { "partner-test", no_argument, NULL, 'Z' },
         { "audio-time-bias", required_argument, NULL, 'B' },
         { "audio-time-span", required_argument, NULL, 'P' },
         { "help", no_argument, NULL, 'h' },
@@ -532,6 +693,7 @@ int main(int argc, char** argv)
             case 'w': g_asub.window_symbols = (float)atof(optarg); break;
             case 'R': g_asub.refine = atoi(optarg); break;
             case 'v': g_audio_verbose = 1; break;
+            case 'Z': partner = 1; break;
             case 'B': g_asub.time_bias_s = (float)atof(optarg); break;
             case 'P': g_asub.time_span_s = (float)atof(optarg); break;
             default:
@@ -562,7 +724,7 @@ int main(int argc, char** argv)
     }
     int failed = 0;
     for (int i = optind; i < argc; ++i) {
-        if (decode_file(argv[i], &config, search_given) != 0) failed = 1;
+        if ((partner ? partner_test(argv[i], &config) : decode_file(argv[i], &config, search_given)) != 0) failed = 1;
     }
     return failed;
 }
