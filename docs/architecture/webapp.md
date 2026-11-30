@@ -358,9 +358,11 @@ What the operator consults *instead of* looking at the radio. **The test for a T
 
 **A card never shows a stale value as a current one.** A four-hour-old K-index shown as now is worse than an empty card, because the operator makes a band decision on it: stale data carries its age or is not shown.
 
+**The Tools tab's cards are `tools_ui.js`** (`ToolsUi`; **Build**, The script by area). Space weather is read the first time Tools is shown, then every 15 minutes. `webapp/tests/browser/test_tools.js` holds the wiring: the card from NOAA's replies (canned there), Who hears me's card and list, and the list closing when Settings opens.
+
 **Sources** are called directly when they send CORS, and a Worker route is added only when they do not ([system.md](system.md), **Third-party services**). Payload size is part of the choice: a phone on cellular must not pay for a large file to show one number.
 
-* **Space weather** (`app.html`): NOAA SWPC's small current-value endpoints (10.7 cm flux, X-ray flare class, solar wind speed and Bz/Bt, the R/S/G scales) and the planetary K-index, whose `a_running` supplies the A-index. Not hamqsl.com: no CORS and no JSON, and its per-band verdict is an undocumented formula (row [B80](../ROADMAP.md#B80) replaces this card with it, through a Worker). Not NOAA's aurora file (922 KB) or sunspot history (no small endpoint).
+* **Space weather** (`tools_ui.js`): NOAA SWPC's small current-value endpoints (10.7 cm flux, X-ray flare class, solar wind speed and Bz/Bt, the R/S/G scales) and the planetary K-index, whose `a_running` supplies the A-index. Not hamqsl.com: no CORS and no JSON, and its per-band verdict is an undocumented formula (row [B80](../ROADMAP.md#B80) replaces this card with it, through a Worker). Not NOAA's aurora file (922 KB) or sunspot history (no small endpoint).
 * **POTA and SOTA** (`map.html`): `api.pota.app` activator spots and `api-db2.sota.org.uk/api/spots/{n}/all/all`, both CORS-open. SOTA's API terms restrict AI-authored clients without prior approval; the operator chose to build against it anyway (2026-09-21).
 * **Not in Tools:** self-spotting to POTA/SOTA — an authenticated outward write is a different risk class from a read-only card.
 
@@ -371,7 +373,7 @@ Stations that reported hearing our call, from PSKReporter's live MQTT feed. Onli
 * **Three files.**
   - `pskr_core.js` holds the logic: packets, spots, gaps. Host-tested by `webapp/tests/test_pskr_core.js`.
   - `pskr_live.js` is the listener `app.html` and `map.html` share: the socket, reconnects and the stored copy. Tested with a fake socket and clock by `webapp/tests/test_pskr_live.js`.
-  - Each page names the call, says when it wants to listen, and draws.
+  - Each page names the call, says when it wants to listen, and draws: on `app.html`, `tools_ui.js`.
 * **The browser subscribes to our own call only:** `wss://mqtt.pskreporter.info:1886`, topic `pskr/filter/v2/+/+/<CALL>/#`, never the whole feed (operator, 2026-10-07). WebSockets are not subject to CORS, so no Worker route is involved.
   - The feed writes a `/` in a call as `.` (`F5OYA/P` is `F5OYA.P`, seen 2026-10-08).
   - A spot whose sender is not our call is dropped even when the topic matched.
@@ -449,11 +451,11 @@ In order, the build:
 6. fails if the app exceeds 800 KB, counted in bytes as shipped (**The 800 KB budget**, below);
 7. writes `webapp/dist/app.pack`, the assets as one file: a header with the build id, an index of names, tags, offsets and sizes, then each asset's bytes as shipped (`webapp/tools/app_pack.py`; the layout is in `sidekick/main/app_pack.h`). An entry's tag is the one step 5 wrote into the pages for that asset, zeros for an asset with none, and the packer refuses a tag that is not the SHA-256 of the bytes it packs. It sits beside the built app, never in it, and is rewritten only when its bytes change, so the sidekick's build relinks only when the app did. The sidekick's reader, `sidekick/main/app_pack.c`, checks a whole pack before anything is served from it, and `host_test_app_pack` runs it on a pack this builder wrote.
 
-**The script by area.** `app.html`'s own script is one inline script at the end of the page, less the areas that have their own file. QRZ sync and Software update have their own; the rest moving the same way is **not yet built: row [k3qe](../ROADMAP.md#k3qe)**. There are three kinds of file, each a plain script loaded by a `<script src>` tag above the inline script, in this order:
+**The script by area.** `app.html`'s own script is one inline script at the end of the page, less the areas that have their own file. QRZ sync, Software update and Tools have their own; the rest moving the same way is **not yet built: row [k3qe](../ROADMAP.md#k3qe)**. There are three kinds of file, each a plain script loaded by a `<script src>` tag above the inline script, in this order:
 
 * **Shared data and helpers** (`bands.js`, `radio_settings.js`, `fields.js`, `callinfo.js`, `app_name.js`, `geo_handoff.js`), some of them `map.html`'s and `swr.html`'s too.
 * **Logic without the page** (`*_core.js`, `pskr_live.js`, `updates.js`), one global each (`QrzSync`, `FwUpdates`): none of `app.html`'s markup or globals, so node tests load the file whole.
-* **An area of the page** (`<area>_ui.js`, defining `<Area>Ui`: `qrz_ui.js`, `QrzUi`; `updates_ui.js`, `UpdatesUi`): what the inline script held under that area's banner, moved as it was. These come last, after every file they need.
+* **An area of the page** (`<area>_ui.js`, defining `<Area>Ui`: `qrz_ui.js`, `QrzUi`; `updates_ui.js`, `UpdatesUi`; `tools_ui.js`, `ToolsUi`): what the inline script held under that area's banner, moved as it was. These come last, after every file they need.
 
 An area file is written so that **loading it only defines**: its functions, its state and its constants sit in one function scope, and it returns an object holding, under their own names, the ones the inline script or a test uses (`QrzUi.qrzRun()`). Every statement that did something as the inline script loaded (a handler assigned, a timer started, a first call) is in its `init()`, which the inline script calls once, at the place those statements ran, so they run when they did, after the markup and after the globals above them. The area's functions go on using the inline script's globals by name (`lastCfg`, `putConfigLine()`, `showView()`), which works because they are read when a function is called, not while the file loads. Two things follow: a node test loads the file with `vm` and calls its pure functions with no page, instead of cutting them out of `app.html`'s text; and the file is not strict, since the inline script is not, and moving code must not change what it does. A variable the area reassigns is handed out as a function that returns it (`QrzUi.qrzImporting()`), an object as itself (`QrzUi.qrz`). What the inline script wrote into the area's state moves into the area as a function that does the writing, which the inline script calls (`UpdatesUi.noteFirmware()`, from `updateNetInfo()`), so the area's state is written only by the area. The build needs telling nothing: it takes every file in `webapp/app/`.
 
