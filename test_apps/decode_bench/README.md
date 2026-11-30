@@ -8,6 +8,8 @@ What it runs is `main/bench_core.c`: the firmware's per-block AGC and `monitor_p
 which `decode_slot()` drives too. The configurations are in `main/bench_configs.h`, and the device image and
 host binary share that one table.
 
+Before the configurations it times audio subtraction on each slot (`main/bench_asub.c`; host research for row [kkap](../../docs/ROADMAP.md#kkap), `tools/decode_recall/audio_subtract.c`), at the firmware's configuration: `ASUB`, every decoded station taken out of the audio, with the time for one and for its three steps; `AWIN`, the slice for a QSO, the stations within 56 Hz of the strongest taken out and a 75 Hz window there searched at the configuration's candidates, 16 and 8; `AALL`, the whole band decoded again from what `ASUB` left; and `AMSG`, each message that found. The host prints the same lines, so `AMSG` diffs as `MSG` does. What they measured: [the 2026-11-02 corpus](../../tools/decode_bench/corpus/qmx-2026-11-02/README.md) (**On the P4**).
+
 ## 1. Slots (once)
 
 ```bash

@@ -136,8 +136,8 @@ void bench_run_slot(const BenchConfig* config, const int16_t* samples, size_t sa
     const int agc_on = config->agc != 2;
     const int mag_levels = config->mag_levels > 0 ? config->mag_levels : 256;
     monitor_config_t monitor_config = {
-        .f_min = 200.0f,
-        .f_max = 2900.0f,
+        .f_min = config->f_min_hz > 0.0f ? config->f_min_hz : 200.0f,
+        .f_max = config->f_max_hz > 0.0f ? config->f_max_hz : 2900.0f,
         .sample_rate = sample_rate,
         .time_osr = config->time_osr,
         .freq_osr = config->freq_osr,
