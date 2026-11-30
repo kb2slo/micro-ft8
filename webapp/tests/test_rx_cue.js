@@ -19,7 +19,9 @@ function extractFunction(text, name) {
 }
 const ctx = { usbState: null, everCatUp: false };
 vm.createContext(ctx);
-vm.runInContext(['yn', 'radioReadBack', 'radioChipState', 'rxCue'].map((n) => extractFunction(src, n)).join('\n'), ctx);
+vm.runInContext(['yn', 'radioReadBack', 'radioChipState'].map((n) => extractFunction(src, n)).join('\n'), ctx);
+// rxCue(): op_clock.js, loaded whole.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_clock.js'), 'utf8'), ctx);
 
 const hl2 = (state, extra) => Object.assign({ radio: '6', cat_ready: '0', audio_rx: '0', decode_failed: '0',
   hl2: state, hl2_overload: '0' }, extra || {});
