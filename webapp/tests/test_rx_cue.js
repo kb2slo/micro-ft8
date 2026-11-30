@@ -17,9 +17,10 @@ function extractFunction(text, name) {
   }
   return text.slice(start, i);
 }
-const ctx = { usbState: null, everCatUp: false };
+const ctx = {};
 vm.createContext(ctx);
-vm.runInContext(['yn', 'radioReadBack', 'radioChipState'].map((n) => extractFunction(src, n)).join('\n'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // op_radio.js, loaded whole; yn() is still app.html's
+vm.runInContext(extractFunction(src, 'yn'), ctx);
 // rxCue(): op_clock.js, loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_clock.js'), 'utf8'), ctx);
 

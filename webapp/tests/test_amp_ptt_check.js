@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Settings › Amplifier's PTT check (docs/architecture/webapp.md, Settings): runs app.html's own
+// Settings › Amplifier's PTT check (docs/architecture/webapp.md, Settings): runs op_radio.js's own
 // ampPttCheck() against the config lines the main board sends for the two radios read on the bench
 // (2026-11-09): a mid-band QMX keyed for a PA100+, and a QMX+ with no PTT output on any band.
 'use strict';
@@ -9,30 +9,11 @@ const path = require('path');
 const assert = require('assert');
 
 const app = path.join(__dirname, '..', 'app');
-const src = fs.readFileSync(path.join(app, 'app.html'), 'utf8');
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(app, 'bands.js'), 'utf8'), ctx);
-vm.runInContext(extractFunction(src, 'ampPttCheck') + '\n' + extractFunction(src, 'radioTransmitBands'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // ampPttCheck() and radioTransmitBands(): op_radio.js, loaded whole
 
 const midBand = {
   radio_model: 'QMX 60-15m',

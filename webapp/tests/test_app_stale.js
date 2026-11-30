@@ -138,8 +138,9 @@ assert.strictEqual(sheet(), true);
 // one it did not answer ({"ok":false}, which still carries the sidekick's facts) by
 // applySidekickFacts(). Both call updateNetInfo(), which is where the check lives.
 assert(/\bnoteServedApp\(cfg\);/.test(extractFunction(src, 'updateNetInfo')), 'updateNetInfo() checks the served app');
+const radioSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8');  // applyOperateLive() and applySidekickFacts() are op_radio.js's
 ['applyOperateLive', 'applySidekickFacts'].forEach((name) =>
-  assert(/\bupdateNetInfo\(cfg\);/.test(extractFunction(src, name)), name + '() reaches updateNetInfo()'));
+  assert(/\bupdateNetInfo\(cfg\);/.test(extractFunction(radioSrc, name)), name + '() reaches updateNetInfo()'));
 assert.strictEqual((src.match(/\bnoteServedApp\(cfg\)/g) || []).length, 2, 'defined once, called from the one place every reply reaches');
 
 console.log('ok (app stale)');
