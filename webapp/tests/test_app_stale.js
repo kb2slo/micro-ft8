@@ -42,8 +42,9 @@ const box = {
   location: { reload: () => { reloads++; } },
   // Software update's own file, updates_ui.js: the sheet it has up, and what each board runs.
   sheetMode: '', firmware: null,
-  UpdatesUi: { fwSheetMode: () => box.sheetMode, noteFirmware: (fwNow) => { box.firmware = fwNow; } },
-  updateApInfo: () => {}, installedText: () => '', renderHelp: () => {},
+  UpdatesUi: { fwSheetMode: () => box.sheetMode, noteFirmware: (fwNow) => { box.firmware = fwNow; }, installedText: () => '' },
+  SettingsUi: { renderHelp: () => {} },
+  updateApInfo: () => {},
   document: { getElementById: (id) => els[id] || (els[id] = { textContent: '', hidden: id === 'appSheet', focus() { els.focused = id; } }) },
 };
 vm.createContext(box);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Settings › Help & about (docs/architecture/webapp.md): runs app.html's own helpEmail(),
-// radioReportText(), installedText() and reflowLicence(). The email carries the versions under the
+// Settings › Help & about (docs/architecture/webapp.md): runs settings_ui.js's own helpEmail(),
+// radioReportText() and reflowLicence(), and updates_ui.js's installedText(), each file loaded whole. The email carries the versions under the
 // bug-report form's own questions; and licences.json, which tools/licences.py writes, holds a text for
 // every item.
 'use strict';
@@ -35,11 +35,13 @@ const extractVar = (name) => {
   return m[0];
 };
 
-const box = { FwUpdates: { versionText: (v) => (v ? 'v(' + v + ')' : '') } };
+const box = { FwUpdates: { versionText: (v) => (v ? 'v(' + v + ')' : '') }, APP_NAME: 'micro-FT8' };
 vm.createContext(box);
-vm.runInContext("var APP_NAME = 'micro-FT8';\n" + extractVar('HELP_EMAIL') + '\n' + extractVar('SHARE') + '\n' +
-  ['versionLines', 'helpEmail', 'radioReportText', 'fmtRadioFirmware', 'installedText', 'reflowLicence', 'shareMethod'].map((n) => extractFunction(src, n)).join('\n'), box);
-const { versionLines, helpEmail, radioReportText, installedText, reflowLicence, shareMethod } = box;
+// fmtRadioFirmware() is the radio state's, still in app.html.
+vm.runInContext(extractFunction(src, 'fmtRadioFirmware'), box);
+['settings_ui.js', 'updates_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', f), 'utf8'), box));
+const { versionLines, helpEmail, radioReportText, reflowLicence, shareMethod } = box.SettingsUi;
+const { installedText } = box.UpdatesUi;
 
 let failed = 0;
 function check(name, fn) {
@@ -96,7 +98,7 @@ check('Share: the phone\'s share sheet only where the page may open it, else a c
   assert.strictEqual(shareMethod(share, false), 'copy', 'plain HTTP, as the sidekick serves the app');
   assert.strictEqual(shareMethod({}, true), 'copy', 'a browser with no share sheet');
   assert.strictEqual(shareMethod(Object.assign({ canShare: () => false }, share), true), 'copy');
-  assert.strictEqual(box.SHARE.url, 'https://micro-ft8.kalikstein.com/', 'the site, never the station');
+  assert.strictEqual(box.SettingsUi.SHARE.url, 'https://micro-ft8.kalikstein.com/', 'the site, never the station');
 });
 
 check('licences.json: every item has its text, and Mini-FT8 comes first', () => {
