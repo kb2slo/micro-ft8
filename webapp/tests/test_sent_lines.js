@@ -42,11 +42,10 @@ function extractVar(text, name) {
 
 const sandbox = {};
 vm.createContext(sandbox);
-// esc() as app.html has it; the extractor reads the quote in its regex as a string's start.
+// esc(), fmtUtcSecs() and fmtAgo() from helpers.js, loaded whole; the rest is still app.html's.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), sandbox);
 vm.runInContext([extractVar(src, 'SENT_TX_MAX'), extractVar(src, 'SENT_FULL_MS'), extractVar(src, 'SENT_RECENT_MS')].join('\n') + '\n' +
-  "function esc(s) { return String(s == null ? '' : s).replace(/[&<>]/g, function (c) {" +
-  " return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }\n" +
-  ['noteSentTx', 'sentShown', 'sentKept', 'sentLineModel', 'fmtUtcSecs', 'decodeListOrder', 'sentLineHtml', 'fmtDuration', 'fmtAgo']
+  ['noteSentTx', 'sentShown', 'sentKept', 'sentLineModel', 'decodeListOrder', 'sentLineHtml']
     .map((n) => extractFunction(src, n)).join('\n'), sandbox);
 const { noteSentTx, sentShown, sentKept, sentLineModel, decodeListOrder, sentLineHtml, SENT_TX_MAX } = sandbox;
 

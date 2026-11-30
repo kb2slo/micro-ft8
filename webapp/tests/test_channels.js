@@ -24,7 +24,8 @@ function constLine(name) {
 }
 const ctx = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', 'bands.js'), 'utf8'), ctx);
-vm.runInContext([src.match(/function fmtHzMHz\(hz\) \{[^\n]*\}/)[0], constLine('QMX_FT4_BESIDE_MIN_HZ'), constLine('QMX_FT4_BESIDE_MAX_HZ'),
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), ctx);
+vm.runInContext([constLine('QMX_FT4_BESIDE_MIN_HZ'), constLine('QMX_FT4_BESIDE_MAX_HZ'),
                  'var LISTEN_FT8 = 1, LISTEN_FT4 = 2, LISTEN_BOTH = 3;'].join('\n'), ctx);
 ['bandFreq', 'khzToMhzLabel', 'listenMask', 'bandFt4Khz', 'bandBothFit', 'bandChannels', 'operatingBandIdx', 'listenedChannels',
  'listenChipTap', 'listenedLabel', 'radioBarSplit', 'vfoLine'].forEach(function (n) { vm.runInContext(extract(n), ctx); });
