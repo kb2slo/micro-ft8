@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // One tap of Update, as app.html runs it (docs/architecture/webapp.md, Settings › Software update):
-// the real runUpdate(), postFwPlan(), followFw() and fwResult() from app.html, with updates.js,
-// against a faked sidekick. The web app is part of the sidekick's image, so the page's whole part
+// updates_ui.js loaded whole, with updates.js, its runUpdate() run against a faked sidekick and a
+// faked page; each sheet is read off the page as fwShow() hands over to app.html's syncAppSheet(). The web app is part of the sidekick's image, so the page's whole part
 // is one request: no app step, no hold of its own. And the start request that does not get
 // through is still asked after and sent again.
 'use strict';
@@ -10,27 +10,20 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 const updates = fs.readFileSync(path.join(__dirname, '..', 'app', 'updates.js'), 'utf8');
+const updatesUi = fs.readFileSync(path.join(__dirname, '..', 'app', 'updates_ui.js'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  const async = text.slice(start - 6, start) === 'async ' ? 'async ' : '';
-  return async + text.slice(start, i);
+// Enough of a page for the update's sheet and Settings' row: what a script sets, and the children it adds.
+function element() {
+  const classes = new Set();
+  return {
+    hidden: false, className: '', children: [], _text: '',
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = String(v); this.children = []; },
+    appendChild(c) { this.children.push(c); return c; },
+    focus() {},
+    classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
+  };
 }
 
 const V = 'b1322+d18f9b2';
@@ -47,12 +40,23 @@ function world(running, start, arrives) {
   const requests = [], sheets = [];
   let accepted = false, polls = 0, plan = null;
   const res = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+  const els = {};
+  const el = (id) => els[id] || (els[id] = element());
+  // The sheet as the operator sees it, each time fwShow() draws it.
+  const sheet = () => {
+    const cancel = el('fwCancel');
+    return {
+      mode: box.UpdatesUi.fwSheetMode(), title: el('fwTitle').textContent, note: el('fwNote').textContent,
+      steps: el('fwSteps').children.map((li) => ({ text: li.children[0].textContent })),
+      failed: el('fwSheet').classList.contains('failed'), retry: !el('fwRetry').hidden,
+      cancel: cancel.hidden ? '' : cancel.textContent,
+    };
+  };
   const box = {
-    fwMine: null, fwStatus: null, fwReloadOnClose: false, fwStartNote: '', fwPolling: false, fwSheetMode: '',
-    FW_FOLLOW_MS: 12 * 60 * 1000,
-    renderFwUpdates: () => {},
-    checkFwUpdates: () => {},
-    fwShow: (mode, o) => { box.fwSheetMode = mode; sheets.push(Object.assign({ mode }, o)); },
+    document: { getElementById: el, createElement: element },
+    lastCfg: {}, mainBoardLinked: true, appIsStale: false,
+    paired: () => true,
+    syncAppSheet: () => { sheets.push(sheet()); },
     setTimeout: (fn) => { Promise.resolve().then(fn); },
     Date, Promise,
     MicroFT8Pairing: {
@@ -93,19 +97,20 @@ function world(running, start, arrives) {
   };
   vm.createContext(box);
   vm.runInContext(updates, box);
-  ['runUpdate', 'sendFwPlan', 'fwStartCheck', 'postFwPlan', 'fwOutcome', 'followFw', 'fwResult'].forEach((name) =>
-    vm.runInContext(extractFunction(src, name), box));
+  vm.runInContext(updatesUi, box);
   plan = vm.runInContext('FwUpdates', box).plan(MANIFEST, running, LINK).steps;
   return {
     box, requests, sheets,
     run: async () => {
-      await vm.runInContext('runUpdate(FwUpdates.plan(' + JSON.stringify(MANIFEST) + ', ' + JSON.stringify(running) + ', ' +
+      await vm.runInContext('UpdatesUi.runUpdate(FwUpdates.plan(' + JSON.stringify(MANIFEST) + ', ' + JSON.stringify(running) + ', ' +
         JSON.stringify(LINK) + '))', box);
-      for (let i = 0; i < 200 && box.fwSheetMode !== 'result'; i++) await new Promise((r) => setImmediate(r));
+      for (let i = 0; i < 200 && box.UpdatesUi.fwSheetMode() !== 'result'; i++) await new Promise((r) => setImmediate(r));
       return sheets[sheets.length - 1];
     },
   };
 }
+
+const state = (w) => ['fwMine', 'fwPolling', 'fwReloadOnClose'].map((k) => w.box.UpdatesUi[k]());
 
 (async () => {
   // ---- one tap: one request, then only the sidekick's progress ----
@@ -119,7 +124,9 @@ function world(running, start, arrives) {
     'the plan is the boards\' images, the main board\'s first');
   assert.deepStrictEqual([end.mode, end.title, end.failed, end.retry], ['result', 'Updated to b1322', false, false]);
   assert(/Switch the radio back on/.test(end.note) && /Close opens the new app\.$/.test(end.note), end.note);
-  assert.deepStrictEqual([w.box.fwMine, w.box.fwPolling, w.box.fwReloadOnClose], [null, false, true]);
+  assert.deepStrictEqual(state(w), [null, false, true]);
+  // Close reloads into what it installed (fwCloseReloads()).
+  assert.strictEqual(w.box.UpdatesUi.fwCloseReloads(), true);
   // The progress never lists a step for the app.
   const progress = w.sheets.filter((s) => s.mode === 'progress' && s.steps.length);
   assert(progress.length > 0, 'progress was drawn');
@@ -152,7 +159,11 @@ function world(running, start, arrives) {
   w = world({ main: OLD, sidekick: OLD }, ['drop', 'drop']);
   end = await w.run();
   assert.deepStrictEqual([posts(w.requests).length, end.title, end.failed, end.retry], [2, 'The sidekick did not answer', true, true]);
-  assert.deepStrictEqual([w.box.fwMine, w.box.fwPolling, w.box.fwReloadOnClose], [null, false, false]);
+  assert.deepStrictEqual(state(w), [null, false, false]);
+  // Nothing was installed, so Close reloads only a page that is older than the app the sidekick serves.
+  assert.strictEqual(w.box.UpdatesUi.fwCloseReloads(), false, 'a page whose app did not change is not reloaded');
+  w.box.appIsStale = true;
+  assert.strictEqual(w.box.UpdatesUi.fwCloseReloads(), true);
 
   // ---- a refusal is the result, with Retry, and nothing is followed ----
   w = world({ main: OLD, sidekick: OLD }, ['confirming']);
@@ -160,6 +171,9 @@ function world(running, start, arrives) {
   assert.deepStrictEqual([end.title, end.failed, end.retry],
     ['The last update is still being confirmed; try again in a minute', true, true]);
   assert.deepStrictEqual(w.requests, ['POST /api/fw/start']);
+
+  // Close asks fwCloseReloads(); the handler is wired by init(), which needs the page, so read it as text.
+  assert(/fwCloseReloads\(\)/.test(updatesUi.slice(updatesUi.indexOf("getElementById('fwCancel').onclick"))), 'Close asks fwCloseReloads()');
 
   console.log('ok (update flow)');
 })().catch((e) => { console.error(e); process.exit(1); });
