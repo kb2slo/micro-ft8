@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "audio_subtract.h"
 #include "bench_core.h"
 #include "decode_limits.h"
 #include "decode_subtract.h"
@@ -36,6 +37,45 @@ static void on_message(void* context, const char* text, float freq_hz, float tim
 {
     (void)context;
     printf("000000 %3d %+5.2f %4.0f ~ %s\n", snr, time_s, freq_hz, text);
+}
+
+// --audio-rounds: decode, take every new message out of the audio (audio_subtract.c), decode what is left.
+#define ROUND_MAX_MESSAGES 256
+static int g_audio_rounds;
+static int g_audio_verbose;
+static AsubParams g_asub = { .refine = 1, .time_bias_s = -0.155f, .time_span_s = 0.08f, .freq_span_hz = 4.0f, .window_symbols = 2.0f };
+
+typedef struct {
+    char text[FTX_MAX_MESSAGE_LENGTH];
+    float freq_hz;
+    float time_s;
+    int snr;
+} RoundMessage;
+
+typedef struct {
+    RoundMessage messages[ROUND_MAX_MESSAGES];
+    int count;
+    int first_new;  // messages from this index on are this round's
+} RoundList;
+
+static void on_round_message(void* context, const char* text, float freq_hz, float time_s, int snr)
+{
+    RoundList* list = (RoundList*)context;
+    for (int i = 0; i < list->count; ++i) {
+        if (strcmp(list->messages[i].text, text) == 0) return;
+    }
+    if (list->count >= ROUND_MAX_MESSAGES) return;
+    RoundMessage* m = &list->messages[list->count++];
+    snprintf(m->text, sizeof(m->text), "%s", text);
+    m->freq_hz = freq_hz;
+    m->time_s = time_s;
+    m->snr = snr;
+    on_message(NULL, text, freq_hz, time_s, snr);
+}
+
+static int by_snr_desc(const void* a, const void* b)
+{
+    return ((const RoundMessage*)b)->snr - ((const RoundMessage*)a)->snr;
 }
 
 static uint16_t read_u16(const uint8_t* p)
@@ -173,7 +213,63 @@ static int decode_file(const char* arg, const BenchConfig* run_config, int searc
     printf("FILE %s\n", arg);
     BenchResult result;
     int64_t t0 = clock_us();
-    bench_run_slot(config, samples, count, clock_us, on_message, NULL, &result);
+    if (g_audio_rounds > 0 && !config->ft4) {
+        static RoundList list;
+        list.count = 0;
+        float* audio = (float*)malloc(sizeof(float) * count);
+        if (audio == NULL) return 1;
+        for (size_t i = 0; i < count; ++i) audio[i] = samples[i];
+        BenchResult total;
+        memset(&total, 0, sizeof(total));
+        for (int round = 0; round <= g_audio_rounds; ++round) {
+            list.first_new = list.count;
+            bench_run_slot(config, samples, count, clock_us, on_round_message, &list, &result);
+            if (!result.ok) break;
+            if (round == 0) total.candidates = result.candidates;
+            total.ok = 1;
+            total.find_us += result.find_us;
+            total.decode_us += result.decode_us;
+            total.searches += result.searches;
+            total.tried += result.tried;
+            total.iterations += result.iterations;
+            const int fresh = list.count - list.first_new;
+            int taken = 0;
+            if (fresh == 0 || round == g_audio_rounds) {
+                printf("ROUND %d new=%d\n", round, fresh);
+                break;
+            }
+            // Strongest first, each fitted on what the ones before it left.
+            qsort(&list.messages[list.first_new], (size_t)fresh, sizeof(RoundMessage), by_snr_desc);
+            int64_t sub_t0 = clock_us();
+            for (int i = list.first_new; i < list.count; ++i) {
+                const RoundMessage* m = &list.messages[i];
+                ftx_message_t msg;
+                if (ftx_message_encode(&msg, NULL, m->text) != FTX_MESSAGE_RC_OK) continue;
+                uint8_t tones[FT8_NN];
+                ft8_encode(msg.payload, tones);
+                AsubFit fit;
+                if (!audio_subtract_one(audio, (int)count, rate, tones, m->freq_hz, m->time_s, &g_asub, &fit)) continue;
+                ++taken;
+                if (g_audio_verbose) {
+                    printf("SUB %3d %+6.3f %7.2f dt=%+.3f df=%+.2f removed=%.2f dB  %s\n", m->snr, fit.time_s,
+                           fit.freq_hz, fit.time_s - m->time_s, fit.freq_hz - m->freq_hz, fit.removed_db, m->text);
+                }
+            }
+            printf("ROUND %d new=%d subtracted=%d subtract_ms=%lld\n", round, fresh, taken,
+                   (long long)((clock_us() - sub_t0) / 1000));
+            for (size_t i = 0; i < count; ++i) {
+                float v = audio[i];
+                if (v > 32767.0f) v = 32767.0f;
+                if (v < -32768.0f) v = -32768.0f;
+                samples[i] = (int16_t)lrintf(v);
+            }
+        }
+        free(audio);
+        total.decoded = list.count;
+        result = total;
+    } else {
+        bench_run_slot(config, samples, count, clock_us, on_message, NULL, &result);
+    }
     int64_t wall_ms = (clock_us() - t0) / 1000;
     free(samples);
     if (!result.ok) {
@@ -382,6 +478,12 @@ int main(int argc, char** argv)
         { "synth", required_argument, NULL, 'y' },
         { "synth-ft4", required_argument, NULL, 'Y' },
         { "trigger-blocks", required_argument, NULL, 'T' },
+        { "audio-rounds", required_argument, NULL, 'A' },
+        { "audio-window", required_argument, NULL, 'w' },
+        { "audio-refine", required_argument, NULL, 'R' },
+        { "audio-verbose", no_argument, NULL, 'v' },
+        { "audio-time-bias", required_argument, NULL, 'B' },
+        { "audio-time-span", required_argument, NULL, 'P' },
         { "help", no_argument, NULL, 'h' },
         { NULL, 0, NULL, 0 },
     };
@@ -426,6 +528,12 @@ int main(int argc, char** argv)
             case 'y': synth_dir = optarg; break;
             case 'Y': synth_ft4_dir = optarg; break;
             case 'T': config.trigger_blocks = atoi(optarg); break;
+            case 'A': g_audio_rounds = atoi(optarg); break;
+            case 'w': g_asub.window_symbols = (float)atof(optarg); break;
+            case 'R': g_asub.refine = atoi(optarg); break;
+            case 'v': g_audio_verbose = 1; break;
+            case 'B': g_asub.time_bias_s = (float)atof(optarg); break;
+            case 'P': g_asub.time_span_s = (float)atof(optarg); break;
             default:
                 usage(argv[0]);
                 return 2;
