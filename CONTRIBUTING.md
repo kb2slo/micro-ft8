@@ -75,6 +75,9 @@ the gap takes `--allow-skip <check>`, and the result is still reported as not ve
   and the why in the body. CI checks the shape.
 - A squash merge makes the pull request's title the commit's subject, or its one commit's subject
   when it has just one, and adds ` (#N)`. Keep that within 72 too; CI checks it.
+- A series whose commits each stand alone (one area moved per commit) may be rebase-merged instead,
+  the maintainer's call. CI checks only a pull request's last commit, so each commit passes
+  `tools/check.sh` on its own before it is pushed.
 - The pull request template asks what the change is, how it was verified, which checks ran, the field
   checks, the doc audits, the decisions it rests on and what it hands off, each with the doc or row that
   now holds it, and the one to three places most worth a reviewer's eyes. The maintainer
