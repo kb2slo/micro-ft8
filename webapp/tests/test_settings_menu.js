@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Settings' menu (docs/architecture/webapp.md, Settings): runs app.html's own settingsMenuModel(),
+// Settings' menu (docs/architecture/webapp.md, Settings): runs settings_ui.js's own settingsMenuModel(),
 // which says what each row reads under its name and when it turns amber. A row that wants
 // attention says so in words and a glyph as well as the tint, and the Software update row's
 // order is: an update running, a firmware update, an app that changed under the page, then what the check found.
-// Also holds the markup to the model: every page has a row, every row a page, and a Back.
+// Also holds app.html's markup to the model: every page has a row, every row a page, and a Back.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -11,29 +11,11 @@ const path = require('path');
 const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
-
+// settings_ui.js loaded whole, after app_name.js as the page loads them: loading it only defines, so it needs no page.
 const ctx = {};
 vm.createContext(ctx);
-vm.runInContext(extractFunction(src, 'settingsMenuModel'), ctx);
-const model = (over) => ctx.settingsMenuModel(Object.assign({
+['app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ctx));
+const model = (over) => ctx.SettingsUi.settingsMenuModel(Object.assign({
   call: 'KB2SLO', grid: 'EM10cg', cq: 'CQ POTA', radio: 'QMX', bands: ['40m', '20m'], amp: true, ampPtt: 0, ampBad: false,
   txDelay: '50', netMode: 'station', netName: 'home', netIp: '192.168.1.20', paired: true,
   updateAvailable: false, fwChecked: true, fwNoNet: false, appStale: false, units: 'km', theme: 'system',

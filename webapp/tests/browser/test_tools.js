@@ -76,7 +76,7 @@ run(async (st) => {
   check('a sort chip sorts the list', (await A.getAttribute('#pskrListRows', 'data-sort')) === 'distance');
   check('and is kept on the phone', await A.evaluate(() => JSON.parse(localStorage.getItem('microft8_pskr_list_v1')).sort) === 'distance');
 
-  await A.evaluate(() => openSettings());
+  await A.evaluate(() => SettingsUi.openSettings());
   check('opening Settings closes the list', await A.evaluate(() => !document.getElementById('pskrList').classList.contains('open')
     && document.getElementById('pskrListRows').innerHTML === ''));
 });

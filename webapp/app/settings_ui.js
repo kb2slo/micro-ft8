@@ -1,13 +1,139 @@
 // The Settings tab's pages (docs/architecture/webapp.md, Settings), moving here page by page from app.html's
-// script (ROADMAP row k3qe): so far Settings › Help & about.
+// script (ROADMAP row k3qe): so far the menu and its pages' navigation, and Settings › Help & about.
 //
 // How this file sits beside app.html (docs/architecture/webapp.md, Build: The script by area): it needs
-// updates.js, and uses app.html's own globals (APP_NAME, fmtRadioFirmware(), showToast(), failMsg()) when
-// called, never while loading. Loading it only defines, so webapp/tests/test_help.js runs its functions under
-// node with no page; app.html calls init() once, where its script held these handlers.
+// app_name.js (SHARE reads APP_NAME as the file loads), updates.js and bands.js, and uses app.html's own
+// globals (lastCfg, showView(), fmtRadioFirmware(), showToast(), failMsg() and others) when called, never
+// while loading. Loading it only defines, so webapp/tests/test_help.js and test_settings_menu.js run its
+// functions under node with no page; app.html calls init() once, where its script held the menu's handlers
+// and timer, the first of the pages' handlers.
 //
 // Plain global, like callinfo.js: no module system. Not strict, as app.html's script is not.
 var SettingsUi = (function () {
+
+// ---- Settings (the fourth tab) ----
+function openSettings() { ToolsUi.closePskrList(); showView('settings'); }
+
+// Settings is a menu and one page per group (webapp.md, Settings): one of them shows at a time.
+// A page opened from the menu comes in from the right; the menu comes back from the left. Focus
+// goes to the page's title, and on the way back to the row that opened it, so a keyboard or
+// VoiceOver is not left on a control that is gone.
+var setPage = 'root';
+var setBackTo = ''; // 'operate' while the Station page was opened from Operate
+function showSetPage(name, backTo) {
+  var from = setPage;
+  setBackTo = name === 'station' && backTo === 'operate' ? 'operate' : '';
+  document.querySelector('#setp-station .setback').textContent = setBackTo ? '\u2039 Operate' : '\u2039 Settings';
+  if (!document.querySelector('#view-settings .setpage[data-page="' + name + '"]')) name = 'root';
+  setPage = name;
+  document.querySelectorAll('#view-settings .setpage').forEach(function (p) {
+    p.hidden = p.getAttribute('data-page') !== name;
+  });
+  var root = document.getElementById('setRoot');
+  root.classList.toggle('back', name === 'root' && from !== 'root');
+  renderSettingsMenu();
+  if (name === from) return;
+  var page = document.getElementById('setp-' + name);
+  // Back to the page that holds the row it came from (the menu, or Help & about for Licences).
+  var back = name === 'root' ? root : page.getAttribute('data-page') === parentPage(from) ? page : null;
+  if (back) {
+    var row = back.querySelector('.navrow[data-page="' + from + '"]');
+    if (row) { row.focus({ preventScroll: true }); return; }
+    if (name === 'root') return;
+  }
+  if (name === 'licences') SettingsUi.loadLicences();
+  page.querySelector('.setbody').scrollTop = 0;
+  page.querySelector('h2').focus({ preventScroll: true });
+}
+// A page under another names it (data-parent), and its Back returns there.
+function parentPage(name) {
+  var p = document.getElementById('setp-' + name);
+  return (p && p.getAttribute('data-parent')) || 'root';
+}
+
+// What each menu row says under its name, and its tone: what the page holds now, or what it
+// wants. Pure, so webapp/tests/test_settings_menu.js runs it. s: call, grid, cq (the CQ's prefix, or 'Free text'), radio (its name), bands
+// (names), amp (the amplifier switch), ampPtt (0 not checked, 1 grounded, 2 +5V), ampBad (the PTT check found a band
+// wrong), txDelay, netMode ('station' | 'ap' | other), netName, netIp, paired, noMain (mainBoardAway()), updateAvailable
+// (the station's one Update is offered), fwChecked (a manifest was read), fwNoNet (it could not be),
+// appStale, units ('km' | 'mi'), theme, version (the sidekick's, as Help & about shows it).
+function settingsMenuModel(s) {
+  var m = {};
+  var row = function (text, tone, glyph) { return { text: text, tone: tone || '', glyph: glyph || '' }; };
+  // Pages whose every control is the main board's say so first, as the radio bar does.
+  var noMain = s.noMain ? row('Main board not connected', 'amber', '!') : null;
+  m.station = noMain ? noMain : s.call ? row([s.call, (s.grid || '').slice(0, 4).toUpperCase(), s.cq].filter(function (x) { return x; }).join(' · '))
+                     : row('No call set', 'amber', '!');
+  var bands = s.bands && s.bands.length ? s.bands.join(' ') : 'no bands';
+  m.radio = noMain || row((s.radio ? s.radio + ' · ' : '') + bands);
+  var keyed = s.ampPtt === 1 ? 'TX PTT grounded' : s.ampPtt === 2 ? 'TX PTT +5V' : '';
+  if (noMain) m.amp = noMain;
+  else if (!s.amp) m.amp = row('Off');
+  else if (keyed && s.ampBad) m.amp = row('The radio will not key the amp as set', 'amber', '!');
+  else m.amp = row((keyed ? 'Keyed by ' + keyed : 'Keying not checked') + (s.txDelay !== '' && s.txDelay != null ? ' · ' + s.txDelay + ' ms delay' : ''));
+  var where = s.netMode === 'station' ? 'WiFi' : s.netMode === 'ap' ? 'Own network' : '';
+  var net = [where, s.netName, s.netIp].filter(function (x) { return x; }).join(' · ');
+  m.network = row(net || 'WiFi and the sidekick\'s own network');
+  m.pairing = s.paired ? row('This browser is paired', '', '\u2713')
+                       : row('Not paired · press the sidekick\'s button', 'amber', '!');
+  if (s.updateAvailable) m.update = row('Update available', 'amber', '!');
+  else if (s.appStale) m.update = row('The app has been updated · reload', 'amber', '!');
+  else if (s.fwChecked) m.update = row('No updates', '', '\u2713');
+  else m.update = row(s.fwNoNet ? 'Cannot check without internet' : 'Not checked yet');
+  var theme = s.theme === 'light' ? 'Light' : s.theme === 'dark' ? 'Dark' : 'Theme matches phone';
+  m.device = row((s.units === 'mi' ? 'Miles' : 'Kilometers') + ' · ' + theme);
+  m.about = row(s.version ? 'Version ' + s.version + ' · get help' : 'Get help, versions and licences');
+  return m;
+}
+
+// Draws the menu's lines from what the pages already hold, and Pairing's status row. Called when
+// Settings or its menu shows, and once a second while the tab is up, since what it reads (the
+// config poll, pairing, the update check) changes without telling it.
+function renderSettingsMenu() {
+  var cfg = lastCfg || {};
+  var active = parseActiveBands(cfg.active_bands);
+  var amp = document.getElementById('ampPttCheck');
+  var plan = UpdatesUi.fwPlan();
+  var m = settingsMenuModel({
+    call: document.getElementById('call').value.trim(),
+    grid: cfg.grid || '',
+    cq: cfg.cq_mod ? 'CQ ' + cfg.cq_mod : 'CQ',
+    radio: (function (sel) { var o = sel.options[sel.selectedIndex]; return o ? o.textContent.replace(/\s*\(.*$/, '') : ''; })(document.getElementById('radio')),
+    bands: BANDS.filter(function (b) { return active.any ? !!active.want[b.n] : true; }).map(function (b) { return b.name; }),
+    amp: document.getElementById('amp').value === '1',
+    ampPtt: parseInt(document.getElementById('amp_ptt').value, 10) || 0,
+    ampBad: !amp.hidden && amp.classList.contains('warn'),
+    txDelay: document.getElementById('tx_min_delay_ms').value,
+    netMode: cfg.sk_wifi_mode,
+    netName: cfg.sk_network_name || '',
+    netIp: cfg.sk_ip || '',
+    paired: paired(), noMain: mainBoardAway(),
+    updateAvailable: plan.any && !plan.unavailable,
+    fwChecked: !!UpdatesUi.fwManifests[plan.channel], fwNoNet: UpdatesUi.fwManifestErr(),
+    appStale: appIsStale,
+    units: distUnit, theme: themePref,
+    version: FwUpdates.versionText(cfg.sk_fw_version)
+  });
+  Object.keys(m).forEach(function (page) {
+    var rowEl = document.querySelector('#setRoot .navrow[data-page="' + page + '"]');
+    if (!rowEl) return;
+    var cls = 'navrow' + (m[page].tone ? ' t-' + m[page].tone : '');
+    if (rowEl.className !== cls) rowEl.className = cls;
+    var text = rowEl.querySelector('.navtext'), glyph = rowEl.querySelector('.glyph');
+    if (text.textContent !== m[page].text) text.textContent = m[page].text;
+    if (glyph.textContent !== m[page].glyph) glyph.textContent = m[page].glyph;
+  });
+  // Help & about: the phone's internet, as the update check found it. The links need it, the versions do not.
+  document.getElementById('helpOffline').hidden = !UpdatesUi.fwManifestErr();
+  var ps = document.getElementById('pairState');
+  var pt = paired() ? 'Paired' : 'Not paired · press the sidekick\'s button';
+  if (ps.textContent !== pt) ps.textContent = pt;
+}
+
+// ---- Settings › Station, from Operate ----
+// The CQ row's gear and text and the radio drawer's Station > open Settings on its Station page
+// (webapp.md, Settings › Station). Its Back then reads Operate and returns there.
+function openStationPage() { ToolsUi.closePskrList(); showView('settings'); showSetPage('station', 'operate'); }
 
 // ---- Settings › Help & about (webapp.md) ----
 // The radio and its firmware as a report names them, as Versions shows them: "1.04.010 (QMX)" (a QMX's
@@ -133,6 +259,18 @@ function loadLicences() {
 }
 
 function init() {
+  document.getElementById('view-settings').addEventListener('click', function (ev) {
+    var row = ev.target.closest('button.navrow[data-page]');
+    if (row) showSetPage(row.getAttribute('data-page'));
+  });
+  document.querySelectorAll('#view-settings .setback').forEach(function (b) {
+    b.onclick = function () {
+      var toOperate = setBackTo === 'operate';
+      showSetPage(parentPage(setPage));
+      if (toOperate) showView('operate');
+    };
+  });
+  setInterval(function () { if (currentView === 'settings') renderSettingsMenu(); }, 1000);
   document.getElementById('helpShare').onclick = function () {
     if (shareMethod(navigator, window.isSecureContext) === 'sheet') {
       // A share the operator cancels rejects too; it needs no word.
@@ -149,8 +287,10 @@ function init() {
 }
 
 return {
-  renderHelp: renderHelp, loadLicences: loadLicences,
-  // For webapp/tests/test_help.js.
+  openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
+  openStationPage: openStationPage, renderHelp: renderHelp, loadLicences: loadLicences,
+  // For webapp/tests/test_help.js and test_settings_menu.js.
+  settingsMenuModel: settingsMenuModel,
   versionLines: versionLines, helpEmail: helpEmail, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
   init: init

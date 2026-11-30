@@ -196,7 +196,7 @@ Settings that are the station's, not one viewer's, are kept on the main board, i
 
 ### Settings
 
-A menu and nine pages, with **Licences** a page under **Help & about**, one shown at a time inside the tab (`showSetPage()`), so the slot bar and the tab bar stay (operator, 2026-11-11: grouped and nested, in Operate's style, with no change to what any control does). The tab itself does not scroll: the menu and each page scroll their own body.
+A menu and nine pages, with **Licences** a page under **Help & about**, one shown at a time inside the tab (`showSetPage()`), so the slot bar and the tab bar stay (operator, 2026-11-11: grouped and nested, in Operate's style, with no change to what any control does). The tab itself does not scroll: the menu and each page scroll their own body. The menu and the pages' navigation are `settings_ui.js` (`SettingsUi`; **Build**, The script by area), as each page's code is once it has moved there.
 
 * **The menu** (`#setRoot`) has a row per page, under three headings:
 
@@ -452,7 +452,7 @@ In order, the build:
 6. fails if the app exceeds 800 KB, counted in bytes as shipped (**The 800 KB budget**, below);
 7. writes `webapp/dist/app.pack`, the assets as one file: a header with the build id, an index of names, tags, offsets and sizes, then each asset's bytes as shipped (`webapp/tools/app_pack.py`; the layout is in `sidekick/main/app_pack.h`). An entry's tag is the one step 5 wrote into the pages for that asset, zeros for an asset with none, and the packer refuses a tag that is not the SHA-256 of the bytes it packs. It sits beside the built app, never in it, and is rewritten only when its bytes change, so the sidekick's build relinks only when the app did. The sidekick's reader, `sidekick/main/app_pack.c`, checks a whole pack before anything is served from it, and `host_test_app_pack` runs it on a pack this builder wrote.
 
-**The script by area.** `app.html`'s own script is one inline script at the end of the page, less the areas that have their own file. QRZ sync, Software update, Tools, the QSOs tab and Settings › Help & about have their own; the rest moving the same way is **not yet built: row [k3qe](../ROADMAP.md#k3qe)**. There are three kinds of file, each a plain script loaded by a `<script src>` tag above the inline script, in this order:
+**The script by area.** `app.html`'s own script is one inline script at the end of the page, less the areas that have their own file. QRZ sync, Software update, Tools, the QSOs tab, and Settings' menu and Help & about have their own; the rest moving the same way is **not yet built: row [k3qe](../ROADMAP.md#k3qe)**. There are three kinds of file, each a plain script loaded by a `<script src>` tag above the inline script, in this order:
 
 * **Shared data and helpers** (`bands.js`, `radio_settings.js`, `fields.js`, `callinfo.js`, `app_name.js`, `geo_handoff.js`), some of them `map.html`'s and `swr.html`'s too.
 * **Logic without the page** (`*_core.js`, `pskr_live.js`, `updates.js`), one global each (`QrzSync`, `FwUpdates`): none of `app.html`'s markup or globals, so node tests load the file whole.
