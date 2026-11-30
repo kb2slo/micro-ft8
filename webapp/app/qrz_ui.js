@@ -13,7 +13,7 @@
 // with the token, once per key, and is held by this page only (qrzKeyWhole()).
 //
 // How this file sits beside app.html (docs/architecture/webapp.md, Build: The script by area): it needs
-// qrz_sync_core.js and qrz_import_core.js, and uses app.html's own globals (lastCfg, putConfigLine(),
+// qrz_sync_core.js and qrz_import_core.js, and uses app.html's own globals (lastCfg, ConfigUi.putConfigLine(),
 // showView() and others) when called, never while loading. Loading it only defines, so
 // webapp/tests/test_qrz_row.js runs its models under node with no page; app.html calls init() once, where
 // its script held these handlers.
@@ -264,7 +264,7 @@ async function qrzRun(send, asked, logged) {
     r.atQrz = atStation + r.held + r.sent + r.duplicates;
     r.otherCall = r.skipped.filter(function (x) { return x.why === 'callsign'; }).length;
     if (r.ok && !cred.book && r.logbook) {
-      putConfigLine('qrz_book=' + r.logbook, 'Saving the QRZ logbook…', false).catch(function () { /* kept next run */ });
+      ConfigUi.putConfigLine('qrz_book=' + r.logbook, 'Saving the QRZ logbook…', false).catch(function () { /* kept next run */ });
     }
     if (send && r.refused.length) failMsg('QRZ refused ' + r.refused[0].row.call + ': ' + (r.refused[0].reason || 'no reason given'));
   }
@@ -295,7 +295,7 @@ async function qrzKeyChange(key, seq) {
   if (!key) {
     qrz.keyLine = { state: 'none' };
     renderQrzRow();
-    await putConfigLine('qrz_key=\nqrz_book=\nqrz_live=', 'Clearing the QRZ key…', false).catch(function () {});
+    await ConfigUi.putConfigLine('qrz_key=\nqrz_book=\nqrz_live=', 'Clearing the QRZ key…', false).catch(function () {});
     qrzConfigChanged();
     return;
   }
@@ -307,7 +307,7 @@ async function qrzKeyChange(key, seq) {
   var state = qrzState();
   state.budget = QrzSync.noteRun(state.budget, Date.now(), 1, !!(reply && reply.ok));
   var book = reply && reply.ok ? reply.callsign : '';
-  var saved = await putConfigLine('qrz_key=' + key + '\nqrz_book=' + book + '\nqrz_live=', 'Saving the QRZ key…', false)
+  var saved = await ConfigUi.putConfigLine('qrz_key=' + key + '\nqrz_book=' + book + '\nqrz_live=', 'Saving the QRZ key…', false)
     .catch(function () { return false; });
   if (seq !== qrzKeySeq) return;
   if (!saved) {
@@ -448,7 +448,7 @@ function init() {
   document.getElementById('qrzLive').onchange = async function () {
     if (!qrzCred().key) { renderQrzRow(); return; }
     var day = this.value === '1' ? utcDayFile().slice(0, 8) : '';
-    var ok = await putConfigLine('qrz_live=' + day, 'Setting QRZ sending…', false).catch(function () { return false; });
+    var ok = await ConfigUi.putConfigLine('qrz_live=' + day, 'Setting QRZ sending…', false).catch(function () { return false; });
     renderQrzRow();
     if (ok && day) qrzRun(false, true);
   };

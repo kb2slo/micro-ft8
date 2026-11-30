@@ -65,7 +65,7 @@ run(async (st) => {
   const c = await st.station();
   check('the station holds both', c.show_bearing === '1' && c.queue_marks === '0', c);
   check('and the page agrees once nothing is pending', await A.evaluate(() =>
-    Object.keys(prefPending).length === 0 && showBearing === true && showQueueMarks === false));
+    Object.keys(ConfigUi.prefPending).length === 0 && showBearing === true && showQueueMarks === false));
 
   // The open panel's own pill closes it. It sits under the panel's clear layer, so the tap goes where it is drawn.
   await A.keyboard.press('Escape');
