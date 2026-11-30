@@ -75,7 +75,8 @@ assert.deepStrictEqual(Array.from(sb.retuneEnds()), []);
 // The update asks the band change's question first, by the same function, then ends things the
 // same way, and only then shows its own review.
 {
-  const review = extractFunction(src, 'openFwReview');
+  const updatesUi = fs.readFileSync(path.join(__dirname, '..', 'app', 'updates_ui.js'), 'utf8');
+  const review = extractFunction(updatesUi, 'openFwReview');
   assert(/confirmRetune\('Update'\)/.test(review), 'the band change dialog, with the verb Update');
   assert(/endQueueAndTx\(\)/.test(review), 'ended by the band change code path');
   assert(review.indexOf("confirmRetune('Update')") < review.indexOf('Update the station?'), 'that dialog first');

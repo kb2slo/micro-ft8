@@ -36,17 +36,19 @@ const V = 'b1322+d18f9b2';
 const els = {};
 let stored = {}, reloads = 0;
 const box = {
-  APP_BUILD: V, appIsStale: false, appServed: '', fwSheetMode: '', fwReloadOnClose: false,
+  APP_BUILD: V, appIsStale: false, appServed: '',
   APP_RELOADED_FOR: 'appReloadedFor',
   sessionStorage: { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); } },
   location: { reload: () => { reloads++; } },
-  fwRunning: {}, fwLink: { hostLinked: false, sidekickProto: 0, mainProto: 0 },
-  renderFwUpdates: () => {}, updateApInfo: () => {}, installedText: () => '', renderHelp: () => {},
+  // Software update's own file, updates_ui.js: the sheet it has up, and what each board runs.
+  sheetMode: '', firmware: null,
+  UpdatesUi: { fwSheetMode: () => box.sheetMode, noteFirmware: (fwNow) => { box.firmware = fwNow; } },
+  updateApInfo: () => {}, installedText: () => '', renderHelp: () => {},
   document: { getElementById: (id) => els[id] || (els[id] = { textContent: '', hidden: id === 'appSheet', focus() { els.focused = id; } }) },
 };
 vm.createContext(box);
 vm.runInContext(updates, box);
-['appReloadedFor', 'reloadForApp', 'noteServedApp', 'syncAppSheet', 'fwCloseReloads', 'updateNetInfo'].forEach((name) =>
+['appReloadedFor', 'reloadForApp', 'noteServedApp', 'syncAppSheet', 'updateNetInfo'].forEach((name) =>
   vm.runInContext(extractFunction(src, name), box));
 const reply = (o) => vm.runInContext('updateNetInfo(' + JSON.stringify(Object.assign({ sk_wifi_mode: 'station' }, o)) + ')', box);
 const shown = () => [!els.appStale.hidden, box.appIsStale, !els.appPushedRow.hidden, els.appPushed.textContent];
@@ -55,6 +57,7 @@ const shown = () => [!els.appStale.hidden, box.appIsStale, !els.appPushedRow.hid
 reply({ sk_fw_version: V, sk_app: V });
 assert.deepStrictEqual(shown(), [false, false, false, '—']);
 assert.strictEqual(els.netVersion.textContent, 'b1322 (d18f9b2)', 'the Sidekick and app line');
+assert.strictEqual(box.firmware.join('|'), V + '||0|0', 'Software update hears what each board runs');
 // The sidekick was updated under the page: Reload is offered, from the reply alone.
 reply({ sk_fw_version: 'b1323+e6e4d88', sk_app: 'b1323+e6e4d88' });
 assert.deepStrictEqual(shown(), [true, true, false, '—']);
@@ -118,24 +121,17 @@ box.sessionStorage = real;
 stored = {};
 reply({ sk_fw_version: V, sk_app: V });
 
-// Never over the update's own sheet: that one's Close reloads, on the phone that ran the update
-// and on one that only watched it and is now older than the app.
-box.fwSheetMode = 'result';
+// Never over the update's own sheet: that one's Close reloads (UpdatesUi.fwCloseReloads(),
+// test_update_flow.js), on the phone that ran the update and on one that only watched it and is now
+// older than the app.
+box.sheetMode = 'result';
 reply({ sk_fw_version: 'b1325+abc1234', sk_app: 'b1325+abc1234' });
-assert.deepStrictEqual([sheet(), box.fwCloseReloads()], [false, true]);
-box.fwReloadOnClose = false;
-box.appIsStale = false;
-assert.strictEqual(box.fwCloseReloads(), false, 'a watcher whose app did not change is not reloaded');
-box.fwReloadOnClose = true;
-assert.strictEqual(box.fwCloseReloads(), true);
-box.fwReloadOnClose = false;
-// When the update's sheet goes without a reload, the app's own shows if it is still wanted.
-box.appIsStale = true;
-box.fwSheetMode = '';
+assert.deepStrictEqual([sheet(), box.appIsStale], [false, true]);
+// When the update's sheet goes without a reload, the app's own shows if it is still wanted. fwShow()
+// calls syncAppSheet() on every draw: test_update_flow.js reads each sheet there.
+box.sheetMode = '';
 vm.runInContext('syncAppSheet()', box);
 assert.strictEqual(sheet(), true);
-assert(/\bsyncAppSheet\(\);/.test(extractFunction(src, 'fwShow')), 'fwShow() lets the app sheet follow the update sheet');
-assert(/fwCloseReloads\(\)/.test(src.slice(src.indexOf("getElementById('fwCancel').onclick"))), 'Close asks fwCloseReloads()');
 
 // Every config reply reaches it. A reply the main board answered is applied by applyOperateLive();
 // one it did not answer ({"ok":false}, which still carries the sidekick's facts) by
