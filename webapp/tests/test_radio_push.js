@@ -28,10 +28,10 @@ function extractFunction(text, name) {
   return text.slice(start, i);
 }
 
-const ctx = { usbState: null, everCatUp: false };
+const ctx = {};
 vm.createContext(ctx);
-vm.runInContext(['yn', 'radioReadBack', 'radioChipState', 'applyRadioPush']
-  .map((n) => extractFunction(src, n)).join('\n'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // op_radio.js, loaded whole; yn() is still app.html's
+vm.runInContext(extractFunction(src, 'yn'), ctx);
 
 const cfg = { cat_ready: '1', audio_rx: '1', want_hz: '14074000', radio_hz: '14074000',
               radio_tx: '0', radio_mode: '6', radio_split: '0' };

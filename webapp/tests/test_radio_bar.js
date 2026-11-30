@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The radio bar's state priority (webapp.md, The radio bar): runs app.html's own
+// The radio bar's state priority (webapp.md, The radio bar): runs op_radio.js's own
 // radioBarState() and noteTxHud(). On the air outranks everything, a radio problem included (CAT
 // lost mid-transmission keeps Transmitting and its Stop); a transmission that did not go outranks
 // no contact with the station, which outranks a radio problem; a problem outranks Ready. Stop is offered only while something is on the air.
@@ -9,30 +9,20 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start), inStr = null, lc = false, bc = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (lc) { if (c === '\n') lc = false; continue; }
-    if (bc) { if (c === '/' && prev === '*') bc = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { lc = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { bc = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
 const sb = {};
 vm.createContext(sb);
-vm.runInContext([/var TX_NO_RF_AFTER_MS = \d+;/.exec(src)[0], /var TUNE_SWR_STOP = .*;/.exec(src)[0], /var NO_MAIN_TITLE = .*;/.exec(src)[0], /var NO_MAIN_HINT = .*;/.exec(src)[0], /var HELD_STOPS = .*;/.exec(src)[0]].concat(['radioBarState', 'noteTxHud', 'utcDayLeft', 'txReadout', 'noteHeldStop']
-  .map((n) => extractFunction(src, n))).join('\n'), sb);
+const radioSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8');
+vm.runInContext(radioSrc, sb);  // op_radio.js, loaded whole
+// A page of its own with a clock the test sets: the file loaded, then its state set (lastConfigOkMs is op_clock.js's).
+const clocked = (state) => {
+  const c = { now: 0 };
+  vm.createContext(c);
+  vm.runInContext('Date.now = function () { return now; };', c);
+  vm.runInContext(radioSrc, c);
+  return Object.assign(c, state);
+};
 
 const ctx = (o) => Object.assign({ tune: false, ourCq: false, band: '20m', freq: '14.074', radio: 'QMX',
                                    swrTrips: 0, act: '', wantMHz: '', linkLost: false, unpaired: false }, o || {});
@@ -138,10 +128,7 @@ assert.strictEqual(bar('ready', null, { linkLost: true }).state, 'nolink', 'no w
 
 // When it is said (mainBoardAway(), linkLost()), on the page's own functions with a clock.
 {
-  const w = { lastConfigOkMs: 0, sidekickAnswerMs: 0, mainBoardLinked: null, pageLoadedMs: 1000, LINK_LOST_MS: 30000, now: 1000 };
-  vm.createContext(w);
-  vm.runInContext('Date.now = function () { return now; };' +
-    ['noteSidekickAnswer', 'mainBoardAway', 'linkLost'].map((n) => extractFunction(src, n)).join('\n'), w);
+  const w = clocked({ lastConfigOkMs: 0, sidekickAnswerMs: 0, mainBoardLinked: null, pageLoadedMs: 1000, now: 1000 });
   const at = (ms) => { w.now = ms; return [w.mainBoardAway(), w.linkLost()]; };
   assert.deepStrictEqual(at(5000), [false, false], 'a page just loaded says nothing yet');
   assert.deepStrictEqual(at(31001), [false, true], 'a page that never had an answer says No contact after 30 s (it said nothing, before)');
@@ -157,10 +144,7 @@ assert.strictEqual(bar('ready', null, { linkLost: true }).state, 'nolink', 'no w
   w.now = 60000; w.noteSidekickAnswer({ ok: false, host_linked: '1' });
   assert.deepStrictEqual(at(71000), [false, true], 'linked but not answering for 30 s: No contact');
   // A sidekick from before it said (no host_linked) changes nothing.
-  const o = { lastConfigOkMs: 0, sidekickAnswerMs: 0, mainBoardLinked: null, pageLoadedMs: 0, LINK_LOST_MS: 30000, now: 0 };
-  vm.createContext(o);
-  vm.runInContext('Date.now = function () { return now; };' +
-    ['noteSidekickAnswer', 'mainBoardAway', 'linkLost'].map((n) => extractFunction(src, n)).join('\n'), o);
+  const o = clocked({ lastConfigOkMs: 0, sidekickAnswerMs: 0, mainBoardLinked: null, pageLoadedMs: 0, now: 0 });
   o.now = 1000; o.noteSidekickAnswer({ ok: false });
   assert.strictEqual(o.mainBoardAway(), false);
 }

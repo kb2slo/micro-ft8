@@ -37,8 +37,8 @@ const extractVar = (name) => {
 
 const box = { FwUpdates: { versionText: (v) => (v ? 'v(' + v + ')' : '') }, APP_NAME: 'micro-FT8' };
 vm.createContext(box);
-// fmtRadioFirmware() is the radio state's, still in app.html.
-vm.runInContext(extractFunction(src, 'fmtRadioFirmware'), box);
+// fmtRadioFirmware() is the radio state's: op_radio.js, loaded whole.
+vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', 'op_radio.js'), 'utf8'), box);
 ['settings_ui.js', 'updates_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', f), 'utf8'), box));
 const { versionLines, helpEmail, radioReportText, reflowLicence, shareMethod } = box.SettingsUi;
 const { installedText } = box.UpdatesUi;
