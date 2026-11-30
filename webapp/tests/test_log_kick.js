@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// A logged QSO reaches the QSOs list at once (docs/architecture/webapp.md, Screens: QSOs): runs the real
-// functions from app.html, as test_cq_row.js does. Which of our transmissions log a QSO; a refresh
+// A logged QSO reaches the QSOs list at once (docs/architecture/webapp.md, Screens: QSOs): runs log_ui.js's
+// real functions, the file loaded whole on a page of its own (log_page.js). Which of our transmissions log a QSO; a refresh
 // asked for while one runs is run again after it, not dropped; and the wiring that starts one when such
 // a transmission begins or the QSOs tab opens.
 'use strict';
@@ -8,6 +8,7 @@ const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const { logPage, settle } = require('./log_page');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
@@ -32,9 +33,7 @@ function extractFunction(text, name) {
 }
 
 // Which transmissions log a QSO.
-const sb = {};
-vm.createContext(sb);
-vm.runInContext(extractFunction(src, 'txLogsQso'), sb);
+const sb = logPage().LogUi;
 for (const x of ['K1ABC KB2SLO RR73', 'K1ABC KB2SLO 73', 'K1ABC KB2SLO RRR', ' K1ABC KB2SLO RR73 ']) {
   assert.strictEqual(sb.txLogsQso(x), true, 'logs a QSO: ' + JSON.stringify(x));
 }
@@ -44,44 +43,44 @@ for (const x of ['CQ KB2SLO EM10', 'K1ABC KB2SLO EM10', 'K1ABC KB2SLO -07', 'K1A
 
 // A refresh asked for while one runs is not dropped: it runs again once the first is done.
 async function overlap() {
-  let fetches = 0, release;
-  const timers = [];
-  const box = {
-    logLoadedOnce: true, logLoading: false, logRefreshing: false, logRefreshAgain: false, currentView: 'log',
-    logRenderedAny: true, logDone: false, logShownIds: { 1: true }, LOG_ENTRY_FETCH: 10, rows: [],
-    appendLogRows: (rows) => { box.rows.push(...rows); },
-    renderLogSummary: () => {},
-    fetch: () => { fetches++; return new Promise((res) => { release = res; }); },
-    // The read's own timeout (logFetchJson(), test_log_timeout.js) is not this test's: only the re-run is kept.
-    setTimeout: (fn, ms) => { if (!ms) timers.push(fn); },
-    clearTimeout: () => {},
-    AbortController, LOG_FETCH_TIMEOUT_MS: 10000,
-    encodeURIComponent,
-  };
-  vm.createContext(box);
-  vm.runInContext(['logFetchJson', 'logCursorOf', 'readLogPages', 'refreshLogHead'].map((n) => extractFunction(src, n)).join('\n'), box);
-  const first = box.refreshLogHead();
-  await new Promise((r) => setImmediate(r));
-  assert.strictEqual(fetches, 1, 'the first refresh reads the newest page');
-  box.refreshLogHead();  // the QSO is written while the first read is in flight
-  assert.strictEqual(fetches, 1, 'no second read at once');
+  const p = logPage();
+  // The QSOs list shown, its first page in.
+  p.answers.push({ ok: true, entries: [{ id: 1, date: '20261109', time: '10:00', call: 'W9XY' }] }, { ok: true, entries: [] });
+  p.LogUi.logShown();
+  await settle();
+  let release;
+  const held = () => new Promise((res) => { release = res; });
+  const reads = () => p.urls.length;
+  const before = reads();
+  p.answers.push(held);
+  const first = p.LogUi.refreshLogHead();
+  await settle();
+  assert.strictEqual(reads(), before + 1, 'the first refresh reads the newest page');
+  p.LogUi.refreshLogHead();  // the QSO is written while the first read is in flight
+  assert.strictEqual(reads(), before + 1, 'no second read at once');
   release({ json: async () => ({ ok: true, entries: [] }) });
   await first;
-  assert.strictEqual(timers.length, 1, 'the refresh asked for meanwhile is run again after');
-  timers[0]();
-  await new Promise((r) => setImmediate(r));
-  assert.strictEqual(fetches, 2, 'and reads the newest page again');
+  p.answers.push(held);
+  await p.advance(0);
+  assert.strictEqual(reads(), before + 2, 'the refresh asked for meanwhile is run again after, and reads the newest page again');
   release({ json: async () => ({ ok: true, entries: [{ id: 2, date: '20261109', time: '10:01', call: 'K1ABC' }, { id: 1, date: '20261109', time: '10:00', call: 'W9XY' }] }) });
-  await new Promise((r) => setImmediate(r));
-  await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(box.rows.map((r) => r.call), ['K1ABC'], 'so the QSO written meanwhile shows');
+  await settle();
+  assert.deepStrictEqual(p.shownCalls(), ['K1ABC', 'W9XY'], 'so the QSO written meanwhile shows, on top');
+
+  // Opening the QSOs tab once it has loaded reads what was logged while another tab was open.
+  p.answers.push({ ok: true, entries: [] });
+  const opened = reads();
+  p.LogUi.logShown();
+  await settle();
+  assert.strictEqual(reads(), opened + 1, 'opening the QSOs tab refreshes it');
 }
 
 // The wiring, pinned on the source as test_decode_tap.js pins tryReply(): a transmission that turns active
-// with a message that logs a QSO starts a refresh, carrying the station's time for it (qrzQsoSeen()), and so does opening the QSOs tab once it has loaded.
-assert(/if \(e\.active && !\(txHud && txHud\.active\)\) \{\s*txKeyedAt = Date\.now\(\);\s*if \(txLogsQso\(e\.x\)\) kickLogRefresh\(e\.t \? e\.t \* 1000 : 0\);/.test(src),
+// with a message that logs a QSO starts a refresh, carrying the station's time for it (qrzQsoSeen()); and
+// showing the QSOs tab goes through LogUi.logShown(), which overlap() runs.
+assert(/if \(e\.active && !\(txHud && txHud\.active\)\) \{\s*txKeyedAt = Date\.now\(\);\s*if \(LogUi\.txLogsQso\(e\.x\)\) LogUi\.kickLogRefresh\(e\.t \? e\.t \* 1000 : 0\);/.test(src),
   'a transmission that logs a QSO starts a refresh as it begins');
-assert(/\} else if \(name === 'log'\) \{\s*refreshLogHead\(\);/.test(src), 'opening the QSOs tab refreshes it');
+assert(/if \(name === 'log'\) LogUi\.logShown\(\);/.test(src), 'showing the QSOs tab tells the log');
 
 // The QSOs tab tapped while it shows scrolls the list to the top, smoothly unless the phone asks for less
 // motion; tapped from another tab it only opens it, where it was.

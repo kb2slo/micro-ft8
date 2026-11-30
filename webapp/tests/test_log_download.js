@@ -6,41 +6,16 @@
 // Asking for 50 rows a page by day, the downloads stopped at 18 QSOs a day (2026-11-26); each page now carries
 // on from the last row of the one before.
 //
-// Runs app.html's own readLogPages(), fetchAllEntries(), downloadDayAdif() and downloadAllAdif() under Node,
-// as test_nfer_export.js does.
+// Runs log_ui.js's own readLogPages(), fetchAllEntries(), downloadDayAdif() and downloadAllAdif() under Node,
+// loaded whole as test_nfer_export.js loads it, with its own logFetchJson() and download link.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
+const logUiSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'log_ui.js'), 'utf8');
 const bandsSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'bands.js'), 'utf8');
-
-function extract(name) {
-  for (const marker of ['async function ' + name + '(', 'function ' + name + '(']) {
-    const start = src.indexOf(marker);
-    if (start === -1) continue;
-    let i = src.indexOf('{', start), depth = 0, str = null, lc = false, bc = false;
-    for (; i < src.length; i++) {
-      const c = src[i], p = src[i - 1];
-      if (lc) { if (c === '\n') lc = false; continue; }
-      if (bc) { if (c === '/' && p === '*') bc = false; continue; }
-      if (str) { if (c === str && p !== '\\') str = null; continue; }
-      if (c === '/' && src[i + 1] === '/') { lc = true; continue; }
-      if (c === '/' && src[i + 1] === '*') { bc = true; continue; }
-      if (c === '"' || c === "'") { str = c; continue; }
-      if (c === '{') depth++;
-      if (c === '}' && --depth === 0) return src.slice(start, i + 1);
-    }
-  }
-  throw new Error('function not found in app.html: ' + name);
-}
-function extractVar(name) {
-  const m = src.match(new RegExp('var ' + name + ' = [^;]*;'));
-  assert(m, 'var not found in app.html: ' + name);
-  return m[0];
-}
 
 // One station's log: a busy day (59 QSOs), a day of 25, one of 3, each record with its ID in the order
 // logged, served by record newest first as LOG_PAGE serves it.
@@ -58,7 +33,7 @@ LOG.push(Object.assign(row('20261114', 59), { id: LOG.length + 1, date: '2026111
 const keyOf = (q) => [Number(q.date), Number(q.time.replace(':', '')), q.id];
 const older = (a, b) => a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
 const MAIN_BOARD_ROWS = 32;      // kLogPageRows, poe_p4/main/porta_host.cpp: the most a page holds
-const SIDEKICK_ROWS = 18;        // what FILE_ENTRIES_JSON_MAX holds of these rows
+let SIDEKICK_ROWS = 18;          // what FILE_ENTRIES_JSON_MAX holds of these rows
 function station(p) {
   const u = new URL('http://station' + p);
   assert.strictEqual(u.pathname, '/api/log/entries');
@@ -73,21 +48,23 @@ function station(p) {
   return Object.assign({ ok: true, entries: page.slice(0, SIDEKICK_ROWS), total: match.length }, cut ? { cut: true } : {});
 }
 
+// The page around log_ui.js: fetch answers from the stand-in, and a download is the link it clicks.
 const downloads = [];
 const ctx = {
-  setTimeout,
-  dayFullRowsCache: {},
-  logFetchJson: async (p) => station(p),
-  triggerAdifDownload: (name, text) => downloads.push({ name, text }),
+  setTimeout, clearTimeout, AbortController, APP_BUILD: '0.4.0',
+  fetch: async (p) => ({ json: async () => station(p) }),
   failMsg: (m) => { throw new Error('failMsg: ' + m); },
+  Blob: class { constructor(parts) { this.text = parts.join(''); } },
+  URL: { createObjectURL: (b) => b, revokeObjectURL: () => {} },
+  document: {
+    body: { appendChild: () => {} },
+    createElement: () => ({ click() { downloads.push({ name: this.download, text: this.href.text }); }, remove() {} }),
+  },
 };
 vm.createContext(ctx);
 vm.runInContext(bandsSrc, ctx);
-vm.runInContext([extractVar('LOG_ENTRY_FETCH'), "var APP_BUILD = '0.4.0';", extractVar('ADIF_VER')].concat(
-  ['adifField', 'adifHeader', 'adifFieldIfSet', 'adifBandTag', 'buildAdifRecord', 'dayActivationRefs', 'groupRowsByReference',
-   'exportFileBaseName', 'logCursorOf', 'readLogPages', 'dayFullRows', 'fetchAllEntries', 'ownRows', 'downloadDayNfer',
-   'downloadDayAdif', 'downloadAllAdif']
-    .map(extract)).join('\n'), ctx);
+vm.runInContext(logUiSrc, ctx);
+const L = ctx.LogUi;
 
 function calls(text) { return (text.match(/<call:\d+>(\w+)/g) || []).map((c) => c.replace(/<call:\d+>/, '')); }
 
@@ -98,16 +75,16 @@ function calls(text) { return (text.match(/<call:\d+>(\w+)/g) || []).map((c) => 
   assert.ok(big.cut && big.entries[0].time === '00:59', 'saying it was cut, the newest kept');
 
   for (const day of Object.keys(DAYS)) {
-    const rows = ctx.ownRows(await ctx.fetchAllEntries(day));
+    const rows = L.ownRows(await L.fetchAllEntries(day));
     assert.strictEqual(rows.length, DAYS[day], day + ': every row read');
     rows.forEach((q, i) => assert.strictEqual(q.time, row(day, i).time, day + ': row ' + i + ' in the order logged'));
   }
 
   const link = { textContent: '' };
   downloads.length = 0;
-  await ctx.downloadDayAdif('20261114', link);
+  await L.downloadDayAdif('20261114', link);
   assert.strictEqual(downloads.length, 1, 'Download ADI makes one file');
-  assert.strictEqual(downloads[0].name, '20261114', 'named for its day');
+  assert.strictEqual(downloads[0].name, '20261114.adi', 'named for its day');
   assert.ok(downloads[0].text.startsWith('ADIF EXPORT\n<adif_ver:5>3.1.4 \n<programid:9>micro-FT8 \n<programversion:5>0.4.0 \n<eoh>\n'),
     'its header names the program and its version, and the ADIF version: ' + JSON.stringify(downloads[0].text.slice(0, 90)));
   assert.deepStrictEqual(calls(downloads[0].text), Array.from({ length: 59 }, (_, i) => row('20261114', i).call),
@@ -116,19 +93,19 @@ function calls(text) { return (text.match(/<call:\d+>(\w+)/g) || []).map((c) => 
   downloads.length = 0;
   const seen = [];
   const watch = { set textContent(t) { seen.push(t); }, get textContent() { return 'Download full ADI'; } };
-  await ctx.downloadAllAdif(watch);
+  await L.downloadAllAdif(watch);
   const want = Object.keys(DAYS).sort().reverse().flatMap((d) => Array.from({ length: DAYS[d] }, (_, i) => row(d, i).call));
   assert.deepStrictEqual(calls(downloads[0].text), want, 'Download full ADI holds all 87 QSOs, newest day first, each day in order');
   assert.ok(/<programid:9>micro-FT8 [\s\S]*<eoh>/.test(downloads[0].text), 'and so does the full one\'s');
   assert.ok(seen.includes('Preparing… 87/87'), 'and counts them as it reads: ' + seen.slice(-2));
 
-  // A page cut short, as a larger one is: the next page carries on from its last row, so nothing is lost.
-  const saved = ctx.LOG_ENTRY_FETCH;
-  vm.runInContext('LOG_ENTRY_FETCH = 50', ctx);
-  const cut = ctx.ownRows(await ctx.fetchAllEntries('20261114'));
-  vm.runInContext('LOG_ENTRY_FETCH = ' + saved, ctx);
-  assert.deepStrictEqual(Array.from(cut, (q) => q.time), Array.from({ length: 59 }, (_, i) => row('20261114', i).time),
-                         'pages of 50, each cut to 18, still read the day whole');
+  // A page cut short: the next page carries on from its last row, so nothing is lost. The sidekick here holds
+  // fewer rows than a page asks for (LOG_ENTRY_FETCH, log_ui.js), as it held 18 of a page of 50.
+  SIDEKICK_ROWS = 4;
+  const cut = L.ownRows(await L.fetchAllEntries('20261113'));
+  SIDEKICK_ROWS = 18;
+  assert.deepStrictEqual(Array.from(cut, (q) => q.time), Array.from({ length: 25 }, (_, i) => row('20261113', i).time),
+                         'pages each cut to 4 rows still read the day whole');
 
   console.log('PASS: log downloads read every QSO by record through a link that cuts large pages short');
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

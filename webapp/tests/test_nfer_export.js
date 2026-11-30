@@ -6,8 +6,7 @@
 // own MY_POTA_REF comma list (confirmed against its importer and PoLo's
 // notes; docs/architecture/logging.md, What POTA and SOTA require).
 //
-// Same approach as test_decode_batching.js: pull the exact function source
-// out of app.html and run it under Node, rather than re-implementing the
+// Runs log_ui.js's own functions under Node, rather than re-implementing the
 // grouping/export logic a second time here.
 'use strict';
 const vm = require('vm');
@@ -15,43 +14,9 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const APP_HTML = path.join(__dirname, '..', 'app', 'app.html');
-const src = fs.readFileSync(APP_HTML, 'utf8');
 // BANDS lives in bands.js, shared with swr.html.
 const bandsSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'bands.js'), 'utf8');
 
-function extractFunction(text, name) {
-  const marker = 'function ' + name + '(';
-  const start = text.indexOf(marker);
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  const braceStart = text.indexOf('{', start);
-  assert(braceStart !== -1, 'no body found for: ' + name);
-  let depth = 0;
-  let inStr = null, inLineComment = false, inBlockComment = false;
-  let i = braceStart;
-  for (; i < text.length; i++) {
-    const c = text[i];
-    const prev = text[i - 1];
-    if (inLineComment) { if (c === '\n') inLineComment = false; continue; }
-    if (inBlockComment) { if (c === '/' && prev === '*') inBlockComment = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLineComment = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlockComment = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') { depth++; continue; }
-    if (c === '}') {
-      depth--;
-      if (depth === 0) { i++; break; }
-    }
-  }
-  assert(depth === 0, 'unbalanced braces extracting: ' + name);
-  return text.slice(start, i);
-}
-
-// BANDS is a multi-line `var NAME = [ ... ];` array literal (no nested
-// strings containing brackets), so this just needs to balance [ ] / { }
-// rather than also skipping comments -- extractFunction's fuller version is
-// overkill for this one declaration.
 function extractVarBlock(text, name) {
   const marker = 'var ' + name + ' =';
   const start = text.indexOf(marker);
@@ -75,22 +40,17 @@ function extractVarBlock(text, name) {
   return text.slice(start, j);
 }
 
-const extracted = [
-  extractVarBlock(bandsSrc, 'BANDS'),
-  extractFunction(src, 'adifField'),
-  extractFunction(src, 'adifFieldIfSet'),
-  extractFunction(src, 'adifBandTag'),
-  extractFunction(src, 'buildAdifRecord'),
-  extractFunction(src, 'qsoBandText'),
-  extractFunction(src, 'dayActivationRefs'),
-  extractFunction(src, 'groupRowsByReference'),
-  extractFunction(src, 'exportFileBaseName'),
-].join('\n\n');
+const logUiSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'log_ui.js'), 'utf8');
+const NAMES = ['adifField', 'adifFieldIfSet', 'adifBandTag', 'buildAdifRecord', 'qsoBandText', 'dayActivationRefs',
+  'groupRowsByReference', 'exportFileBaseName'];
 
+// log_ui.js loaded whole: loading it only defines, so it needs no page.
 function freshSandbox() {
   const sandbox = { console: console };
   vm.createContext(sandbox);
-  vm.runInContext(extracted, sandbox, { filename: 'app.html (extracted)' });
+  vm.runInContext(extractVarBlock(bandsSrc, 'BANDS'), sandbox);
+  vm.runInContext(logUiSrc, sandbox, { filename: 'log_ui.js' });
+  NAMES.forEach((n) => { sandbox[n] = sandbox.LogUi[n]; });
   return sandbox;
 }
 

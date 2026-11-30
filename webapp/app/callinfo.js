@@ -168,7 +168,7 @@ function callQsoText(q) {
     .filter(function (x) { return x; }).join(' \u00b7 ');
 }
 // A page of one call's QSOs from the station, newest first, from after `before` ('' for the newest), with the
-// summary of all of them. Given up after 10 s, as the app's other log reads are (logFetchJson(), app.html).
+// summary of all of them. Given up after 10 s, as the app's other log reads are (logFetchJson(), log_ui.js).
 var CALL_QSO_PAGE = 10;
 async function fetchCallQsos(call, before) {
   var ac = new AbortController();

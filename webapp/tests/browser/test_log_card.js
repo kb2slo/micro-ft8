@@ -13,7 +13,7 @@ run(async (st) => {
   check('the simulator logs its QSO', await until(async () => (await total()) >= 1, 60000), await total());
 
   const A = await st.browser('A');
-  check('the QSOs list has not loaded', await A.evaluate(() => !logLoadedOnce));
+  check('the QSOs list has not loaded', await A.evaluate(() => !LogUi.logLoadedOnce()));
   await A.evaluate((c) => showCallInfo(c), PARTNER);
   const read = await until(async () => /QSOs in log \(1\)/.test(await A.textContent('#ciQsos')), 10000);
   const card = await A.textContent('#ciQsos');
