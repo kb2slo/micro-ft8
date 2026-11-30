@@ -404,12 +404,12 @@ function init() {
   document.getElementById('qrzRow').onclick = function () {
     switch (this.dataset.tap) {
       case 'setup':
-        showSetPage('station');
+        SettingsUi.showSetPage('station');
         showView('settings');
         document.getElementById('qrzKey').focus();
         break;
       case 'pair':
-        showSetPage('pairing');
+        SettingsUi.showSetPage('pairing');
         showView('settings');
         break;
       default:
@@ -419,7 +419,7 @@ function init() {
   document.getElementById('qrzSend').onclick = function () { qrzRun(true, true); };
   // The key and the switch, on Settings' Station page: shown, not focused, so no keyboard opens.
   document.getElementById('qrzGear').onclick = function () {
-    showSetPage('station');
+    SettingsUi.showSetPage('station');
     showView('settings');
     document.getElementById('qrzKey').scrollIntoView({ block: 'center' });
   };

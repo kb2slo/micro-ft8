@@ -167,7 +167,7 @@ async function start(opts) {
     page.relayCalls = relayCalls;
     page.configReads = configReads;
     page.toasts = () => page.evaluate(() => window.__toasts.slice());
-    page.settings = (pg) => page.evaluate((x) => { showSetPage(x); showView('settings'); }, pg);
+    page.settings = (pg) => page.evaluate((x) => { SettingsUi.showSetPage(x); showView('settings'); }, pg);
     // The Decodes bar's Rows panel, on Operate once a decode is listed: rowsOn(key) reads a switch, rowsTap(key)
     // taps it; each opens the panel and closes it again with a tap outside, as the operator would.
     const withRows = async (fn) => {

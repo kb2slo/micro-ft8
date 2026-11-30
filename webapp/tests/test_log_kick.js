@@ -87,7 +87,7 @@ assert(/if \(name === 'log'\) LogUi\.logShown\(\);/.test(src), 'showing the QSOs
 {
   const calls = [];
   const box = {
-    currentView: 'operate', showView: (n) => { box.currentView = n; }, showSetPage: () => {},
+    currentView: 'operate', showView: (n) => { box.currentView = n; }, SettingsUi: { showSetPage: () => {} },
     reduce: false,
     window: { matchMedia: () => ({ matches: box.reduce }) },
     document: { getElementById: (id) => ({ scrollTo: (o) => calls.push([id, o.top, o.behavior]) }) },
