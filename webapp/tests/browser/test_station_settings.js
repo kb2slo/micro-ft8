@@ -85,8 +85,8 @@ run(async (st) => {
 
   // The CQ row's mode is the station's.
   await st.put('listen5=3');  // band_sel 5 listens to FT8 and FT4, so there are two to choose from
-  await A.evaluate(() => { showView('operate'); return loadConfig(); });
-  await B.evaluate(() => { showView('operate'); return loadConfig(); });
+  await A.evaluate(() => { showView('operate'); return ConfigUi.loadConfig(); });
+  await B.evaluate(() => { showView('operate'); return ConfigUi.loadConfig(); });
   check('the mode button shows with both channels', await A.isVisible('#cqModeBtn'));
   const before = (await A.textContent('#cqModeBtn')).trim();
   await A.click('#cqModeBtn');
@@ -109,7 +109,7 @@ run(async (st) => {
   check('the status call carried the key as typed', A.relayCalls.some((r) => r.path === '/qrz/status' && r.body.key === KEY1));
 
   // B sees it, turns sending by itself on, and sends with the key whole.
-  await B.evaluate(() => loadConfig());
+  await B.evaluate(() => ConfigUi.loadConfig());
   await B.settings('station');
   check('B shows the masked key and its logbook', (await B.inputValue('#qrzKey')) === 'xxxxxxxxxxxxxxxABCD'
     && (await B.textContent('#qrzKeyLine')).includes(CALL + ' logbook'));
@@ -125,7 +125,7 @@ run(async (st) => {
   // Up to date, or a QSO the simulator logged since, waiting out the gap between runs: neither is a problem.
   check('B\'s row is up to date or waiting, not amber', /Up to date|waiting/.test(await B.textContent('#qrzRowText'))
     && !(await B.evaluate(() => document.getElementById('qrzRow').classList.contains('t-amber'))), await B.textContent('#qrzRowText'));
-  await A.evaluate(() => loadConfig());
+  await A.evaluate(() => ConfigUi.loadConfig());
   check('A\'s switch reads On', (await A.inputValue('#qrzLive')) === '1');
 
   // The browser that is not paired cannot reach QRZ. With nothing unsent it would read Up to date from the
@@ -134,7 +134,7 @@ run(async (st) => {
   const unmark = () => fetch(st.origin + '/api/log/entries?id=1', { method: 'PATCH', headers: { 'X-MicroFT8-Token': TOKEN },
     body: '<app_qrzlog_logid:0><qrzcom_qso_upload_status:0>' });
   await unmark();
-  await C.evaluate(() => { QrzUi.qrz.result = null; showView('log'); return loadConfig().catch(() => {}); });
+  await C.evaluate(() => { QrzUi.qrz.result = null; showView('log'); return ConfigUi.loadConfig().catch(() => {}); });
   await until(() => C.evaluate(() => QrzUi.qrz.phase === 'idle'), 10000);
   await C.evaluate(() => QrzUi.qrzRun(false, true));
   check('C\'s row asks to pair', (await C.textContent('#qrzRowText')) === 'Pair this browser to reach QRZ', await C.textContent('#qrzRowText'));
@@ -149,7 +149,7 @@ run(async (st) => {
   await until(async () => (await st.station()).qrz_key === 'xxxxxxxxxxxxxxx9876', 8000);
   const s2 = await st.station();
   check('the new key replaces the old, sending off', s2.qrz_key === 'xxxxxxxxxxxxxxx9876' && s2.qrz_live === '', s2);
-  await A.evaluate(() => loadConfig());
+  await A.evaluate(() => ConfigUi.loadConfig());
   check('A\'s field shows the new mask', (await A.inputValue('#qrzKey')) === 'xxxxxxxxxxxxxxx9876', await A.inputValue('#qrzKey'));
   // A run asks QRZ only for what the station holds unsent.
   await unmark();
