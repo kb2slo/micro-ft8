@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "bench_asub.h"
 #include "bench_configs.h"
 #include "bench_core.h"
 
@@ -52,6 +53,17 @@ int main(int argc, char** argv)
         return 2;
     }
     printf("BENCH target=host\n");
+    // Audio subtraction first (bench_asub.h), at the firmware's configuration.
+    for (int s = 1; s < argc; ++s) {
+        size_t count = 0;
+        int16_t* samples = read_slot(argv[s], &count);
+        if (samples == NULL) {
+            fprintf(stderr, "cannot read %s\n", argv[s]);
+            return 1;
+        }
+        bench_audio_subtract(&k_bench_configs[0], s - 1, samples, count, bench_clock_us);
+        free(samples);
+    }
     for (int c = 0; c < BENCH_CONFIG_COUNT; ++c) {
         const BenchConfig* config = &k_bench_configs[c];
         for (int s = 1; s < argc; ++s) {

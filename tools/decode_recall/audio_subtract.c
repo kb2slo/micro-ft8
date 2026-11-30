@@ -16,7 +16,41 @@
 
 #include "ft8/constants.h"
 
-void gfsk_pulse(int n_spsym, float symbol_bt, float* pulse);  // vendor/demo/gen_ft8.c
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
+
+// The working arrays are a few hundred KB a signal: on the P4 they go in PSRAM, where the waterfall is.
+void* asub_alloc(size_t bytes)
+{
+#ifdef ESP_PLATFORM
+    return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+#else
+    return malloc(bytes);
+#endif
+}
+
+void asub_free(void* p)
+{
+    free(p);
+}
+
+static void* asub_zalloc(size_t bytes)
+{
+    void* p = asub_alloc(bytes);
+    if (p != NULL) memset(p, 0, bytes);
+    return p;
+}
+
+// FT8's frequency pulse, three symbols long (BT 2.0), as ft8_lib's gen_ft8.c computes it.
+static void gfsk_pulse(int n_spsym, float symbol_bt, float* pulse)
+{
+    const float k = 5.336446f;  // pi * sqrt(2 / ln 2)
+    for (int i = 0; i < 3 * n_spsym; ++i) {
+        const float t = i / (float)n_spsym - 1.5f;
+        pulse[i] = (erff(k * symbol_bt * (t + 0.5f)) - erff(k * symbol_bt * (t - 0.5f))) / 2;
+    }
+}
 
 // Kept cheap, since the P4 has to pay for it. The search runs on the signal mixed to DC at tone 0 and summed in
 // blocks of ASUB_DECIM samples: at modulation index 1 every tone turns a whole number of cycles in a symbol,
@@ -52,18 +86,18 @@ static uint32_t* tone_turns(const uint8_t* tones, int n_spsym)
     static float* pulse;
     static int pulse_spsym;
     if (pulse == NULL || pulse_spsym != n_spsym) {
-        free(pulse);
-        pulse = (float*)malloc(sizeof(float) * 3 * (size_t)n_spsym);
+        asub_free(pulse);
+        pulse = (float*)asub_alloc(sizeof(float) * 3 * (size_t)n_spsym);
         if (pulse == NULL) return NULL;
         gfsk_pulse(n_spsym, 2.0f, pulse);
         pulse_spsym = n_spsym;
     }
     const int n_wave = FT8_NN * n_spsym;
-    float* dphi = (float*)calloc((size_t)(n_wave + 2 * n_spsym), sizeof(float));
-    uint32_t* phase = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)n_wave);
+    float* dphi = (float*)asub_zalloc(sizeof(float) * (size_t)(n_wave + 2 * n_spsym));
+    uint32_t* phase = (uint32_t*)asub_alloc(sizeof(uint32_t) * (size_t)n_wave);
     if (dphi == NULL || phase == NULL) {
-        free(dphi);
-        free(phase);
+        asub_free(dphi);
+        asub_free(phase);
         return NULL;
     }
     for (int i = 0; i < FT8_NN; ++i) {
@@ -74,13 +108,15 @@ static uint32_t* tone_turns(const uint8_t* tones, int n_spsym)
         dphi[j] += pulse[j + n_spsym] * tones[0];
         dphi[j + FT8_NN * n_spsym] += pulse[j] * tones[FT8_NN - 1];
     }
-    const double step = 4294967296.0 / n_spsym;  // one tone step: a turn a symbol
+    // Single precision throughout: the P4 has no double-precision FPU. A tone step is a turn a symbol; the
+    // rounding here adds up to under 1e-4 of a turn over the 79 symbols.
+    const float step = 4294967296.0f / n_spsym;
     uint32_t phi = 0;
     for (int k = 0; k < n_wave; ++k) {
         phase[k] = phi;
-        phi += (uint32_t)(int64_t)llround((double)dphi[k + n_spsym] * step);
+        phi += (uint32_t)lrintf(dphi[k + n_spsym] * step);
     }
-    free(dphi);
+    asub_free(dphi);
     return phase;
 }
 
@@ -152,16 +188,17 @@ int audio_subtract_one(float* x, int count, int rate, const uint8_t* tones, floa
     int start = (int)lround(((double)t0 + p->time_bias_s) * rate);
     double f = f0;
     double metric = 0.0;
+    const int64_t clock0 = p->clock_us != NULL ? p->clock_us() : 0;
     if (p->refine) {
         const int sps = n_spsym / ASUB_DECIM;
         const int rate_d = rate / ASUB_DECIM;
         const int span = (int)(p->time_span_s * rate_d + 0.5f);
         const int m = FT8_NN * sps + 2 * span + 2;
-        float* zre = (float*)malloc(sizeof(float) * (size_t)m);
-        float* zim = (float*)malloc(sizeof(float) * (size_t)m);
+        float* zre = (float*)asub_alloc(sizeof(float) * (size_t)m);
+        float* zim = (float*)asub_alloc(sizeof(float) * (size_t)m);
         if (zre == NULL || zim == NULL) {
-            free(zre);
-            free(zim);
+            asub_free(zre);
+            asub_free(zim);
             return 0;
         }
         // Mixed to DC at tone 0, summed over ASUB_DECIM samples. Offset 0 is `span + 1` blocks before the start.
@@ -230,22 +267,24 @@ int audio_subtract_one(float* x, int count, int rate, const uint8_t* tones, floa
         metric = best;
         f = f0 + dfs[fine_d];
         start = origin + (int)lround(((double)fine_t + frac) * ASUB_DECIM);
-        free(zre);
-        free(zim);
+        asub_free(zre);
+        asub_free(zim);
     }
 
+    const int64_t clock1 = p->clock_us != NULL ? p->clock_us() : 0;
     uint32_t* phase = tone_turns(tones, n_spsym);
+    const int64_t clock2 = p->clock_us != NULL ? p->clock_us() : 0;
     const int nb = n_wave / ASUB_ENV_BLOCK;
-    float* bre = (float*)calloc((size_t)nb, sizeof(float));
-    float* bim = (float*)calloc((size_t)nb, sizeof(float));
-    float* bin = (float*)calloc((size_t)nb, sizeof(float));
-    float* work = (float*)malloc(sizeof(float) * (size_t)(nb + 1));
+    float* bre = (float*)asub_zalloc(sizeof(float) * (size_t)nb);
+    float* bim = (float*)asub_zalloc(sizeof(float) * (size_t)nb);
+    float* bin = (float*)asub_zalloc(sizeof(float) * (size_t)nb);
+    float* work = (float*)asub_alloc(sizeof(float) * (size_t)(nb + 1));
     if (phase == NULL || bre == NULL || bim == NULL || bin == NULL || work == NULL) {
-        free(phase);
-        free(bre);
-        free(bim);
-        free(bin);
-        free(work);
+        asub_free(phase);
+        asub_free(bre);
+        asub_free(bim);
+        asub_free(bin);
+        asub_free(work);
         return 0;
     }
     const uint32_t carrier = turns(f / rate);
@@ -270,7 +309,7 @@ int audio_subtract_one(float* x, int count, int rate, const uint8_t* tones, floa
         bre[b] *= scale;
         bim[b] *= scale;
     }
-    double before = 0.0, after = 0.0, taken = 0.0;
+    float before = 0.0f, after = 0.0f, taken = 0.0f;
     for (int k = 0; k < n_wave; ++k) {
         const int n = start + k;
         if (n < 0 || n >= count) continue;
@@ -284,22 +323,25 @@ int audio_subtract_one(float* x, int count, int rate, const uint8_t* tones, floa
         const float er = bre[b] + w * (bre[b + 1] - bre[b]);
         const float ei = bim[b] + w * (bim[b + 1] - bim[b]);
         const float s = er * tcos(phase[k]) - ei * tsin(phase[k]);
-        before += (double)x[n] * x[n];
+        before += x[n] * x[n];
         x[n] -= s;
-        after += (double)x[n] * x[n];
-        taken += (double)s * s;
+        after += x[n] * x[n];
+        taken += s * s;
     }
     if (fit != NULL) {
         fit->freq_hz = (float)f;
         fit->time_s = (float)start / rate;
         fit->metric = metric;
         fit->signal_power = taken / n_wave;
-        fit->removed_db = (before > 0.0 && after > 0.0) ? 10.0 * log10(before / after) : 0.0;
+        fit->refine_us = clock1 - clock0;
+        fit->phase_us = clock2 - clock1;
+        fit->envelope_us = (p->clock_us != NULL ? p->clock_us() : 0) - clock2;
+        fit->removed_db = (before > 0.0f && after > 0.0f) ? 10.0f * log10f(before / after) : 0.0f;
     }
-    free(phase);
-    free(bre);
-    free(bim);
-    free(bin);
-    free(work);
+    asub_free(phase);
+    asub_free(bre);
+    asub_free(bim);
+    asub_free(bin);
+    asub_free(work);
     return 1;
 }

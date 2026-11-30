@@ -9,7 +9,8 @@ skipped). In each slot up to three decoded stations at 0 dB or better each get a
 the firmware's decode (A), with the stations overlapping the reply taken out of the audio and that part
 of the band searched again (B), and with every station taken out and the whole band searched again (C),
 by the reply's level under the station, by its offset, and by its nominal SNR (the station's SNR as we
-report it, less the level). What the trial is: tools/decode_recall/decode_recall.c, partner_test().
+report it, less the level). D is the control: the same reply alone in the slot's emptiest spectrum, by
+the firmware's decode; "gap" is how far the nearest decoded station is from it there. What the trial is: tools/decode_recall/decode_recall.c, partner_test().
 """
 import argparse
 import glob
@@ -40,7 +41,7 @@ def table(title, trials, key, order=None):
         if not g:
             continue
         share = lambda f: f"{sum(t[f] for t in g):5d} ({100 * sum(t[f] for t in g) / len(g):5.1f}%)"
-        print(f"    {str(name):>14s}  trials {len(g):5d}  A {share('a')}  B {share('b')}  C {share('c')}")
+        print(f"    {str(name):>14s}  trials {len(g):5d}  A {share('a')}  B {share('b')}  C {share('c')}  D {share('d')}")
 
 
 def main():
@@ -66,6 +67,12 @@ def main():
     table("station's SNR, dB", trials,
           lambda t: "0 to 5" if t["station_snr"] <= 5 else "6 to 11" if t["station_snr"] <= 11 else "12 or more",
           ["0 to 5", "6 to 11", "12 or more"])
+    table("control's gap to the nearest station, Hz", trials,
+          lambda t: "under 50" if t["gap"] < 50 else "50 to 99" if t["gap"] < 100 else "100 or more",
+          ["under 50", "50 to 99", "100 or more"])
+    both = [t for t in trials if t["d"]]
+    print(f"  of the {len(both)} trials the control decoded: A {100 * sum(t['a'] for t in both) / max(1, len(both)):.1f}%  "
+          f"B {100 * sum(t['b'] for t in both) / max(1, len(both)):.1f}%  C {100 * sum(t['c'] for t in both) / max(1, len(both)):.1f}%")
     missed = [t for t in trials if not t["a"]]
     if missed:
         print(f"  B where A missed: {len(missed)} trials, {sum(1 for t in missed if t['near'] == 0)} with no decoded "

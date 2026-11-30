@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "bench_asub.h"
 #include "bench_configs.h"
 #include "bench_core.h"
 
@@ -92,6 +93,14 @@ static void bench_task(void* argument)
     printf("SLOTS\n%s\n", slots_txt_start);
 
     const int slot_count = (int)(sizeof(s_slots) / sizeof(s_slots[0]));
+    // Audio subtraction first (bench_asub.h), at the firmware's configuration.
+    for (int s = 0; s < slot_count; ++s) {
+        const int16_t* samples = (const int16_t*)s_slots[s].start;
+        size_t count = (size_t)(s_slots[s].end - s_slots[s].start) / sizeof(int16_t);
+        bench_audio_subtract(&k_bench_configs[0], s, samples, count, bench_clock_us);
+        fflush(stdout);
+        vTaskDelay(1);
+    }
     for (int c = 0; c < BENCH_CONFIG_COUNT; ++c) {
         const BenchConfig* config = &k_bench_configs[c];
         for (int s = 0; s < slot_count; ++s) {

@@ -43,6 +43,7 @@ static void on_message(void* context, const char* text, float freq_hz, float tim
 #define ROUND_MAX_MESSAGES 256
 static int g_audio_rounds;
 static int g_audio_verbose;
+static int g_partner_candidates;  // --partner-candidates: the window search's cap. 0 = the configuration's
 static AsubParams g_asub = { .refine = 1, .time_bias_s = -0.155f, .time_span_s = 0.08f, .freq_span_hz = 4.0f, .window_symbols = 2.0f };
 
 typedef struct {
@@ -436,6 +437,8 @@ static int synth_ft4(const char* dir)
 //   B  that, then the decoded stations overlapping the reply's 50 Hz taken out of the audio and a search of
 //      that part of the band alone (the reply's frequency is known: it is the partner's);
 //   C  that, then every decoded station taken out and the whole band searched again, twice at most.
+// The control, D: the same reply at the same level and start, alone in the slot's emptiest spectrum (the
+// frequency farthest from every station three rounds of subtraction decode), by the firmware's decode.
 // One PT line per trial; tools/decode_bench/score_partner.py adds them up.
 #define PT_REPLY "KB2SLO K9ZZZ R-12"
 #define PT_STATIONS 3
@@ -497,6 +500,32 @@ static int partner_test(const char* path, const BenchConfig* config)
     int eligible = 0;
     while (eligible < first.count && first.messages[eligible].snr >= 0) ++eligible;
     int picks[PT_STATIONS] = { 0, eligible / 2, eligible - 1 };
+
+    // The emptiest spectrum: every station that three rounds find, then the tone-0 frequency farthest from all.
+    memset(&list, 0, sizeof(list));
+    list.quiet = 1;
+    memcpy(work, base, sizeof(float) * count);
+    memcpy(trial, samples, sizeof(int16_t) * count);
+    for (int round = 0, from = 0; round < 4; ++round) {
+        bench_run_slot(config, trial, count, clock_us, on_round_message, &list, &result);
+        if (from == list.count) break;
+        const int until = list.count;
+        subtract_listed(work, count, rate, &list, from, 0.0f, 0.0f);
+        from = until;
+        to_int16(work, trial, count);
+    }
+    float clear_hz = 0.0f, clear_gap = -1.0f;
+    for (float hz = 300.0f; hz <= 2700.0f; hz += 6.25f) {
+        float gap = 1e9f;
+        for (int i = 0; i < list.count; ++i) {
+            const float d = fabsf(list.messages[i].freq_hz - hz);
+            if (d < gap) gap = d;
+        }
+        if (gap > clear_gap) {
+            clear_gap = gap;
+            clear_hz = hz;
+        }
+    }
     g_rng = 0x5EED5EEDu;
     for (const char* c = path; *c; ++c) g_rng = g_rng * 31u + (uint8_t)*c;
 
@@ -523,6 +552,23 @@ static int partner_test(const char* path, const BenchConfig* config)
                     const int n = start + k;
                     if (n >= 0 && (size_t)n < count) work[n] += amplitude * wave[k];
                 }
+                // The control first: the same wave moved to the clear frequency.
+                synth_gfsk(reply_tones, FT8_NN, clear_hz, 2.0f, FT8_SYMBOL_PERIOD, rate, wave);
+                float* alone = (float*)malloc(sizeof(float) * count);
+                if (alone == NULL) return 1;
+                memcpy(alone, base, sizeof(float) * count);
+                for (int k = 0; k < n_wave; ++k) {
+                    const int n = start + k;
+                    if (n >= 0 && (size_t)n < count) alone[n] += amplitude * wave[k];
+                }
+                to_int16(alone, trial, count);
+                free(alone);
+                memset(&list, 0, sizeof(list));
+                list.quiet = 1;
+                list.want = PT_REPLY;
+                bench_run_slot(config, trial, count, clock_us, on_round_message, &list, &result);
+                const int d = list.found;
+
                 to_int16(work, trial, count);
                 for (size_t i = 0; i < count; ++i) work[i] = trial[i];
 
@@ -544,6 +590,7 @@ static int partner_test(const char* path, const BenchConfig* config)
                         BenchConfig window = *config;
                         window.f_min_hz = hz - 12.5f;
                         window.f_max_hz = hz + 62.5f;
+                        if (g_partner_candidates > 0) window.max_candidates = g_partner_candidates;
                         RoundList* seen = (RoundList*)calloc(1, sizeof(RoundList));
                         if (seen == NULL) return 1;
                         seen->quiet = 1;
@@ -565,8 +612,8 @@ static int partner_test(const char* path, const BenchConfig* config)
                     }
                     c = list.found;
                 }
-                printf("PT %s station_snr=%d offset=%+.0f level=%d a=%d b=%d c=%d near=%d b_us=%lld\n", path,
-                       station->snr, offsets[o], levels[l], a, b, c, near, (long long)b_us);
+                printf("PT %s station_snr=%d offset=%+.0f level=%d a=%d b=%d c=%d d=%d gap=%d near=%d b_us=%lld\n",
+                       path, station->snr, offsets[o], levels[l], a, b, c, d, (int)clear_gap, near, (long long)b_us);
             }
         }
     }
@@ -643,6 +690,7 @@ int main(int argc, char** argv)
         { "audio-refine", required_argument, NULL, 'R' },
         { "audio-verbose", no_argument, NULL, 'v' },
         { "partner-test", no_argument, NULL, 'Z' },
+        { "partner-candidates", required_argument, NULL, 'K' },
         { "audio-time-bias", required_argument, NULL, 'B' },
         { "audio-time-span", required_argument, NULL, 'P' },
         { "help", no_argument, NULL, 'h' },
@@ -694,6 +742,7 @@ int main(int argc, char** argv)
             case 'R': g_asub.refine = atoi(optarg); break;
             case 'v': g_audio_verbose = 1; break;
             case 'Z': partner = 1; break;
+            case 'K': g_partner_candidates = atoi(optarg); break;
             case 'B': g_asub.time_bias_s = (float)atof(optarg); break;
             case 'P': g_asub.time_span_s = (float)atof(optarg); break;
             default:
