@@ -8,7 +8,7 @@ How things work now: `architecture/` (start at [architecture/system.md](architec
 
 | ID | Item | Why / constraint |
 | --- | --- | --- |
-| k3qe | <a id="k3qe"></a>Web app: `app.html`'s script in files by area | One inline script of 7,850 lines, which 37 node tests read as text and cut functions from by name. **Choices:** plain scripts with one namespace object each, as `callinfo.js` is; no ES modules and no bundler; the areas that stand alone first (Software update, QRZ sync, Tools, the call card, the log), Operate's core last. Extract only: no behaviour changes. The row stays until the last extract. **Done-when:** no node test reads `app.html` as text; [webapp.md](architecture/webapp.md) (**Build**) says how the script is laid out. |
+| k3qe | <a id="k3qe"></a>Web app: `app.html`'s script in files by area | One inline script of 7,850 lines, which 37 node tests read as text and cut functions from by name. **Choices:** plain scripts with one namespace object each, as `callinfo.js` is; no ES modules and no bundler; the areas that stand alone first (Software update, QRZ sync, Tools, the call card, the log), Operate's core last. Extract only: no behaviour changes. One pull request for the whole row, one area a commit, rebase-merged; its last commit drops the row (maintainer, 2026-11-30). **Done-when:** no node test cuts a function out of `app.html`'s text (reading its markup is fine); [webapp.md](architecture/webapp.md) (**Build**) says how the script is laid out. |
 
 ## Backlog
 
