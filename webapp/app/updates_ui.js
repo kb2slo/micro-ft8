@@ -345,6 +345,14 @@ function fwCloseReloads() {
   return fwReloadOnClose || appIsStale;
 }
 
+// One line for Software update's Installed: the station's version, or each board's while they differ.
+function installedText(cfg) {
+  var sk = FwUpdates.versionText(cfg.sk_fw_version), host = FwUpdates.versionText(cfg.host_fw_version);
+  if (!sk && !host) return '\u2014';
+  if (!host || sk === host) return sk || host;
+  return 'Sidekick ' + (sk || '\u2014') + ' \u00b7 Main board ' + host;
+}
+
 // What the sidekick says each board runs, from every config reply (app.html, updateNetInfo()):
 // [sidekick version, main board version, sidekick proto, main board proto]. Drawn again when it changes.
 function noteFirmware(fwNow) {
@@ -388,6 +396,7 @@ return {
   fwMine: function () { return fwMine; }, fwPolling: function () { return fwPolling; },
   fwReloadOnClose: function () { return fwReloadOnClose; },
   fwPlan: fwPlan, renderFwUpdates: renderFwUpdates, noteFirmware: noteFirmware, fwCloseReloads: fwCloseReloads,
+  installedText: installedText,
   runUpdate: runUpdate,
   init: init
 };
