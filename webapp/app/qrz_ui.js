@@ -183,9 +183,9 @@ async function qrzRelay(path, body, timeoutMs) {
 // The station's own records QRZ lacks, newest first, each with its ID and date (webapp.md, QRZ sync),
 // and how many records there are in all and unsent. Its own walk of the log, apart from the list's.
 async function qrzReadRows() {
-  var all = await logFetchJson('/api/log/entries?take=1&own=1');
+  var all = await LogUi.logFetchJson('/api/log/entries?take=1&own=1');
   if (!all.ok) throw new Error(all.why || 'entries failed');
-  var got = await readLogPages('&unsent=1', '', 0, null);
+  var got = await LogUi.readLogPages('&unsent=1', '', 0, null);
   return { rows: got.rows, all: all.total || 0, unsent: got.total || 0 };
 }
 // Fields set on the station's record for a row: QRZ's ID and the upload mark (QrzSync.markFields()).
@@ -252,7 +252,7 @@ async function qrzRun(send, asked, logged) {
     readRows: function () { return Promise.resolve(read.rows); },
     mark: qrzMark,
     today: utcDayFile().slice(0, 8),
-    buildAdif: function (q) { return buildAdifRecord(q, q.date); }
+    buildAdif: function (q) { return LogUi.buildAdifRecord(q, q.date); }
   });
   state.budget = QrzSync.noteRun(state.budget, Date.now(), r.calls, r.ok);
   qrzSaveState(state);
@@ -391,7 +391,7 @@ async function qrzImport() {
     qrzSaveState(state);
     show(qrzImportLineText(r), !r.ok || r.refused.length > 0);
     if (r.refused.length) failMsg('The station refused ' + r.refused[0].call + ': ' + r.refused[0].why);
-    if (r.imported) logReload();
+    if (r.imported) LogUi.logReload();
   } finally {
     qrzImporting = false;
     btn.disabled = !qrzCred().key;
