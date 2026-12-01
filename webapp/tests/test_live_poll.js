@@ -87,7 +87,12 @@ function page() {
   };
   box.pendingTimers = () => timers.length;
   vm.createContext(box);
-  vm.runInContext(['pollEvents', 'pollLiveStatus', 'decodeListEvent'].map((n) => extractFunction(src, n)).join('\n'), box);
+  // decodeListEvent() and the rest of the decode list: op_decodes.js, loaded whole, with this test's stubs laid
+  // back over what it defines. pollEvents() and pollLiveStatus() are still app.html's.
+  const stubs = Object.assign({}, box);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8'), box);
+  Object.keys(stubs).forEach((k) => { box[k] = stubs[k]; });
+  vm.runInContext(['pollEvents', 'pollLiveStatus'].map((n) => extractFunction(src, n)).join('\n'), box);
   return box;
 }
 

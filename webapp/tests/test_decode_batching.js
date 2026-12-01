@@ -64,29 +64,23 @@ function extractVarLine(text, name) {
 }
 
 // The queue's state is op_queue.js's: read beside this test's own stubs of what the queue does.
+// The decode list's own functions and state: op_decodes.js, loaded whole, with this test's stubs laid back over
+// what it defines. The event poll's batching is still app.html's.
+const decodesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8');
 const queueSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8');
 const extracted = [
   extractVarLine(src, 'pendingBatches'),
   extractFunction(src, 'newPendingBatch'),
   extractFunction(src, 'flushDecodeBatches'),
   extractVarLine(queueSrc, 'slotState'),
-  extractVarLine(src, 'decodeSlots'),
-  extractVarLine(src, 'DECODE_WINDOW_MS'),
   extractVarLine(src, 'liveGen'),
-  extractFunction(src, 'trimDecodeSlots'),
   extractFunction(src, 'batchSlots'),
   extractFunction(src, 'slotKeyOf'),
   extractVarLine(queueSrc, 'queue'),
   extractVarLine(queueSrc, 'queueOrder'),
   extractVarLine(queueSrc, 'txHud'),
   extractVarLine(queueSrc, 'QUEUE_STATE_IDLE'),
-  extractFunction(src, 'isReplyableDecode'),
-  extractFunction(src, 'decodeSortGroup'),
-  extractFunction(src, 'decodeSortCmp'),
   extractFunction(src, 'flushDecodeBatch'),
-  extractFunction(src, 'fmtSlotDateTime'),
-  extractFunction(src, 'fmtSlotSpan'),
-  extractFunction(src, 'slotReplyOpen'),
   extractFunction(src, 'resetLiveState'),
   extractFunction(src, 'applyEvent'),
 ].join('\n\n');
@@ -113,6 +107,9 @@ function freshSandbox() {
     clockUnsetSeen: function () { sandbox.clockUnsets++; },
   };
   vm.createContext(sandbox);
+  const stubs = Object.assign({}, sandbox);
+  vm.runInContext(decodesSrc, sandbox, { filename: 'op_decodes.js' });
+  Object.keys(stubs).forEach((k) => { sandbox[k] = stubs[k]; });
   vm.runInContext(extracted, sandbox, { filename: 'app.html (extracted)' });
   return sandbox;
 }

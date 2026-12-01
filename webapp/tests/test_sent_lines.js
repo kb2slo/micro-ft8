@@ -12,41 +12,15 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
 // The constants as app.html declares them, so a change there is the one tested.
-function extractVar(text, name) {
-  const m = text.match(new RegExp('var ' + name + ' = [^;]+;'));
-  assert(m, 'var not found in app.html: ' + name);
-  return m[0];
-}
 
 const sandbox = {};
 vm.createContext(sandbox);
-// esc(), fmtUtcSecs() and fmtAgo() from helpers.js, loaded whole; the rest is still app.html's.
+// helpers.js (esc(), fmtUtcSecs(), fmtAgo()) and op_decodes.js, each loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), sandbox);
-vm.runInContext([extractVar(src, 'SENT_TX_MAX'), extractVar(src, 'SENT_FULL_MS'), extractVar(src, 'SENT_RECENT_MS')].join('\n') + '\n' +
-  ['noteSentTx', 'sentShown', 'sentKept', 'sentLineModel', 'decodeListOrder', 'sentLineHtml']
-    .map((n) => extractFunction(src, n)).join('\n'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8'), sandbox);
 const { noteSentTx, sentShown, sentKept, sentLineModel, decodeListOrder, sentLineHtml, SENT_TX_MAX } = sandbox;
 
 let failed = 0;

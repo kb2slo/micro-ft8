@@ -12,35 +12,14 @@ const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
 const sandbox = {};
 vm.createContext(sandbox);
-vm.runInContext("var DV_FILTERS = ['reply', 'park'];\nvar DV_MODES = ['all', 'FT8', 'FT4'];\n" +
-  ['DV_NEEDS', 'DV_NEED_HIDES', 'DV_NEED_LABELS'].map((n) => src.match(new RegExp('var ' + n + ' = [^;]*;'))[0]).join('\n') + '\n' +
-  // listenedChannels() stands in for the drawer's channels: the test sets `listening` to what it needs.
-  "var listening = [];\nfunction listenedChannels(cfg) { return listening; }\n" +
-  ['workedMark', 'decodeIsPark', 'isReplyableDecode', 'decodePassesView', 'decodeViewOf', 'decodeFiltersOn', 'decodeFilterLabel',
-   'decodeViewWithFilters', 'decodeBarShown', 'decodeModeFilterOn', 'decodeViewInForce']
-  .map((n) => extractFunction(src, n)).join('\n'), sandbox);
-assert(src.includes("var DV_FILTERS = ['reply', 'park'];"), 'DV_FILTERS changed: update this test');
+const decodesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8');
+vm.runInContext(decodesSrc, sandbox);  // op_decodes.js, loaded whole
+// listenedChannels() (op_band.js) stands in for the drawer's channels: the test sets `listening` to what it needs.
+vm.runInContext("var listening = [];\nfunction listenedChannels(cfg) { return listening; }\n", sandbox);
+assert(decodesSrc.includes("var DV_FILTERS = ['reply', 'park'];"), 'DV_FILTERS changed: update this test');
 
 const km = { A: 4000, B: 800, C: 12000, D: null, ME: 100 };
 const distKmOf = (d) => km[d.call];

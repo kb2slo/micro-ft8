@@ -38,6 +38,7 @@ function extractVar(text, name) {
   return m[0];
 }
 
+const decodesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8');
 function sandbox() {
   const box = {
     console, Date, Promise, setTimeout, clearTimeout, AbortController,
@@ -58,20 +59,20 @@ function sandbox() {
     return { json: async () => page };
   };
   vm.createContext(box);
-  vm.runInContext([
-    extractVar(src, 'DECODE_WINDOW_MS'), extractVar(src, 'liveGen'), extractVar(src, 'historyFilling'),
-    extractVar(src, 'HISTORY_PAGE_ROWS'), extractVar(src, 'HISTORY_PAGES_MAX'), extractVar(src, 'replyOpenDrawn'),
-    extractVar(src, 'sentTx'), extractVar(src, 'SENT_TX_MAX'), extractVar(src, 'RING_SENT_STATE'),
-    extractVar(src, 'olderSlots'), extractVar(src, 'olderSent'), extractVar(src, 'olderBefore'), extractVar(src, 'olderDone'),
-    extractVar(src, 'olderLoading'), extractVar(src, 'olderSince'), extractVar(src, 'olderMoreInView'),
-    extractVar(src, 'OLDER_ROWS_WANTED'), extractVar(src, 'OLDER_PAGES_MAX'), extractVar(src, 'olderCarry'),
-    extractVar(src, 'SENT_RECENT_MS'), extractVar(src, 'olderViewKey'),
-    ...['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory',
-      'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable',
-      'replyOpenSlots', 'expireReplyRows', 'mergeRingSent',
-      'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown', 'dropOlderNowLive']
-      .map((n) => extractFunction(src, n)),
-  ].join('\n'), box);
+  // The decode list's own functions and state: op_decodes.js, loaded whole, with this sandbox's stubs laid back
+  // over what it defines. The history and the event poll are still app.html's: what is still there is cut from it.
+  const stubs = Object.assign({}, box);
+  vm.runInContext(decodesSrc, box, { filename: 'op_decodes.js' });
+  Object.keys(stubs).forEach((k) => { box[k] = stubs[k]; });
+  const inApp = (n, isVar) => new RegExp(isVar ? '\\bvar ' + n + '\\b' : '\\bfunction ' + n + '\\(').test(src);
+  const inDecodes = (n, isVar) => new RegExp(isVar ? '\\bvar ' + n + '\\b' : '\\bfunction ' + n + '\\(').test(decodesSrc);
+  const VARS = ['DECODE_WINDOW_MS', 'liveGen', 'historyFilling', 'HISTORY_PAGE_ROWS', 'HISTORY_PAGES_MAX', 'replyOpenDrawn', 'sentTx', 'SENT_TX_MAX', 'RING_SENT_STATE', 'olderSlots', 'olderSent', 'olderBefore', 'olderDone', 'olderLoading', 'olderSince', 'olderMoreInView', 'OLDER_ROWS_WANTED', 'OLDER_PAGES_MAX', 'olderCarry', 'SENT_RECENT_MS', 'olderViewKey'];
+  const FNS = ['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory', 'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable', 'replyOpenSlots', 'expireReplyRows', 'mergeRingSent', 'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown', 'dropOlderNowLive'];
+  VARS.concat(FNS).forEach((n) => assert(inApp(n, VARS.includes(n)) || inDecodes(n, VARS.includes(n)), n + ' is in neither app.html nor op_decodes.js'));
+  vm.runInContext([].concat(
+    VARS.filter((n) => inApp(n, true)).map((n) => extractVar(src, n)),
+    FNS.filter((n) => inApp(n, false)).map((n) => extractFunction(src, n)),
+  ).join('\n'), box);
   return box;
 }
 
@@ -328,7 +329,7 @@ function heldSlot(box, si, n) {
     box.OLDER_ROWS_WANTED = 1000;
     await box.loadOlderDecodes();
     assert.deepStrictEqual(Array.from(box.olderSent, (l) => l.x), ['K0MDS KB2SLO 73'], 'the 73 past the two minutes, in the history');
-    const model = vm.runInContext('(' + extractFunction(src, 'sentLineModel') + ')', vm.createContext({ fmtUtcSecs: () => '' }));
+    const model = vm.runInContext('(' + extractFunction(decodesSrc, 'sentLineModel') + ')', vm.createContext({ fmtUtcSecs: () => '' }));
     assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, ring: 1 }, false).note, '', 'a ring Stopped line: no note');
     assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, endMs: 6000 }, false).note, 'Ended 6 s in', 'a live one keeps its time');
   }
