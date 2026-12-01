@@ -1,10 +1,9 @@
 // The page's core (docs/architecture/webapp.md, Build: The script by area): what app.html's script and every
-// file moved out of it share. Toasts and failMsg(), yn(), the app sheet, the tabs and
-// showView(), the config every part reads (lastCfg), Operate's pinned regions' layout, the clock sync,
-// radioPost() and the write gate, the display settings and theme, and the callsign card's entry points. Moved
-// from app.html's script as it was (ROADMAP row k3qe), but for viewTrack, whose element is now looked up in
-// pageInitTabs() rather than as the file loads, and for APP_BUILD, which stays in app.html: the build stamps the
-// build id there, in the page that is never cached.
+// other file share. Toasts and failMsg(), yn(), the app sheet, the tabs and showView(), the config every part
+// reads (lastCfg), Operate's pinned regions' layout, the clock sync, radioPost() and the write gate, the display
+// settings and theme, holdRepeat(), and the callsign card's entry points. viewTrack's element is looked up in
+// pageInitTabs(), not as the file loads. APP_BUILD stays in app.html: the build stamps the build id there, in the
+// page that is never cached.
 //
 // Plain globals, as Operate's files and helpers.js are: the other files read these by name in some 240 places.
 // Loading it only defines. Its load-time statements ran at three places, with Software update's and Settings'

@@ -1,5 +1,4 @@
-// The Settings tab's pages (docs/architecture/webapp.md, Settings), moved here from app.html's script (ROADMAP
-// row k3qe): the menu and its pages' navigation; the form of Station, Radio & bands, Amplifier and QSOs, with the
+// The Settings tab's pages (docs/architecture/webapp.md, Settings): the menu and its pages' navigation; the form of Station, Radio & bands, Amplifier and QSOs, with the
 // grid from GPS; Device's controls; Spotting and its reporter; Help & about; the link test; and Network: what the
 // sidekick says of itself, the actions, the sidekick's own network, the pairing token and factory reset.
 //

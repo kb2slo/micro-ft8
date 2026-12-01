@@ -1,7 +1,6 @@
 // Operate's radio and the link to it (docs/architecture/webapp.md, The radio bar): no contact and no main board,
 // the link dot and its counters, the radio's state, the radio bar and its drawer, the radio's settings rows and
 // the amplifier's PTT check, and applying a config reply to them (applyOperateLive(), applySidekickFacts()).
-// Moved from app.html's script as it was (ROADMAP row k3qe).
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines; opRadioInit() is what ran as

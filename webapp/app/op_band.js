@@ -1,7 +1,7 @@
 // Operate's band and channels (docs/architecture/webapp.md, Band and frequency): the channels listened to, the
 // drawer's band grid, the listen chips, the frequency rows, and a band or frequency change with the
 // confirmation it asks first (askConfirm(), the page's one confirmation dialog, which Software update's review
-// uses too). Moved from app.html's script as it was (ROADMAP row k3qe).
+// uses too).
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines. Its load-time statements ran
