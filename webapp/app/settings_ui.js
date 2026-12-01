@@ -1,14 +1,15 @@
-// The Settings tab's pages (docs/architecture/webapp.md, Settings), moving here page by page from app.html's
-// script (ROADMAP row k3qe): so far the menu and its pages' navigation, Settings › Help & about, the link test,
-// and Network: what the sidekick says of itself, the actions, the sidekick's own network, the pairing token and
-// factory reset.
+// The Settings tab's pages (docs/architecture/webapp.md, Settings), moved here from app.html's script (ROADMAP
+// row k3qe): the menu and its pages' navigation; the form of Station, Radio & bands, Amplifier and QSOs, with the
+// grid from GPS; Device's controls; Spotting and its reporter; Help & about; the link test; and Network: what the
+// sidekick says of itself, the actions, the sidekick's own network, the pairing token and factory reset.
 //
 // How this file sits beside app.html (docs/architecture/webapp.md, Build: The script by area): it needs
-// app_name.js (SHARE reads APP_NAME as the file loads), updates.js and bands.js, and uses app.html's own
-// globals (lastCfg, showView(), fmtRadioFirmware(), showToast(), failMsg() and others) when called, never
-// while loading. Loading it only defines, so webapp/tests/test_help.js and test_settings_menu.js run its
-// functions under node with no page. app.html calls init() once, where its script held the menu's handlers
-// and timer, and Help's; and initNetwork() once, where it held the network pages' handlers, which ran later.
+// app_name.js (SHARE reads APP_NAME as the file loads), updates.js, bands.js and pskr_report_core.js, and uses
+// the page's globals (lastCfg, showView(), holdRepeat(), fmtRadioFirmware(), showToast(), failMsg() and others,
+// most of them page.js's) when called, never while loading. Loading it only defines, so webapp/tests/test_help.js,
+// test_settings_menu.js and others run its functions under node with no page. Its load-time statements ran at
+// five places, and app.html calls an init at each: init() (the menu and Help), initForm(), initNetwork(),
+// initStation() (the grid from GPS and Device) and initSpotting() (its reporter made, and ticking).
 //
 // Plain global, like callinfo.js: no module system. Not strict, as app.html's script is not.
 var SettingsUi = (function () {
@@ -560,6 +561,248 @@ function waitForSetupPage(opts) {
   tick();
 }
 
+// ---- Settings › Station, Radio & bands, Amplifier and QSOs: the form ----
+// BANDS and BAND_EDGES_KHZ live in bands.js (shared with swr.html).
+// The fields that autosave one key each on change, by the loop below. cq_mod, grid,
+// offset, offset_src, tries and act_refs have handlers of their own (webapp.md, Settings ›
+// Station): a format check, a stepper, a list.
+var FIELDS = [
+  'call','comment1',
+  'radio','skiptx1','amp','tx_min_delay_ms','amp_ptt','amp_swr_guard',
+  'amp_prime_on_band_change'
+];
+// The CQ's modifier (autoseq.md, The CQ's modifier): the word between CQ and the call, '' for a
+// plain CQ. These are the ones Type offers by name; Other takes any that cqModOk() accepts.
+var CQ_MOD_PRESETS = ['DX', 'POTA', 'SOTA', 'QRP'];
+// What a standard message can carry there: one to four letters, or three digits. Held to
+// station_cq_mod_ok() (components/station/station.cpp) by the same vectors (tests/test_cq_mod.js).
+function cqModOk(mod) {
+  return /^([A-Z]{1,4}|[0-9]{3})?$/.test(mod);
+}
+// Which Type option shows for a modifier: its own when it is offered by name, else Other ('*').
+// `other` is the operator having picked Other and not yet typed one, which keeps it showing.
+function cqModChoice(mod, other) {
+  if (!other && (mod === '' || CQ_MOD_PRESETS.indexOf(mod) !== -1)) return mod;
+  return '*';
+}
+var sheetCqOther = false;
+
+function setForm(cfg) {
+  // Rebuilding while the operator has a control open would yank it out from
+  // under them -- same reason loadConfig() only ever runs at boot or right
+  // after an explicit action, never on the periodic poll (see
+  // pollLiveStatus()/applyOperateLive() below). Same reasoning covers
+  // rebuilding the band checkboxes and the drawer's band grid.
+  buildBandRows(cfg);
+  buildDockBandGrid(cfg);
+  syncFreqInput(cfg);
+  setStationForm(cfg);
+  FIELDS.forEach(function (k) {
+    var el = document.getElementById(k);
+    if (!el) return;
+    if (cfg[k] === undefined || cfg[k] === null) return;
+    el.value = String(cfg[k]);
+  });
+  syncAmpDetail();
+  updateCommentHint(cfg);  // after the loop: it reads the Comment field the loop just filled
+}
+
+// Settings › Amplifier shows its detail only while the switch is On.
+function syncAmpDetail() {
+  document.getElementById('ampDetail').hidden = document.getElementById('amp').value !== '1';
+}
+
+// A Maidenhead locator exactly as components/station/station.cpp's
+// normalize_grid_maidenhead() accepts one (verified against that function,
+// station.cpp:39-91, shared by both boards): 4, 6 or 8 characters -- field
+// A-R, square 0-9, and (6 or 8 characters) subsquare A-X, extension 0-9.
+// station_parse() silently keeps the *old* grid on a bad write rather than
+// refusing it, so this check runs before the PUT: without it, a typo here
+// would look accepted (nothing says otherwise) while the grid never
+// actually changed.
+function gridFormatOk(g) {
+  return /^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2}([0-9]{2})?)?$/.test(g);
+}
+
+// Same location text as a decode/QSO row's compact badge (callinfo.js,
+// CallInfo.shortLocation() -- "TX·US"), reused here rather than a second
+// grid->place implementation: the operator gets the same "is this where I
+// think it is" check on their own grid that they already get on someone
+// else's. Empty when callinfo.js's geo fetch hasn't landed yet or the grid
+// doesn't resolve (open ocean) -- same as everywhere else that badge shows,
+// this quietly shows nothing rather than a stale or wrong placeholder.
+function updateGridHint() {
+  var v = document.getElementById('grid').value.trim();
+  var hint = document.getElementById('gridHint');
+  if (!v || gridFormatOk(v)) {
+    var loc = v ? CallInfo.shortLocation(v) : '';
+    hint.textContent = 'The CQ carries the first four characters.' + (loc ? ' ' + loc : '');
+    hint.classList.remove('dlink-danger');
+  } else {
+    hint.textContent = 'Not a valid grid -- 4, 6 or 8 characters, e.g. FN20 or FN20aa.';
+    hint.classList.add('dlink-danger');
+  }
+}
+
+// What a QSO's comment will read: /Radio and /Grid filled in as the main board fills them when it
+// logs (expand_comment_macros(), components/qso_log/adif_logger.cpp). /Radio is the first word of
+// the radio's band version, "QMX" before it is read (adif_radio_name()). Pure, so
+// webapp/tests/test_comment_hint.js runs it. '' when the comment has no macro to fill.
+function commentPreview(comment, model, grid) {
+  var c = String(comment || '');
+  if (c.indexOf('/Radio') < 0 && c.indexOf('/Grid') < 0) return '';
+  var radio = String(model || '').split(' ')[0] || 'QMX';
+  return c.split('/Radio').join(radio).split('/Grid').join(String(grid || ''));
+}
+function updateCommentHint(cfg) {
+  var c = cfg && cfg.grid !== undefined ? cfg : lastCfg;
+  var shown = commentPreview(document.getElementById('comment1').value, c.radio_model, c.grid);
+  var hint = document.getElementById('commentHint');
+  hint.hidden = !shown;
+  hint.textContent = shown ? 'Logged as: ' + shown : '';
+}
+
+// The Station page's fields with handlers of their own (webapp.md, Settings › Station): cq_mod,
+// grid, tries, offset and offset_src are not in the
+// FIELDS loop above, so they need their own population here,
+// called from setForm() alongside it -- same call sites (boot from cache,
+// loadConfig()), same reasoning against rebuilding mid-edit. The two
+// free-typing fields (grid, cq_mod) skip their own reload while focused,
+// so a write triggered by some *other* control (which reloads the
+// whole config) can't clobber an edit still in progress here.
+function setStationForm(cfg) {
+  var mod = String(cfg.cq_mod || '').toUpperCase();
+  var choice = cqModChoice(mod, sheetCqOther);
+  document.getElementById('cq_mod_sel').value = choice;
+  document.getElementById('cqModRow').hidden = choice !== '*';
+  var modEl = document.getElementById('cq_mod');
+  if (document.activeElement !== modEl) modEl.value = choice === '*' && cqModChoice(mod, false) === '*' ? mod : '';
+  var gridEl = document.getElementById('grid');
+  if (document.activeElement !== gridEl) gridEl.value = cfg.grid || '';
+  updateGridHint();
+  var triesEl = document.getElementById('tries');
+  triesEl.textContent = (cfg.tries !== undefined && cfg.tries !== null) ? cfg.tries : '';
+  var offsetEl = document.getElementById('offset');
+  offsetEl.value = (cfg.offset !== undefined && cfg.offset !== null) ? cfg.offset : '';
+  document.getElementById('offset_src').value =
+    (cfg.offset_src !== undefined && cfg.offset_src !== null) ? String(cfg.offset_src) : '0';
+  document.getElementById('sheetSendsText').textContent = cqSendsText();
+  renderActRefs(cfg);
+}
+
+// act_refs ("POTA:US-1234,SOTA:W7O/CC-001", architecture/webapp.md,
+// "Activation"). Parsed only for display here -- the firmware
+// (components/station/station.cpp,
+// normalize_act_refs()) is what actually validates and stores it; this just
+// splits what it already accepted.
+function parseActRefs(cfg) {
+  var raw = (cfg.act_refs || '').trim();
+  if (!raw) return [];
+  return raw.split(',').map(function (token) {
+    var colon = token.indexOf(':');
+    return colon > 0
+      ? { program: token.slice(0, colon), ref: token.slice(colon + 1), token: token }
+      : null;
+  }).filter(Boolean);
+}
+
+function renderActRefs(cfg) {
+  var rows = document.getElementById('actRefRows');
+  var refs = parseActRefs(cfg);
+  rows.innerHTML = refs.map(function (r) {
+    return '<div class=setrow style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">' +
+      '<span>' + esc(r.program) + ' ' + esc(r.ref) + '</span>' +
+      '<button type=button class=qcancel data-ref="' + esc(r.token) + '" aria-label="Remove ' + esc(r.ref) + '">&times;</button>' +
+      '</div>';
+  }).join('');
+  rows.querySelectorAll('.qcancel').forEach(function (b) {
+    b.onclick = function () {
+      var keep = parseActRefs(lastCfg).filter(function (r) { return r.token !== b.getAttribute('data-ref'); });
+      sheetPutLine('act_refs=' + keep.map(function (r) { return r.token; }).join(','), 'Removing reference…');
+    };
+  });
+}
+
+// Each control below writes its own key the moment it changes (webapp.md,
+// Settings › Station) -- no Save button. putConfigLine()
+// reloads the whole station on success or failure either way, which is what
+// brings every field here (and the CQ row's Sends text, and the radio bar)
+// back in sync with what the station actually holds.
+function sheetPutLine(line, busyMsg) {
+  ConfigUi.putConfigLine(line, busyMsg, false).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+}
+// Settings › Station's Tries: the same control as a queue row's count
+// (holdRepeat()). A step changes the number at once; the write goes out once
+// the steps settle, and a refusal reloads the number.
+var SHEET_TRIES_MAX = 20; // autoseq.h AUTOSEQ_TRIES_MAX_QSO
+var sheetTriesTimer = null;
+function sheetTriesCommit(n) {
+  var el = document.getElementById('tries');
+  el.textContent = String(n);
+  if (sheetTriesTimer) clearTimeout(sheetTriesTimer);
+  sheetTriesTimer = setTimeout(function () {
+    sheetTriesTimer = null;
+    if (String(n) !== String(lastCfg.tries)) sheetPutLine('tries=' + n, 'Setting tries…');
+  }, 800);
+}
+function sheetTriesStep(delta) {
+  var cur = parseInt(document.getElementById('tries').textContent, 10) || 1;
+  sheetTriesCommit(Math.max(1, Math.min(SHEET_TRIES_MAX, cur + delta)));
+}
+
+// ---- Settings › Station: the grid from GPS; Settings › Device ----
+// ---- geolocation handoff (operator-requested 2026-09-23) ----
+
+// Called after loadConfig() resolves, near the bottom of this script --
+// needs a real lastCfg.grid to compare against, which applyHashRoute()'s
+// own #station branch (run at boot, before loadConfig()) doesn't have
+// yet. A no-op on every ordinary page load, which never carries these params.
+function handleGeoReturn() {
+  var params = new URLSearchParams(location.search);
+  var latStr = params.get('lat'), lonStr = params.get('lon');
+  if (latStr == null || lonStr == null) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  var lat = parseFloat(latStr), lon = parseFloat(lonStr);
+  if (!isFinite(lat) || !isFinite(lon)) return;
+
+  // Compared at whatever precision the operator's own configured grid
+  // already has -- a 4-character lastCfg.grid shouldn't provoke an
+  // "update?" prompt every time just because GPS is naturally more precise
+  // than 4 characters; only a real disagreement (or nothing configured at
+  // all) should ask.
+  var newGrid = latLonToGrid(lat, lon);
+  var current = (lastCfg.grid || '').toUpperCase();
+  var comparable = current.length === 4 ? newGrid.slice(0, 4).toUpperCase() : newGrid.toUpperCase();
+  if (comparable === current) return;
+  var prompt = current
+    ? 'Your GPS location is grid ' + newGrid + ', but your station is set to ' + current + '. Update it?'
+    : 'Set your station grid to ' + newGrid + ' (from GPS)?';
+  if (confirm(prompt)) sheetPutLine('grid=' + newGrid, 'Setting grid from GPS…');
+}
+
+// ---- Settings › Spotting ----
+// ===================== Spotting =====================
+// docs/architecture/webapp.md (Spotting): what this page decodes goes to PSKReporter through the site's
+// /pskr/report route while the station's switch is on (Station's pskr_report). Every page open on the
+// station posts; the route makes them one report. pskr_report_core.js holds the spots and the timing.
+var PSKR_POST_TIMEOUT_MS = 15000;
+var pskrReporter;
+function pskrStation() {
+  return { on: lastCfg.pskr_report === '1', call: lastCfg.call || '', grid: lastCfg.grid || '', app: appServed };
+}
+function pskrTick() {
+  var station = pskrStation();
+  var post = pskrReporter.tick(station);
+  renderPskrReportLine(station);
+  if (post) post.then(function () { renderPskrReportLine(pskrStation()); });
+}
+function renderPskrReportLine(station) {
+  var el = document.getElementById('pskrReportLine');
+  var text = PskrReport.statusLine(station, pskrReporter.last(), pskrReporter.held(), Date.now());
+  el.textContent = text;
+  el.hidden = !text;
+}
+
 function init() {
   document.getElementById('view-settings').addEventListener('click', function (ev) {
     var row = ev.target.closest('button.navrow[data-page]');
@@ -744,14 +987,166 @@ function initNetwork() {
   };
 }
 
+// The form's handlers, wired where the script held them, after the band chips'.
+function initForm() {
+  document.getElementById('grid').addEventListener('input', updateGridHint);
+
+  document.getElementById('comment1').addEventListener('input', function () { updateCommentHint(); });
+
+  // A slash means SOTA, otherwise POTA (the same rule the
+  // eventual add screen's typed-reference path uses, docs/roadmap/activator-mode.md). ',' and ':' are our
+  // own list/token delimiters (station.cpp's normalize_act_refs()), so a
+  // reference containing either can never round-trip and is refused here
+  // before it ever reaches the station.
+  document.getElementById('actRefAddBtn').onclick = function () {
+    var input = document.getElementById('actRefAdd');
+    var ref = input.value.trim().toUpperCase();
+    if (!ref) return;
+    if (ref.indexOf(',') >= 0 || ref.indexOf(':') >= 0) {
+      failMsg('A reference can\'t contain "," or ":".');
+      return;
+    }
+    var program = ref.indexOf('/') >= 0 ? 'SOTA' : 'POTA';
+    var token = program + ':' + ref;
+    var existing = parseActRefs(lastCfg).map(function (r) { return r.token; });
+    if (existing.indexOf(token) < 0) existing.push(token);
+    sheetPutLine('act_refs=' + existing.join(','), 'Adding reference…');
+    input.value = '';
+  };
+
+  // Other writes nothing by itself: it shows the field, and the CQ changes when a modifier is entered.
+  document.getElementById('cq_mod_sel').onchange = function () {
+    sheetCqOther = this.value === '*';
+    if (sheetCqOther) {
+      document.getElementById('cqModRow').hidden = false;
+      document.getElementById('cq_mod').focus();
+      return;
+    }
+    sheetPutLine('cq_mod=' + this.value, 'Setting CQ…');
+  };
+
+  // Refused here, in a toast, and by the main board (porta_host_config_set()): anything else is
+  // not a message a CQ can carry.
+  document.getElementById('cq_mod').onchange = function () {
+    var v = this.value.trim().toUpperCase();
+    if (!cqModOk(v)) {
+      failMsg('Not a CQ modifier: "' + v + '". Use 1 to 4 letters, or 3 digits, e.g. HI or 123.');
+      return;
+    }
+    sheetCqOther = false;
+    sheetPutLine('cq_mod=' + v, 'Setting CQ…');
+  };
+
+  // Malformed input is refused client-side, in a toast -- station_parse() would otherwise
+  // just silently keep the old grid (StationKey::Grid in
+  // components/station/station.cpp) and report the write as ok anyway.
+  document.getElementById('grid').onchange = function () {
+    var v = this.value.trim();
+    if (v && !gridFormatOk(v)) {
+      failMsg('Not a valid grid: "' + v + '". A grid is 4, 6 or 8 characters, e.g. FN20 or FN20aa.');
+      return;
+    }
+    sheetPutLine('grid=' + v, 'Setting grid…');
+  };
+
+  holdRepeat(document.getElementById('sheetTriesDown'), function () { sheetTriesStep(-1); });
+
+  holdRepeat(document.getElementById('sheetTriesUp'), function () { sheetTriesStep(1); });
+
+  document.getElementById('offset').onchange = function () {
+    var v = this.value.trim();
+    if (!/^\d+$/.test(v)) {  // a text field (Fields): only whole Hz are sent
+      failMsg('Offset: whole Hz, such as 1500');
+      this.value = String(lastCfg.offset || '');
+      return;
+    }
+    sheetPutLine('offset=' + v, 'Setting TX offset…');
+  };
+
+  document.getElementById('offset_src').onchange = function () {
+    sheetPutLine('offset_src=' + this.value, 'Setting offset source…');
+  };
+
+  // Settings has no Save button: each field writes its own key the moment it
+  // changes (blur or Enter for text, a pick for a menu, a tick for a band), one
+  // putConfigLine() PUT. A refusal shows its reason in
+  // a toast and reloads the field to what the station still holds.
+  // The sidekick's own network keeps its Save (its write restarts the AP).
+  FIELDS.forEach(function (k) {
+    document.getElementById(k).onchange = function () {
+      var v = this.value;
+      if (this.tagName === 'INPUT') v = v.trim();
+      ConfigUi.putConfigLine(k + '=' + v, 'Setting ' + k.replace(/_/g, ' ') + '…', false)
+        .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+    };
+  });
+
+  document.getElementById('amp').addEventListener('change', syncAmpDetail);
+
+  document.getElementById('bandList').addEventListener('change', function (e) {
+    if (!e.target.classList.contains('bandactive')) return;
+    var active = [];
+    document.querySelectorAll('#bandList .bandactive').forEach(function (cb) {
+      if (cb.checked) active.push(cb.getAttribute('data-n'));
+    });
+    ConfigUi.putConfigLine('active_bands=' + active.join(' '), 'Setting bands…', false)
+      .catch(function (e2) { failMsg(String(e2 && e2.message ? e2.message : e2)); });
+  });
+}
+
+// The grid-from-GPS button and Device's handlers, wired where the script held them, after the drawer's.
+function initStation() {
+  // geo_handoff.js leaves for geo.html only once the host answers, and returns
+  // to #station with ?lat=&lon=, which handleGeoReturn() below reads.
+  document.getElementById('gridLocateBtn').onclick = function () {
+    // Its progress and its refusal go under the Grid field, beside the button that was tapped.
+    MicroFT8Geo.handoff(location.origin + location.pathname + '#station',
+      function (t) { document.getElementById('gridHint').textContent = t; },
+      'No internet right now, so GPS cannot be read. Type the grid instead.');
+  };
+
+  document.getElementById('dist_unit').onchange = function () { setDistUnit(this.value); };
+
+  // The station's, like the display switches: a write that does not land puts back what it holds.
+  document.getElementById('pskr_report').onchange = function () {
+    putStationPref('pskr_report=' + (this.value === '1' ? '1' : '0'), 'Setting PSKReporter…');
+  };
+
+  document.getElementById('theme_pref').onchange = function () { setTheme(this.value); };
+}
+
+// Spotting's reporter, made and ticking from where the script made it, after QRZ sync's init.
+function initSpotting() {
+  pskrReporter = PskrReport.create({
+    now: Date.now,
+    random: Math.random,
+    online: function () { return navigator.onLine !== false; },
+    post: async function (body) {
+      var ac = new AbortController();
+      var timer = setTimeout(function () { ac.abort(); }, PSKR_POST_TIMEOUT_MS);
+      try {
+        var r = await fetch(QrzUi.QRZ_RELAY + '/pskr/report', { method: 'POST', body: JSON.stringify(body), cache: 'no-store', signal: ac.signal });
+        return await r.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  });
+
+  setInterval(pskrTick, 10000);
+}
+
 return {
   openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
   openStationPage: openStationPage, renderHelp: renderHelp, loadLicences: loadLicences,
   // For webapp/tests/test_help.js and test_settings_menu.js.
-  settingsMenuModel: settingsMenuModel,
+  settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
+  CQ_MOD_PRESETS: CQ_MOD_PRESETS,
   versionLines: versionLines, helpEmail: helpEmail, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
   waitForSetupPage: waitForSetupPage, updateNetInfo: updateNetInfo, apDefaultName: function () { return apDefaultName; },
-  init: init, initNetwork: initNetwork
+  setForm: setForm, parseActRefs: parseActRefs, handleGeoReturn: handleGeoReturn,
+  pskrReporter: function () { return pskrReporter; },
+  init: init, initNetwork: initNetwork, initForm: initForm, initStation: initStation, initSpotting: initSpotting
 };
 })();

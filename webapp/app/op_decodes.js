@@ -632,7 +632,7 @@ function flushDeferredDecodes() {
 
 // What a draw of the decode list reads, the same for the live two minutes and the history under it.
 function decodeDrawCtx(nowMs) {
-  return { nowMs: nowMs, actRefs: parseActRefs(lastCfg), qcalls: showQueueMarks ? queuedCalls() : [], myCall: lastCfg.call,
+  return { nowMs: nowMs, actRefs: SettingsUi.parseActRefs(lastCfg), qcalls: showQueueMarks ? queuedCalls() : [], myCall: lastCfg.call,
            viewNow: decodeViewInForce(decodeView, lastCfg, showWorkedMarks), bothModes: decodeModeFilterOn(lastCfg) };
 }
 // The slots as the view shows them, each with the rows its filters keep; `hidden` counts the rest.

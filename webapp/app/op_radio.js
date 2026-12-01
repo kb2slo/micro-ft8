@@ -406,7 +406,7 @@ function renderRadioBar() {
   var chip = radioChipState(cfg);
   var khz = currentDockFreqKhz(cfg);
   var rs = radioReadBack(cfg);
-  var refs = parseActRefs(cfg);
+  var refs = SettingsUi.parseActRefs(cfg);
   var hud = txHud && txHud.active ? txHud : null;
   var ctx = {
     tune: yn(cfg.tune) === 'yes', ourCq: txIsOurCq(),

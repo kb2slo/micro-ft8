@@ -120,7 +120,7 @@ var LOG_REFRESH_MS = 8000;
 // tab (activationCounts()); the marks on decodes come from the main board. Each read takes the newest pages of
 // today's until one holds a QSO already held.
 async function refreshOpLog() {
-  if (opLog.busy || !parseActRefs(lastCfg).length) return;
+  if (opLog.busy || !SettingsUi.parseActRefs(lastCfg).length) return;
   opLog.busy = true;
   try {
     var day = utcDayFile().slice(0, 8);
@@ -135,7 +135,7 @@ async function refreshOpLog() {
   } catch (e) { /* next tick */ } finally {
     opLog.busy = false;
   }
-  if (parseActRefs(lastCfg).length) {
+  if (SettingsUi.parseActRefs(lastCfg).length) {
     CallInfo.loadActiveSpots().then(function () { renderDecodes(); }).catch(function () {});
   }
 }
@@ -159,7 +159,7 @@ function activationCounts(rows, refs) {
 
 function renderActLine() {
   var el = document.getElementById('opActLine');
-  var refs = parseActRefs(lastCfg);
+  var refs = SettingsUi.parseActRefs(lastCfg);
   el.hidden = !refs.length;
   if (!refs.length) { el.innerHTML = ''; return; }
   el.innerHTML = activationCounts(opLog.rows, refs).map(function (c) {

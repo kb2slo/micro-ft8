@@ -460,6 +460,31 @@ function showCallInfo(call) {
                                       heardUs: function (c) { return PskrCore.heardBy(PskrLive.state(), c); } });
 }
 
+// A press on a stepper button steps once, then repeats while it is held
+// (after 450 ms, every 100 ms). The pointer events do the stepping so a
+// held press does not also click; a keyboard activation (click with no
+// pointer, detail 0) steps once.
+function holdRepeat(btn, fn) {
+  var wait = null, rep = null;
+  function stop() {
+    if (wait) clearTimeout(wait);
+    if (rep) clearInterval(rep);
+    wait = rep = null;
+  }
+  btn.addEventListener('pointerdown', function (e) {
+    if (btn.disabled) return;
+    e.preventDefault();
+    stop();
+    fn();
+    wait = setTimeout(function () { rep = setInterval(fn, 100); }, 450);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) {
+    btn.addEventListener(t, stop);
+  });
+  btn.addEventListener('click', function (e) { if (e.detail === 0 && !btn.disabled) fn(); });
+  btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+}
+
 // What ran as app.html's script loaded, run from there at the same place.
 function pageInit() {
   document.getElementById('opToastAction').onclick = function () {

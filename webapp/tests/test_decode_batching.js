@@ -57,6 +57,8 @@ function freshSandbox() {
     // opportunistic callsign->grid cache, and the slot bar's band tally.
     lastCfg: { band_name: '15m', freq_khz: '21074' },
     recordDecodeBatch: function () {},
+    // Spotting's reporter (settings_ui.js), not made yet: applyEvent() skips it, as before Spotting's init has run.
+    SettingsUi: { pskrReporter: function () { return undefined; } },
     // The history under the live list (its own test, test_decode_history.js): what leaves the window goes there.
     aged: [],
     ageIntoOlder: function (dropped) { sandbox.aged = sandbox.aged.concat(dropped); },

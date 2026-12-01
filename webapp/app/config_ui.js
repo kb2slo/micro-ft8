@@ -128,7 +128,7 @@ async function loadConfig() {
     PskrLive.sync();
     applyStationPrefs(cfg);
     QrzUi.qrzConfigChanged();
-    setForm(cfg);
+    SettingsUi.setForm(cfg);
     applyOperateLive(cfg);
     setMainBoardLive(true);
     // Main-board fields only: the sidekick's own sk_* facts ride on every reply.
