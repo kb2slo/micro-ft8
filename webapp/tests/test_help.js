@@ -10,30 +10,6 @@ const path = require('path');
 const assert = require('assert');
 
 const root = path.join(__dirname, '..', '..');
-const src = fs.readFileSync(path.join(root, 'webapp', 'app', 'app.html'), 'utf8');
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
-const extractVar = (name) => {
-  const m = src.match(new RegExp('var ' + name + ' = [^;]+;'));
-  assert(m, 'var not found: ' + name);
-  return m[0];
-};
 
 const box = { FwUpdates: { versionText: (v) => (v ? 'v(' + v + ')' : '') }, APP_NAME: 'micro-FT8' };
 vm.createContext(box);
