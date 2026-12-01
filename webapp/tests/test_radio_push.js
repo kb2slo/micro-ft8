@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The radio bar's state follows a pushed RADIO_STATE event (AI2;) the way it follows a poll: runs
-// app.html's own radioChipState(), radioReadBack() and applyRadioPush(), so a knob turn read from
+// op_radio.js's own radioChipState(), radioReadBack() and applyRadioPush(), so a knob turn read from
 // an event drifts the state and a return to the wanted state clears it.
 'use strict';
 const vm = require('vm');
@@ -8,30 +8,12 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start), inStr = null, lc = false, bc = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (lc) { if (c === '\n') lc = false; continue; }
-    if (bc) { if (c === '/' && prev === '*') bc = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { lc = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { bc = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
 const ctx = {};
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // op_radio.js, loaded whole; yn() is still app.html's
-vm.runInContext(extractFunction(src, 'yn'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // op_radio.js, loaded whole
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'page.js'), 'utf8'), ctx);  // yn(): page.js, loaded whole
 
 const cfg = { cat_ready: '1', audio_rx: '1', want_hz: '14074000', radio_hz: '14074000',
               radio_tx: '0', radio_mode: '6', radio_split: '0' };

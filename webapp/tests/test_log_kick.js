@@ -10,27 +10,7 @@ const path = require('path');
 const assert = require('assert');
 const { logPage, settle } = require('./log_page');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  const async = text.slice(start - 6, start) === 'async ' ? 'async ' : '';
-  return async + text.slice(start, i);
-}
 
 // Which transmissions log a QSO.
 const sb = logPage().LogUi;
@@ -80,20 +60,22 @@ async function overlap() {
 // showing the QSOs tab goes through LogUi.logShown(), which overlap() runs.
 assert(/if \(e\.active && !\(txHud && txHud\.active\)\) \{\s*txKeyedAt = Date\.now\(\);\s*if \(LogUi\.txLogsQso\(e\.x\)\) LogUi\.kickLogRefresh\(e\.t \? e\.t \* 1000 : 0\);/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8')),
   'a transmission that logs a QSO starts a refresh as it begins');
-assert(/if \(name === 'log'\) LogUi\.logShown\(\);/.test(src), 'showing the QSOs tab tells the log');
+const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.js'), 'utf8');  // showView(), tabTap() and the tab bar's wiring are page.js's
+assert(/if \(name === 'log'\) LogUi\.logShown\(\);/.test(pageSrc), 'showing the QSOs tab tells the log');
 
 // The QSOs tab tapped while it shows scrolls the list to the top, smoothly unless the phone asks for less
 // motion; tapped from another tab it only opens it, where it was.
 {
   const calls = [];
-  const box = {
+  const box = {};
+  vm.createContext(box);
+  vm.runInContext(pageSrc, box);  // page.js, loaded whole; then this test's stubs over what tabTap() calls
+  Object.assign(box, {
     currentView: 'operate', showView: (n) => { box.currentView = n; }, SettingsUi: { showSetPage: () => {} },
     reduce: false,
     window: { matchMedia: () => ({ matches: box.reduce }) },
     document: { getElementById: (id) => ({ scrollTo: (o) => calls.push([id, o.top, o.behavior]) }) },
-  };
-  vm.createContext(box);
-  vm.runInContext(extractFunction(src, 'tabTap'), box);
+  });
   box.tabTap('log');
   assert.deepStrictEqual(calls, [], 'opening QSOs from another tab leaves its scroll where it was');
   box.tabTap('log');
@@ -102,6 +84,6 @@ assert(/if \(name === 'log'\) LogUi\.logShown\(\);/.test(src), 'showing the QSOs
   box.tabTap('log');
   assert.deepStrictEqual(calls[1], ['view-log', 0, 'auto'], 'at once when the phone asks for less motion');
 }
-assert(/b\.onclick = function \(\) \{ tabTap\(b\.getAttribute\('data-view'\)\); \};/.test(src), 'every tab goes through tabTap()');
+assert(/b\.onclick = function \(\) \{ tabTap\(b\.getAttribute\('data-view'\)\); \};/.test(pageSrc), 'every tab goes through tabTap()');
 
 overlap().then(() => console.log('PASS: log refresh on a logged QSO'), (e) => { console.error(e); process.exit(1); });

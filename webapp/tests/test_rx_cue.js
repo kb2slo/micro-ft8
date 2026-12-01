@@ -1,4 +1,4 @@
-// The slot bar's receive cues and the HL2's radio chip: app.html's own rxCue() and radioChipState(), so the bar
+// The slot bar's receive cues and the HL2's radio chip: op_clock.js's own rxCue() and radioChipState(), so the bar
 // says why a slot is not decoding for either radio, in the order the cues are checked.
 'use strict';
 const vm = require('vm');
@@ -6,21 +6,10 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  if (start < 0) throw new Error('no function ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  for (; i < text.length; i++) {
-    if (text[i] === '{') depth++;
-    else if (text[i] === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 const ctx = {};
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // op_radio.js, loaded whole; yn() is still app.html's
-vm.runInContext(extractFunction(src, 'yn'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8'), ctx);  // op_radio.js, loaded whole
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'page.js'), 'utf8'), ctx);  // yn(): page.js, loaded whole
 // rxCue(): op_clock.js, loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_clock.js'), 'utf8'), ctx);
 
