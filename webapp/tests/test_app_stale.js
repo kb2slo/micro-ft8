@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A page that is no longer the app the sidekick serves offers Reload (docs/architecture/webapp.md,
 // Settings › Software update). The rule itself is FwUpdates.appStale() (test_updates.js); this
-// runs settings_ui.js's own updateNetInfo() and app.html's noteServedApp(), and holds that every config reply
+// runs settings_ui.js's own updateNetInfo() and page.js's noteServedApp(), and holds that every config reply
 // reaches them: one the main board answered and one it did not take different paths through the
 // page, and a check wired into only one of them never ran on a working station.
 'use strict';
@@ -15,7 +15,7 @@ const updates = fs.readFileSync(path.join(__dirname, '..', 'app', 'updates.js'),
 
 function extractFunction(text, name) {
   const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
+  assert(start !== -1, 'function not found: ' + name);
   let depth = 0, i = text.indexOf('{', start);
   let inStr = null, inLine = false, inBlock = false;
   for (; i < text.length; i++) {
@@ -53,8 +53,9 @@ vm.runInContext(updates, box);
 const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'settings_ui.js'), 'utf8');
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'app_name.js'), 'utf8'), box);
 vm.runInContext(settingsSrc, box);
-['appReloadedFor', 'reloadForApp', 'noteServedApp', 'syncAppSheet'].forEach((name) =>
-  vm.runInContext(extractFunction(src, name), box));
+// The app sheet: page.js, loaded whole.
+const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'page.js'), 'utf8');
+vm.runInContext(pageSrc, box);
 const reply = (o) => box.SettingsUi.updateNetInfo(Object.assign({ sk_wifi_mode: 'station' }, o));
 const shown = () => [!els.appStale.hidden, box.appIsStale, !els.appPushedRow.hidden, els.appPushed.textContent];
 
@@ -145,6 +146,6 @@ assert(/\bnoteServedApp\(cfg\);/.test(extractFunction(settingsSrc, 'updateNetInf
 const radioSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8');  // applyOperateLive() and applySidekickFacts() are op_radio.js's
 ['applyOperateLive', 'applySidekickFacts'].forEach((name) =>
   assert(/\bupdateNetInfo\(cfg\);/.test(extractFunction(radioSrc, name)), name + '() reaches updateNetInfo()'));
-assert.strictEqual(((src + settingsSrc).match(/\bnoteServedApp\(cfg\)/g) || []).length, 2, 'defined once, called from the one place every reply reaches');
+assert.strictEqual(((pageSrc + settingsSrc).match(/\bnoteServedApp\(cfg\)/g) || []).length, 2, 'defined once, called from the one place every reply reaches');
 
 console.log('ok (app stale)');
