@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The queue in the decodes (webapp.md, Decode rows and tap to reply): runs app.html's own
+// The queue in the decodes (webapp.md, Decode rows and tap to reply): runs op_cues.js's own
 // queueInvolvement() and involvementLabel(). A decode names a queued station when it is the
 // sender (calling CQ again, working or done with someone else, or sending to us) or when someone
 // else calls it; anything else, and our CQ entry, is not a match.
@@ -9,36 +9,11 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start), inStr = null, lc = false, bc = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (lc) { if (c === '\n') lc = false; continue; }
-    if (bc) { if (c === '/' && prev === '*') bc = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { lc = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { bc = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
-const varDecl = (name) => {
-  const m = new RegExp('var ' + name + ' = [\\s\\S]*?;\\n').exec(src);
-  assert(m, 'var not found in app.html: ' + name);
-  return m[0];
-};
 
 const sb = {};
 vm.createContext(sb);
-vm.runInContext([varDecl('GRID_TOKEN_RE'), varDecl('NON_CALL_WORDS')].concat(
-  ['looksLikeCallsign', 'extractSenderCall', 'queueInvolvement', 'involvementLabel']
-    .map((n) => extractFunction(src, n))).join('\n'), sb);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8'), sb);  // op_cues.js, loaded whole
 
 const me = 'KB2SLO';
 const q = ['K9ABC', 'N8ABC'];
