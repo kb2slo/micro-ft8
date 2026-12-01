@@ -23,8 +23,9 @@ vm.runInContext('var SLOT_MS = 15000; var QMX_FT4_BESIDE_MIN_HZ = -33000, QMX_FT
   ' var LISTEN_FT8 = 1, LISTEN_FT4 = 2, LISTEN_BOTH = 3;', ctx);
 // The channels' functions: op_band.js, loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_band.js'), 'utf8'), ctx);
-['bandFreq', 'currentFt4DialKhz', 'currentDockFreqKhz', 'cqChannels', 'cqChannelFor', 'cqCallBody', 'cqStatusText',
-].forEach(function (n) { vm.runInContext(extract(n), ctx); });
+['bandFreq', 'currentFt4DialKhz', 'currentDockFreqKhz'].forEach(function (n) { vm.runInContext(extract(n), ctx); });
+// The CQ row's functions: op_queue.js, loaded whole.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8'), ctx);
 // slotBarsModel(), slotMuteUntil() and txModeOf(): op_clock.js, loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_clock.js'), 'utf8'), ctx);
 const B20 = '5', B40 = '3';

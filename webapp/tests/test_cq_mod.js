@@ -34,7 +34,8 @@ assert(presets, 'CQ_MOD_PRESETS not found in app.html');
 const sb = { lastCfg: {} };
 vm.createContext(sb);
 vm.runInContext(presets[0] + '\n' +
-  ['cqModOk', 'cqModChoice', 'cqSendsText'].map((n) => extractFunction(src, n)).join('\n'), sb);
+  ['cqModOk', 'cqModChoice'].map((n) => extractFunction(src, n)).join('\n'), sb);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8'), sb);  // cqSendsText(): op_queue.js, loaded whole
 
 // The same vectors as host_mock/test_station.cpp.
 for (const m of ['', 'DX', 'POTA', 'SOTA', 'QRP', 'HI', 'AK', 'A', 'TEST', '123', '000']) {
