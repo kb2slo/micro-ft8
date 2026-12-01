@@ -608,6 +608,20 @@ function logCursorOf(q) {
   return (q.date || '0') + '.' + (String(q.time || '').replace(/\D/g, '').slice(0, 4) || '0') + '.' + q.id;
 }
 
+// Space left on the main board's log storage, from the live storage_*_kb lines. Hidden while the
+// main board has not said (not answering, or USB mass storage has the filesystem). Turns red
+// under 10% free, when the daily logs are close to filling it.
+function updateLogFree(cfg) {
+  var el = document.getElementById('logFree');
+  var total = parseInt(cfg.storage_total_kb, 10), used = parseInt(cfg.storage_used_kb, 10);
+  if (!(total > 0) || !(used >= 0)) { el.hidden = true; return; }
+  var free = Math.max(0, total - used);
+  var mb = function (kb) { return kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'; };
+  el.textContent = mb(free) + ' free of ' + mb(total);
+  el.classList.toggle('low', free * 10 < total);
+  el.hidden = false;
+}
+
 // Each time the QSOs tab is shown (app.html, showView()): the first time, its first page; after that, what was
 // logged while another tab was open.
 function logShown() {
@@ -641,7 +655,7 @@ function init() {
 return {
   LOG_FETCH_TIMEOUT_MS: LOG_FETCH_TIMEOUT_MS, logFetchJson: logFetchJson, readLogPages: readLogPages,
   logCursorOf: logCursorOf, logShown: logShown, logLoadedOnce: function () { return logLoadedOnce; },
-  logReload: logReload, buildAdifRecord: buildAdifRecord, txLogsQso: txLogsQso, kickLogRefresh: kickLogRefresh,
+  logReload: logReload, updateLogFree: updateLogFree, buildAdifRecord: buildAdifRecord, txLogsQso: txLogsQso, kickLogRefresh: kickLogRefresh,
   // For the node tests (test_log_*.js, test_nfer_export.js): the export, the reads and the list's state.
   ADIF_VER: ADIF_VER, adifField: adifField, adifFieldIfSet: adifFieldIfSet, adifBandTag: adifBandTag, adifHeader: adifHeader,
   qsoBandText: qsoBandText, dayActivationRefs: dayActivationRefs, groupRowsByReference: groupRowsByReference,

@@ -353,7 +353,7 @@ function installedText(cfg) {
   return 'Sidekick ' + (sk || '\u2014') + ' \u00b7 Main board ' + host;
 }
 
-// What the sidekick says each board runs, from every config reply (app.html, updateNetInfo()):
+// What the sidekick says each board runs, from every config reply (settings_ui.js, updateNetInfo()):
 // [sidekick version, main board version, sidekick proto, main board proto]. Drawn again when it changes.
 function noteFirmware(fwNow) {
   if (fwNow.join('|') !== [fwRunning.sidekick || '', fwRunning.main || '', fwLink.sidekickProto, fwLink.mainProto].join('|')) {

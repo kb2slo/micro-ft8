@@ -101,7 +101,7 @@ function cfgCount(cfg, key) {
 // send_config_reply()), so they are always live and never taken from the
 // cache (loadStateCache()).
 function applySidekickFacts(cfg) {
-  updateNetInfo(cfg);
+  SettingsUi.updateNetInfo(cfg);
   updateSidekickDiag(cfg);
 }
 
@@ -667,7 +667,7 @@ function applyOperateLive(cfg) {
   }
   renderAmpPttCheck(cfg);
   renderRadioSettings(cfg);
-  updateLogFree(cfg);
+  LogUi.updateLogFree(cfg);
   syncDockBandGrid(cfg);
   renderListenChips(cfg);
   syncFreqInput(cfg);
@@ -688,7 +688,7 @@ function applyOperateLive(cfg) {
   var linkFaultRecent = Date.now() < linkBadUntilMs;
   setDotState('dotLink', haveLiveConfig && !linkFaultRecent, linkFaultRecent);
   updateDiagCounters(cfg);
-  updateNetInfo(cfg);
+  SettingsUi.updateNetInfo(cfg);
 
   renderRadioBar();
   renderActLine();

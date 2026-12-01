@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A page that is no longer the app the sidekick serves offers Reload (docs/architecture/webapp.md,
 // Settings › Software update). The rule itself is FwUpdates.appStale() (test_updates.js); this
-// runs app.html's own updateNetInfo() and noteServedApp(), and holds that every config reply
+// runs settings_ui.js's own updateNetInfo() and app.html's noteServedApp(), and holds that every config reply
 // reaches them: one the main board answered and one it did not take different paths through the
 // page, and a check wired into only one of them never ran on a working station.
 'use strict';
@@ -43,15 +43,19 @@ const box = {
   // Software update's own file, updates_ui.js: the sheet it has up, and what each board runs.
   sheetMode: '', firmware: null,
   UpdatesUi: { fwSheetMode: () => box.sheetMode, noteFirmware: (fwNow) => { box.firmware = fwNow; }, installedText: () => '' },
-  SettingsUi: { renderHelp: () => {} },
-  updateApInfo: () => {},
-  document: { getElementById: (id) => els[id] || (els[id] = { textContent: '', hidden: id === 'appSheet', focus() { els.focused = id; } }) },
+  // An element as updateNetInfo() and the Help page it redraws (renderHelp()) use one.
+  document: { getElementById: (id) => els[id] || (els[id] = { textContent: '', hidden: id === 'appSheet', focus() { els.focused = id; },
+    options: [], selectedIndex: -1, getAttribute() { return null; }, setAttribute() {} }) },
 };
 vm.createContext(box);
 vm.runInContext(updates, box);
-['appReloadedFor', 'reloadForApp', 'noteServedApp', 'syncAppSheet', 'updateNetInfo'].forEach((name) =>
+// settings_ui.js, loaded whole after app_name.js as the page loads them: updateNetInfo() is Settings › Network's.
+const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'settings_ui.js'), 'utf8');
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'app_name.js'), 'utf8'), box);
+vm.runInContext(settingsSrc, box);
+['appReloadedFor', 'reloadForApp', 'noteServedApp', 'syncAppSheet'].forEach((name) =>
   vm.runInContext(extractFunction(src, name), box));
-const reply = (o) => vm.runInContext('updateNetInfo(' + JSON.stringify(Object.assign({ sk_wifi_mode: 'station' }, o)) + ')', box);
+const reply = (o) => box.SettingsUi.updateNetInfo(Object.assign({ sk_wifi_mode: 'station' }, o));
 const shown = () => [!els.appStale.hidden, box.appIsStale, !els.appPushedRow.hidden, els.appPushed.textContent];
 
 // The app the sidekick serves is this page: one version says both, and nothing is offered.
@@ -137,10 +141,10 @@ assert.strictEqual(sheet(), true);
 // Every config reply reaches it. A reply the main board answered is applied by applyOperateLive();
 // one it did not answer ({"ok":false}, which still carries the sidekick's facts) by
 // applySidekickFacts(). Both call updateNetInfo(), which is where the check lives.
-assert(/\bnoteServedApp\(cfg\);/.test(extractFunction(src, 'updateNetInfo')), 'updateNetInfo() checks the served app');
+assert(/\bnoteServedApp\(cfg\);/.test(extractFunction(settingsSrc, 'updateNetInfo')), 'updateNetInfo() checks the served app');
 const radioSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_radio.js'), 'utf8');  // applyOperateLive() and applySidekickFacts() are op_radio.js's
 ['applyOperateLive', 'applySidekickFacts'].forEach((name) =>
   assert(/\bupdateNetInfo\(cfg\);/.test(extractFunction(radioSrc, name)), name + '() reaches updateNetInfo()'));
-assert.strictEqual((src.match(/\bnoteServedApp\(cfg\)/g) || []).length, 2, 'defined once, called from the one place every reply reaches');
+assert.strictEqual(((src + settingsSrc).match(/\bnoteServedApp\(cfg\)/g) || []).length, 2, 'defined once, called from the one place every reply reaches');
 
 console.log('ok (app stale)');
