@@ -1,6 +1,6 @@
 // The station's config as the page holds it (docs/architecture/webapp.md, Settings): the read of it
 // (loadConfig()) and every write (putConfigLine()), with each write laid over the config from the moment it is
-// sent until its own re-read is back. Moved from app.html's script (ROADMAP row k3qe).
+// sent until its own re-read is back.
 //
 // lastCfg, the config every part of the page reads, is page.js's global: this file is what writes it
 // (takeConfig(), beginConfigWrite(), endConfigWrite()), by name, as the script did, and the boot's reset is the

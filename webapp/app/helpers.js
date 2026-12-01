@@ -1,6 +1,6 @@
 // Small helpers app.html's script and its area files share (docs/architecture/webapp.md, Build: The script by
 // area): escaping, durations and ages, UTC times and the day file's name, frequencies, reports, and the grid
-// and great-circle maths. Moved from app.html's script as they were (ROADMAP row k3qe). Plain functions, like
+// and great-circle maths. Plain functions, like
 // bands.js's: none reads the page or a global of app.html's, so a node test loads the file whole.
 // callinfo.js and map.html keep copies of their own of some of these.
 

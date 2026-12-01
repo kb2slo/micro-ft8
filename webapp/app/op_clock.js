@@ -1,6 +1,5 @@
 // Operate's clock (docs/architecture/webapp.md, Operate's pinned regions): the slot countdown and parity from
-// this phone's clock, the band activity strip and its cues, and the slot bars. Moved from app.html's script as
-// it was (ROADMAP row k3qe).
+// this phone's clock, the band activity strip and its cues, and the slot bars.
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines; opClockInit() is what ran as

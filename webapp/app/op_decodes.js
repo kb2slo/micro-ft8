@@ -1,7 +1,6 @@
 // Operate's decode list (docs/architecture/webapp.md, Decode rows and tap to reply; Decode sort and filter;
 // What we sent): the slots of decodes and the lines of what we sent, the decode rate, the sort and filters and
-// their panels, the rows and a tap to reply, and the reply's feedback. Moved from app.html's script as it was
-// (ROADMAP row k3qe).
+// their panels, the rows and a tap to reply, and the reply's feedback.
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines; opDecodesInit() is what ran as

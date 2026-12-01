@@ -1,6 +1,5 @@
 // Operate's CQ row and queue (docs/architecture/webapp.md, The CQ row; Tries on a queue row): the CQ row, the
-// tries stepper, the TX HUD's state, and the queue of QSOs and its rows. Moved from app.html's script as it was
-// (ROADMAP row k3qe).
+// tries stepper, the TX HUD's state, and the queue of QSOs and its rows.
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines; opQueueInit() is what ran as

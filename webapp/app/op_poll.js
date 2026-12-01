@@ -1,7 +1,6 @@
 // Operate's polls (docs/architecture/webapp.md, Operate: event poll; docs/architecture/decode.md, The heard
 // ring): the event poll and the decodes' batching, the live config poll, and the decodes from the heard ring,
-// the rest of the two-minute window and the history older than it. Moved from app.html's script as it was
-// (ROADMAP row k3qe).
+// the rest of the two-minute window and the history older than it.
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines; opPollInit() is what ran as

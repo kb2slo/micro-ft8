@@ -1,7 +1,7 @@
 // Operate's cues on decodes (docs/architecture/webapp.md, Worked and activation cues on decodes; Activation
 // progress): the queue's marks on the decodes, the worked and dupe marks, activator spots' badges, Operate's
 // read of today's QSOs for the activation line (refreshOpLog()) and the line itself, and the callsign-to-grid
-// cache decode rows fill. Moved from app.html's script as it was (ROADMAP row k3qe).
+// cache decode rows fill.
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
 // are, since Operate's parts call each other throughout. Loading it only defines; opCuesInit() is what ran as
