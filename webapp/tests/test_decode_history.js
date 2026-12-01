@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Operate's two minutes of decodes, the part older than the sidekick's snapshot read from the main board's heard
-// ring (docs/architecture/webapp.md, Decode rows and tap to reply; row xm7u): app.html's own fillDecodeHistory(),
+// ring (docs/architecture/webapp.md, Decode rows and tap to reply; row xm7u): op_poll.js's own fillDecodeHistory(),
 // historySlots() and heardRowEvent() against a stubbed /api/heard. Ring rows become the list's slots with their
 // worked marks and to-me flag, never replyable; slots the page holds are not added twice; the reads stop at the
 // window's start; a fill overtaken by a fresh read of the state is dropped.
@@ -10,13 +10,12 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
 // As test_decode_batching.js extracts: by braces, skipping strings and comments.
 function extractFunction(text, name) {
   const marker = 'function ' + name + '(';
   const start = text.indexOf(marker);
-  assert(start !== -1, 'function not found in app.html: ' + name);
+  assert(start !== -1, 'function not found: ' + name);
   let depth = 0, inStr = null, inLine = false, inBlock = false, i = text.indexOf('{', start);
   for (; i < text.length; i++) {
     const c = text[i], prev = text[i - 1];
@@ -32,13 +31,9 @@ function extractFunction(text, name) {
   const from = text.slice(start - 6, start) === 'async ' ? start - 6 : start;
   return text.slice(from, i);
 }
-function extractVar(text, name) {
-  const m = new RegExp('var\\s+' + name + '\\b\\s*=[^\\n]*;').exec(text);
-  assert(m, 'var not found in app.html: ' + name);
-  return m[0];
-}
 
 const decodesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8');
+const pollSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8');
 function sandbox() {
   const box = {
     console, Date, Promise, setTimeout, clearTimeout, AbortController,
@@ -59,20 +54,17 @@ function sandbox() {
     return { json: async () => page };
   };
   vm.createContext(box);
-  // The decode list's own functions and state: op_decodes.js, loaded whole, with this sandbox's stubs laid back
-  // over what it defines. The history and the event poll are still app.html's: what is still there is cut from it.
+  // The decode list's and the polls' own functions and state (the history among them): op_decodes.js and
+  // op_poll.js, loaded whole, with this sandbox's stubs laid back over what they define.
   const stubs = Object.assign({}, box);
   vm.runInContext(decodesSrc, box, { filename: 'op_decodes.js' });
+  vm.runInContext(pollSrc, box, { filename: 'op_poll.js' });
   Object.keys(stubs).forEach((k) => { box[k] = stubs[k]; });
-  const inApp = (n, isVar) => new RegExp(isVar ? '\\bvar ' + n + '\\b' : '\\bfunction ' + n + '\\(').test(src);
-  const inDecodes = (n, isVar) => new RegExp(isVar ? '\\bvar ' + n + '\\b' : '\\bfunction ' + n + '\\(').test(decodesSrc);
+  const defines = (text, n, isVar) => new RegExp(isVar ? '\\bvar ' + n + '\\b' : '\\bfunction ' + n + '\\(').test(text);
   const VARS = ['DECODE_WINDOW_MS', 'liveGen', 'historyFilling', 'HISTORY_PAGE_ROWS', 'HISTORY_PAGES_MAX', 'replyOpenDrawn', 'sentTx', 'SENT_TX_MAX', 'RING_SENT_STATE', 'olderSlots', 'olderSent', 'olderBefore', 'olderDone', 'olderLoading', 'olderSince', 'olderMoreInView', 'OLDER_ROWS_WANTED', 'OLDER_PAGES_MAX', 'olderCarry', 'SENT_RECENT_MS', 'olderViewKey'];
   const FNS = ['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory', 'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable', 'replyOpenSlots', 'expireReplyRows', 'mergeRingSent', 'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown', 'dropOlderNowLive'];
-  VARS.concat(FNS).forEach((n) => assert(inApp(n, VARS.includes(n)) || inDecodes(n, VARS.includes(n)), n + ' is in neither app.html nor op_decodes.js'));
-  vm.runInContext([].concat(
-    VARS.filter((n) => inApp(n, true)).map((n) => extractVar(src, n)),
-    FNS.filter((n) => inApp(n, false)).map((n) => extractFunction(src, n)),
-  ).join('\n'), box);
+  VARS.concat(FNS).forEach((n) => assert(defines(decodesSrc, n, VARS.includes(n)) || defines(pollSrc, n, VARS.includes(n)),
+    n + ' is in neither op_decodes.js nor op_poll.js'));
   return box;
 }
 
@@ -358,7 +350,7 @@ function heldSlot(box, si, n) {
   // ---- A slot aging out of the two minutes that the history already holds takes that place, not a second ----
   {
     const box = sandbox();
-    vm.runInContext('ageIntoOlder = ' + extractFunction(src, 'ageIntoOlder') + ';', box);
+    vm.runInContext('ageIntoOlder = ' + extractFunction(pollSrc, 'ageIntoOlder') + ';', box);
     box.decodeDrawCtx = () => ({});
     box.decodeViewKey = () => 'k';
     box.renderOlderDecodes = () => { box.redrawn = true; };

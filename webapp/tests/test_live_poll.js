@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The live polls never pile up (roadmap row uwzn): tick() calls pollEvents() every second and pollLiveStatus()
-// runs every 5 s, whether or not the last one answered. Runs app.html's own two functions with a fetch that
+// runs every 5 s, whether or not the last one answered. Runs op_poll.js's own two functions with a fetch that
 // never answers until its signal aborts: while one is out, the next call asks nothing; at the timeout it is
 // given up, and the next call asks again. Whether a given browser really rejects on abort is not seen here.
 // Also pins the resync: a reply saying the page fell behind the sidekick's ring is replaced by /api/state.
@@ -10,31 +10,12 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8');  // its constants
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  const async = text.slice(start - 6, start) === 'async ' ? 'async ' : '';
-  return async + text.slice(start, i);
-}
 
 function constant(name) {
   const m = new RegExp('var ' + name + ' = (\\d+);').exec(src);
-  assert(m, name + ' not found in app.html');
+  assert(m, name + ' not found in op_poll.js');
   return Number(m[1]);
 }
 const EVENTS_MS = constant('LIVE_POLL_TIMEOUT_MS');
@@ -87,12 +68,12 @@ function page() {
   };
   box.pendingTimers = () => timers.length;
   vm.createContext(box);
-  // decodeListEvent() and the rest of the decode list: op_decodes.js, loaded whole, with this test's stubs laid
-  // back over what it defines. pollEvents() and pollLiveStatus() are still app.html's.
+  // pollEvents() and pollLiveStatus() (op_poll.js) and decodeListEvent() (op_decodes.js), each file loaded
+  // whole, with this test's stubs laid back over what they define.
   const stubs = Object.assign({}, box);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8'), box);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8'), box);
   Object.keys(stubs).forEach((k) => { box[k] = stubs[k]; });
-  vm.runInContext(['pollEvents', 'pollLiveStatus'].map((n) => extractFunction(src, n)).join('\n'), box);
   return box;
 }
 

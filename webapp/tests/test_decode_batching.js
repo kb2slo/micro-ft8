@@ -5,9 +5,9 @@
 // merged Decodes batch, which read as the same station's CQ appearing twice
 // with different SNR/DT.
 //
-// Rather than re-implementing app.html's batching logic here -- a second
-// copy that could silently drift from the real thing -- this pulls the exact
-// function/var source out of app.html and runs it for real. If a future edit
+// Rather than re-implementing the batching logic here -- a second
+// copy that could silently drift from the real thing -- this loads op_poll.js
+// and op_decodes.js whole and runs them for real. If a future edit
 // changes the batching behaviour, this test exercises the actual code, not a
 // stale description of it.
 //
@@ -19,39 +19,10 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const APP_HTML = path.join(__dirname, '..', 'app', 'app.html');
-const src = fs.readFileSync(APP_HTML, 'utf8');
 
 // Extracts `function NAME(...) { ... }` by counting braces, skipping over
 // string literals and comments so a `{`/`}` in a comment or string can't
 // throw off the match (this file's comments are prose-heavy).
-function extractFunction(text, name) {
-  const marker = 'function ' + name + '(';
-  const start = text.indexOf(marker);
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  const braceStart = text.indexOf('{', start);
-  assert(braceStart !== -1, 'no body found for: ' + name);
-  let depth = 0;
-  let inStr = null, inLineComment = false, inBlockComment = false;
-  let i = braceStart;
-  for (; i < text.length; i++) {
-    const c = text[i];
-    const prev = text[i - 1];
-    if (inLineComment) { if (c === '\n') inLineComment = false; continue; }
-    if (inBlockComment) { if (c === '/' && prev === '*') inBlockComment = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLineComment = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlockComment = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') { depth++; continue; }
-    if (c === '}') {
-      depth--;
-      if (depth === 0) { i++; break; }
-    }
-  }
-  assert(depth === 0, 'unbalanced braces extracting: ' + name);
-  return text.slice(start, i);
-}
 
 // Extracts a single-line `var NAME = ...;` declaration verbatim (e.g. the
 // DECODE_WINDOW_MS window), so the test tracks the real constant instead of a
@@ -63,26 +34,18 @@ function extractVarLine(text, name) {
   return m[0];
 }
 
-// The queue's state is op_queue.js's: read beside this test's own stubs of what the queue does.
-// The decode list's own functions and state: op_decodes.js, loaded whole, with this test's stubs laid back over
-// what it defines. The event poll's batching is still app.html's.
+// The decode list's and the event poll's own functions and state: op_decodes.js and op_poll.js, loaded whole,
+// with this test's stubs laid back over what they define. The queue's state is op_queue.js's, read beside this
+// test's own stubs of what the queue does.
 const decodesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8');
+const pollSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8');
 const queueSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8');
 const extracted = [
-  extractVarLine(src, 'pendingBatches'),
-  extractFunction(src, 'newPendingBatch'),
-  extractFunction(src, 'flushDecodeBatches'),
   extractVarLine(queueSrc, 'slotState'),
-  extractVarLine(src, 'liveGen'),
-  extractFunction(src, 'batchSlots'),
-  extractFunction(src, 'slotKeyOf'),
   extractVarLine(queueSrc, 'queue'),
   extractVarLine(queueSrc, 'queueOrder'),
   extractVarLine(queueSrc, 'txHud'),
   extractVarLine(queueSrc, 'QUEUE_STATE_IDLE'),
-  extractFunction(src, 'flushDecodeBatch'),
-  extractFunction(src, 'resetLiveState'),
-  extractFunction(src, 'applyEvent'),
 ].join('\n\n');
 
 function freshSandbox() {
@@ -109,8 +72,9 @@ function freshSandbox() {
   vm.createContext(sandbox);
   const stubs = Object.assign({}, sandbox);
   vm.runInContext(decodesSrc, sandbox, { filename: 'op_decodes.js' });
+  vm.runInContext(pollSrc, sandbox, { filename: 'op_poll.js' });
   Object.keys(stubs).forEach((k) => { sandbox[k] = stubs[k]; });
-  vm.runInContext(extracted, sandbox, { filename: 'app.html (extracted)' });
+  vm.runInContext(extracted, sandbox, { filename: 'op_queue.js (its vars)' });
   return sandbox;
 }
 

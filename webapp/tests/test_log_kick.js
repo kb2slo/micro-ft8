@@ -78,7 +78,7 @@ async function overlap() {
 // The wiring, pinned on the source as test_decode_tap.js pins tryReply(): a transmission that turns active
 // with a message that logs a QSO starts a refresh, carrying the station's time for it (qrzQsoSeen()); and
 // showing the QSOs tab goes through LogUi.logShown(), which overlap() runs.
-assert(/if \(e\.active && !\(txHud && txHud\.active\)\) \{\s*txKeyedAt = Date\.now\(\);\s*if \(LogUi\.txLogsQso\(e\.x\)\) LogUi\.kickLogRefresh\(e\.t \? e\.t \* 1000 : 0\);/.test(src),
+assert(/if \(e\.active && !\(txHud && txHud\.active\)\) \{\s*txKeyedAt = Date\.now\(\);\s*if \(LogUi\.txLogsQso\(e\.x\)\) LogUi\.kickLogRefresh\(e\.t \? e\.t \* 1000 : 0\);/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8')),
   'a transmission that logs a QSO starts a refresh as it begins');
 assert(/if \(name === 'log'\) LogUi\.logShown\(\);/.test(src), 'showing the QSOs tab tells the log');
 
