@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The CQ's modifier on Settings › Station (webapp.md, Settings › Station; autoseq.md, The CQ's
-// modifier): runs app.html's own cqModOk(), cqModChoice() and cqSendsText(). The accepted and
+// modifier): runs settings_ui.js's own cqModOk() and cqModChoice() and op_queue.js's cqSendsText(). The accepted and
 // refused modifiers are the vectors host_mock/test_station.cpp holds station_cq_mod_ok() to, so
 // the sheet refuses what the main board refuses.
 'use strict';
@@ -11,30 +11,12 @@ const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start), inStr = null, lc = false, bc = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (lc) { if (c === '\n') lc = false; continue; }
-    if (bc) { if (c === '/' && prev === '*') bc = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { lc = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { bc = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
-const presets = src.match(/var CQ_MOD_PRESETS = \[[^\]]*\];/);
-assert(presets, 'CQ_MOD_PRESETS not found in app.html');
 const sb = { lastCfg: {} };
 vm.createContext(sb);
-vm.runInContext(presets[0] + '\n' +
-  ['cqModOk', 'cqModChoice'].map((n) => extractFunction(src, n)).join('\n'), sb);
+// The CQ modifier's check and Type's choice: settings_ui.js, loaded whole after app_name.js, as the page loads them.
+['app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), sb));
+['cqModOk', 'cqModChoice', 'CQ_MOD_PRESETS'].forEach((n) => { sb[n] = sb.SettingsUi[n]; });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8'), sb);  // cqSendsText(): op_queue.js, loaded whole
 
 // The same vectors as host_mock/test_station.cpp.

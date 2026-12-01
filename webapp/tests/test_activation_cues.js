@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Worked and activation cues on Operate (docs/architecture/webapp.md, Worked and activation cues on
-// decodes): runs the real dupe, badge and progress functions from app.html. A dupe is the same call,
+// decodes): runs the real dupe, badge and progress functions from op_cues.js. A dupe is the same call,
 // band and mode in today's file, and with references, logged at one of them; without references
 // every QSO in the file counts. Another band, mode or reference is not a dupe; P2P/S2S only when the
 // program is ours. Progress: a park counts calls unique by band and mode, a summit different calls,
@@ -11,31 +11,14 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  return text.slice(start, i);
-}
 
 const sandbox = { lastCfg: {} };
 vm.createContext(sandbox);
 const cuesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8');
-vm.runInContext(cuesSrc, sandbox);  // op_cues.js, loaded whole; parseActRefs() is still app.html's
-vm.runInContext(extractFunction(src, 'parseActRefs'), sandbox);
+vm.runInContext(cuesSrc, sandbox);  // op_cues.js, loaded whole
+// parseActRefs(), which op_cues.js calls through SettingsUi: settings_ui.js, loaded whole after app_name.js.
+['app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), sandbox));
+sandbox.parseActRefs = sandbox.SettingsUi.parseActRefs;
 
 const refs = sandbox.parseActRefs({ act_refs: 'POTA:US-1234' });
 // A call on a band: FT8 and FT4 count as one mode, as POTA counts every digital mode as DATA. Whether a decode is a

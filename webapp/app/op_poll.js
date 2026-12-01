@@ -152,7 +152,7 @@ function applyEvent(e) {
     if (typeof CallInfo !== 'undefined') CallInfo.learnCq(e.x, e.fq ? e.fq / 1000 : 0, (e.sl || 0) === 75 ? 'FT4' : 'FT8',
                                           e.t ? e.t * 1000 : Date.now());
     // Held only while reporting is on (pskrTick(); webapp.md, Spotting).
-    if (typeof pskrReporter !== 'undefined') pskrReporter.note(PskrReport.spotOf(e, extractSenderCall));
+    if (typeof SettingsUi.pskrReporter() !== 'undefined') SettingsUi.pskrReporter().note(PskrReport.spotOf(e, extractSenderCall));
   } else if (e.d === 2) {
     if (e.st === QUEUE_STATE_IDLE) {
       delete queue[e.eid]; // IDLE is the removal signal (docs/architecture/webapp.md (Screens))

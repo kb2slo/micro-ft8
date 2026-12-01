@@ -79,7 +79,7 @@ async function qsosRefresh() {
 async function operateLog() {
   const p = logPage({
     opLog: { day: '', rows: [], ids: {}, busy: false }, currentView: 'operate', lastCfg: {}, drawn: 0,
-    utcDayFile: () => '20261111.adi', parseActRefs: () => [{ program: 'POTA', ref: 'US-1234', token: 'POTA:US-1234' }],
+    utcDayFile: () => '20261111.adi', SettingsUi: { parseActRefs: () => [{ program: 'POTA', ref: 'US-1234', token: 'POTA:US-1234' }] },
     CallInfo: { loadActiveSpots: () => new Promise(() => {}) },  // its spots' own redraw is not this test's
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8'), p);

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Settings › Station's line under Comment (docs/architecture/webapp.md, Settings › Station): app.html's
+// Settings › Station's line under Comment (docs/architecture/webapp.md, Settings › Station): settings_ui.js's
 // own commentPreview() fills /Radio and /Grid as the main board does when it logs, so the default
 // "micro-FT8 /Radio" no longer reads as the words a QSO will carry. /Radio is the radio's own first word
 // for itself, the same rule as adif_radio_name() (components/qso_log/adif_logger.cpp, host_mock).
@@ -10,12 +10,9 @@ const path = require('path');
 const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-const start = src.indexOf('function commentPreview(');
-assert(start !== -1, 'commentPreview not found in app.html');
-const end = src.indexOf('\n}\n', start) + 3;
 const ctx = vm.createContext({});
-vm.runInContext(src.slice(start, end), ctx);
-const p = ctx.commentPreview;
+['app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ctx));  // loaded whole, as the page loads them
+const p = ctx.SettingsUi.commentPreview;
 
 assert.strictEqual(p('micro-FT8 /Radio', 'QMX 60-15m', 'EM10cg'), 'micro-FT8 QMX', "a new station's comment on a QMX");
 assert.strictEqual(p('micro-FT8 /Radio', 'QMX+ 160-6m', 'EM10cg'), 'micro-FT8 QMX+', 'a QMX+ names itself');
