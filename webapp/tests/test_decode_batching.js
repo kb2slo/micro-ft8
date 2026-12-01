@@ -59,25 +59,27 @@ function extractFunction(text, name) {
 function extractVarLine(text, name) {
   const re = new RegExp('var\\s+' + name + '\\b\\s*=[^\\n]*;');
   const m = re.exec(text);
-  assert(m, 'var declaration not found in app.html: ' + name);
+  assert(m, 'var declaration not found: ' + name);
   return m[0];
 }
 
+// The queue's state is op_queue.js's: read beside this test's own stubs of what the queue does.
+const queueSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8');
 const extracted = [
   extractVarLine(src, 'pendingBatches'),
   extractFunction(src, 'newPendingBatch'),
   extractFunction(src, 'flushDecodeBatches'),
-  extractVarLine(src, 'slotState'),
+  extractVarLine(queueSrc, 'slotState'),
   extractVarLine(src, 'decodeSlots'),
   extractVarLine(src, 'DECODE_WINDOW_MS'),
   extractVarLine(src, 'liveGen'),
   extractFunction(src, 'trimDecodeSlots'),
   extractFunction(src, 'batchSlots'),
   extractFunction(src, 'slotKeyOf'),
-  extractVarLine(src, 'queue'),
-  extractVarLine(src, 'queueOrder'),
-  extractVarLine(src, 'txHud'),
-  extractVarLine(src, 'QUEUE_STATE_IDLE'),
+  extractVarLine(queueSrc, 'queue'),
+  extractVarLine(queueSrc, 'queueOrder'),
+  extractVarLine(queueSrc, 'txHud'),
+  extractVarLine(queueSrc, 'QUEUE_STATE_IDLE'),
   extractFunction(src, 'isReplyableDecode'),
   extractFunction(src, 'decodeSortGroup'),
   extractFunction(src, 'decodeSortCmp'),
