@@ -33,8 +33,9 @@ function extractFunction(text, name) {
 
 const sandbox = { lastCfg: {} };
 vm.createContext(sandbox);
-vm.runInContext(['parseActRefs', 'refsOverlap', 'dupeKey', 'spotBadgeLabel', 'slotMode', 'activationCounts']
-  .map((n) => extractFunction(src, n)).join('\n'), sandbox);
+const cuesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8');
+vm.runInContext(cuesSrc, sandbox);  // op_cues.js, loaded whole; parseActRefs() is still app.html's
+vm.runInContext(extractFunction(src, 'parseActRefs'), sandbox);
 
 const refs = sandbox.parseActRefs({ act_refs: 'POTA:US-1234' });
 // A call on a band: FT8 and FT4 count as one mode, as POTA counts every digital mode as DATA. Whether a decode is a
@@ -43,10 +44,11 @@ assert.strictEqual(sandbox.dupeKey('n0abc', '40M'), sandbox.dupeKey('N0ABC', '40
 assert.notStrictEqual(sandbox.dupeKey('N0ABC', '40m'), sandbox.dupeKey('N0ABC', '20m'), 'another band is another key');
 
 // The poll interval is assigned before the timer reads it; read while undefined it was 0, and
-// Operate re-read today's log back to back (85 reads in 25 s on the bench, 2026-11-09).
-const refreshDef = src.indexOf('var LOG_REFRESH_MS = ');
-assert(refreshDef !== -1 && refreshDef < src.indexOf('setInterval(refreshOpLog, LOG_REFRESH_MS)'),
-       'LOG_REFRESH_MS is assigned before setInterval(refreshOpLog) reads it');
+// Operate re-read today's log back to back (85 reads in 25 s on the bench, 2026-11-09). op_cues.js sets it as
+// the file loads, and the timer starts in opCuesInit(), which app.html calls only after every file has loaded.
+assert(sandbox.LOG_REFRESH_MS > 0, 'LOG_REFRESH_MS is set as op_cues.js loads');
+assert(/function opCuesInit\(\) \{\s*setInterval\(refreshOpLog, LOG_REFRESH_MS\);/.test(cuesSrc),
+       'and setInterval(refreshOpLog) reads it in opCuesInit(), never as the file loads');
 
 const pota = { program: 'POTA', ref: 'US-77' }, sota = { program: 'SOTA', ref: 'W7O/CC-001' };
 assert.strictEqual(sandbox.spotBadgeLabel(pota, refs), 'P2P US-77');

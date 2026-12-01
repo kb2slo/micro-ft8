@@ -4,7 +4,7 @@
 // that behaves as a browser's does when the sidekick restarts under it: no answer, or headers and no
 // body, until the signal aborts it. After the timeout each flag is clear and the next ask reads again.
 // It cannot see whether a given browser really rejects such a fetch on abort: that is the field check.
-// log_ui.js is loaded whole on a page of its own (log_page.js); Operate's refreshOpLog() is still app.html's.
+// log_ui.js is loaded whole on a page of its own (log_page.js), and op_cues.js for Operate's refreshOpLog().
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -15,25 +15,6 @@ const { logPage, settle } = require('./log_page');
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 const APP = path.join(__dirname, '..', 'app');
 
-function extractFunction(text, name) {
-  const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
-  let depth = 0, i = text.indexOf('{', start);
-  let inStr = null, inLine = false, inBlock = false;
-  for (; i < text.length; i++) {
-    const c = text[i], prev = text[i - 1];
-    if (inLine) { if (c === '\n') inLine = false; continue; }
-    if (inBlock) { if (c === '/' && prev === '*') inBlock = false; continue; }
-    if (inStr) { if (c === inStr && prev !== '\\') inStr = null; continue; }
-    if (c === '/' && text[i + 1] === '/') { inLine = true; continue; }
-    if (c === '/' && text[i + 1] === '*') { inBlock = true; continue; }
-    if (c === '"' || c === "'") { inStr = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) { i++; break; }
-  }
-  const async = text.slice(start - 6, start) === 'async ' ? 'async ' : '';
-  return async + text.slice(start, i);
-}
 
 const TIMEOUT_MS = logPage().LogUi.LOG_FETCH_TIMEOUT_MS;
 assert(TIMEOUT_MS >= 6000 && TIMEOUT_MS <= 15000,
@@ -94,14 +75,14 @@ async function qsosRefresh() {
 }
 
 // The read of today's QSOs for the activation line, at a park: the marks on decodes are the main board's.
-// refreshOpLog() is Operate's, still in app.html; it reads through LogUi.readLogPages().
+// refreshOpLog() is Operate's (op_cues.js, loaded whole); it reads through LogUi.readLogPages().
 async function operateLog() {
   const p = logPage({
     opLog: { day: '', rows: [], ids: {}, busy: false }, currentView: 'operate', lastCfg: {}, drawn: 0,
     utcDayFile: () => '20261111.adi', parseActRefs: () => [{ program: 'POTA', ref: 'US-1234', token: 'POTA:US-1234' }],
     CallInfo: { loadActiveSpots: () => new Promise(() => {}) },  // its spots' own redraw is not this test's
   });
-  vm.runInContext(extractFunction(src, 'refreshOpLog'), p);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8'), p);
   p.renderDecodes = () => { p.drawn++; };
   p.renderActLine = () => {};
   p.refreshOpLog();
@@ -146,9 +127,9 @@ async function dayRows() {
   assert.strictEqual(p.urls.length, 3, 'the hung read, then a page and the empty one after it');
 }
 
-// No log read in app.html's script goes around the helper: the inline script and the areas moved out of it
-// (*_ui.js). callinfo.js reads the log by call with its own timeout, and map.html is another page.
-const scripts = [src].concat(fs.readdirSync(APP).filter((f) => f.endsWith('_ui.js')).map((f) => fs.readFileSync(path.join(APP, f), 'utf8')));
+// No log read in app.html's script goes around the helper: the inline script and the files moved out of it
+// (*_ui.js, op_*.js). callinfo.js reads the log by call with its own timeout, and map.html is another page.
+const scripts = [src].concat(fs.readdirSync(APP).filter((f) => f.endsWith('_ui.js') || /^op_.*\.js$/.test(f)).map((f) => fs.readFileSync(path.join(APP, f), 'utf8')));
 scripts.forEach((s) => assert(!/fetch\(\s*'\/api\/log\/entries\?/.test(s.replace(/logFetchJson\(/g, 'L(')),
   'every read of /api/log/entries in app.html\'s script goes through logFetchJson()'));
 assert(!scripts.some((s) => /\/api\/log\/files\?/.test(s)), 'nothing reads the day list, which is gone');
