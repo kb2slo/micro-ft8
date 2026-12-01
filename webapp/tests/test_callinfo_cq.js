@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // callinfo.js learnCq() / heardCqFor() (docs/architecture/webapp.md, the callsign card): a decode's CQ POTA or
 // CQ SOTA is kept by call for the UTC day, with its band and mode, newest sighting winning and the oldest dropped
-// past the cap; anything else is ignored; and app.html offers every decode to it.
+// past the cap; anything else is ignored; and the event poll (op_poll.js) offers every decode to it.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -45,7 +45,7 @@ assert.strictEqual(CI.heardCqFor('K0AA', day + 300000), null, 'past the cap the 
 assert.ok(CI.heardCqFor('K509AA', day + 300000), 'and the newest stay');
 assert.ok(Object.keys(JSON.parse(store.microft8_cq_heard_v1).calls).length <= 500, 'at most 500 calls');
 
-const app = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_poll.js'), 'utf8');
 assert(/learnCallsignGrid\(e\.x\);[^\n]*\n[^\n]*\n\s*if \(typeof CallInfo !== 'undefined'\) CallInfo\.learnCq\(e\.x,/.test(app),
   'every decode is offered to learnCq()');
 
