@@ -12,18 +12,12 @@ const assert = require('assert');
 
 const root = path.join(__dirname, '..', '..');
 const src = fs.readFileSync(path.join(root, 'webapp', 'app', 'app.html'), 'utf8');
-function extract(name) {
-  const start = src.indexOf('function ' + name + '(');
-  assert(start !== -1, name + ' not found in app.html');
-  return src.slice(start, src.indexOf('\n}\n', start) + 3);
-}
 const ctx = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', 'bands.js'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), ctx);
-// The channels' own functions and constants: op_band.js, loaded whole. bandFreq() is still app.html's.
+// The channels' own functions and constants, bandFreq() among them: op_band.js, loaded whole.
 const bandSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_band.js'), 'utf8');
 vm.runInContext(bandSrc, ctx);
-vm.runInContext(extract('bandFreq'), ctx);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const B = { m40: 3, m20: 5, m15: 7, m10: 9 };
 

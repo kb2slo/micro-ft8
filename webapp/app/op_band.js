@@ -462,6 +462,80 @@ function nudgeDockFreq(deltaKhz, mode) {
   setOperatingBandFreq(Math.round((khz + deltaKhz) * 10) / 10, mode);
 }
 
+function bandFreq(cfg, idx) {
+  var k = 'band' + idx;
+  return (cfg[k] !== undefined && cfg[k] !== null && cfg[k] !== '') ? String(cfg[k]) : '';
+}
+
+// parseActiveBands() lives in bands.js (shared with swr.html).
+
+// One button per band, in the drawer's grid: a checkbox for active_bands membership only. Band and
+// frequency (band_sel, band<N>) left Settings for the radio
+// drawer's band grid and frequency row (webapp.md, Band and frequency). Once the main board has read
+// the radio, only its bands are offered (radioBandSet()); a band saved in active_bands that the
+// radio lacks is still shown, ticked and marked, so it is not dropped without the operator.
+function buildBandRows(cfg) {
+  var parsed = parseActiveBands(cfg.active_bands);
+  var radio = radioBandSet(cfg);
+  var container = document.getElementById('bandList');
+  container.innerHTML = '';
+  var missing = [];
+  BANDS.forEach(function (b) {
+    var checked = parsed.any ? !!parsed.want[b.n] : true;
+    var onRadio = !radio || !!radio[b.n];
+    if (!onRadio && !(parsed.any && parsed.want[b.n])) return;
+    if (!onRadio) missing.push(b.name);
+    var chip = document.createElement('label');
+    chip.className = 'bandchip' + (onRadio ? '' : ' offradio');
+    chip.innerHTML =
+      '<input type=checkbox class=bandactive data-n="' + b.n + '"' +
+        (checked ? ' checked' : '') + '><span>' + esc(b.name) + '</span>';
+    container.appendChild(chip);
+  });
+  var note = document.getElementById('bandRadioNote');
+  note.hidden = !radio;
+  note.textContent = !radio ? '' :
+    'The bands the radio has' + (cfg.radio_model ? ' (' + cfg.radio_model + ')' : '') + '.' +
+    (missing.length ? ' ' + missing.join(', ') + (missing.length > 1 ? ' are' : ' is') +
+      ' saved but not on this radio, so not offered on Operate; untick to drop.' : '');
+}
+
+// The bands Operate's grid offers: the active ones the radio has, else every band the radio has.
+function dockBands(cfg) {
+  var parsed = parseActiveBands(cfg.active_bands);
+  var radio = radioBandSet(cfg);
+  var onRadio = BANDS.filter(function (b) { return !radio || radio[b.n]; });
+  var active = onRadio.filter(function (b) { return !parsed.any || parsed.want[b.n]; });
+  return active.length ? active : (onRadio.length ? onRadio : BANDS.slice());
+}
+
+// Finds which amateur band a typed frequency falls in, by the Region 2 edge
+// table (BAND_EDGES_KHZ) -- null when it lands outside every band.
+function bandForKhz(khz) {
+  for (var i = 0; i < BANDS.length; i++) {
+    var edges = BAND_EDGES_KHZ[BANDS[i].n];
+    if (edges && khz >= edges[0] && khz <= edges[1]) return BANDS[i];
+  }
+  return null;
+}
+
+// The operating band's FT4 dial in kHz, where an FT4 channel beside FT8 listens: BANDS[i]'s.
+// Null when band_sel is unknown.
+function currentFt4DialKhz(cfg) {
+  var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
+  var band = BANDS[idx];
+  return band ? band.ft4 : null;
+}
+
+// The operating band's current frequency in kHz: an explicit bandN= override when CONFIG carries
+// one, else BANDS[i]'s FT8 default. Null when band_sel itself is unknown (no config yet).
+function currentDockFreqKhz(cfg) {
+  var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
+  var band = BANDS[idx];
+  if (!band) return null;
+  return parseFloat(bandFreq(cfg, idx) || band.ft8);
+}
+
 // What ran as app.html's script loaded, run from there at the same place.
 function opBandInit() {
   document.getElementById('opListenChips').onclick = function (ev) {

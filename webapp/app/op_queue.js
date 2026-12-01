@@ -332,6 +332,9 @@ function renderQueueMore() {
   down.textContent = '+' + below + ' more \u25be';
 }
 
+// AutoseqState wire values (main/autoseq.h). 6 = IDLE = remove from display.
+var QUEUE_STATE_NAMES = ['CALLING', 'REPLYING', 'REPORT', 'ROGER REPORT', 'ROGERS', 'SIGNOFF'];
+
 // What ran as app.html's script loaded, run from there at the same place.
 function opQueueInit() {
   // One tap keys the transmitter, as Reply does: Call CQ is the explicit action.

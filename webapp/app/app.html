@@ -1723,8 +1723,6 @@ function cqModChoice(mod, other) {
   return '*';
 }
 var sheetCqOther = false;
-// AutoseqState wire values (main/autoseq.h). 6 = IDLE = remove from display.
-var QUEUE_STATE_NAMES = ['CALLING', 'REPLYING', 'REPORT', 'ROGER REPORT', 'ROGERS', 'SIGNOFF'];
 
 // webapp/tools/build.py replaces this with the build id: the version of the sidekick image the app
 // is built into, or "<git sha>[-dirty] <UTC date>" for a build on its own, which is what a bench
@@ -1745,80 +1743,6 @@ pageInitTabs();
 // settings_ui.js (SettingsUi): the menu and its pages' navigation, and Help & about. Its handlers and the
 // menu's timer are wired here, where this script held the first of them.
 SettingsUi.init();
-
-function bandFreq(cfg, idx) {
-  var k = 'band' + idx;
-  return (cfg[k] !== undefined && cfg[k] !== null && cfg[k] !== '') ? String(cfg[k]) : '';
-}
-
-// parseActiveBands() lives in bands.js (shared with swr.html).
-
-// One button per band, in the drawer's grid: a checkbox for active_bands membership only. Band and
-// frequency (band_sel, band<N>) left Settings for the radio
-// drawer's band grid and frequency row (webapp.md, Band and frequency). Once the main board has read
-// the radio, only its bands are offered (radioBandSet()); a band saved in active_bands that the
-// radio lacks is still shown, ticked and marked, so it is not dropped without the operator.
-function buildBandRows(cfg) {
-  var parsed = parseActiveBands(cfg.active_bands);
-  var radio = radioBandSet(cfg);
-  var container = document.getElementById('bandList');
-  container.innerHTML = '';
-  var missing = [];
-  BANDS.forEach(function (b) {
-    var checked = parsed.any ? !!parsed.want[b.n] : true;
-    var onRadio = !radio || !!radio[b.n];
-    if (!onRadio && !(parsed.any && parsed.want[b.n])) return;
-    if (!onRadio) missing.push(b.name);
-    var chip = document.createElement('label');
-    chip.className = 'bandchip' + (onRadio ? '' : ' offradio');
-    chip.innerHTML =
-      '<input type=checkbox class=bandactive data-n="' + b.n + '"' +
-        (checked ? ' checked' : '') + '><span>' + esc(b.name) + '</span>';
-    container.appendChild(chip);
-  });
-  var note = document.getElementById('bandRadioNote');
-  note.hidden = !radio;
-  note.textContent = !radio ? '' :
-    'The bands the radio has' + (cfg.radio_model ? ' (' + cfg.radio_model + ')' : '') + '.' +
-    (missing.length ? ' ' + missing.join(', ') + (missing.length > 1 ? ' are' : ' is') +
-      ' saved but not on this radio, so not offered on Operate; untick to drop.' : '');
-}
-
-// The bands Operate's grid offers: the active ones the radio has, else every band the radio has.
-function dockBands(cfg) {
-  var parsed = parseActiveBands(cfg.active_bands);
-  var radio = radioBandSet(cfg);
-  var onRadio = BANDS.filter(function (b) { return !radio || radio[b.n]; });
-  var active = onRadio.filter(function (b) { return !parsed.any || parsed.want[b.n]; });
-  return active.length ? active : (onRadio.length ? onRadio : BANDS.slice());
-}
-
-// Finds which amateur band a typed frequency falls in, by the Region 2 edge
-// table (BAND_EDGES_KHZ) -- null when it lands outside every band.
-function bandForKhz(khz) {
-  for (var i = 0; i < BANDS.length; i++) {
-    var edges = BAND_EDGES_KHZ[BANDS[i].n];
-    if (edges && khz >= edges[0] && khz <= edges[1]) return BANDS[i];
-  }
-  return null;
-}
-
-// The operating band's FT4 dial in kHz, where an FT4 channel beside FT8 listens: BANDS[i]'s.
-// Null when band_sel is unknown.
-function currentFt4DialKhz(cfg) {
-  var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
-  var band = BANDS[idx];
-  return band ? band.ft4 : null;
-}
-
-// The operating band's current frequency in kHz: an explicit bandN= override when CONFIG carries
-// one, else BANDS[i]'s FT8 default. Null when band_sel itself is unknown (no config yet).
-function currentDockFreqKhz(cfg) {
-  var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
-  var band = BANDS[idx];
-  if (!band) return null;
-  return parseFloat(bandFreq(cfg, idx) || band.ft8);
-}
 
 // page.js: these load-time statements run here, where this script held them.
 pageInitLayout();
@@ -2105,26 +2029,6 @@ document.getElementById('bandList').addEventListener('change', function (e) {
     .catch(function (e2) { failMsg(String(e2 && e2.message ? e2.message : e2)); });
 });
 
-// Shared by the header dots: "up" (confirmed good), "bad" (confirmed
-// not-good) or neither (unknown -- never confirmed either way, e.g. before
-// the first successful poll). Clearing 'stale' here means a fresh answer
-// always wins immediately rather than waiting for updateLinkFreshness()'s
-// next tick to notice.
-function setDotState(id, ok, bad) {
-  var el = document.getElementById(id);
-  el.classList.remove('stale');
-  el.classList.toggle('up', ok);
-  el.classList.toggle('bad', bad);
-}
-
-// Missing/unparseable reads as 0 rather than NaN -- a config snapshot that
-// predates these keys (or a board, like poe_p4, that doesn't send them) must
-// not make every arithmetic comparison against this value permanently false.
-function cfgNum(cfg, key) {
-  var v = parseInt(cfg[key], 10);
-  return isNaN(v) ? 0 : v;
-}
-
 // op_radio.js: its load-time statements run here, where this script held them.
 opRadioInit();
 // ===================== Settings > link test, Network =====================
@@ -2177,65 +2081,8 @@ document.getElementById('pskr_report').onchange = function () {
   putStationPref('pskr_report=' + (this.value === '1' ? '1' : '0'), 'Setting PSKReporter…');
 };
 document.getElementById('theme_pref').onchange = function () { setTheme(this.value); };
-document.getElementById('opRadioRetune').onclick = function () {
-  radioPost('/api/radio/connect', undefined, 'Retuning the radio…')
-    .then(function () { return readRadioBack(); })
-    .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-};
-document.getElementById('opRadioUse').onclick = function () {
-  var rs = radioReadBack(lastCfg);
-  if (!rs) return;
-  var khz = Math.round(rs.hz / 100) / 10;
-  var band = bandForKhz(khz);
-  if (!band) { failMsg(khzToMhzLabel(khz) + ' MHz is outside every amateur band.'); return; }
-  var curIdx = parseInt(lastCfg.band_sel, 10);
-  // The radio's dial is FT8's channel's, or FT4's while the band listens to FT4 alone.
-  var mode = listenedChannels(lastCfg).some(function (c) { return c.mode === 'FT8'; }) ? 'FT8' : 'FT4';
-  if (band.i === curIdx) setOperatingBandFreq(khz, mode); else switchToBandWithFreq(band, khz, mode);
-};
-document.getElementById('opRadioRetuneReady').onclick = function () {
-  document.getElementById('opRadioRetune').onclick();
-};
-// The bar's chevron, body and label open and close the drawer; opening asks
-// the radio for its state. Stop is a separate button (rbStop, below).
-document.getElementById('rbToggle').onclick = function () {
-  heldStop = null;  // seen: the bar goes back to what the station says now (noteHeldStop())
-  if (radioBarShown === 'sweep') { location.href = 'swr.html'; return; }  // the way back to a running sweep
-  setDrawerOpen(!drawerOpen);
-};
-document.getElementById('opTune').onclick = function () {
-  var next = (yn(lastCfg.tune) === 'yes') ? '0' : '1';
-  radioPost('/api/radio/tune', next, 'Tune…')
-    .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-};
-// Stop during our own CQ ends the CQ too (webapp.md, The CQ row) -- otherwise
-// it stays queued and the next CQ just goes out a cycle later, exactly the
-// surprise the operator asked to fix. The CQ's drop is quiet (authPostQuiet,
-// same reasoning as changeBand()'s own multi-step sequence above) so the
-// visible message stays "Stopping CQ… ok." from the cancel itself, and only
-// fires once that cancel actually succeeded. Decided at the tap, from what is
-// on the air (txIsOurCq()).
-document.getElementById('rbStop').onclick = function () {
-  // A sweep ends on the one stop control, as the sweep page's Stop does (porta_host_tx_cancel()).
-  if (yn(lastCfg.swr_sweep) === 'yes') {
-    radioPost('/api/tx/cancel', undefined, 'Stopping the sweep…')
-      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-    return;
-  }
-  // Tune is not a queued transmission: ending it is the Tune control's own off.
-  if (yn(lastCfg.tune) === 'yes') {
-    radioPost('/api/radio/tune', '0', 'Stopping Tune…')
-      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-    return;
-  }
-  var stoppingCq = txIsOurCq();
-  var cqId = cqEntryId();
-  radioPost('/api/tx/cancel', undefined, stoppingCq ? 'Stopping CQ…' : 'Stopping TX…')
-    .then(function (ok) {
-      if (ok && stoppingCq && cqId) return authPostQuiet('/api/queue/cancel', cqId);
-    })
-    .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-};
+// op_radio.js: these load-time statements run here, where this script held them.
+opRadioInitBar();
 // op_clock.js: its load-time statements run here, where this script held them.
 opClockInit();
 // op_queue.js: these load-time statements run here, where this script held them.
@@ -2254,17 +2101,8 @@ opDecodesInit();
 // handlers are wired and the feed started here, where this script held them.
 ToolsUi.init();
 
-// The day's group, made the first time a row of that day arrives: on top for a new QSO's day, at the end
-// for an older day reached by scrolling. Every day opens (maintainer, 2026-11-26: one stream, dated as it
-// goes); a tap on its header folds it.
-// The decodes' history line: in view, or within a screen of it, the next page of the ring loads (row ngft).
-if (typeof IntersectionObserver === 'function') {
-  new IntersectionObserver(function (entries) {
-    olderMoreInView = entries.some(function (e) { return e.isIntersecting; });
-    if (olderMoreInView) loadOlderDecodes();
-  // Four screens ahead: a load starts while the reader is still well above the end, and repeats while it stays there.
-  }, { root: document.getElementById('view-operate'), rootMargin: '0px 0px 400% 0px' }).observe(document.getElementById('opDecodeMore'));
-}
+// op_poll.js: these load-time statements run here, where this script held them.
+opPollInit();
 // log_ui.js (LogUi): the QSOs tab's handlers and refresh timer, wired here, where this script held them.
 LogUi.init();
 
