@@ -11,11 +11,6 @@ const path = require('path');
 const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-function extract(name) {
-  const start = src.indexOf('function ' + name + '(');
-  assert(start !== -1, name + ' not found in app.html');
-  return src.slice(start, src.indexOf('\n}\n', start) + 3);
-}
 const ctx = vm.createContext({});
 // The real band table, and bandFreq(), which reads a bandN override from CONFIG.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'bands.js'), 'utf8'), ctx);
@@ -23,7 +18,6 @@ vm.runInContext('var SLOT_MS = 15000; var QMX_FT4_BESIDE_MIN_HZ = -33000, QMX_FT
   ' var LISTEN_FT8 = 1, LISTEN_FT4 = 2, LISTEN_BOTH = 3;', ctx);
 // The channels' functions: op_band.js, loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_band.js'), 'utf8'), ctx);
-['bandFreq', 'currentFt4DialKhz', 'currentDockFreqKhz'].forEach(function (n) { vm.runInContext(extract(n), ctx); });
 // The CQ row's functions: op_queue.js, loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_queue.js'), 'utf8'), ctx);
 // slotBarsModel(), slotMuteUntil() and txModeOf(): op_clock.js, loaded whole.

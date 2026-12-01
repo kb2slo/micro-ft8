@@ -4,8 +4,8 @@
 // (ROADMAP row k3qe).
 //
 // One of Operate's files (docs/architecture/webapp.md, Build: The script by area): plain globals, as helpers.js's
-// are, since Operate's parts call each other throughout. Loading it only defines, and nothing in it ran as the
-// script loaded, so it has no init: app.html's boot starts the polls.
+// are, since Operate's parts call each other throughout. Loading it only defines; opPollInit() is what ran as
+// the script loaded (the history line's observer), and app.html calls it where that was. Its boot starts the polls.
 
 // ===================== Operate: event poll =====================
 // Same polled /api/events?since= shape as /log's viewer (docs/architecture/sidekick.md (Port A)):
@@ -641,4 +641,16 @@ async function pollLiveStatus() {
   // every tick -- an actual sync attempt only every CLOCK_AUTO_SYNC_MS, or
   // every few seconds right after one that failed.
   autoSyncClock();
+}
+
+// What ran as app.html's script loaded, run from there at the same place.
+function opPollInit() {
+  // The decodes' history line: in view, or within a screen of it, the next page of the ring loads (row ngft).
+  if (typeof IntersectionObserver === 'function') {
+    new IntersectionObserver(function (entries) {
+      olderMoreInView = entries.some(function (e) { return e.isIntersecting; });
+      if (olderMoreInView) loadOlderDecodes();
+    // Four screens ahead: a load starts while the reader is still well above the end, and repeats while it stays there.
+    }, { root: document.getElementById('view-operate'), rootMargin: '0px 0px 400% 0px' }).observe(document.getElementById('opDecodeMore'));
+  }
 }

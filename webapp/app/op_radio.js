@@ -695,6 +695,26 @@ function applyOperateLive(cfg) {
   renderCqRow();
 }
 
+// Shared by the header dots: "up" (confirmed good), "bad" (confirmed
+// not-good) or neither (unknown -- never confirmed either way, e.g. before
+// the first successful poll). Clearing 'stale' here means a fresh answer
+// always wins immediately rather than waiting for updateLinkFreshness()'s
+// next tick to notice.
+function setDotState(id, ok, bad) {
+  var el = document.getElementById(id);
+  el.classList.remove('stale');
+  el.classList.toggle('up', ok);
+  el.classList.toggle('bad', bad);
+}
+
+// Missing/unparseable reads as 0 rather than NaN -- a config snapshot that
+// predates these keys (or a board, like poe_p4, that doesn't send them) must
+// not make every arithmetic comparison against this value permanently false.
+function cfgNum(cfg, key) {
+  var v = parseInt(cfg[key], 10);
+  return isNaN(v) ? 0 : v;
+}
+
 // What ran as app.html's script loaded, run from there at the same place.
 function opRadioInit() {
   document.getElementById('tuneFix25').onclick = function () {
@@ -728,5 +748,69 @@ function opRadioInit() {
     if (!confirm('Set ' + keyed + ' on the QMX for each band it transmits on (' + bands.join(', ') +
                  ' m), and turn its other PTT outputs off? This changes the settings saved in the radio, as its menu would.')) return;
     radioPost('/api/radio/ptt', String(mode), 'Setting the radio\'s PTT outputs…');
+  };
+}
+
+// What ran as app.html's script loaded, run from there at the same place.
+// The radio bar's and drawer's buttons, wired where the script held them, after the network pages'.
+function opRadioInitBar() {
+  document.getElementById('opRadioRetune').onclick = function () {
+    radioPost('/api/radio/connect', undefined, 'Retuning the radio…')
+      .then(function () { return readRadioBack(); })
+      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+  };
+  document.getElementById('opRadioUse').onclick = function () {
+    var rs = radioReadBack(lastCfg);
+    if (!rs) return;
+    var khz = Math.round(rs.hz / 100) / 10;
+    var band = bandForKhz(khz);
+    if (!band) { failMsg(khzToMhzLabel(khz) + ' MHz is outside every amateur band.'); return; }
+    var curIdx = parseInt(lastCfg.band_sel, 10);
+    // The radio's dial is FT8's channel's, or FT4's while the band listens to FT4 alone.
+    var mode = listenedChannels(lastCfg).some(function (c) { return c.mode === 'FT8'; }) ? 'FT8' : 'FT4';
+    if (band.i === curIdx) setOperatingBandFreq(khz, mode); else switchToBandWithFreq(band, khz, mode);
+  };
+  document.getElementById('opRadioRetuneReady').onclick = function () {
+    document.getElementById('opRadioRetune').onclick();
+  };
+  // The bar's chevron, body and label open and close the drawer; opening asks
+  // the radio for its state. Stop is a separate button (rbStop, below).
+  document.getElementById('rbToggle').onclick = function () {
+    heldStop = null;  // seen: the bar goes back to what the station says now (noteHeldStop())
+    if (radioBarShown === 'sweep') { location.href = 'swr.html'; return; }  // the way back to a running sweep
+    setDrawerOpen(!drawerOpen);
+  };
+  document.getElementById('opTune').onclick = function () {
+    var next = (yn(lastCfg.tune) === 'yes') ? '0' : '1';
+    radioPost('/api/radio/tune', next, 'Tune…')
+      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+  };
+  // Stop during our own CQ ends the CQ too (webapp.md, The CQ row) -- otherwise
+  // it stays queued and the next CQ just goes out a cycle later, exactly the
+  // surprise the operator asked to fix. The CQ's drop is quiet (authPostQuiet,
+  // same reasoning as changeBand()'s own multi-step sequence above) so the
+  // visible message stays "Stopping CQ… ok." from the cancel itself, and only
+  // fires once that cancel actually succeeded. Decided at the tap, from what is
+  // on the air (txIsOurCq()).
+  document.getElementById('rbStop').onclick = function () {
+    // A sweep ends on the one stop control, as the sweep page's Stop does (porta_host_tx_cancel()).
+    if (yn(lastCfg.swr_sweep) === 'yes') {
+      radioPost('/api/tx/cancel', undefined, 'Stopping the sweep…')
+        .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+      return;
+    }
+    // Tune is not a queued transmission: ending it is the Tune control's own off.
+    if (yn(lastCfg.tune) === 'yes') {
+      radioPost('/api/radio/tune', '0', 'Stopping Tune…')
+        .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+      return;
+    }
+    var stoppingCq = txIsOurCq();
+    var cqId = cqEntryId();
+    radioPost('/api/tx/cancel', undefined, stoppingCq ? 'Stopping CQ…' : 'Stopping TX…')
+      .then(function (ok) {
+        if (ok && stoppingCq && cqId) return authPostQuiet('/api/queue/cancel', cqId);
+      })
+      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
   };
 }

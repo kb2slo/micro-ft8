@@ -95,6 +95,9 @@ function qsoEpochMs(file, timeStr) {
   return Date.UTC(y, mo - 1, d, parseInt(m[1], 10), parseInt(m[2], 10));
 }
 
+// The day's group, made the first time a row of that day arrives: on top for a new QSO's day, at the end
+// for an older day reached by scrolling. Every day opens (maintainer, 2026-11-26: one stream, dated as it
+// goes); a tap on its header folds it.
 function logGroupFor(day, atTop) {
   var group = logGroupEls[day];
   if (group) return group;
