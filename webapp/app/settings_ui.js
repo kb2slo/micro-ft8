@@ -1,6 +1,7 @@
 // The Settings tab's pages (docs/architecture/webapp.md, Settings), moving here page by page from app.html's
 // script (ROADMAP row k3qe): so far the menu and its pages' navigation, Settings › Help & about, the link test,
-// and Network: the actions, the sidekick's own network, the pairing token and factory reset.
+// and Network: what the sidekick says of itself, the actions, the sidekick's own network, the pairing token and
+// factory reset.
 //
 // How this file sits beside app.html (docs/architecture/webapp.md, Build: The script by area): it needs
 // app_name.js (SHARE reads APP_NAME as the file loads), updates.js and bands.js, and uses app.html's own
@@ -587,6 +588,56 @@ function init() {
   };
 }
 
+// ---- Settings › Network: what the sidekick says of itself, from every config reply ----
+// Settings > Network -- retired from status.html, same sk_* keys host_link.c
+// now injects alongside the link-diagnostics counters above. Forget WiFi /
+// Switch to AP only exist as backend routes in station mode (there is
+// nothing to "forget" or "switch to" while the AP is already the thing
+// that's up), so they're hidden rather than shown-and-erroring in AP mode --
+// same reasoning covers netModeSwitch/netModeLink, one shown per mode.
+function updateNetInfo(cfg) {
+  var mode = cfg.sk_wifi_mode;
+  document.getElementById('netMode').textContent =
+    mode === 'ap' ? 'AP (offline)' : (mode === 'station' ? 'Station (joined)' : '—');
+  document.getElementById('netName').textContent = cfg.sk_network_name || '—';
+  document.getElementById('netIp').textContent = cfg.sk_ip || '—';
+  document.getElementById('netVersion').textContent = FwUpdates.versionText(cfg.sk_fw_version) || '—';
+  document.getElementById('netUptime').textContent = cfg.sk_uptime || '—';
+  var fwNow = [cfg.sk_fw_version || '', cfg.host_fw_version || '', cfg.sk_proto | 0, cfg.host_proto | 0];
+  UpdatesUi.noteFirmware(fwNow);
+  document.getElementById('netHostVersion').textContent = FwUpdates.versionText(cfg.host_fw_version) || '—';
+  document.getElementById('updInstalled').textContent = UpdatesUi.installedText(cfg);
+  renderHelp(cfg);
+  var isStation = mode === 'station';
+  document.getElementById('netForget').hidden = !isStation;
+  document.getElementById('netModeSwitch').hidden = !isStation;
+  document.getElementById('netModeLink').hidden = isStation || !mode;
+  updateApInfo(cfg);
+  // Here, because this is what every reply reaches: one the main board answered goes through
+  // applyOperateLive(), one it did not through applySidekickFacts(), and both end up here.
+  noteServedApp(cfg);
+}
+
+// The AP's saved name fills the field once, so a poll never overwrites what the
+// operator is typing. The password is never sent back; whether one is set is.
+// The default name ends in this unit's MAC suffix (sk_ap_default), so it is the sidekick's to say,
+// and the field's placeholder and the cards that say which network to join quote it from there.
+var apSecured = false, apLoaded = false, apDefaultName = '';
+function updateApInfo(cfg) {
+  if (cfg.sk_ap_ssid === undefined) return;
+  apSecured = cfg.sk_ap_secured === '1';
+  if (cfg.sk_ap_default && cfg.sk_ap_default !== apDefaultName) {
+    apDefaultName = cfg.sk_ap_default;
+    document.getElementById('apSsid').placeholder = apDefaultName;
+  }
+  var pass = document.getElementById('apPass');
+  pass.placeholder = apSecured ? 'set (hidden)' : 'empty = open';
+  if (!apLoaded) {
+    apLoaded = true;
+    document.getElementById('apSsid').value = cfg.sk_ap_ssid;
+  }
+}
+
 // The link test's and the network pages' handlers, and the token box filled from the stored token.
 function initNetwork() {
   document.getElementById('linkTestRun').onclick = function () {
@@ -700,7 +751,7 @@ return {
   settingsMenuModel: settingsMenuModel,
   versionLines: versionLines, helpEmail: helpEmail, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
-  waitForSetupPage: waitForSetupPage,
+  waitForSetupPage: waitForSetupPage, updateNetInfo: updateNetInfo, apDefaultName: function () { return apDefaultName; },
   init: init, initNetwork: initNetwork
 };
 })();
