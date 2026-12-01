@@ -17,18 +17,13 @@ function extract(name) {
   assert(start !== -1, name + ' not found in app.html');
   return src.slice(start, src.indexOf('\n}\n', start) + 3);
 }
-function constLine(name) {
-  const m = src.match(new RegExp('var ' + name + ' = [^;]+;'));
-  assert(m, name + ' not found in app.html');
-  return m[0];
-}
 const ctx = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', 'bands.js'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), ctx);
-vm.runInContext([constLine('QMX_FT4_BESIDE_MIN_HZ'), constLine('QMX_FT4_BESIDE_MAX_HZ'),
-                 'var LISTEN_FT8 = 1, LISTEN_FT4 = 2, LISTEN_BOTH = 3;'].join('\n'), ctx);
-['bandFreq', 'khzToMhzLabel', 'listenMask', 'bandFt4Khz', 'bandBothFit', 'bandChannels', 'operatingBandIdx', 'listenedChannels',
- 'listenChipTap', 'listenedLabel', 'radioBarSplit', 'vfoLine'].forEach(function (n) { vm.runInContext(extract(n), ctx); });
+// The channels' own functions and constants: op_band.js, loaded whole. bandFreq() is still app.html's.
+const bandSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_band.js'), 'utf8');
+vm.runInContext(bandSrc, ctx);
+vm.runInContext(extract('bandFreq'), ctx);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const B = { m40: 3, m20: 5, m15: 7, m10: 9 };
 
@@ -119,6 +114,6 @@ assert(grid > 0 && src.indexOf('id=opListenChips', grid) < src.indexOf('<div id=
 const r8 = src.indexOf('<div id=opFreqRow class=frqrow>'), r4 = src.indexOf('<div id=opFt4FreqRow class=frqrow hidden>');
 assert(r8 > 0 && r4 > r8, "FT8's row, then FT4's, hidden until FT4 is listened to");
 assert(src.indexOf('<span class=frqmode>FT4</span>', r4) - r4 < 80, "FT4's row names its mode");
-assert(/FT4: \{ row: 'opFt4FreqRow'[^}]*key: 'ft4band'/.test(src), "FT4's row writes ft4band<N>");
-assert(/FT8: \{ row: 'opFreqRow'[^}]*key: 'band'/.test(src), "FT8's row writes band<N>");
+assert(/FT4: \{ row: 'opFt4FreqRow'[^}]*key: 'ft4band'/.test(bandSrc), "FT4's row writes ft4band<N>");
+assert(/FT8: \{ row: 'opFreqRow'[^}]*key: 'band'/.test(bandSrc), "FT8's row writes band<N>");
 console.log('PASS: channels');

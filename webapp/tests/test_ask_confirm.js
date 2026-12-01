@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What a band or frequency change, and the update, say they end (webapp.md, Band and frequency;
-// Settings › Software update): runs app.html's own endsClauses() and endsSentence(). One sentence,
+// Settings › Software update): runs op_band.js's own endsClauses() and endsSentence(). One sentence,
 // shared by the band change, the frequency change and the update, each of which ends a running CQ
 // too (maintainer, 2026-11-13).
 'use strict';
@@ -9,11 +9,10 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 
 function extractFunction(text, name) {
   const start = text.indexOf('function ' + name + '(');
-  assert(start !== -1, 'function not found in app.html: ' + name);
+  assert(start !== -1, 'function not found: ' + name);
   let depth = 0, i = text.indexOf('{', start), inStr = null, lc = false, bc = false;
   for (; i < text.length; i++) {
     const c = text[i], prev = text[i - 1];
@@ -31,7 +30,8 @@ function extractFunction(text, name) {
 
 const sb = {};
 vm.createContext(sb);
-vm.runInContext(['endsClauses', 'endsSentence', 'retuneEnds'].map((n) => extractFunction(src, n)).join('\n'), sb);
+const bandSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_band.js'), 'utf8');
+vm.runInContext(bandSrc, sb);  // op_band.js, loaded whole
 const say = (calls, tx, cq) => sb.endsSentence(sb.endsClauses(calls, tx, cq));
 
 // Nothing to end: no sentence, and a retune goes ahead without asking.
@@ -65,10 +65,12 @@ assert.deepStrictEqual(Array.from(sb.retuneEnds()), []);
 // endQueueAndTx() cancels the transmission and every entry, the CQ included.
 {
   const posted = [];
-  const ctx2 = { queue: { 1: { dxcall: 'CQ' }, 2: { dxcall: 'K9ABC' } }, Promise,
-    authPostQuiet: (p, b) => { posted.push(p + (b === undefined ? '' : ' ' + b)); return Promise.resolve(true); } };
+  const ctx2 = { Promise };
   vm.createContext(ctx2);
-  vm.runInContext(extractFunction(src, 'endQueueAndTx') + ';endQueueAndTx();', ctx2);
+  vm.runInContext(bandSrc, ctx2);
+  ctx2.queue = { 1: { dxcall: 'CQ' }, 2: { dxcall: 'K9ABC' } };
+  ctx2.authPostQuiet = (p, b) => { posted.push(p + (b === undefined ? '' : ' ' + b)); return Promise.resolve(true); };
+  ctx2.endQueueAndTx();
   assert.deepStrictEqual(posted, ['/api/tx/cancel', '/api/queue/cancel 1', '/api/queue/cancel 2']);
 }
 
@@ -85,7 +87,7 @@ assert.deepStrictEqual(Array.from(sb.retuneEnds()), []);
 
 // No native confirm() is left on the retune path: it often cancels silently on phones.
 ['changeBand', 'setOperatingBandFreq', 'switchToBandWithFreq', 'confirmRetune'].forEach(function (n) {
-  assert(!/\bconfirm\(/.test(extractFunction(src, n)), n + ' must ask with askConfirm(), not confirm()');
+  assert(!/\bconfirm\(/.test(extractFunction(bandSrc, n)), n + ' must ask with askConfirm(), not confirm()');
 });
 
 console.log('ok');
