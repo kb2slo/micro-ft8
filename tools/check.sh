@@ -249,7 +249,7 @@ check_web() {
 # not listed: a hand-kept list misses the test added next.
 check_webapp() {
   local t ran=0 failed=0
-  need_node
+  need_npm  # test_script_layout.js parses with webapp/tools' terser
   for t in webapp/tests/test_*.js; do
     case "$t" in */test_sim_*) continue ;; esac
     echo "===== $t ====="
