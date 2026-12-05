@@ -78,7 +78,7 @@ run(async (st) => {
   await C.settings('device');
   check('C shows the station\'s miles', (await C.inputValue('#dist_unit')) === 'mi');
   await C.selectOption('#dist_unit', 'km');
-  const told = await until(async () => (await C.toasts()).some((t) => /pair/i.test(t)), 3000);
+  const told = await until(async () => (await C.toasts()).some((t) => /button on the sidekick/i.test(t)), 3000);
   check('C\'s change is refused, with a toast', told, await C.toasts());
   check('C\'s control is back to miles', (await C.inputValue('#dist_unit')) === 'mi' && await C.evaluate(() => distUnit === 'mi'));
   check('the station still says mi', (await st.station()).dist_unit === 'mi');

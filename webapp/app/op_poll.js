@@ -199,7 +199,7 @@ function applyEvent(e) {
   }
 }
 
-// The pairing button, the sidekick's one button, held toward the AP reset: the events reply carries the seconds held
+// The sidekick's one button, held toward the AP reset: the events reply carries the seconds held
 // (`hold`, 0 when not, of `hold_of`). From the second second a card says to keep holding, so a short
 // pairing press never shows it; at the last second it becomes the same wait-and-reload card a Save uses.
 // Letting go early closes it. It only opens over an idle page, never over another card.
@@ -238,7 +238,7 @@ function updateResetHold(hold, of) {
       box.hidden = false;
     }
     document.getElementById('resetWaitText').textContent =
-      'Keep holding the pairing button to reset the sidekick\u2019s WiFi name and password to the defaults (' + hold +
+      'Keep holding the button on the sidekick to reset its WiFi name and password to the defaults (' + hold +
       ' of ' + of + ' seconds). Let go to cancel.';
     return;
   }

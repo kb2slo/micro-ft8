@@ -248,7 +248,7 @@ async function radioPost(path, body, busyMsg) {
     return false;
   }
   if (!MicroFT8Pairing.getToken()) {
-    failMsg('Press the pairing button first.');
+    failMsg('Press the button on the sidekick first.');
     MicroFT8Pairing.needsReauth();
     return false;
   }
@@ -257,7 +257,7 @@ async function radioPost(path, body, busyMsg) {
   var r = await MicroFT8Pairing.authFetch(path, opts);
   if (r.status == 401) {
     MicroFT8Pairing.needsReauth();
-    failMsg('Press the pairing button');
+    failMsg('Press the button on the sidekick');
     return false;
   }
   var j = await r.json().catch(function () { return {}; });

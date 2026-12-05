@@ -2073,7 +2073,7 @@ async function writeGridConfig(grid) {
     });
     if (r.status === 401) {
       MicroFT8Pairing.needsReauth();
-      note.textContent = 'Press the pairing button';
+      note.textContent = 'Press the button on the sidekick';
       return;
     }
     var j = await r.json().catch(function () { return {}; });
