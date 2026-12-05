@@ -61,8 +61,8 @@ function sandbox() {
   vm.runInContext(pollSrc, box, { filename: 'op_poll.js' });
   Object.keys(stubs).forEach((k) => { box[k] = stubs[k]; });
   const defines = (text, n, isVar) => new RegExp(isVar ? '\\bvar ' + n + '\\b' : '\\bfunction ' + n + '\\(').test(text);
-  const VARS = ['DECODE_WINDOW_MS', 'liveGen', 'historyFilling', 'HISTORY_PAGE_ROWS', 'HISTORY_PAGES_MAX', 'replyOpenDrawn', 'sentTx', 'SENT_TX_MAX', 'RING_SENT_STATE', 'olderSlots', 'olderSent', 'olderBefore', 'olderDone', 'olderLoading', 'olderSince', 'olderMoreInView', 'OLDER_ROWS_WANTED', 'OLDER_PAGES_MAX', 'olderCarry', 'SENT_RECENT_MS', 'olderViewKey'];
-  const FNS = ['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory', 'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable', 'replyOpenSlots', 'expireReplyRows', 'mergeRingSent', 'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown', 'dropOlderNowLive'];
+  const VARS = ['DECODE_WINDOW_MS', 'liveGen', 'historyFilling', 'HISTORY_PAGE_ROWS', 'HISTORY_PAGES_MAX', 'replyOpenDrawn', 'sentTx', 'SENT_TX_MAX', 'RING_SENT_STATE', 'olderSlots', 'olderSent', 'olderBefore', 'olderDone', 'olderLoading', 'olderSince', 'olderMoreInView', 'OLDER_ROWS_WANTED', 'OLDER_PAGES_MAX', 'olderCarry', 'SENT_RECENT_MS', 'olderViewKey', 'historyGen'];
+  const FNS = ['trimDecodeSlots', 'batchSlots', 'heardRowEvent', 'historySlots', 'slotKeyOf', 'fillDecodeHistory', 'decodeSortGroup', 'decodeSortCmp', 'isReplyableDecode', 'slotReplyOpen', 'decodeRowReplyable', 'replyOpenSlots', 'expireReplyRows', 'mergeRingSent', 'olderFromRows', 'mergeRingSentAll', 'loadOlderDecodes', 'olderStarted', 'ageIntoOlder', 'splitOldestSlot', 'sentShown'];
   VARS.concat(FNS).forEach((n) => assert(defines(decodesSrc, n, VARS.includes(n)) || defines(pollSrc, n, VARS.includes(n)),
     n + ' is in neither op_decodes.js nor op_poll.js'));
   return box;
@@ -159,9 +159,12 @@ function heldSlot(box, si, n) {
     const box = sandbox();
     box.decodeSlots = [heldSlot(box, 300, 1)];
     box.pages = [{ ok: true, decodes: [row(9, 299, 'CQ A1AA FN20')], more: 0 }];
-    box.onFetch = () => { box.liveGen++; };
+    box.onFetch = () => { box.liveGen++; box.onFetch = null; };
     await box.fillDecodeHistory();
     assert.strictEqual(box.decodeSlots.length, 1, 'dropped once overtaken');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(box.urls.length, 2, 'and the overtaking read\'s own fill run in its place');
+    assert.strictEqual(box.historyGen, box.liveGen, 'which, done, lets the history read');
     const old = sandbox();
     old.decodeSlots = [heldSlot(old, 300, 1)];
     old.pages = [{ ok: false, why: 'unknown' }];
@@ -326,25 +329,33 @@ function heldSlot(box, si, n) {
     assert.strictEqual(model({ st: 'stopped', md: 'FT8', ts: 0, lenMs: 15000, endMs: 6000 }, false).note, 'Ended 6 s in', 'a live one keeps its time');
   }
 
-  // ---- A slot the history took before the window's fill made it live leaves the history ----
+  // ---- The history waits for the window's fill, then goes on from where it stopped: no page read twice ----
+  // (bench, 2026-12-05: run side by side, both read every page of the window, 34 reads for 18 pages.)
   {
     const box = sandbox();
     box.decodeSlots = [111, 110].map((si) => heldSlot(box, si, 1));
-    box.olderSlots = [109, 108, 100].map((si) => heldSlot(box, si, 1));  // the history's first read got there first
-    box.olderViewKey = 'drawn';
-    box.olderSent = [{ x: 'K1ABC KB2SLO 73', md: 'FT8', ts: 109 * 15000 + 15000, lenMs: 15000, st: 'sent', ring: 1 },
-      { x: 'CQ KB2SLO FN20', md: 'FT8', ts: 101 * 15000, lenMs: 15000, st: 'sent', ring: 1 }];
-    box.sentTx = [box.olderSent[0]];  // the fill merged the ring's line into the live list's
+    box.liveGen = 1;  // the state read afresh: its fill not yet done
+    box.olderMoreInView = true;
+    await box.loadOlderDecodes();
+    assert.strictEqual(box.urls.length, 0, 'the history reads nothing before the fill is done');
+    // The ring: the window 111..104, then older 103..96, two rows a slot, 12 rows a page.
     const ring = [];
-    let s = 10;
-    for (let si = 111; si >= 104; si--) ring.push(row(s--, si, 'CQ R' + si + 'A FN20'));
-    box.pages = [{ ok: true, decodes: ring, more: 0 }];
+    let s = 32;
+    for (let si = 111; si >= 96; si--) { ring.push(row(s--, si, 'CQ R' + si + 'A FN20')); ring.push(row(s--, si, 'CQ R' + si + 'B FN20')); }
+    box.pages = [{ ok: true, decodes: ring.slice(0, 12), more: 1 }, { ok: true, decodes: ring.slice(12, 24), more: 1 },
+                 { ok: true, decodes: ring.slice(24, 32), more: 0, since: 1795800000 }];
+    box.OLDER_ROWS_WANTED = 1000;
     await box.fillDecodeHistory();
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(Array.from(box.urls), ['/api/heard?take=24', '/api/heard?take=24&before=21', '/api/heard?take=24&before=9'],
+      'the fill read two pages, and the history went on from its last row');
+    assert.strictEqual(new Set(box.urls).size, box.urls.length, 'no page read twice');
     assert.deepStrictEqual(Array.from(box.decodeSlots, (sl) => sl.ts / 15000 - 1), [111, 110, 109, 108, 107, 106, 105, 104],
       'the fill puts the window in the live list');
-    assert.deepStrictEqual(Array.from(box.olderSlots, (sl) => sl.ts / 15000 - 1), [100], 'and the history keeps only what is older');
-    assert.deepStrictEqual(Array.from(box.olderSent, (l) => l.x), ['CQ KB2SLO FN20'], 'and the sent line the live list shows');
-    assert.strictEqual(box.olderViewKey, '', 'so the history is drawn again');
+    assert.deepStrictEqual(Array.from(box.olderSlots, (sl) => sl.ts / 15000 - 1), [103, 102, 101, 100, 99, 98, 97, 96],
+      'and the history every older slot, the fill\'s rows among them');
+    assert.ok(box.olderSlots.every((sl) => sl.length === 2), 'each slot whole, though the fill\'s last page ended inside one');
+    assert.strictEqual(box.olderDone, true);
   }
 
   // ---- A slot aging out of the two minutes that the history already holds takes that place, not a second ----
