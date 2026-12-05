@@ -274,7 +274,7 @@ function radioBarState(chip, hud, ctx) {
   }
   // Not paired: this phone can watch but not transmit or change anything.
   if (ctx.unpaired) {
-    return { state: 'unpaired', tone: 'amber', main: where, sub: 'Not paired \u00b7 press the pairing button',
+    return { state: 'unpaired', tone: 'amber', main: where, sub: 'Not paired \u00b7 press the button on the sidekick',
              glyph: '!', label: 'Pair \u203a', stop: '' };
   }
   // A stop the main board made by itself mid-slot (TX aborted, the TX watchdog's included, or Tune

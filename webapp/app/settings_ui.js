@@ -77,7 +77,7 @@ function settingsMenuModel(s) {
   var net = [where, s.netName, s.netIp].filter(function (x) { return x; }).join(' · ');
   m.network = row(net || 'WiFi and the sidekick\'s own network');
   m.pairing = s.paired ? row('This browser is paired', '', '\u2713')
-                       : row('Not paired · press the sidekick\'s button', 'amber', '!');
+                       : row('Not paired · press the button on the sidekick', 'amber', '!');
   if (s.updateAvailable) m.update = row('Update available', 'amber', '!');
   else if (s.appStale) m.update = row('The app has been updated · reload', 'amber', '!');
   else if (s.fwChecked) m.update = row('No updates', '', '\u2713');
@@ -128,7 +128,7 @@ function renderSettingsMenu() {
   // Help & about: the phone's internet, as the update check found it. The links need it, the versions do not.
   document.getElementById('helpOffline').hidden = !UpdatesUi.fwManifestErr();
   var ps = document.getElementById('pairState');
-  var pt = paired() ? 'Paired' : 'Not paired · press the sidekick\'s button';
+  var pt = paired() ? 'Paired' : 'Not paired · press the button on the sidekick';
   if (ps.textContent !== pt) ps.textContent = pt;
 }
 
@@ -293,7 +293,7 @@ async function linkTestRefresh() {
 async function linkTestPost(body) {
   var msg = document.getElementById('linkTestMsg');
   if (!MicroFT8Pairing.getToken()) {
-    msg.textContent = 'Press the pairing button first.';
+    msg.textContent = 'Press the button on the sidekick first.';
     MicroFT8Pairing.needsReauth();
     return;
   }
@@ -301,7 +301,7 @@ async function linkTestPost(body) {
     var r = await MicroFT8Pairing.authFetch('/api/link-test', { method: 'POST', body: body });
     if (r.status == 401) {
       MicroFT8Pairing.needsReauth();
-      msg.textContent = 'Press the pairing button';
+      msg.textContent = 'Press the button on the sidekick';
       return;
     }
     var s = await r.json();
@@ -325,7 +325,7 @@ async function linkTestPost(body) {
 
 async function netAction(path, busyMsg, onOk) {
   if (!MicroFT8Pairing.getToken()) {
-    document.getElementById('netMsg').textContent = 'Press the pairing button first.';
+    document.getElementById('netMsg').textContent = 'Press the button on the sidekick first.';
     MicroFT8Pairing.needsReauth();
     return;
   }
@@ -334,7 +334,7 @@ async function netAction(path, busyMsg, onOk) {
     var r = await MicroFT8Pairing.authFetch(path, { method: 'POST' });
     if (r.status == 401) {
       MicroFT8Pairing.needsReauth();
-      document.getElementById('netMsg').textContent = 'Press the pairing button';
+      document.getElementById('netMsg').textContent = 'Press the button on the sidekick';
       return;
     }
     onOk();
@@ -410,7 +410,7 @@ function apSave() {
 async function apSubmit(ssid, pass) {
   var msg = document.getElementById('apMsg');
   if (!MicroFT8Pairing.getToken()) {
-    msg.textContent = 'Press the pairing button first.';
+    msg.textContent = 'Press the button on the sidekick first.';
     MicroFT8Pairing.needsReauth();
     return;
   }
@@ -441,7 +441,7 @@ async function apSubmit(ssid, pass) {
     });
     if (r.status == 401) {
       MicroFT8Pairing.needsReauth();
-      msg.textContent = 'Press the pairing button';
+      msg.textContent = 'Press the button on the sidekick';
       return;
     }
     var j = null;
@@ -952,7 +952,7 @@ function initNetwork() {
   document.getElementById('netFactory').onclick = async function () {
     var msg = document.getElementById('resetMsg');
     if (!MicroFT8Pairing.getToken()) {
-      msg.textContent = 'Press the pairing button first.';
+      msg.textContent = 'Press the button on the sidekick first.';
       MicroFT8Pairing.needsReauth();
       return;
     }
@@ -966,7 +966,7 @@ function initNetwork() {
       if (r.status == 401) {
         document.getElementById('resetWait').hidden = true;
         MicroFT8Pairing.needsReauth();
-        msg.textContent = 'Press the pairing button';
+        msg.textContent = 'Press the button on the sidekick';
         return;
       }
       if (!r.ok) {

@@ -62,7 +62,7 @@ assert.strictEqual(model({ netMode: undefined, netName: '', netIp: '' }).network
 }
 
 // Pairing: the radio bar's words.
-assert.deepStrictEqual(row(model({ paired: false }).pairing), ['Not paired · press the sidekick\'s button', 'amber', '!']);
+assert.deepStrictEqual(row(model({ paired: false }).pairing), ['Not paired · press the button on the sidekick', 'amber', '!']);
 
 // Software update, highest first.
 // One Update for the station: the parts are not named here (docs/architecture/updates.md, Constraints).

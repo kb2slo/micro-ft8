@@ -159,7 +159,7 @@ async function openFwReview(target) {
   if (!plan.switching) fwTarget = '';
   if (!plan.any || plan.unavailable || plan.blocked) return;
   if (!paired()) {
-    msg.textContent = 'Press the pairing button first.';
+    msg.textContent = 'Press the button on the sidekick first.';
     MicroFT8Pairing.needsReauth();
     return;
   }
@@ -203,7 +203,7 @@ async function sendFwPlan(body) {
   }
   if (r.status == 401) {
     MicroFT8Pairing.needsReauth();
-    return { sent: true, why: 'Press the pairing button', code: '' };
+    return { sent: true, why: 'Press the button on the sidekick', code: '' };
   }
   var j = null;
   try { j = await r.json(); } catch (e) { /* an older sidekick answers 404 with no JSON */ }

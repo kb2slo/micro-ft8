@@ -490,7 +490,7 @@ async function downloadAllAdif(linkEl) {
 // could be removed.
 async function clearAllAdif() {
   if (!MicroFT8Pairing.getToken()) {
-    failMsg('Press the pairing button');
+    failMsg('Press the button on the sidekick');
     return;
   }
   if (!window.confirm('Delete all ADI log files on the radio?')) return;
@@ -498,7 +498,7 @@ async function clearAllAdif() {
     var r = await MicroFT8Pairing.authFetch('/api/log/files', { method: 'DELETE' });
     if (r.status === 401) {
       MicroFT8Pairing.needsReauth();
-      failMsg('Press the pairing button');
+      failMsg('Press the button on the sidekick');
       return;
     }
     var j = await r.json().catch(function () { return {}; });

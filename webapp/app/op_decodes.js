@@ -824,7 +824,7 @@ async function sendReply(id) {
     return;
   }
   if (!MicroFT8Pairing.getToken()) {
-    failMsg('Press the pairing button first.');
+    failMsg('Press the button on the sidekick first.');
     MicroFT8Pairing.needsReauth();
     return;
   }
@@ -837,7 +837,7 @@ async function sendReply(id) {
     var r = await MicroFT8Pairing.authFetch('/api/queue/reply', { method: 'POST', body: String(id) });
     if (r.status == 401) {
       MicroFT8Pairing.needsReauth();
-      reason = 'Press the pairing button.';
+      reason = 'Press the button on the sidekick.';
     } else {
       var j = await r.json().catch(function () { return {}; });
       if (!r.ok || j.ok === false) reason = j.why || ('refused (' + r.status + ')');

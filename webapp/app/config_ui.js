@@ -62,7 +62,7 @@ async function putConfigLine(line, busyMsg, alertOnFail) {
     return false;
   }
   if (!MicroFT8Pairing.getToken()) {
-    failMsg('Press the pairing button first.');
+    failMsg('Press the button on the sidekick first.');
     MicroFT8Pairing.needsReauth();
     return false;
   }
@@ -76,7 +76,7 @@ async function putConfigLine(line, busyMsg, alertOnFail) {
     if (r.status == 401) {
       endConfigWrite(held);
       MicroFT8Pairing.needsReauth();
-      failMsg('Press the pairing button');
+      failMsg('Press the button on the sidekick');
       return false;
     }
     var j = await r.json().catch(function () { return {}; });

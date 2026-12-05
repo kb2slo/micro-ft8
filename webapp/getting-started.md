@@ -43,8 +43,8 @@ You need the main board and sidekick on their Grove cable, your QMX (validated o
 
 ## 3. Pair your phone
 
-- Open the app from its Home Screen icon. **Operate**'s bottom bar says **Not paired** until you press the pairing button, on top of the sidekick.
-- A paired browser can transmit and change settings; anyone on the network can watch. It also sets the station's clock from the phone, which FT8 needs (the main board has no clock), so open the app once after every power-up, with the phone's time set automatically.
+- Open the app from its Home Screen icon. While **Operate**'s bottom bar says **Not paired**, press the button on top of the sidekick (the AtomS3 cube) once. Do not hold it: that resets its WiFi.
+- A paired browser can transmit and change settings; anyone on the network can watch. It also sets the station's clock from the phone, which FT8 needs, so open the app once after every power-up, with the phone's time set automatically.
 
 ## 4. Set up your station
 
