@@ -53,8 +53,7 @@ run(async (st) => {
   }
   check('the ring read to its start', await A.evaluate(() => olderDone), reads);
   // The hour this ring served: a slot of the simulator's own that ages out meanwhile goes to the history too.
-  // Each in the live list or the history, never both: after the station is read afresh, the window's fill and the
-  // history's first read run side by side, and which of the two takes the newest of them depends on timing.
+  // Each in the live list or the history, never both.
   const slots = await A.evaluate((top) => decodeSlots.concat(olderSlots).map((s) => s.ts)
     .filter((ts) => ts / 15000 - 1 <= top), newest - 1);
   check('every slot of the hour, none twice', new Set(slots).size === slots.length && slots.length === SLOTS, { n: slots.length });

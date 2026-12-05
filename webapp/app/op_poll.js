@@ -317,7 +317,7 @@ function ageIntoOlder(dropped) {
   var sents = sentTx.filter(function (l) {
     return l.ts > top && l.ts <= upTo && !olderSent.some(function (o) { return o.ts === l.ts && o.md === l.md; });
   });
-  // A slot the history already holds takes the live copy's place there, never a second place (dropOlderNowLive()).
+  // A slot the history already holds takes the live copy's place there, never a second place.
   var keys = {};
   dropped.forEach(function (sl) { var k = slotKeyOf(sl); if (k) keys[k] = true; });
   var held = olderSlots.length;
@@ -357,7 +357,9 @@ function mergeRingSentAll(sentHave, rows) {
   return out.sort(function (a, b) { return a.ts - b.ts; });
 }
 async function loadOlderDecodes() {
-  if (olderLoading || olderDone || !decodeSlots.length) return;
+  // Not before the window's fill for this live state is done: it hands the history the pages it read
+  // (fillDecodeHistory()), so the history goes on from there and reads none of them again.
+  if (olderLoading || olderDone || historyGen !== liveGen || !decodeSlots.length) return;
   olderLoading = true;
   var gen = liveGen;
   try {
@@ -447,31 +449,17 @@ function mergeRingSent(sent, rows) {
 // A slot's 'si:sl' key, from its end time and length: a live decode in the list keeps neither its si nor its
 // sl (applyEvent()), so a slot is named by what both a live slot and one from the ring carry. '' for a slot the
 // host did not name (lenMs 0), which no ring row can repeat.
-// The history's slots that the live list now holds go from the history, and its sent lines the live list shows: after the live state is read afresh, the
-// window's fill (fillDecodeHistory()) and the history's first read (loadOlderDecodes()) run side by side, and the
-// history could take a slot before the fill put it in the live list, which then showed it twice (2026-11-28,
-// webapp/tests/browser/test_decode_scrollback.js), and once it aged out, twice in the history (ageIntoOlder()). The
-// live copy is kept: it carries the decode ID a reply needs. The history is redrawn at the next redraw.
-function dropOlderNowLive() {
-  var live = {};
-  decodeSlots.forEach(function (sl) { var k = slotKeyOf(sl); if (k) live[k] = true; });
-  var kept = olderSlots.filter(function (sl) { return !live[slotKeyOf(sl)]; });
-  // And the sent lines the live list shows beside them, which the fill took from the ring too (mergeRingSent()).
-  var shown = sentShown(sentTx, decodeSlots, Date.now());
-  var keptSent = olderSent.filter(function (o) { return !shown.some(function (l) { return l.ts === o.ts && l.md === o.md; }); });
-  if (kept.length === olderSlots.length && keptSent.length === olderSent.length) return;
-  olderSlots = kept;
-  olderSent = keptSent;
-  olderViewKey = '';
-}
 function slotKeyOf(slot) {
   if (!slot.lenMs) return '';
   return (Math.round(slot.ts / slot.lenMs) - 1) + ':' + slot.lenMs / 100;
 }
 // Reads ring pages, newest first, until a row's slot ended before the window, and adds the slots the page
-// does not hold. Dropped if the live state was read again meanwhile (liveGen).
+// does not hold. Dropped if the live state was read again meanwhile (liveGen), and then run again for that one.
+// The history waits for it, and starts where it stopped: run side by side, both read every page of the window,
+// each twice (bench, 2026-12-05: 34 ring reads for 18 pages each time an iPhone opened the app).
 var liveGen = 0;
 var historyFilling = false;
+var historyGen = 0;  // the live state whose fill is done: the history reads only once it is liveGen
 var HISTORY_PAGE_ROWS = 24;  // the main board's most a page (kHeardPageRows)
 // Enough for two minutes of full slots with FT8 and FT4 both, 8 + 16 slots of RX_MAX_DECODES (32): 768 rows. A
 // stop against a runaway read, not a budget: 12 cut a busy band's window short after a wake (bench, 2026-11-28).
@@ -503,6 +491,12 @@ async function fillDecodeHistory() {
       before = last.s;
       if (last.si && (last.si + 1) * (last.sl || 150) * 100 <= fromTs) break;
     }
+    // The history goes on from the last row read, with every row read so far yet to sort: olderFromRows() keeps
+    // only what is older than the live list, as it would had it read these pages itself.
+    if (rows.length && !olderStarted() && !olderBefore) {
+      olderCarry = rows.slice();
+      olderBefore = rows[rows.length - 1].s;
+    }
     var have = {};
     decodeSlots.forEach(function (slot) { var k = slotKeyOf(slot); if (k) have[k] = true; });
     var added = historySlots(rows, have, fromTs, lastCfg.call);
@@ -511,13 +505,19 @@ async function fillDecodeHistory() {
     if ((!added.length && !sentAdded) || gen !== liveGen) return;
     sentTx = sent;
     decodeSlots = trimDecodeSlots(decodeSlots.concat(added));
-    dropOlderNowLive();
     renderDecodes();
     saveStateCache();
   } catch (e) {
     // No ring (a main board before v28, or no answer): the page keeps what the snapshot gave.
   } finally {
     historyFilling = false;
+    if (gen !== liveGen) {
+      // Read afresh meanwhile: that state's fill was refused while this one ran, so run it now.
+      fillDecodeHistory();
+    } else {
+      historyGen = gen;
+      if (olderMoreInView && !olderDone) loadOlderDecodes();
+    }
   }
 }
 
