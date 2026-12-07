@@ -34,7 +34,7 @@ dependencies:
     - linux
     version: 2.4.1
   espressif/usb_host_uac:
-    component_hash: 02f7e669b4dae033347e4523acaed4b8c402290a887878d396811c4bee47cc46
+    component_hash: ee6aded5deb8f74427331b7d78560c0f995715ced33d6e411b9b1af7662f05b3
     dependencies:
     - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
@@ -60,13 +60,13 @@ dependencies:
     - esp32p4
     - esp32h4
     - linux
-    version: 1.5.0
+    version: 1.5.1
   idf:
     source:
       type: idf
     version: 5.5.6
   joltwallet/littlefs:
-    component_hash: e1a0f4a6adf821759cb34703a91107bbdce5d7ff6f4728f40ab012bb87842974
+    component_hash: 98b5f96bcfbbfad65630fc3c47374e1b0da438c85432f76c7f4676010247576b
     dependencies:
     - name: idf
       require: private
@@ -74,12 +74,12 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.23.1
+    version: 1.23.4
 direct_dependencies:
 - espressif/usb_host_cdc_acm
 - espressif/usb_host_uac
 - idf
 - joltwallet/littlefs
-manifest_hash: 9ca1ee4dc7403a20dae01d058117d240e245afaf4cc02538d8f98c26151517d6
+manifest_hash: 009d6c577916f4c74352265be257da8f70334e4f9b2d56ecc1dba75646a60d2a
 target: esp32p4
 version: 2.0.0
