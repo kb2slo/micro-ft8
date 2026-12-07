@@ -28,8 +28,7 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 9. **A queued station brought to the top from its row:** [m7kp](smart-queue.md#m7kp).
 10. **Why a reconnected QMX leaves its first queries unanswered:** [zybt](../ROADMAP.md#zybt)'s capture, and a fix decided from it.
 11. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Sorted 2026-12-07, these gate: on a phone along the setup path, a factory reset keeping the app, the sidekick's own network's name, password and button reset, the AP's eight clients, `micro-ft8.local` in both WiFi modes, the Saved page's **Open the app**, the browser keeping the app's scripts, Settings as a menu, and Main board not connected; the sidekick under load, its two rows; a QMX+ logging as QMX+; and the main board's USB host stack, whose owed steps [w4hc](#w4hc)'s check takes over. Not gating, and still owed: the HL2's two rows, the PROG console, the landing page's capture tool, the sidekick's batching measurement, and the activation cues' step at a real activation.
-12. **Bug reports from operators:** **Open**, below.
-13. **The walk-through and the cut:** [dfd7](#dfd7), [pn83](#pn83).
+12. **The walk-through and the cut:** [dfd7](#dfd7), [pn83](#pn83).
 
 **Wanted, not gating:** [qauk](../ROADMAP.md#qauk), [kkap](../ROADMAP.md#kkap), [ks5m](../ROADMAP.md#ks5m).
 
@@ -42,6 +41,7 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 * **The HL2 ships receive only and labelled experimental;** the site pass says so ([pn83](#pn83)).
 * **The space-weather card ships as it is** (maintainer, 2026-12-07); per-band conditions ([B80](../ROADMAP.md#B80)) replace it after 1.0.
 * **No limit stands in front of the Worker's routes** (maintainer, 2026-12-07): the downloads, the QRZ relay and PSKReporter reporting share the free plan's 100,000 requests a day ([system.md](../architecture/system.md), **Third-party services**), the busiest day so far used 5,030 (2026-11-18), and the plan is raised if use grows. What is wanted is word when it nears: an alert on the account, not yet set (**Open**).
+* **Bug reports stay as they are** (maintainer, 2026-12-07): the issue template, which asks for both boards' versions, and the link and the email filled in with them on Help & about ([webapp.md](../architecture/webapp.md), **Settings › Help & about**). No report sent from the app through the Worker: it needs a token on the Worker and spam protection, and opens a public issue for the operator.
 * **Port A may keep changing after 1.0.** Both boards update together, version pairing refuses a mismatched pair ([webapp.md](../architecture/webapp.md), **Settings › Software update**), and the `FW_*` messages are frozen ([updates.md](../architecture/updates.md), **Decided**). So a Port A message, the QSO row's 255 bytes included ([syb2](ideas.md#syb2)), is not part of [n75z](#n75z).
 
 ## Children
@@ -56,5 +56,4 @@ In order. Only the next is a row in the index.
 
 ## Open
 
-* **Bug reports from operators** (before [dfd7](#dfd7)): the issue template (`.github/ISSUE_TEMPLATE/bug_report.yml`) already asks for both boards' versions, and the app's Help & about links to it, and emails them filled in ([webapp.md](../architecture/webapp.md), **Settings › Help & about**); left: whether it asks for an offloaded log, and whether a report sent from the web app through the Worker to a GitHub issue is wanted at all. The Worker path needs a token on the Worker and spam protection, and an issue is public, so the app shows the operator exactly what it will send. Settled in its own session; becomes a child when designed.
 * **Word when the Worker nears its quota** (before [pn83](#pn83)): an email alert on the Cloudflare account at 70,000 requests in any 7 days, under the daily quota so one exhausted day trips it, and five times the busiest week so far (14,090). Account configuration, not code; not created on 2026-12-07, since the request for a rolling 7-day count was not found. Once it exists, [maintainer/README.md](../maintainer/README.md) says so.
