@@ -43,7 +43,7 @@ python ../decode_bench/tools/run_on_device.py auto build/qso_store_bench.bin p4.
 The runner writes the app slot `ota_0` only and erases `otadata`, leaving the bootloader, `nvs` and `storage`
 alone ([decode_bench](../decode_bench/README.md), **Device**). The firmware's app is overwritten: reflash it
 afterwards (`cd poe_p4 && idf.py build flash`). A P4 restart can leave the QMX unenumerated until it is switched
-off and on (row [f8u2](../../docs/ROADMAP.md#f8u2)).
+off and on ([qdcm](../../docs/roadmap/declined.md#qdcm)).
 
 ## Your own log
 

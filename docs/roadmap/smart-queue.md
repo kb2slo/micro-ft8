@@ -1,6 +1,6 @@
 # Smart queue ordering (epic qxy5)
 
-Spend each transmission where it can be answered: order the queue, and hold entries back, so transmissions go where an answer is likely, without adding a station to the queue that a person did not choose. Rows: none in the index; the **Later** slices wait below. How the queue works now: [autoseq.md](../architecture/autoseq.md), **The queue**.
+Spend each transmission where it can be answered: order the queue, and hold entries back, so transmissions go where an answer is likely, without adding a station to the queue that a person did not choose. Rows: [m7kp](#m7kp) ([ROADMAP.md](../ROADMAP.md)). How the queue works now: [autoseq.md](../architecture/autoseq.md), **The queue**.
 
 ## Goal
 
@@ -95,13 +95,15 @@ The active zone sorts by these keys, in order; the first is today's rule.
 
 ## Children
 
-In order. None is next yet: the **Later** slices wait below, for the maintainer to pick.
+In order. Only the next is a row in the index.
+
+* <a id="m7kp"></a>**m7kp: bring a queued station to the top from its row.** A control on each queue row but the first moves that entry to the front as a tap does (`promote_touched()`, `components/autoseq/autoseq.cpp`), or second while a transmission is on the air, keeping its progress and its tries. No ordering rule changes: today the only way to move a queued station up is to tap its decode again, and a touch removes the entry and starts a fresh one ([autoseq.md](../architecture/autoseq.md), **Where entries come from**). The first of **Moving entries by hand**; pin, up and down, and Next stay in **Q3**. Not known: whether the moved entry holds the top past the sort that follows a slot's decodes; the first scenario pins it, and the row promises the next transmission only. The control is an up arrow on the row. Needed by 1.0 ([release-1-0.md](release-1-0.md)). **Done-when:** `host_mock` scenarios show the moved entry sending next, mid-QSO progress kept, and the transmission on the air not displaced; a browser test moves a row and sees the order change; the row fits its controls at 320 px; on the air a moved station is called in the next slot (field). **Lands in:** [autoseq.md](../architecture/autoseq.md) (**The queue**); [webapp.md](../architecture/webapp.md) (the queue's rows); TEST_PLAN Pending.
 
 ### Later
 
 * <a id="k4ag"></a>**k4ag, a held call steps aside** (**The busy hold**). Done-when: `host_mock` scenarios hold an entry while its station works another call and, with it held, keep the CQ and a second opening call transmitting; release it on RR73 and transmit in the next slot, ahead of the CQ; end a hold at 5 minutes; never charge a try while held; settle mixed parity; on Operate a held row says it is waiting while the CQ keeps calling, and goes out after its station's RR73 (field). **Lands in:** autoseq.md (**The queue**: the hold, its release and its limit); webapp.md (the held row's text); TEST_PLAN Pending.
 * **Q4, the ladder and callers to our CQ** (**The ladder**). Done-when: host tests order two simultaneous callers by each rung; the order set on Settings › Station survives a reload and applies to the next sort.
-* **Q3, manual order** (**Moving entries by hand**). Done-when: host tests for pin, up, down and Next, refusals across stages included; on the phone each action moves the row and changes what transmits next (field).
+* **Q3, manual order** (**Moving entries by hand**), past [m7kp](#m7kp). Done-when: host tests for pin, up, down and Next, refusals across stages included; on the phone each action moves the row and changes what transmits next (field).
 * **Q5, POTA and SOTA rungs** and park to park. Done-when: host tests mark a call from `CQ POTA` and order by the rungs, and P2P ranks the same whoever called. Whether the ladder follows the CQ type, as Field Day does, is settled then.
 * **Live spots** as a second source for the activation rungs, once there is a path from the sidekick to the main board.
 * **"Needed" rungs** after epic [I32](qso-store.md).
