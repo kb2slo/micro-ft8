@@ -11,7 +11,7 @@ dependencies:
   # this is a field-only path, not something to re-verify against a moving
   # dependency on every component-manager resolve. 1.5.0 changed the
   # uac_host_dev_alt_param_t layout; nothing here uses that struct.
-  espressif/usb_host_uac: 1.5.0
+  espressif/usb_host_uac: 1.5.1
   # The USB host stack under both is not a dependency here: it is vendored in
   # components/usb, which takes the place of ESP-IDF's own usb component
   # (docs/architecture/main_board.md, USB host stack).
