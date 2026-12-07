@@ -57,5 +57,5 @@ Each epic is one row here and one file under `roadmap/`, read only when touching
 
 ## Next groom
 
-* **Not reached 2026-12-07** (the groom was on what 1.0 holds): epic [eu2t](roadmap/release-1-0.md)'s **Open** item, the alert on the Worker's quota.
-* **Not reached 2026-12-07, carried from 2026-11-13:** the Epics pass for [knpp](roadmap/hl2-support.md) and [I18](roadmap/activator-mode.md), their children not traced against the tree; [qxy5](roadmap/smart-queue.md) was read for [m7kp](roadmap/smart-queue.md#m7kp) only. Also not reached: [u8mc](roadmap/several-channels.md) and [I32](roadmap/qso-store.md), Blocked, and Ideas, where [qxv2](roadmap/ideas.md#qxv2) is over the row size.
+* **Not reached 2026-12-07** (the groom was on what 1.0 holds): the Epics pass for [knpp](roadmap/hl2-support.md) and [I18](roadmap/activator-mode.md), carried from 2026-11-13, their children not traced against the tree; [qxy5](roadmap/smart-queue.md) and [u8mc](roadmap/several-channels.md) were read only for the rows added to them, and [I32](roadmap/qso-store.md) not at all; Blocked; and Ideas, where [qxv2](roadmap/ideas.md#qxv2) is over the row size.
+* **Retro, to settle:** `tools/roadmap_rows.sh health` calls an epic inconsistent when no index row names its ID, but an epic may have no child in the index ([maintainer/roadmap.md](maintainer/roadmap.md), **Epics**), and [u8mc](roadmap/several-channels.md) and [I32](roadmap/qso-store.md) passed only because other rows cite them. Report it and not budget it, or drop the test.
