@@ -57,5 +57,5 @@ Each epic is one row here and one file under `roadmap/`, read only when touching
 
 ## Next groom
 
-* **Not reached 2026-12-07** (the groom was on what 1.0 holds): sorting [TEST_PLAN.md](TEST_PLAN.md)'s Pending rows by whether 1.0 claims their path, which epic [eu2t](roadmap/release-1-0.md)'s field-check need waits on; its two **Open** items, bug reports from operators and the alert on the Worker's quota.
+* **Not reached 2026-12-07** (the groom was on what 1.0 holds): epic [eu2t](roadmap/release-1-0.md)'s two **Open** items, bug reports from operators and the alert on the Worker's quota.
 * **Not reached 2026-12-07, carried from 2026-11-13:** the Epics pass for [knpp](roadmap/hl2-support.md) and [I18](roadmap/activator-mode.md), their children not traced against the tree; [qxy5](roadmap/smart-queue.md) was read for [m7kp](roadmap/smart-queue.md#m7kp) only. Also not reached: [u8mc](roadmap/several-channels.md) and [I32](roadmap/qso-store.md), Blocked, and Ideas, where [qxv2](roadmap/ideas.md#qxv2) is over the row size.

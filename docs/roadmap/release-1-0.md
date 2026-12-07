@@ -27,7 +27,7 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 8. **The map as a tab, then Tools as a menu of pages:** [h7zx](../ROADMAP.md#h7zx), [f8xf](../ROADMAP.md#f8xf), so the sheet, the site's screenshots and the walk-through show the navigation 1.0 ships.
 9. **A queued station brought to the top from its row:** [m7kp](smart-queue.md#m7kp).
 10. **Why a reconnected QMX leaves its first queries unanswered:** [zybt](../ROADMAP.md#zybt)'s capture, and a fix decided from it.
-11. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Which rows those are is not yet sorted.
+11. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Sorted 2026-12-07, these gate: on a phone along the setup path, a factory reset keeping the app, the sidekick's own network's name, password and button reset, the AP's eight clients, `micro-ft8.local` in both WiFi modes, the Saved page's **Open the app**, the browser keeping the app's scripts, Settings as a menu, and Main board not connected; the sidekick under load, its two rows; a QMX+ logging as QMX+; and the main board's USB host stack, whose owed steps [w4hc](#w4hc)'s check takes over. Not gating, and still owed: the HL2's two rows, the PROG console, the landing page's capture tool, the sidekick's batching measurement, and the activation cues' step at a real activation.
 12. **Bug reports from operators:** **Open**, below.
 13. **The walk-through and the cut:** [dfd7](#dfd7), [pn83](#pn83).
 
