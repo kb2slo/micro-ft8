@@ -25,6 +25,10 @@ has read (#140 was merged with its sheet check red, and `main` went red). Renami
 jobs in `ci.yml` changes this list in the same change (`gh api -X PUT
 repos/kb2slo/micro-ft8/branches/main/protection`), or every pull request waits on a check that never reports.
 
+## Hosted services
+
+The Worker's routes share one request quota and nothing stands in front of them, by decision ([system.md](../architecture/system.md), **Third-party services**; [release-1-0.md](../roadmap/release-1-0.md), **Decided**). **An alert on the Cloudflare account says when use nears it** (created 2026-12-07): a Billing Usage Alert on Worker requests, "micro-FT8 Worker requests over 100,000 in a billing period", emailing the maintainer. It sends mail and blocks nothing. 100,000 is one exhausted day's worth, so a single bad day trips it, and over four times the busiest month so far (22,520 requests, November 2026). It fires once a billing period, so after it does, read the Worker's analytics for the rest of that period, and raise the plan or the threshold. Not yet seen to fire: whether this alert type counts on the free plan is unconfirmed.
+
 ## Running agents
 
 **Slices handed to Sonnet.** A fully specified slice goes to a fresh Sonnet session from a seed prompt; Sonnet builds it, reviews it itself, commits locally, and the maintainer benches it. An Opus review is for firmware, the Port A protocol, and anything that keys or retunes the radio, and only there: a fresh, short session with the diff and the build notes, reporting findings for Sonnet to fix, never fixing in a long session. An app-only slice gets no Opus review unless the bench fails and Sonnet cannot fix it. The seed prompt's self-review: cite `file:line` for every claim about firmware or the main board; say what the code does after every confirmation or message; `git grep` the citations of any epic section the slice moves into an architecture doc; `tools/check.sh --changed` passes. One slice per session, no push, and no bench check recorded that the maintainer has not reported step by step.

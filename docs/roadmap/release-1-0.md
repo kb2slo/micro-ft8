@@ -40,7 +40,7 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 * **1.0 leads with FT8 and FT4 at once on a QMX** (epic [u8mc](several-channels.md), **FT8 and FT4 on one QMX**).
 * **The HL2 ships receive only and labelled experimental;** the site pass says so ([pn83](#pn83)).
 * **The space-weather card ships as it is** (maintainer, 2026-12-07); per-band conditions ([B80](../ROADMAP.md#B80)) replace it after 1.0.
-* **No limit stands in front of the Worker's routes** (maintainer, 2026-12-07): the downloads, the QRZ relay and PSKReporter reporting share the free plan's 100,000 requests a day ([system.md](../architecture/system.md), **Third-party services**), the busiest day so far used 5,030 (2026-11-18), and the plan is raised if use grows. What is wanted is word when it nears: an alert on the account, not yet set (**Open**).
+* **No limit stands in front of the Worker's routes** (maintainer, 2026-12-07): the downloads, the QRZ relay and PSKReporter reporting share the free plan's 100,000 requests a day ([system.md](../architecture/system.md), **Third-party services**), the busiest day so far used 5,030 (2026-11-18), and the plan is raised if use grows. What is wanted is word when it nears, which an alert on the account gives ([maintainer/README.md](../maintainer/README.md), **Hosted services**).
 * **Bug reports stay as they are** (maintainer, 2026-12-07): the issue template, which asks for both boards' versions, and the link and the email filled in with them on Help & about ([webapp.md](../architecture/webapp.md), **Settings › Help & about**). No report sent from the app through the Worker: it needs a token on the Worker and spam protection, and opens a public issue for the operator.
 * **Port A may keep changing after 1.0.** Both boards update together, version pairing refuses a mismatched pair ([webapp.md](../architecture/webapp.md), **Settings › Software update**), and the `FW_*` messages are frozen ([updates.md](../architecture/updates.md), **Decided**). So a Port A message, the QSO row's 255 bytes included ([syb2](ideas.md#syb2)), is not part of [n75z](#n75z).
 
@@ -56,4 +56,4 @@ In order. Only the next is a row in the index.
 
 ## Open
 
-* **Word when the Worker nears its quota** (before [pn83](#pn83)): an email alert on the Cloudflare account at 70,000 requests in any 7 days, under the daily quota so one exhausted day trips it, and five times the busiest week so far (14,090). Account configuration, not code; not created on 2026-12-07, since the request for a rolling 7-day count was not found. Once it exists, [maintainer/README.md](../maintainer/README.md) says so.
+Nothing open.
