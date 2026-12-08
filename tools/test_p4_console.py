@@ -86,6 +86,29 @@ class ScoreWithConsole(unittest.TestCase):
         self.assertIn("FT8 left -40 ms", text)
         self.assertIn("FT8 skip 119672902", text)
 
+    def test_a_session_with_no_transmission_is_scored(self):
+        """A receive-only run, an HL2's: a late decode and a STALL have no transmission start to be near."""
+        received = [e for e in self.events if e["d"] != 4]
+        stall = {"t": 119672903 * 15 + 2, "x": "STALL 119672903 gap90 empty0 at1500"}
+        with open(self.console, "a") as f:
+            f.write(json.dumps(stall) + "\n")
+        merged = se.merge(received, se.load_console(self.console))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            starts = se.tx_starts(merged)
+            se.decode_load(merged, starts)
+            se.reports(merged, starts, "KB2SLO")
+            se.offsets(starts, "KB2SLO")
+            se.waits(merged, starts, "KB2SLO")
+        text = buf.getvalue()
+        self.assertIn("Transmissions: 0", text)
+        self.assertIn("FT8 left -40 ms, none", text)
+        self.assertIn("gap 90 empty 0, none", text)
+
+    def test_the_nearest_transmission_keeps_its_shape(self):
+        self.assertEqual(se.nearest_text(100.0, [(103.4,)]), "+3")
+        self.assertEqual(se.nearest_text(100.0, [(98.76,)], 1), "-1.2")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,6 +84,12 @@ def nearest(t, starts):
     return min((s[0] - t for s in starts), key=abs) if starts else None
 
 
+def nearest_text(t, starts, digits=0):
+    """The nearest transmission start against t, signed, in seconds; "none" for a session with no transmission."""
+    off = nearest(t, starts)
+    return "none" if off is None else f"{off:+.{digits}f}"
+
+
 def decode_load(events, starts):
     per = {"FT4": [], "FT8": []}
     late, stalls = [], []
@@ -112,10 +118,10 @@ def decode_load(events, starts):
     print(f"Transmissions: {len(starts)}")
     print("== Decodes past their boundary (nearest transmission start, s)")
     for t, mode, left in late:
-        print(f"{hms(t)} {mode} left {left} ms, {round(nearest(t, starts)):+d}")
+        print(f"{hms(t)} {mode} left {left} ms, {nearest_text(t, starts)}")
     print("== STALL, when the wait ended (gap ms, empty reads, nearest transmission start, s)")
     for t, gap, empty in stalls:
-        print(f"{hms(t)}.{int(t * 10) % 10} gap {gap} empty {empty}, {nearest(t, starts):+.1f}")
+        print(f"{hms(t)}.{int(t * 10) % 10} gap {gap} empty {empty}, {nearest_text(t, starts, 1)}")
     if stalls:
         gaps = [s[1] for s in stalls]
         print(f"{len(stalls)} STALL, {min(gaps)}-{max(gaps)} ms, {sum(g < 75 for g in gaps)} under 75 ms")
