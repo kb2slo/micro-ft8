@@ -51,4 +51,4 @@ In order. Only the next is a row in the index.
 
 ## Open
 
-Nothing open.
+* **When the conversion of daily files comes out** (`convert_or_create()`, `qso_log_store.cpp`; [logging.md](../architecture/logging.md), **The store on the main board**): it accepts a state only a beta before the store had. For [n75z](#n75z).
