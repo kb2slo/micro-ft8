@@ -30,7 +30,7 @@ Operate FT8 from an iPhone anywhere in the house, asynchronously, on the home st
 ### Receive
 
 * **On transmit, the TX FIFO's recovery flag and count** (address 0's C3) join the receive counters the P4 already logs ([main_board.md](../architecture/main_board.md), **Ethernet**).
-* **As a source of several channels** (epic [u8mc](several-channels.md), Later): four receivers, each on its own band; FT8 and FT4 on one band are two front-end instances on one receiver, as one receiver does now ([hl2.md](../architecture/hl2.md), **Receive**). The N2ADR receive filter serves every receiver, so it is set for the highest band listened to (as Quisk does), and ADC overload is counted per slot and reported as the source's reason when it rises.
+* **As a source of several channels** (epic [u8mc](several-channels.md), [xhk6](several-channels.md#xhk6)): four receivers, each on its own band; FT8 and FT4 on one band are two front-end instances on one receiver, as one receiver does now ([hl2.md](../architecture/hl2.md), **Receive**). The N2ADR receive filter serves every receiver, so it is set for the highest band listened to (as Quisk does), and ADC overload is counted per slot and reported as the source's reason when it rises.
 
 ### Transmit
 
