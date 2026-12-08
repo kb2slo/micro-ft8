@@ -69,6 +69,7 @@ static void reset() {
     autoseq_init();
     autoseq_set_station("KB2SLO", "EM10");
     autoseq_set_tries(3);
+    autoseq_set_cq_tries(3);
     autoseq_set_adif_callback(adif_cb);
     autoseq_set_recent_qso_callback(nullptr);
     s_log_count = 0;
@@ -175,7 +176,7 @@ static void test_ft4_cq() {
     for (int i = 0; i < autoseq_active_count(); ++i) {
         if (autoseq_get_active_context(i, &cq) && cq.state == AutoseqState::CALLING) break;
     }
-    check(cq.slot_id == 1 && cq.try_limit == 3, "on its parity, with the station default's tries");
+    check(cq.slot_id == 1 && cq.try_limit == 3, "on its parity, with the CQ default's tries");
     check(transmit(&c, 1700) == "CQ KB2SLO EM10" && c == kFt4, "it goes out on FT4's channel");
     check(transmit(&c, 1800) == "CQ KB2SLO EM10" && c == kFt4, "again");
     check(transmit(&c, 1900) == "CQ KB2SLO EM10" && c == kFt4, "and a third time");

@@ -16,6 +16,7 @@ struct TestConfig {
     bool        tx_on_even = false;
     std::string cq_mod;        // the CQ's modifier: "", "SOTA", "DX", etc.
     int         tries = 6;     // autoseq_set_tries (default AUTOSEQ_TRIES)
+    int         cq_tries = 0;  // autoseq_set_cq_tries; 0 = the same as tries, so a scenario's one count bounds both
     bool        skip_tx1 = false; // autoseq_set_skip_tx1: a touch starts at the report
 };
 

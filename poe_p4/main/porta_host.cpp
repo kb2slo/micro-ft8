@@ -82,6 +82,7 @@ static void sync_autoseq_station(void) {
     autoseq_set_station(s_station.call, grid_ft8_4(s_station.grid));
     autoseq_set_skip_tx1(s_station.skip_tx1);
     autoseq_set_tries(s_station.tries);
+    autoseq_set_cq_tries(s_station.cq_tries);
     autoseq_set_cq_modifier(s_station.cq_mod);
 }
 
@@ -110,6 +111,7 @@ static void station_seed_adv_defaults(void) {
     s_station.comment1 = MICROFT8_APP_NAME " /Radio";
     s_station.active_bands = "80 40 30 20 17 15 12 10";
     s_station.tries = AUTOSEQ_TRIES;
+    s_station.cq_tries = AUTOSEQ_CQ_TRIES;
     set_station_call();
     s_seeded = true;
     sync_autoseq_station();
@@ -931,6 +933,12 @@ const char *porta_host_config_set(const char *key, const char *value) {
             return "tries is 1 to 20";
         }
     }
+    if (strcmp(key, "cq_tries") == 0) {
+        const int tries = atoi(value);
+        if (tries < 1 || tries > AUTOSEQ_TRIES_MAX_CQ) {
+            return "cq_tries is 1 to 99";
+        }
+    }
 
     if (strcmp(key, "cq_mod") == 0) {
         // Refused, not dropped as station_parse() would: anything else is not a
@@ -1042,7 +1050,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
     }
 
     if (strcmp(key, "call") == 0 || strcmp(key, "grid") == 0 || strcmp(key, "skiptx1") == 0 ||
-        strcmp(key, "tries") == 0 || strcmp(key, "cq_mod") == 0 ||
+        strcmp(key, "tries") == 0 || strcmp(key, "cq_tries") == 0 || strcmp(key, "cq_mod") == 0 ||
         strcmp(key, "act_refs") == 0) {
         sync_autoseq_station();
     }

@@ -71,6 +71,7 @@ static void seed_config(const TestData& td)
     g_cfg["grid"] = td.config.my_grid;
     g_cfg["cq_mod"] = td.config.cq_mod;
     g_cfg["tries"] = std::to_string(td.config.tries);
+    g_cfg["cq_tries"] = std::to_string(td.config.cq_tries > 0 ? td.config.cq_tries : td.config.tries);
     g_cfg["offset"] = "1500";
     g_cfg["offset_src"] = "0";
     g_cfg["amp"] = "0";
@@ -516,6 +517,9 @@ static void apply_config_body(const std::string& body)
     scenario_set_cq_modifier(g_scenario, g_cfg["cq_mod"]);
     if (!g_cfg["tries"].empty()) {
         scenario_set_tries(g_scenario, std::atoi(g_cfg["tries"].c_str()));
+    }
+    if (!g_cfg["cq_tries"].empty()) {
+        scenario_set_cq_tries(g_scenario, std::atoi(g_cfg["cq_tries"].c_str()));
     }
 }
 

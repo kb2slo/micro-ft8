@@ -47,6 +47,7 @@ bool load_test_data(const std::string& filename, TestData& out) {
         out.config.tx_on_even  = c.value("TX_ON_EVEN", false);
         out.config.cq_mod     = c.value("CQ_MOD", "");
         out.config.tries      = c.value("TRIES", 6);
+        out.config.cq_tries   = c.value("CQ_TRIES", 0);
         out.config.skip_tx1   = c.value("SKIP_TX1", false);
     }
 

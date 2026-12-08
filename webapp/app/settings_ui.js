@@ -679,8 +679,9 @@ function setStationForm(cfg) {
   var gridEl = document.getElementById('grid');
   if (document.activeElement !== gridEl) gridEl.value = cfg.grid || '';
   updateGridHint();
-  var triesEl = document.getElementById('tries');
-  triesEl.textContent = (cfg.tries !== undefined && cfg.tries !== null) ? cfg.tries : '';
+  ['tries', 'cq_tries'].forEach(function (k) {
+    document.getElementById(k).textContent = (cfg[k] !== undefined && cfg[k] !== null) ? cfg[k] : '';
+  });
   var offsetEl = document.getElementById('offset');
   offsetEl.value = (cfg.offset !== undefined && cfg.offset !== null) ? cfg.offset : '';
   document.getElementById('offset_src').value =
@@ -730,23 +731,23 @@ function renderActRefs(cfg) {
 function sheetPutLine(line, busyMsg) {
   ConfigUi.putConfigLine(line, busyMsg, false).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
 }
-// Settings › Station's Tries: the same control as a queue row's count
-// (holdRepeat()). A step changes the number at once; the write goes out once
-// the steps settle, and a refusal reloads the number.
-var SHEET_TRIES_MAX = 20; // autoseq.h AUTOSEQ_TRIES_MAX_QSO
-var sheetTriesTimer = null;
-function sheetTriesCommit(n) {
-  var el = document.getElementById('tries');
-  el.textContent = String(n);
-  if (sheetTriesTimer) clearTimeout(sheetTriesTimer);
-  sheetTriesTimer = setTimeout(function () {
-    sheetTriesTimer = null;
-    if (String(n) !== String(lastCfg.tries)) sheetPutLine('tries=' + n, 'Setting tries…');
+// Settings › Station's Tries (each QSO message) and CQs (a whole CQ): the same
+// control as a queue row's count (holdRepeat()). A step changes the number at
+// once; the write goes out once the steps settle, and a refusal reloads the
+// number. The key is also the element's id.
+var SHEET_TRIES_MAX = { tries: 20, cq_tries: 99 }; // autoseq.h AUTOSEQ_TRIES_MAX_QSO, _CQ
+var sheetTriesTimer = {};
+function sheetTriesCommit(key, n) {
+  document.getElementById(key).textContent = String(n);
+  if (sheetTriesTimer[key]) clearTimeout(sheetTriesTimer[key]);
+  sheetTriesTimer[key] = setTimeout(function () {
+    sheetTriesTimer[key] = null;
+    if (String(n) !== String(lastCfg[key])) sheetPutLine(key + '=' + n, 'Setting tries…');
   }, 800);
 }
-function sheetTriesStep(delta) {
-  var cur = parseInt(document.getElementById('tries').textContent, 10) || 1;
-  sheetTriesCommit(Math.max(1, Math.min(SHEET_TRIES_MAX, cur + delta)));
+function sheetTriesStep(key, delta) {
+  var cur = parseInt(document.getElementById(key).textContent, 10) || 1;
+  sheetTriesCommit(key, Math.max(1, Math.min(SHEET_TRIES_MAX[key], cur + delta)));
 }
 
 // ---- Settings › Station: the grid from GPS; Settings › Device ----
@@ -1048,9 +1049,13 @@ function initForm() {
     sheetPutLine('grid=' + v, 'Setting grid…');
   };
 
-  holdRepeat(document.getElementById('sheetTriesDown'), function () { sheetTriesStep(-1); });
+  holdRepeat(document.getElementById('sheetTriesDown'), function () { sheetTriesStep('tries', -1); });
 
-  holdRepeat(document.getElementById('sheetTriesUp'), function () { sheetTriesStep(1); });
+  holdRepeat(document.getElementById('sheetTriesUp'), function () { sheetTriesStep('tries', 1); });
+
+  holdRepeat(document.getElementById('sheetCqTriesDown'), function () { sheetTriesStep('cq_tries', -1); });
+
+  holdRepeat(document.getElementById('sheetCqTriesUp'), function () { sheetTriesStep('cq_tries', 1); });
 
   document.getElementById('offset').onchange = function () {
     var v = this.value.trim();

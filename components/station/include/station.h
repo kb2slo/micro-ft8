@@ -56,7 +56,8 @@ struct StationSettings {
     int amp_ptt = kStationAmpPttNone;  // kStationAmpPtt*: how the amp is keyed from the QMX's PTT jack
     bool amp_prime_on_band_change = false;  // brief QMX SWR Tune pulse after an explicit band change
     int listen[kStationBandCount];  // kStationListen* per band: which channels it listens to
-    int tries;  // transmissions per QSO message, and a CQ's to start (autoseq.md, Tries)
+    int tries;     // transmissions per QSO message (autoseq.md, Tries)
+    int cq_tries;  // transmissions in a whole CQ (autoseq.md, Tries)
     // "POTA:US-1234,SOTA:W7O/CC-001" -- the active activation's references,
     // entered in Settings > Station (architecture/webapp.md, "Activation").
     // Empty means no activation. Normalized (program upper-cased, malformed

@@ -197,6 +197,7 @@ enum class StationKey {
     ActiveBand,
     ActiveBands,
     Tries,
+    CqTries,
     TxMinDelay,
     ActRefs,
     QrzKey,
@@ -232,6 +233,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "active_band") return StationKey::ActiveBand;
     if (name == "active_bands") return StationKey::ActiveBands;
     if (name == "tries") return StationKey::Tries;
+    if (name == "cq_tries") return StationKey::CqTries;
     if (name == "tx_min_delay_ms") return StationKey::TxMinDelay;
     if (name == "act_refs") return StationKey::ActRefs;
     if (name == "qrz_key") return StationKey::QrzKey;
@@ -378,6 +380,11 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
         case StationKey::Tries:
             if (sscanf(value.c_str(), "%d", &val) == 1 && val >= 1) {
                 io->tries = val;
+            }
+            break;
+        case StationKey::CqTries:
+            if (sscanf(value.c_str(), "%d", &val) == 1 && val >= 1) {
+                io->cq_tries = val;
             }
             break;
         case StationKey::TxMinDelay:
@@ -566,6 +573,7 @@ std::string station_serialize(const StationSettings& in)
     put_str(out, "comment1", in.comment1);
     put_str(out, "active_bands", in.active_bands);
     put_int(out, "tries", in.tries);
+    put_int(out, "cq_tries", in.cq_tries);
     put_int(out, "amp", in.amp ? 1 : 0);
     put_int(out, "tx_min_delay_ms", in.tx_min_delay_ms);
     put_int(out, "amp_swr_guard", in.amp_swr_guard ? 1 : 0);
