@@ -969,6 +969,16 @@ function bootDone() {
         <div class=setrow id=cqModRow hidden>
           <label class=fld><span>CQ &hellip;</span><input id=cq_mod data-select=all autocomplete=off autocapitalize=characters maxlength=4 placeholder="HI"></label>
         </div>
+        <div class=setrow>
+          <div class=fld><span>CQs</span>
+            <div class=stepper>
+              <button id=sheetCqTriesDown type=button aria-label="Fewer CQs">&minus;</button>
+              <span id=cq_tries class=stepval></span>
+              <button id=sheetCqTriesUp type=button aria-label="More CQs">+</button>
+            </div>
+          </div>
+        </div>
+        <p class=setnote>How many CQs Call CQ sends before it stops. A queue row's own count is changed on the row.</p>
 
         <div class="hd sep">QSOs</div>
         <div class=setrow>
@@ -980,7 +990,7 @@ function bootDone() {
             </div>
           </div>
         </div>
-        <p class=setnote>How many times each QSO message goes out, and how many CQs Call CQ sends. A queue row's own count is changed on the row.</p>
+        <p class=setnote>How many times each QSO message goes out. A queue row's own count is changed on the row.</p>
         <div class=setrow>
           <label class=fld><span>Offset src</span>
             <select id=offset_src>

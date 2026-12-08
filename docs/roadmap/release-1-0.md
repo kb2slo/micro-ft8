@@ -17,17 +17,16 @@ The first release from which an update keeps the operator's settings and log; th
 
 What 1.0 is not cut without, in the order it is built. Rows other epics and the index own stay where they are: this list names them, it does not own them. What has shipped is not listed; it is in the architecture docs.
 
-1. **Tries, a CQ's count apart from a QSO message's:** [xra8](../ROADMAP.md#xra8), first, so its keys exist before the settings file is settled.
-2. **The settings format:** [mtd6](../ROADMAP.md#mtd6), so the first update after 1.0 is not a migration.
-3. **`storage` grown to the rest of the flash, over the air:** [xksa](#xksa).
-4. **What an update must keep:** [n75z](#n75z).
-5. **A main board restart clears what the page held:** [tuj3](../ROADMAP.md#tuj3).
-6. **The CQ row:** [k6ke](../ROADMAP.md#k6ke).
-7. **The map as a tab, then Tools as a menu of pages:** [h7zx](../ROADMAP.md#h7zx), [f8xf](../ROADMAP.md#f8xf), so the sheet, the site's screenshots and the walk-through show the navigation 1.0 ships.
-8. **A queued station brought to the top from its row:** [m7kp](smart-queue.md#m7kp).
-9. **Why a reconnected QMX leaves its first queries unanswered:** [zybt](../ROADMAP.md#zybt)'s capture, and a fix decided from it.
-10. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Sorted 2026-12-07, these gate: on a phone along the setup path, a factory reset keeping the app, the sidekick's own network's name, password and button reset, the AP's eight clients, `micro-ft8.local` in both WiFi modes, the Saved page's **Open the app**, the browser keeping the app's scripts, Settings as a menu, and Main board not connected; the sidekick under load, its two rows; a QMX+ logging as QMX+. Not gating, and still owed: the HL2's two rows, the PROG console, the landing page's capture tool, the sidekick's batching measurement, and the activation cues' step at a real activation.
-11. **The walk-through and the cut:** [dfd7](#dfd7), [pn83](#pn83).
+1. **The settings format:** [mtd6](../ROADMAP.md#mtd6), so the first update after 1.0 is not a migration.
+2. **`storage` grown to the rest of the flash, over the air:** [xksa](#xksa).
+3. **What an update must keep:** [n75z](#n75z).
+4. **A main board restart clears what the page held:** [tuj3](../ROADMAP.md#tuj3).
+5. **The CQ row:** [k6ke](../ROADMAP.md#k6ke).
+6. **The map as a tab, then Tools as a menu of pages:** [h7zx](../ROADMAP.md#h7zx), [f8xf](../ROADMAP.md#f8xf), so the sheet, the site's screenshots and the walk-through show the navigation 1.0 ships.
+7. **A queued station brought to the top from its row:** [m7kp](smart-queue.md#m7kp).
+8. **Why a reconnected QMX leaves its first queries unanswered:** [zybt](../ROADMAP.md#zybt)'s capture, and a fix decided from it.
+9. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Sorted 2026-12-07, these gate: on a phone along the setup path, a factory reset keeping the app, the sidekick's own network's name, password and button reset, the AP's eight clients, `micro-ft8.local` in both WiFi modes, the Saved page's **Open the app**, the browser keeping the app's scripts, Settings as a menu, and Main board not connected; the sidekick under load, its two rows; a QMX+ logging as QMX+. Not gating, and still owed: the HL2's two rows, the PROG console, the landing page's capture tool, the sidekick's batching measurement, and the activation cues' step at a real activation.
+10. **The walk-through and the cut:** [dfd7](#dfd7), [pn83](#pn83).
 
 **Wanted, not gating:** [qauk](../ROADMAP.md#qauk), [kkap](../ROADMAP.md#kkap), [ks5m](../ROADMAP.md#ks5m).
 

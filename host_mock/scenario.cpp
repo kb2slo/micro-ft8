@@ -168,6 +168,7 @@ void scenario_begin(Scenario& s, const TestData& data)
     autoseq_set_adif_callback(on_adif);
     autoseq_set_heard_grid_callback(on_heard_grid);
     autoseq_set_tries(data.config.tries);
+    autoseq_set_cq_tries(data.config.cq_tries > 0 ? data.config.cq_tries : data.config.tries);
     autoseq_set_skip_tx1(data.config.skip_tx1);
 
     autoseq_set_cq_modifier(data.config.cq_mod);
@@ -315,6 +316,12 @@ void scenario_set_tries(Scenario& s, int tries)
 {
     s_current = &s;
     autoseq_set_tries(tries);
+}
+
+void scenario_set_cq_tries(Scenario& s, int tries)
+{
+    s_current = &s;
+    autoseq_set_cq_tries(tries);
 }
 
 bool scenario_reply(Scenario& s, uint32_t decode_id)

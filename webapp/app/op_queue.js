@@ -384,7 +384,7 @@ function opQueueInit() {
     if (!triesEdit || !queue[triesEdit.id]) return;
     if (triesEdit.timer) clearTimeout(triesEdit.timer);
     triesEdit.timer = null;
-    var dflt = parseInt(lastCfg.tries, 10);
+    var dflt = parseInt(lastCfg[queue[triesEdit.id].dxcall === 'CQ' ? 'cq_tries' : 'tries'], 10);
     if (dflt > 0) triesEdit.draft = dflt;
     triesEdit.useDefault = true;
     renderTriesEdit();

@@ -46,7 +46,8 @@ static std::string s_tx_msg_buffer;
 static std::string s_my_call;
 static std::string s_my_grid;
 static bool s_skip_tx1 = false;
-static int s_tries = AUTOSEQ_TRIES;  // the station default (Tries)
+static int s_tries = AUTOSEQ_TRIES;        // the station default for a QSO message (Tries)
+static int s_cq_tries = AUTOSEQ_CQ_TRIES;  // the station default for a CQ (Tries)
 
 // Forward declarations (must appear before format_tx_text uses them)
 
@@ -173,11 +174,12 @@ static const char* tx_name(TxMsgType tx) {
     return "?";
 }
 
-// The entry's own count if it has one, otherwise the station default, which an
-// opening call takes at most AUTOSEQ_OPENING_TRIES of. Reads the entry's state,
-// so set that first.
+// The entry's own count if it has one, otherwise the station default for its
+// kind, which an opening call takes at most AUTOSEQ_OPENING_TRIES of. Reads the
+// entry's state, so set that first.
 static int entry_try_limit(const QsoContext* ctx) {
     if (ctx->tries_custom > 0) return ctx->tries_custom;
+    if (ctx->state == AutoseqState::CALLING) return s_cq_tries;
     if (ctx->state == AutoseqState::REPLYING) return std::min(s_tries, AUTOSEQ_OPENING_TRIES);
     return s_tries;
 }
@@ -295,7 +297,7 @@ bool autoseq_call_cq(RxChannel channel, int slot_parity) {
         return false;
     }
     ESP_LOGI(TAG, "Call CQ %s on %lu Hz, slot %d, %d tries", channel.mode == RxMode::FT4 ? "FT4" : "FT8",
-             (unsigned long)channel.dial_hz, slot_parity & 1, s_tries);
+             (unsigned long)channel.dial_hz, slot_parity & 1, s_cq_tries);
     refresh_tx_msg_buffer();
     return true;
 }
@@ -865,13 +867,22 @@ void autoseq_set_skip_tx1(bool skip) {
     s_skip_tx1 = skip;
 }
 
-void autoseq_set_tries(int tries) {
-    s_tries = std::min(std::max(tries, 1), AUTOSEQ_TRIES_MAX_QSO);
+static void apply_default_tries() {
     for (int i = 0; i < s_active_count; ++i) {
         s_queue[i].try_limit = entry_try_limit(&s_queue[i]);
     }
     retire_used_up();
     refresh_tx_msg_buffer();
+}
+
+void autoseq_set_tries(int tries) {
+    s_tries = std::min(std::max(tries, 1), AUTOSEQ_TRIES_MAX_QSO);
+    apply_default_tries();
+}
+
+void autoseq_set_cq_tries(int tries) {
+    s_cq_tries = std::min(std::max(tries, 1), AUTOSEQ_TRIES_MAX_CQ);
+    apply_default_tries();
 }
 
 void autoseq_set_cq_modifier(const std::string& modifier) {

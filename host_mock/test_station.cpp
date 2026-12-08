@@ -239,6 +239,20 @@ int main()
     }
 
     {
+        // A CQ's count and a QSO message's are two keys (autoseq.md, Tries).
+        StationSettings s;
+        station_settings_init(&s);
+        station_parse("tries=7\ncq_tries=12\n", &s);
+        expect_true(s.tries == 7 && s.cq_tries == 12, "both counts parse apart");
+        station_parse("cq_tries=0\n", &s);
+        expect_true(s.cq_tries == 12, "a CQ count under 1 keeps the old");
+        StationSettings t;
+        station_settings_init(&t);
+        station_parse(station_serialize(s), &t);
+        expect_true(t.tries == 7 && t.cq_tries == 12, "and both round-trip");
+    }
+
+    {
         StationSettings s;
         station_settings_init(&s);
         station_parse("band5=14074\n", &s);

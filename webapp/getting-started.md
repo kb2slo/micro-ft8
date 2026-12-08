@@ -62,7 +62,7 @@ A new or reset station is set to `YOURCALL` in grid `CM97`, and will not transmi
 ## Work some stations
 
 - *Answer a CQ:* tap a decode that ends in a blue ›, for about 30 seconds after its slot (**Undo** takes it back). The station works the exchange and logs it.
-- *Call CQ:* tap **Call CQ** on the last row of the queue. It sends as many CQs as **Tries** in **Settings**, **Station** (6 to start), every other slot, then stops. Stations that answer are worked first. On the row, tap the count to change it, or the slot to move the CQ to the other one.
+- *Call CQ:* tap **Call CQ** on the last row of the queue. It sends as many CQs as **CQs** under **Calling CQ** in **Settings**, **Station** (10 to start), every other slot, then stops. Stations that answer are worked first. On the row, tap the count to change it, or the slot to move the CQ to the other one.
 - *Stop:* **Stop TX** ends the transmission on the air (**Stop CQ** also ends the CQ), and × on a queue row ends that QSO or the CQ. **Tune** sends a carrier until you tap it again.
 - Close the app or lock the phone, and a QSO in progress still finishes and logs. Open it again and carry on.
 

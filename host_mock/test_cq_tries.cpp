@@ -1,7 +1,7 @@
 /*
  * Tries on every queue entry (docs/architecture/autoseq.md, Tries).
  *
- * - Call CQ queues one CQ with the station default's tries. Each CQ sent uses
+ * - Call CQ queues one CQ with the station's CQ default (apart from a QSO message's). Each CQ sent uses
  *   one, an answer gives none back, and at its count the CQ ends.
  * - Dropping the CQ (the CQ row's x) removes it; QSOs are left alone.
  * - An entry's own count survives its state changes and a change of the
@@ -61,6 +61,7 @@ static void reset(int tries)
     autoseq_init();
     autoseq_set_station("KB2SLO", "FN30");
     autoseq_set_tries(tries);
+    autoseq_set_cq_tries(tries);  // one count for both, so a test says it once
     autoseq_set_adif_callback(adif_cb);
     autoseq_set_recent_qso_callback(nullptr);
 }
@@ -167,7 +168,7 @@ static void test_cq_count_changes_in_place()
     const uint16_t id = autoseq_cq_entry_id();
     check(autoseq_set_entry_tries(id, 99) == AutoseqTriesResult::Ok, "a CQ runs to 99");
     check(autoseq_set_entry_tries(id, 100) == AutoseqTriesResult::OutOfRange, "not 100");
-    autoseq_set_tries(2);
+    autoseq_set_cq_tries(2);
     QsoContext cq;
     check(find("CQ", &cq) && cq.try_limit == 99, "the CQ's own count survives the default");
     check(autoseq_set_entry_tries(id, 0) == AutoseqTriesResult::Ok && find("CQ", &cq) &&
@@ -216,8 +217,8 @@ static void test_lowering_ends_now_off_the_air()
     transmit();
     transmit();
     transmit();
-    autoseq_set_tries(3);
-    check(autoseq_cq_entry_id() == 0, "a CQ with 3 sent ends when the default drops to 3");
+    autoseq_set_cq_tries(3);
+    check(autoseq_cq_entry_id() == 0, "a CQ with 3 sent ends when the CQ default drops to 3");
 }
 
 // Lowered while that entry is on the air: the try in flight counts and ends it.
@@ -335,6 +336,47 @@ static void test_flip_cq_parity()
     check(autoseq_set_cq_parity(9999, 1) == AutoseqParityResult::UnknownEntry, "unknown entry");
 }
 
+// The row's Done-when: a CQ ends at its count and a mid-QSO message at its own,
+// and an opening call is capped at 4 whatever either is.
+static void test_cq_and_qso_counts_are_apart()
+{
+    reset(6);
+    autoseq_set_cq_tries(10);
+    autoseq_call_cq(RxChannel{}, 0);
+    QsoContext cq;
+    check(find("CQ", &cq) && cq.try_limit == 10, "the CQ takes the CQ default, 10");
+    check(sends_until_ended() == 10 && autoseq_cq_entry_id() == 0, "and ends after 10 CQs");
+
+    reset(6);
+    autoseq_set_cq_tries(10);
+    decode(to_me("K1ABC", "FN42"));  // REPORT: we send our report
+    QsoContext k;
+    check(find("K1ABC", &k) && k.try_limit == 6, "a QSO message takes the QSO default, 6");
+    check(sends_until_ended() == 6, "and repeats 6 times");
+
+    // Each default moves only its own kind.
+    reset(6);
+    autoseq_set_cq_tries(10);
+    autoseq_call_cq(RxChannel{}, 0);
+    decode(to_me("K1ABC", "FN42"));
+    autoseq_set_tries(3);
+    check(find("CQ", &cq) && cq.try_limit == 10, "the QSO default leaves the CQ alone");
+    check(find("K1ABC", &k) && k.try_limit == 3, "and sets the QSO's");
+    autoseq_set_cq_tries(5);
+    check(find("CQ", &cq) && cq.try_limit == 5, "the CQ default sets the CQ's");
+    check(find("K1ABC", &k) && k.try_limit == 3, "and leaves the QSO alone");
+
+    // An opening call stays at 4 with either at 10.
+    reset(10);
+    autoseq_on_touch(cq_from("K1ABC"));
+    check(find("K1ABC", &k) && k.try_limit == AUTOSEQ_OPENING_TRIES, "an opening call is still capped at 4");
+
+    reset(6);
+    autoseq_set_cq_tries(500);
+    autoseq_call_cq(RxChannel{}, 0);
+    check(find("CQ", &cq) && cq.try_limit == AUTOSEQ_TRIES_MAX_CQ, "the CQ default is at most 99");
+}
+
 int main()
 {
     test_cq_of_4_sends_4_and_ends();
@@ -343,6 +385,7 @@ int main()
     test_drop_ends_the_cq_and_leaves_qsos();
     test_own_count_survives_the_default();
     test_cq_count_changes_in_place();
+    test_cq_and_qso_counts_are_apart();
     test_ranges_and_unknown_entries();
     test_lowering_ends_now_off_the_air();
     test_lowering_on_the_air_ends_after_the_try();

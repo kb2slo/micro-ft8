@@ -8,10 +8,11 @@
 
 // Queue size: active + inactive entries.
 constexpr int AUTOSEQ_MAX_QUEUE = 30;
-// Tries are transmissions (docs/architecture/autoseq.md, Tries). The station
-// default bounds each QSO message and starts a CQ; an entry's own count can be
-// changed in place, up to the per-kind maximum.
+// Tries are transmissions (docs/architecture/autoseq.md, Tries). Two station
+// defaults: AUTOSEQ_TRIES bounds each QSO message, AUTOSEQ_CQ_TRIES the whole
+// CQ. An entry's own count can be changed in place, up to the per-kind maximum.
 constexpr int AUTOSEQ_TRIES = 6;
+constexpr int AUTOSEQ_CQ_TRIES = 10;
 // An opening call (REPLYING: our grid to a station that has not answered us)
 // stops here even when the default is higher; an entry's own count overrides it.
 constexpr int AUTOSEQ_OPENING_TRIES = 4;
@@ -309,9 +310,12 @@ void autoseq_set_heard_grid_callback(AutoseqHeardGridCallback cb);
 // Configuration setters (called when station data changes)
 void autoseq_set_station(const std::string& call, const std::string& grid);
 void autoseq_set_skip_tx1(bool skip);  // Skip TX1 and start with TX2
-// Station default tries, 1..AUTOSEQ_TRIES_MAX_QSO. Applies at once to every
-// entry that has no count of its own, the queued CQ included.
+// Station default tries for each QSO message, 1..AUTOSEQ_TRIES_MAX_QSO. Applies
+// at once to every QSO entry that has no count of its own.
 void autoseq_set_tries(int tries);
+// Station default for a CQ's whole count, 1..AUTOSEQ_TRIES_MAX_CQ. Applies at
+// once to the queued CQ unless it has a count of its own.
+void autoseq_set_cq_tries(int tries);
 
 // The word between CQ and our call, "" for a plain CQ: "DX" gives
 // "CQ DX K1ABC FN42". The caller passes one station_cq_mod_ok() accepts
