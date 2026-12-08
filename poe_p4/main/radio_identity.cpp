@@ -1,8 +1,10 @@
 #include "radio_identity.h"
 
 #include <cstdio>
+#include <cstring>
 
 #include "esp_log.h"
+#include "hl2_transport.h"
 #include "radio_control.h"
 #include "station.h"
 #include "porta_host.h"
@@ -29,6 +31,19 @@ void radio_identity_tick(bool busy)
     static int s_settle;
     radio_config_t config;
     s_linked_ticks = radio_control_ready() ? s_linked_ticks + 1 : 0;
+    // An HL2 is named by the MAC it answers discovery with, each time that changes while it is the radio.
+    static char s_hl2[13];
+    if (porta_p4_station_radio() != kStationRadioHl2) {
+        s_hl2[0] = 0;
+    } else {
+        char mac[13];
+        if (!busy && hl2_transport_mac(mac, sizeof(mac)) && strcmp(mac, s_hl2) != 0) {
+            snprintf(s_hl2, sizeof(s_hl2), "%s", mac);
+            const bool changed = porta_p4_radio_identified(mac);
+            ESP_LOGI(TAG, "radio is \"%s\" (the HL2's MAC address); settings %s", mac,
+                     changed ? "switched to this radio's" : "already this radio's");
+        }
+    }
     // The radio's settings are read once a link-up and forgotten when it goes, so each radio
     // plugged in is asked afresh.
     if (porta_p4_station_radio() != kStationRadioQmx || !radio_control_get_config(&config)) {

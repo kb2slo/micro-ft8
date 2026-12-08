@@ -31,10 +31,13 @@ check('a radio known only by its model says so', () => {
     'Bands and amplifier settings are kept for this model of radio: QMX+ 160-6m.');
 });
 
-check('before a radio has said who it is, and for an HL2', () => {
+check('before a radio has said who it is, and an HL2 by its MAC', () => {
   assert.strictEqual(radioKeptText({ radio: '2', radio_id: 'qmx' }),
     'Bands and amplifier settings are kept for each radio. This one has not said which it is yet.');
-  assert.strictEqual(radioKeptText({ radio: '6', radio_id: 'hl2' }), 'Bands and amplifier settings are kept apart for the HL2.');
+  assert.strictEqual(radioKeptText({ radio: '6', radio_id: 'hl2' }),
+    'Bands and amplifier settings are kept for each radio. This one has not said which it is yet.');
+  assert.strictEqual(radioKeptText({ radio: '6', radio_id: 'hl2:001C2D0513DD' }),
+    'Bands and amplifier settings are kept for this radio: HL2 \u00b7 001C2D0513DD.');
 });
 
 check('a station that does not say: no line', () => {

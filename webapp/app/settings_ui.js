@@ -157,9 +157,8 @@ function radioReportText(name, cfg) {
 function radioKeptText(cfg) {
   var id = String(cfg.radio_id || ''), at = id.indexOf(':');
   if (!id) return '';
-  if (String(cfg.radio) === '6') return 'Bands and amplifier settings are kept apart for the HL2.';
   if (at < 0) return 'Bands and amplifier settings are kept for each radio. This one has not said which it is yet.';
-  var name = id.slice(at + 1), model = String(cfg.radio_model || '');
+  var name = id.slice(at + 1), model = String(cfg.radio) === '6' ? 'HL2' : String(cfg.radio_model || '');
   if (model && name === model.replace(/[^0-9A-Za-z._+-]/g, '')) {
     return 'Bands and amplifier settings are kept for this model of radio: ' + model + '.';
   }
