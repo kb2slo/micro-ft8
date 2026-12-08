@@ -1,7 +1,7 @@
 # qso_store_bench
 
-Times what the callsign card and its neighbours would ask of the QSO store (`components/qso_store/`, epic
-[I32](../../docs/roadmap/qso-store.md)), on the P4 and on the host, before the store is linked into the
+Times what the callsign card and its neighbours would ask of the QSO store (`components/qso_store/`;
+[logging.md](../../docs/architecture/logging.md), **The store on the main board**), on the P4 and on the host, before the store is linked into the
 firmware. Nothing here touches flash: the journal is built in a PSRAM buffer, so `load` is the CPU half of a
 boot (checking every entry and rebuilding the index), not the read from flash.
 

@@ -160,7 +160,11 @@ extern "C" {
 // v31 (2026-12-07): STATION_FILE reads the station's settings file whole, station.json with its secrets
 // masked, as FILE_DATA TEXT rows, for the app's download and the help email. A v30 main board answers
 // it with no reply. Both ends are flashed together.
-#define PORTA_PROTO_VERSION 31u
+// v32 (2026-12-08): the BOOT event, a number the main board picks as it starts and sends beside each
+// HELLO, so the sidekick can tell a restarted main board from one still running: HELLO is frozen and
+// says the same before and after. A v31 sidekick ignores it, and a v31 main board sends none, so the
+// sidekick never sees a restart. Both ends are flashed together.
+#define PORTA_PROTO_VERSION 32u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -312,6 +316,7 @@ typedef enum {
     PORTA_EVT_RADIO_STATE = 0x08,  // the radio's own report of its state changed (IF; pushed by AI2;)
     PORTA_EVT_ACTIVITY    = 0x09,  // band activity, one level per block, about a second's worth
     PORTA_EVT_UNDECODED   = 0x0A,  // a slot of the station's channel that was not decoded, and why
+    PORTA_EVT_BOOT        = 0x0B,  // which start of the main board this is: the sidekick's, not a page's
 } porta_event_subtype_t;
 
 #define PORTA_EVENT_TEXT_MAX 64  // matches RX_TEXT_MAX on the host
@@ -515,6 +520,13 @@ typedef struct {
 
 size_t porta_proto_encode_undecoded(const porta_undecoded_event_t *u, uint8_t *out, size_t out_cap);
 bool porta_proto_parse_undecoded(const porta_frame_t *f, porta_undecoded_event_t *out);
+
+// BOOT (docs/architecture/sidekick.md, Port A): `boot_id` is a number the main board picks at random
+// as it starts, never 0, and sends beside each HELLO for as long as it runs. A different one is a main
+// board that restarted, and what the sidekick holds of the one before it is no longer the station. It
+// carries no time, since a main board that has just started may have none, and it is not served to a page.
+size_t porta_proto_encode_boot(uint32_t boot_id, uint8_t *out, size_t out_cap);
+bool porta_proto_parse_boot(const porta_frame_t *f, uint32_t *boot_id_out);
 
 // SWEEP (docs/architecture/radio.md, The SWR sweep). One event per measured point, plus one each for a band the radio does not
 // have, the end of a sweep, and an abort. `kind` and `reason` are wire values, below.

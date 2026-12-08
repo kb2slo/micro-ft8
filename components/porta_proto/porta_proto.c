@@ -542,6 +542,27 @@ bool porta_proto_parse_undecoded(const porta_frame_t *f, porta_undecoded_event_t
     return true;
 }
 
+// subtype | boot_id(4)
+#define BOOT_LEN (1u + 4u)
+
+size_t porta_proto_encode_boot(uint32_t boot_id, uint8_t *out, size_t out_cap)
+{
+    uint8_t payload[BOOT_LEN];
+    payload[0] = PORTA_EVT_BOOT;
+    put_u32(&payload[1], boot_id);
+    return porta_proto_encode(PORTA_MSG_EVENT, payload, sizeof(payload), out, out_cap);
+}
+
+bool porta_proto_parse_boot(const porta_frame_t *f, uint32_t *boot_id_out)
+{
+    if (!f || !boot_id_out || f->type != PORTA_MSG_EVENT || f->len != BOOT_LEN ||
+        f->payload[0] != PORTA_EVT_BOOT) {
+        return false;
+    }
+    *boot_id_out = get_u32(&f->payload[1]);
+    return *boot_id_out != 0;
+}
+
 // subtype | epoch(4) | kind(1) | range_index(1) | freq_hz(4) | swr_c(2) | reason(1)
 #define SWEEP_EVENT_LEN (EVENT_HEADER_LEN + 1u + 1u + 4u + 2u + 1u)
 
