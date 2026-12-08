@@ -36,6 +36,8 @@
 #include "tx_ready.h"
 #include "rtc_core.h"
 #include "station.h"
+#include "station_file.h"
+#include "station_storage.h"
 #include "qso_log_store.h"
 #include "storage_service.h"
 #include "swr_sweep.h"
@@ -43,7 +45,7 @@
 
 #include <ctime>
 
-// B67–B70: Station.txt + Connect/VFO + CAT TX + Operate reply/cancel/FT/tune.
+// B67–B70: the station's settings + Connect/VFO + CAT TX + Operate reply/cancel/FT/tune.
 
 static const char *TAG = "porta_host";
 
@@ -56,10 +58,6 @@ static std::atomic<uint32_t> s_amp_prime_end_ms{0};
 
 extern AdifLoggerDedupe s_adif_logger_dedupe;
 
-// FT8 band names, in Station.txt band-index order.
-static const char *kBandNames[kStationBandCount] = {
-    "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m",
-};
 static const float kFt8DefaultKhz[kStationBandCount] = {
     1840.f, 3573.f, 5357.f, 7074.f, 10136.f, 14074.f,
     18100.f, 21074.f, 24915.f, 28074.f, 50313.f, 144174.f,
@@ -123,35 +121,15 @@ static void ensure_seeded(void) {
     }
 }
 
-static void persist_station(void) {
-    if (!storage_service_firmware_available()) {
-        ESP_LOGW(TAG, "Station persist skipped: storage not ready");
-        return;
-    }
-    const std::string blob = station_serialize(s_station);
-    if (!storage_file_write_atomic("Station.txt", blob)) {
-        ESP_LOGE(TAG, "Station.txt write failed");
-        return;
-    }
-    ESP_LOGI(TAG, "Station.txt saved (%u B)", (unsigned)blob.size());
-}
+static void persist_station(void) { station_storage_save(s_station); }
 
 static void load_station_from_storage(void) {
     station_seed_adv_defaults();
-    if (!storage_service_firmware_available()) {
-        ESP_LOGW(TAG, "storage not ready; using Station defaults");
-        return;
-    }
-    std::string text;
-    if (!storage_file_read_text("Station.txt", text) || text.empty()) {
-        ESP_LOGI(TAG, "no Station.txt yet; using defaults");
-        return;
-    }
-    station_parse(text, &s_station);
+    station_storage_load(&s_station);
     set_station_call();
     sync_autoseq_station();
-    ESP_LOGI(TAG, "loaded Station.txt call=%s grid=%s", s_station.call.c_str(),
-             s_station.grid.c_str());
+    ESP_LOGI(TAG, "station call=%s grid=%s radio=%s", s_station.call.c_str(), s_station.grid.c_str(),
+             station_radio_section(s_station.radio));
 }
 
 // The operating band's FT8 dial, its bandN= frequency.
@@ -255,7 +233,7 @@ bool porta_p4_amp_prime_before_tx(void) {
     }
     const int idx = s_station.band_sel;
     ESP_LOGI(TAG, "amplifier band prime before the first TX on %s (band set while the radio was away)",
-             (idx >= 0 && idx < kStationBandCount) ? kBandNames[idx] : "?");
+             (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "?");
     request_amp_band_prime();
     return amp_band_prime_busy();
 }
@@ -365,7 +343,7 @@ static bool log_adif_entry(const std::string &dxcall, const std::string &dxgrid,
     station.freq_mhz = adif_freq_mhz(channel.dial_hz);
     {
         const int idx = s_station.band_sel;
-        station.band_name = (idx >= 0 && idx < kStationBandCount) ? kBandNames[idx] : "";
+        station.band_name = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
     }
     station.raw_comment = s_station.comment1;
     // The radio's own name for itself, so a QMX+ logs as one (adif_radio_name()).
@@ -393,7 +371,7 @@ StationDials porta_p4_station_dials(void) {
 static uint8_t station_worked(const char *call) {
     ensure_seeded();
     const int idx = s_station.band_sel;
-    const char *band = (idx >= 0 && idx < kStationBandCount) ? kBandNames[idx] : "";
+    const char *band = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
     uint32_t today = 0;
     if (rtc_is_set()) {
         const time_t now = static_cast<time_t>(rtc_now_ms() / 1000);
@@ -839,7 +817,7 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
 
     const int idx = s_station.band_sel;
     const char *band_name =
-        (idx >= 0 && idx < kStationBandCount) ? kBandNames[idx] : "?";
+        (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "?";
     // Where the radio's dial is: FT8's, or FT4's while the band listens to FT4 alone.
     const int freq_khz = (station_freq_hz() + 500) / 1000;
 
@@ -998,7 +976,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
                 static char s_why[112];
                 snprintf(s_why, sizeof s_why,
                          "FT4's dial would be %+.1f kHz from FT8's on %s; a QMX hears both from -33 to +6 kHz",
-                         apart_hz / 1000.0, kBandNames[band]);
+                         apart_hz / 1000.0, kStationBandNames[band]);
                 return s_why;
             }
         }
@@ -1053,6 +1031,11 @@ const char *porta_host_config_set(const char *key, const char *value) {
         strcmp(key, "tries") == 0 || strcmp(key, "cq_tries") == 0 || strcmp(key, "cq_mod") == 0 ||
         strcmp(key, "act_refs") == 0) {
         sync_autoseq_station();
+    }
+
+    if (s_station.radio != radio_was) {
+        // Each radio has its own bands and amplifier settings (main_board.md, The settings file).
+        station_storage_switch_radio(radio_was, &s_station);
     }
 
     persist_station();
@@ -1374,7 +1357,7 @@ const char *porta_host_factory_reset(uint8_t flags) {
             return why;
         }
     }
-    if (storage_file_exists("Station.txt") && !storage_file_remove("Station.txt")) {
+    if (!station_storage_clear()) {
         return "settings delete failed";
     }
     // Nothing queued under the old callsign or frequency should go out.
@@ -1397,7 +1380,7 @@ void fill_browse_bands(void) {
     for (int i = 0; i < kStationBandCount; ++i) {
         const float khz =
             (s_station.band_freq_set[i] ? s_station.band_freq[i] : kFt8DefaultKhz[i]);
-        s_porta_read_bands.push_back({kBandNames[i], khz});
+        s_porta_read_bands.push_back({kStationBandNames[i], khz});
     }
 }
 
@@ -1499,12 +1482,12 @@ const char *porta_host_log_page(const porta_log_page_req_t &req) {
     return nullptr;
 }
 
-// The heard ring's band index for a dial: kBandNames' index, kStationBandCount for none
+// The heard ring's band index for a dial: kStationBandNames' index, kStationBandCount for none
 // (heard_ring_summary()'s band_of).
 static uint8_t heard_band_of(uint32_t dial_hz) {
     const char *name = adif_band_for_hz(dial_hz);
     for (int i = 0; name && i < kStationBandCount; ++i) {
-        if (strcasecmp(kBandNames[i], name) == 0) {
+        if (strcasecmp(kStationBandNames[i], name) == 0) {
             return static_cast<uint8_t>(i);
         }
     }
@@ -1555,7 +1538,7 @@ const char *porta_host_heard_page(const porta_heard_page_req_t &req) {
     for (size_t g = 0; g < sum.groups; ++g) {
         const HeardGroupSummary &src = sum.group[g];
         porta_heard_group_t wire = {};
-        std::snprintf(wire.band, sizeof(wire.band), "%s", src.band < kStationBandCount ? kBandNames[src.band] : "");
+        std::snprintf(wire.band, sizeof(wire.band), "%s", src.band < kStationBandCount ? kStationBandNames[src.band] : "");
         wire.slot_len_ds = src.slot_len_ds;
         wire.count = src.count;
         wire.first_secs = src.first_secs;

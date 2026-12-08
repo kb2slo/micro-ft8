@@ -38,7 +38,7 @@ static const char *TAG = "poe_p4";
 
 const ProtocolConfig* g_protocol = &kProtocolFT8;
 
-// Default until Station.txt loads; porta_host overwrites on CONFIG_SET.
+// Default until station.json loads; porta_host overwrites on CONFIG_SET.
 std::string g_call = "YOURCALL";
 
 static_assert(FT8_ACTIVITY_BATCH_MAX <= PORTA_ACTIVITY_LEVELS_MAX,

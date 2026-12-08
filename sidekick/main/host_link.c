@@ -1750,7 +1750,7 @@ bool host_link_fw_end(bool abort, int timeout_ms, porta_fw_reply_t *out)
     return fw_exchange(frame, porta_proto_encode_fw_end(abort, frame, sizeof(frame)), PORTA_MSG_FW_END, timeout_ms, out);
 }
 
-// GET /api/config — Station.txt surface as JSON, plus the sidekick's own
+// GET /api/config — the station's settings as JSON, plus the sidekick's own
 // facts on every reply (send_config_reply()). Open read: call/grid are on
 // the air; WiFi secrets are not in this object.
 static esp_err_t config_get_reply(httpd_req_t *req, const char *key)
@@ -1781,7 +1781,7 @@ static esp_err_t get_qrz_key(httpd_req_t *req)
     return config_get_reply(req, "qrz_key");
 }
 
-// PUT /api/config  body: one or more Station.txt lines (key=value\n).
+// PUT /api/config  body: one or more settings lines (key=value\n).
 // Token required: this changes the station.
 //
 // A key the host refuses does not stop the keys after it: the refusals are

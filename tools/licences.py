@@ -46,6 +46,8 @@ ITEMS = [
          url="https://github.com/wcheng95/Mini-FT8", text=("repo", "tools/Mini-FT8-LICENSE.txt"), repo=True),
     dict(name="ft8_lib", by="Kārlis Goba", licence="MIT", url="https://github.com/kgoba/ft8_lib",
          text=("repo", "components/ft8_lib/vendor/LICENSE"), archives=["ft8_lib"]),
+    dict(name="cJSON", by="Dave Gamble and cJSON contributors", licence="MIT", url="https://github.com/DaveGamble/cJSON",
+         text=("repo", "components/cjson/LICENSE"), archives=["cjson"]),
     dict(name="ESP-IDF", by="Espressif Systems", licence="Apache-2.0", url="https://github.com/espressif/esp-idf",
          text=APACHE, idf=True),
     dict(name="esp-usb", by="Espressif Systems", licence="Apache-2.0", url="https://github.com/espressif/esp-usb",

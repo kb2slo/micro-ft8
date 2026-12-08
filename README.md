@@ -118,6 +118,8 @@ project either firmware image links ([`tools/licences.py`](tools/licences.py) ch
   signal-report scale.
 - **[esp-usb](https://github.com/espressif/esp-usb)**, by Espressif Systems, is the P4's USB host stack. Its
   `usb` component is vendored in `components/usb` (Apache-2.0), unmodified.
+- **[cJSON](https://github.com/DaveGamble/cJSON)**, by Dave Gamble and cJSON contributors (MIT), reads and
+  writes the station's settings file. It is vendored in `components/cjson`, unmodified.
 - **[qmx-panadapter](https://github.com/SteffenLav/qmx-panadapter)**, by SteffenLav, showed that an
   ESP32-P4 can run FT8 with a live QMX, and was the working reference for driving the QMX over USB audio
   and CAT.

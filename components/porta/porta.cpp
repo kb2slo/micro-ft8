@@ -34,12 +34,12 @@ void porta_host_tx_cancel(void);
 void porta_host_update_hold(bool on);
 // Before any restart this component starts: stop transmitting, and let nothing key the radio from here on.
 void porta_host_stop_for_restart(void);
-// Snapshot Station.txt-shaped lines into out (NUL-terminated). Returns bytes
+// Snapshot the station's settings as key=value lines into out (NUL-terminated). Returns bytes
 // written excluding NUL, or 0 on failure. Used for CONFIG_GET all / one.
 // mask_secrets: the station's secrets (the QRZ key) as an open read shows them. Set for the all-keys
 // read the sidekick serves to anyone; clear for a read of one key, which it serves only with the token.
 size_t porta_host_config_snapshot(char* out, size_t out_cap, bool mask_secrets);
-// Apply one Station.txt key and persist. nullptr on success, else a short reason.
+// Apply one settings key and persist. nullptr on success, else a short reason.
 const char* porta_host_config_set(const char* key, const char* value);
 // STATUS → 2 / → 4 equivalents for the companion.
 const char* porta_host_connect(void);
@@ -1069,7 +1069,7 @@ void handle_config_get(const porta_frame_t& f) {
             porta_proto_encode_config_value(k.c_str(), v.c_str(), buf, sizeof(buf));
         if (wn > 0) {
           enqueue(buf, wn);
-          // Kick the UART TX ring now so a full Station.txt snapshot does
+          // Kick the UART TX ring now so a full settings snapshot does
           // not need a 64-deep software queue.
           drain_out();
           found = true;

@@ -11,7 +11,7 @@
 // slot_start + kTxToneLeadMs + n * symbol: WSJT-X's own 0.5 s start, and the
 // gap an amplifier keyed from the radio's PTT needs to switch before RF.
 // The first TA is also never sooner than the operator's minimum TX delay after TX;
-// returned (Station.txt tx_min_delay_ms, default 50 ms), however late the TX is
+// returned (the tx_min_delay_ms setting, default 50 ms), however late the TX is
 // armed: the amplifier needs that gap after PTT, not after the slot, or the radio's
 // SWR protection can trip on the relay's switching transient. It is separate from the
 // 0.5 s start, which is the convention and applies to every TX.

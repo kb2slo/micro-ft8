@@ -808,9 +808,9 @@ bool porta_proto_parse_fw_reply(const porta_frame_t *f, uint8_t *type_out, porta
 
 // --- CONFIG payloads -----------------------------------------------------
 // CONFIG_* share one shape: key_len (1) + key[key_len] + value_bytes…
-// CONFIG_GET with key_len == 0 means "all keys" (Station.txt surface).
+// CONFIG_GET with key_len == 0 means "all keys" (the station's settings, components/station).
 // CONFIG_SET / CONFIG_VALUE require a non-empty key. Values are the same
-// text Station.txt would store. ACK/NAK for SET (and end-of-GET-all) reuse
+// text station_serialize() writes. ACK/NAK for SET (and end-of-GET-all) reuse
 // PORTA_MSG_ACK/NAK with verb = the CONFIG message type (0x06 / 0x07).
 
 #define PORTA_CONFIG_KEY_MAX 32u
