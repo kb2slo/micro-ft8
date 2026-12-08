@@ -77,4 +77,4 @@ Your log is kept on the main board. On **QSOs**, newest first, each day's **Down
 
 ## Questions and feedback
 
-KB2SLO · [micro-ft8.kalikstein.com/#contact](https://micro-ft8.kalikstein.com/#contact). If something goes wrong, note the time and what you tapped, then in **Settings**, **Help & about**, tap **Email**, which fills in your versions, or report it on GitHub: tap **Versions** there to copy them.
+KB2SLO · [micro-ft8.kalikstein.com/#contact](https://micro-ft8.kalikstein.com/#contact). If something goes wrong, note the time and what you tapped, then in **Settings**, **Help & about**, tap **Email**, which fills in your versions and settings, or report it on GitHub: tap **Versions** there to copy them.

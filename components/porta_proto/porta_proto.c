@@ -1593,6 +1593,38 @@ bool porta_proto_parse_file_summary_row(const porta_frame_t *f, porta_log_summar
 }
 
 // flags(1) | before(4) | take(1) [| call_len(1) | call...]
+size_t porta_proto_encode_station_file_req(uint8_t *out, size_t out_cap)
+{
+    return porta_proto_encode(PORTA_MSG_STATION_FILE, NULL, 0, out, out_cap);
+}
+
+bool porta_proto_parse_station_file_req(const porta_frame_t *f)
+{
+    return f && f->type == PORTA_MSG_STATION_FILE && f->len == 0;
+}
+
+size_t porta_proto_encode_station_text(const char *text, size_t len, uint8_t *out, size_t out_cap)
+{
+    if (!text || len == 0 || len > PORTA_STATION_TEXT_MAX) {
+        return 0;
+    }
+    uint8_t payload[PORTA_PROTO_MAX_PAYLOAD];
+    payload[0] = PORTA_FILE_DATA_TEXT;
+    memcpy(payload + 1, text, len);
+    return porta_proto_encode(PORTA_MSG_FILE_DATA, payload, (uint8_t)(len + 1), out, out_cap);
+}
+
+bool porta_proto_parse_station_text(const porta_frame_t *f, const char **text_out, size_t *len_out)
+{
+    if (!f || !text_out || !len_out || f->type != PORTA_MSG_FILE_DATA || f->len < 2 ||
+        f->payload[0] != PORTA_FILE_DATA_TEXT) {
+        return false;
+    }
+    *text_out = (const char *)f->payload + 1;
+    *len_out = (size_t)f->len - 1;
+    return true;
+}
+
 size_t porta_proto_encode_heard_page_req(const porta_heard_page_req_t *r, uint8_t *out, size_t out_cap)
 {
     if (!r || r->take == 0) {

@@ -255,6 +255,27 @@ int main()
         CHECK(lines(s) == lines(want), "a bad value keeps its default and no other");
     }
 
+    // For a reader who is not the station: one line, the QRZ key masked, the file itself untouched.
+    {
+        StationFile* file = station_file_new();
+        station_file_put(file, "qmx", busy(), "t");
+        const std::string masked = station_file_text_masked(file);
+        CHECK(masked.find("ABCD-1234") == std::string::npos, "the key is not in the masked text");
+        CHECK(masked.find("\"qrz_key\":\"xxxxxxxxxxxxxxx7890\"") != std::string::npos, "its last four are");
+        CHECK(masked.find('\n') == std::string::npos, "on one line");
+        CHECK(masked.find("\"call\":\"KB2SLO\"") != std::string::npos, "the rest is as saved");
+        CHECK(station_file_text(file).find("ABCD-1234-EF56-7890") != std::string::npos, "the file keeps the key");
+        StationFile* back = station_file_parse(masked);
+        CHECK(back != nullptr, "the masked text is a file");
+        station_file_free(back);
+        station_file_free(file);
+
+        // A key that is not a string is nothing this build wrote: none of it is shown.
+        StationFile* odd = station_file_parse("{\"station\":{\"qrz_key\":[\"SECRET-KEY-1\"]}}");
+        CHECK(station_file_text_masked(odd).find("SECRET") == std::string::npos, "an odd key is not shown");
+        station_file_free(odd);
+    }
+
     // Not a station.json at all.
     CHECK(station_file_parse("") == nullptr, "empty text is not a file");
     CHECK(station_file_parse("call=K1ABC\n") == nullptr, "Station.txt's lines are not a file");

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "station.h"
 
 // The station's settings on flash: station.json through the storage service
@@ -15,6 +17,10 @@ void station_storage_save(const StationSettings& settings);
 // The radio changed from `radio_was` to io->radio: `radio_was`'s section takes the settings in force,
 // and the new radio's are laid over *io. Not saved until station_storage_save().
 void station_storage_switch_radio(int radio_was, StationSettings* io);
+
+// The settings file as it would be saved now, on one line with its secrets masked, for a reader who
+// is not the station (Port A's STATION_FILE). "" when there is none to give.
+std::string station_storage_text_masked(const StationSettings& settings);
 
 // Deletes the saved settings. False when a file would not go.
 bool station_storage_clear();

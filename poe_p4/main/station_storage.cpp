@@ -99,6 +99,16 @@ void station_storage_switch_radio(int radio_was, StationSettings* io)
     }
 }
 
+std::string station_storage_text_masked(const StationSettings& settings)
+{
+    if (!s_file) {
+        s_file = station_file_new();
+    }
+    // What is in force, a default never yet saved included: the reader sees the station as it is.
+    station_file_put(s_file, station_radio_section(settings.radio), settings, build());
+    return station_file_text_masked(s_file);
+}
+
 bool station_storage_clear()
 {
     if (!station_store_clear(kFs)) {

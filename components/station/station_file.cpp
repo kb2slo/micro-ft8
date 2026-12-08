@@ -397,6 +397,25 @@ std::string station_file_text(const StationFile* file)
     return out;
 }
 
+std::string station_file_text_masked(const StationFile* file)
+{
+    cJSON* copy = file ? cJSON_Duplicate(file->root, true) : nullptr;
+    if (!copy) {
+        return "";
+    }
+    cJSON* station = cJSON_GetObjectItemCaseSensitive(copy, "station");
+    const cJSON* key = member(station, "qrz_key");
+    if (key) {
+        // Not a string: nothing this build wrote, so nothing of it is shown.
+        set_string(station, "qrz_key", cJSON_IsString(key) ? station_mask_secret(key->valuestring) : "");
+    }
+    char* printed = cJSON_PrintUnformatted(copy);
+    std::string out = printed ? printed : "";
+    cJSON_free(printed);
+    cJSON_Delete(copy);
+    return out;
+}
+
 StationFile* station_store_load(const StationFs& fs, const StationSettings& defaults, const char* written_by,
                                 StationLoad* how)
 {

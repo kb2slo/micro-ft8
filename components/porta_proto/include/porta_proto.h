@@ -157,7 +157,10 @@ extern "C" {
 // v30 (2026-11-28): the heard ring holds the station's own transmissions too, each a HEARD row with
 // PORTA_HEARD_TX and how it ended, so every page shows the same transcript of what was sent. A v29 page reads
 // one as a decode. Both ends are flashed together.
-#define PORTA_PROTO_VERSION 30u
+// v31 (2026-12-07): STATION_FILE reads the station's settings file whole, station.json with its secrets
+// masked, as FILE_DATA TEXT rows, for the app's download and the help email. A v30 main board answers
+// it with no reply. Both ends are flashed together.
+#define PORTA_PROTO_VERSION 31u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -208,6 +211,9 @@ typedef enum {
     // A page of the heard ring (sidekick -> host): FILE_DATA's HEARD rows, a HEARD_GROUP each, one
     // HEARD_SUMMARY, then ACK/NAK with this type as verb, as LOG_PAGE. See the HEARD_PAGE payloads section.
     PORTA_MSG_HEARD_PAGE   = 0x16,
+    // The station's settings file (sidekick -> host): FILE_DATA's TEXT rows, the file's text in order, then
+    // ACK/NAK with this type as verb. See the STATION_FILE payloads section.
+    PORTA_MSG_STATION_FILE = 0x17,
 } porta_msg_type_t;
 
 typedef struct {
@@ -842,6 +848,7 @@ typedef enum {
     PORTA_FILE_DATA_HEARD = 0x04,          // one HEARD_PAGE row: one decode
     PORTA_FILE_DATA_HEARD_GROUP = 0x05,    // after them: one band and mode of what the call matches
     PORTA_FILE_DATA_HEARD_SUMMARY = 0x06,  // last: the totals, and where the page stands
+    PORTA_FILE_DATA_TEXT = 0x07,           // one STATION_FILE row: the next bytes of the file's text
 } porta_file_data_kind_t;
 
 #define PORTA_FILENAME_MAX 32u
@@ -936,6 +943,18 @@ bool porta_proto_parse_log_import(const porta_frame_t *f, char *fields_out, size
 size_t porta_proto_encode_log_set(uint32_t id, const char *fields, size_t len, uint8_t *out, size_t out_cap);
 // `fields_out` holds PORTA_LOG_SET_FIELDS_MAX + 1 bytes; it is NUL-ended and its length is `len_out`.
 bool porta_proto_parse_log_set(const porta_frame_t *f, uint32_t *id_out, char *fields_out, size_t *len_out);
+
+// --- STATION_FILE payloads --------------------------------------------------
+// The request has no payload. The reply is station.json (docs/architecture/main_board.md, The settings
+// file) as the main board holds it now, its secrets masked as an open read's are, cut into TEXT rows of up to
+// PORTA_STATION_TEXT_MAX bytes: the receiver joins them in the order they arrive.
+#define PORTA_STATION_TEXT_MAX (PORTA_PROTO_MAX_PAYLOAD - 1u)
+
+size_t porta_proto_encode_station_file_req(uint8_t *out, size_t out_cap);
+bool porta_proto_parse_station_file_req(const porta_frame_t *f);
+size_t porta_proto_encode_station_text(const char *text, size_t len, uint8_t *out, size_t out_cap);
+// `text_out` points into the frame, `len_out` bytes of it, not NUL-terminated.
+bool porta_proto_parse_station_text(const porta_frame_t *f, const char **text_out, size_t *len_out);
 
 // --- HEARD_PAGE payloads ----------------------------------------------------
 // The main board's heard ring (components/heard_ring/include/heard_ring.h): every decode since it started,

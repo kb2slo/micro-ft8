@@ -1505,6 +1505,17 @@ static_assert(PORTA_HEARD_TEXT_MAX == kHeardTextChars && PORTA_HEARD_HOURS == kH
 
 // A page of the heard ring newest first, of one sender or of every decode, with what the filter adds up to,
 // then ACKed (docs/architecture/decode.md, The heard ring). The ring is the main loop's, as this is.
+const char *porta_host_station_file(void) {
+    ensure_seeded();
+    const std::string text = station_storage_text_masked(s_station);
+    if (text.empty()) {
+        return "no settings";
+    }
+    porta_emit_station_text(text.data(), text.size());
+    porta_emit_ack(PORTA_MSG_STATION_FILE);
+    return nullptr;
+}
+
 const char *porta_host_heard_page(const porta_heard_page_req_t &req) {
     const HeardRing *ring = decode_pipeline_heard();
     const int64_t start_us = esp_timer_get_time();

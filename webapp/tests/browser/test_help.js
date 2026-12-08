@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Settings › Help & about (docs/architecture/webapp.md), in one browser on a simulated station: Versions
-// shows what the station says it runs, the email carries those same lines, a note says the links need
+// shows what the station says it runs, the email carries those same lines and the station's settings, the settings download as a file with the QRZ key masked in both, a note says the links need
 // internet when the update check found none, Share copies the site's address and a tap on Versions copies them, Licences is read from the
 // app as it ships (licences.json) and a row opens its text, and Back from Licences returns to Help & about.
 // node webapp/tests/test_help.js holds the link's rules; this holds the wiring.
@@ -42,6 +42,27 @@ run(async (st) => {
   const versionsCopied = await A.evaluate(() => navigator.clipboard.readText());
   check('a tap on Versions copies them', versionsCopied.startsWith('Sidekick and app: ' + shown), versionsCopied);
   check('and a toast says so', (await A.textContent('#opToastText')) === 'Versions copied');
+
+  // The station's settings: the download and the email both carry the file the station sends, and neither
+  // carries the QRZ key, which the station masks before it leaves the main board.
+  const KEY = 'ABCD-1234-EF56-7890';
+  await st.put('qrz_key=' + KEY + '\ncomment1=bench\n');
+  const open = await (await fetch(st.origin + '/api/station.json')).text();
+  check('the open read of the settings file does not carry the key', !open.includes(KEY) && open.includes('xxxxxxxxxxxxxxx7890'), open.slice(0, 200));
+  const [download] = await Promise.all([A.waitForEvent('download'), A.click('#helpSettings')]);
+  const saved = require('fs').readFileSync(await download.path(), 'utf8');
+  const report = JSON.parse(saved);
+  check('the download is named for the call and the day', /^micro-ft8-[a-z0-9-]+-\d{8}\.json$/.test(download.suggestedFilename()), download.suggestedFilename());
+  check('it is the station\'s file', report.app === 'micro-FT8' && report.station.call === cfg.call && report.station.comment1 === 'bench'
+    && !!report.radios.qmx, saved.slice(0, 300));
+  check('with the versions as the page shows them', report.report.versions['Sidekick and app'] === shown, report.report);
+  check('and without the key', !saved.includes(KEY) && report.station.qrz_key === 'xxxxxxxxxxxxxxx7890', report.station.qrz_key);
+  const mail2 = decodeURIComponent(await until(async () => {
+    const m = await A.getAttribute('#helpEmail', 'href');
+    return decodeURIComponent(m).includes('"comment1":"bench"') ? m : null;
+  }, 5000) || '');
+  check('the email carries the settings', mail2.includes('Station settings:\n{"app":"micro-FT8"') && mail2.includes('"call":"' + cfg.call + '"'), mail2.slice(-400));
+  check('and not the key', !mail2.includes(KEY) && mail2.includes('xxxxxxxxxxxxxxx7890'));
 
   await A.click('#setp-about button.navrow[data-page=licences]');
   const rows = await until(async () => {

@@ -43,6 +43,10 @@ void station_file_switch_radio(StationFile* file, const char* from, const char* 
 // The file as text.
 std::string station_file_text(const StationFile* file);
 
+// The file as text for a reader who is not the station: on one line, each secret masked as an open
+// read's is (station_mask_secret()), in every place this build knows one.
+std::string station_file_text_masked(const StationFile* file);
+
 // Where the file is kept, as four operations, so a host test stands in for flash. `write_atomic`
 // leaves the whole new content under `name` or what was there before; `rename` replaces `to`.
 struct StationFs {

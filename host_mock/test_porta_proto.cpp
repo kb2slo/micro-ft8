@@ -1454,6 +1454,36 @@ static void test_file_data_rows()
 
 // A row with every field at its longest still fits one frame, and the page request, its total and the
 // field set round-trip.
+// STATION_FILE (v31): the request and a row of text round-trip, the longest in one frame, and text is not
+// taken for any other row.
+static void test_station_file()
+{
+    porta_decoder_t d;
+    uint8_t buf[PORTA_PROTO_MAX_FRAME];
+    porta_decoder_init(&d);
+    size_t n = porta_proto_encode_station_file_req(buf, sizeof(buf));
+    auto got = run(&d, std::vector<uint8_t>(buf, buf + n));
+    check(got.size() == 1 && porta_proto_parse_station_file_req(&got[0]), "the STATION_FILE request round-trips");
+
+    std::string longest(PORTA_STATION_TEXT_MAX, 'x');
+    longest[0] = '{';
+    n = porta_proto_encode_station_text(longest.data(), longest.size(), buf, sizeof(buf));
+    got = run(&d, std::vector<uint8_t>(buf, buf + n));
+    check(n > 0 && got.size() == 1, "the longest row of text fits a frame");
+    const char* text = nullptr;
+    size_t len = 0;
+    check(porta_proto_parse_station_text(&got[0], &text, &len) && len == longest.size() &&
+              memcmp(text, longest.data(), len) == 0,
+          "a row of text comes back whole");
+    porta_heard_row_t heard = {};
+    porta_qso_entry_row_t entry = {};
+    check(!porta_proto_parse_heard_row(&got[0], &heard) && !porta_proto_parse_file_entry_row(&got[0], &entry),
+          "text is no other row");
+    check(porta_proto_encode_station_text(longest.data(), longest.size() + 1, buf, sizeof(buf)) == 0 &&
+              porta_proto_encode_station_text(longest.data(), 0, buf, sizeof(buf)) == 0,
+          "a row too long, or empty, is refused");
+}
+
 // HEARD_PAGE (v28): the request, a row, a group and the summary round-trip, the longest in one frame, and each
 // kind is read only as itself; and their JSON for GET /api/heard.
 static void test_heard_page()
@@ -2252,6 +2282,7 @@ int main()
     test_undecoded_event();
     test_log_page_and_set();
     test_heard_page();
+    test_station_file();
     test_sweep_event();
     test_tx_hud_event();
     test_action_set_clock();

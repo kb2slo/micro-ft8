@@ -44,6 +44,7 @@ function showSetPage(name, backTo) {
     if (name === 'root') return;
   }
   if (name === 'licences') SettingsUi.loadLicences();
+  if (name === 'about') SettingsUi.loadHelpSettings();
   page.querySelector('.setbody').scrollTop = 0;
   page.querySelector('h2').focus({ preventScroll: true });
 }
@@ -159,11 +160,51 @@ var HELP_EMAIL = 'micro-ft8@kalikstein.com';
 function versionLines(versions) {
   return versions.filter(function (v) { return v[1]; }).map(function (v) { return v[0] + ': ' + v[1]; }).join('\n');
 }
-function helpEmail(versions, radio) {
+// The station's settings file, station.json, as GET /api/station.json gives it: every radio's section, the
+// QRZ key masked by the main board (main_board.md, The settings file). The download is that file with a
+// `report` member added: when it was made, and the versions and radio as Versions shows them. The email
+// carries the settings every radio shares and the section of the radio in use, not the other radios', so
+// its link stays short; a mail app cuts a link that is too long, so past HELP_MAIL_MAX the email asks for
+// the downloaded file instead. Pure, so webapp/tests/test_help.js runs them.
+// Not yet measured on a phone: the limit is a guess below what mail apps are said to take (TEST_PLAN, Pending).
+var HELP_MAIL_MAX = 6000;
+var HELP_ATTACH = 'attach the file from Settings \u203a Help & about \u203a Download station settings';
+function isSettingsFile(file) {
+  return !!file && typeof file === 'object' && typeof file.app === 'string' && !!file.station && typeof file.station === 'object';
+}
+function settingsReport(file, versions, radio, now) {
+  var v = {};
+  versions.forEach(function (x) { if (x[1]) v[x[0]] = x[1]; });
+  var out = {};
+  Object.keys(file).forEach(function (k) {
+    out[k] = file[k];
+    if (k === 'app') out.report = { generated: now.toISOString().replace(/\.\d+Z$/, 'Z'), versions: v, radio: radio || '' };
+  });
+  return out;
+}
+// "micro-ft8-kb2slo-20261207.json": the call in a file name's letters, the UTC day it was made.
+function settingsFileName(file, now) {
+  var call = String(file.station.call || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return 'micro-ft8-' + (call ? call + '-' : '') + now.toISOString().slice(0, 10).replace(/-/g, '') + '.json';
+}
+// The radio in use is the one the file names: its last radio, or before a radio has said who it is, its kind.
+function emailSettings(file) {
+  var key = file.last_radio || file.station.radio, radios = {};
+  if (file.radios && file.radios[key]) radios[key] = file.radios[key];
+  var out = {};
+  Object.keys(file).forEach(function (k) { out[k] = k === 'radios' ? radios : file[k]; });
+  return out;
+}
+function helpEmail(versions, radio, file) {
   var lines = versionLines(versions);
   var body = 'What happened:\n\n\nWhen, and how often:\n\n\nInstalled versions:\n' + (lines || '(not known)') +
-    '\n\nRadio and its firmware: ' + (radio || '(not known)') + '\n';
-  return 'mailto:' + HELP_EMAIL + '?subject=' + encodeURIComponent(APP_NAME + ': ') + '&body=' + encodeURIComponent(body);
+    '\n\nRadio and its firmware: ' + (radio || '(not known)') + '\n\nStation settings:\n';
+  function link(settings) {
+    return 'mailto:' + HELP_EMAIL + '?subject=' + encodeURIComponent(APP_NAME + ': ') + '&body=' + encodeURIComponent(body + settings + '\n');
+  }
+  if (!isSettingsFile(file)) return link('(not read from the station: ' + HELP_ATTACH + ')');
+  var full = link(JSON.stringify(emailSettings(file)));
+  return full.length <= HELP_MAIL_MAX ? full : link('(too long for an email: ' + HELP_ATTACH + ')');
 }
 
 // Share micro-FT8 (webapp.md, Settings › Help & about): the site, never this station's address. The phone's
@@ -189,6 +230,34 @@ function copyText(text) {
   return ok;
 }
 
+// The settings file as last read, for the email; the versions and radio as last shown, for the download.
+var helpSettingsFile = null, helpVersions = [], helpRadio = '';
+// Reads the file from the station: when Help & about opens, so the email has it, and again for each download.
+function loadHelpSettings() {
+  return fetch('/api/station.json', { cache: 'no-store' }).then(function (r) {
+    return r.ok ? r.json() : null;
+  }).catch(function () { return null; }).then(function (file) {
+    helpSettingsFile = isSettingsFile(file) ? file : null;
+    renderHelp(lastCfg || {});
+    return helpSettingsFile;
+  });
+}
+function downloadSettings() {
+  loadHelpSettings().then(function (file) {
+    if (!file) { failMsg('Could not read the settings from the station.'); return; }
+    var now = new Date();
+    var blob = new Blob([JSON.stringify(settingsReport(file, helpVersions, helpRadio, now), null, 2) + '\n'], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = settingsFileName(file, now);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+}
+
 // Versions, tapped: the lines a report asks for, on the clipboard, and a toast to say so.
 var helpCopyText = '';
 function copyVersions() {
@@ -212,7 +281,9 @@ function renderHelp(cfg) {
   ];
   var radio = radioReportText(name, cfg);
   helpCopyText = versionLines(versions.concat([['Radio and its firmware', radio]]));
-  var mail = helpEmail(versions, radio);
+  helpVersions = versions;
+  helpRadio = radio;
+  var mail = helpEmail(versions, radio, helpSettingsFile);
   var a = document.getElementById('helpEmail');
   if (a.getAttribute('href') !== mail) a.setAttribute('href', mail);
 }
@@ -825,6 +896,7 @@ function init() {
     if (copyText(SHARE.url)) showToast('Link copied: ' + SHARE.url, '', null, 4000, false);
     else failMsg('Could not copy. The link is ' + SHARE.url);
   };
+  document.getElementById('helpSettings').onclick = downloadSettings;
   document.getElementById('helpVersions').onclick = copyVersions;
   document.getElementById('helpVersions').onkeydown = function (ev) {
     if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); copyVersions(); }
@@ -1146,7 +1218,8 @@ return {
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
-  versionLines: versionLines, helpEmail: helpEmail, radioReportText: radioReportText, reflowLicence: reflowLicence,
+  versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
+  settingsFileName: settingsFileName, emailSettings: emailSettings, HELP_MAIL_MAX: HELP_MAIL_MAX, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
   waitForSetupPage: waitForSetupPage, updateNetInfo: updateNetInfo, apDefaultName: function () { return apDefaultName; },
   setForm: setForm, parseActRefs: parseActRefs, handleGeoReturn: handleGeoReturn,

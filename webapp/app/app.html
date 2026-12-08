@@ -1353,7 +1353,7 @@ function bootDone() {
         </a>
         <a id=helpEmail class="navrow helplink" href="mailto:micro-ft8@kalikstein.com">
           <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg></span>
-          <span class=navlines><span class=navmain>Email</span><span class=navsub>micro-ft8@kalikstein.com · your versions filled in</span></span>
+          <span class=navlines><span class=navmain>Email</span><span class=navsub>micro-ft8@kalikstein.com · your versions and settings filled in</span></span>
           <span class=navchev aria-hidden=true>&nearr;</span>
         </a>
         <button id=helpShare type=button class="navrow helplink">
@@ -1362,6 +1362,13 @@ function bootDone() {
           <span class=navchev aria-hidden=true>&rsaquo;</span>
         </button>
         <p id=helpOffline class="setnote warn" hidden>This phone has no internet on this network, and these need it. The versions below are what a report asks for.</p>
+
+        <!-- The station's settings file, to attach to a report (downloadSettings()): needs no internet. -->
+        <button id=helpSettings type=button class="navrow helplink">
+          <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><path d="M12 3.5V15M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg></span>
+          <span class=navlines><span class=navmain>Download station settings</span><span class=navsub>A file to attach to a report · your QRZ key is hidden</span></span>
+          <span class=navchev aria-hidden=true>&darr;</span>
+        </button>
 
         <div class="hd sep">Versions</div>
         <!-- A tap anywhere on the versions copies them, as a report asks for them (copyVersions()). -->
