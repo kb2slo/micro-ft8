@@ -44,7 +44,7 @@ int main()
           "nor with another build's tag: these are not the bytes that tag names");
     check(header("callinfo.js", "/callinfo.js?v=0000000000000000") == none, "nor all zeros");
     check(header("app.html", "/app.html?v=" ABC_TAG) == none, "a page is never kept, even by its own tag");
-    check(header("map.html", "/map.html") == none, "nor asked for plainly");
+    check(header("storage.html", "/storage.html") == none, "nor asked for plainly");
     check(header("noext", "/noext?v=" ABC_TAG) == none, "nor a name with no extension");
 
     check(header("callinfo.js", "/callinfo.js?v=ba7816bf8f01cfe") == none, "a tag one digit short");

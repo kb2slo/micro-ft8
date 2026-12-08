@@ -716,7 +716,7 @@ function decodeEntriesHtml(entries, ctx, leadingDivider) {
           // The place, not the grid (operator request 2026-10-26): the grid is on the station's card,
           // and the place still opens the map at that grid.
           '<span>' + (inv ? '<span class=qtag>' + esc(involvementLabel(inv)) + '</span>'
-            : theirGrid && shortLoc ? '<a class=gridlink href="map.html?grid=' + encodeURIComponent(theirGrid) + '">' +
+            : theirGrid && shortLoc ? '<a class=gridlink href="#map?grid=' + encodeURIComponent(theirGrid) + '">' +
             esc(shortLoc) + '</a>' : '') + '</span><span>' + esc(dist) + '</span></div>' +
         '<span class=dchev aria-hidden=true>' + (tap ? '›' : '') + '</span>' +
         '</div>' + replyFailHtml(d.id);

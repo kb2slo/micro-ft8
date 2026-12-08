@@ -128,7 +128,7 @@ async function dayRows() {
 }
 
 // No log read in app.html's script goes around the helper: the inline script and the files moved out of it
-// (*_ui.js, op_*.js). callinfo.js reads the log by call with its own timeout, and map.html is another page.
+// (*_ui.js, op_*.js; the map's map_ui.js among them). callinfo.js reads the log by call with its own timeout.
 const scripts = [src].concat(fs.readdirSync(APP).filter((f) => f.endsWith('_ui.js') || /^op_.*\.js$/.test(f)).map((f) => fs.readFileSync(path.join(APP, f), 'utf8')));
 scripts.forEach((s) => assert(!/fetch\(\s*'\/api\/log\/entries\?/.test(s.replace(/logFetchJson\(/g, 'L(')),
   'every read of /api/log/entries in app.html\'s script goes through logFetchJson()'));

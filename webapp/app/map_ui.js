@@ -1,278 +1,15 @@
-<!doctype html>
-<meta charset=utf-8>
-<meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>
-<title>micro-FT8 Map</title>
-<!--
-  Full-screen map tool (docs/architecture/webapp.md (The map), 2026-09-22): split out of
-  the Log tab's former List/Map toggle into its own page, reached from
-  Tools. The Log tab only ever had room for one data layer (QSOs); this page
-  fills the whole viewport and adds independent show/hide layers (QSOs,
-  Decodes, POTA/SOTA spots, PSKReporter) over the same vector
-  basemap. Not a rewrite of the renderer itself: projection, pan/zoom,
-  basemap/border/grid/terminator drawing are the same math this app already
-  proved out in the Log tab, just no longer coupled to one fixed dataset.
-
-  Shares localStorage state with app.html (same origin): theme and the
-  opportunistic callsign->grid cache -- so a choice made in Settings or a grid
-  learned from a decode shows up here without this page
-  re-deriving any of it. Also PSKReporter's stored spots (pskr_live.js), which
-  this page adds to while its layer is on.
--->
-<style>
-:root{
-  color-scheme:light dark;
-  --accent:#1d4ed8;
-  --accent-border:#93c5fd;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]){
-    --accent:#7aa2f7;
-    --accent-border:#3b5998;
-  }
-}
-:root[data-theme="light"]{ color-scheme:light; }
-:root[data-theme="dark"]{
-  color-scheme:dark;
-  --accent:#7aa2f7;
-  --accent-border:#3b5998;
-}
-html,body{height:100%;margin:0;overflow:hidden}
-/* Matches app.html's own global rule -- without it, any element here that
-   also declares its own `display` (an ID selector always will, for layout)
-   wins over the UA stylesheet's default [hidden]{display:none} purely on
-   origin precedence, so setting .hidden=true stops actually hiding it.
-   Found live 2026-09-22 via #callInfoModal (callinfo.js's own
-   display:flex) staying visible despite hidden=true; !important here
-   forecloses the whole bug class rather than patching one selector at a
-   time. */
-[hidden]{display:none!important}
-body{font-family:system-ui;background:Canvas;color:CanvasText}
-
-/* flex-wrap, not overflow-x:auto -- a horizontally-scrolling toolbar hides
-   controls off-screen with no visual hint they exist; wrapping to a second
-   row keeps every control visible and reachable regardless of window width,
-   at the cost of the toolbar's own height varying (fine: it's a floating
-   overlay over the full-viewport canvas below, not part of document flow
-   the canvas has to make room for -- see #mapCanvasWrap's own comment). */
-#mapToolbar{position:fixed;left:0;right:0;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.5rem .6rem;padding-top:calc(.5rem + env(safe-area-inset-top));background:Canvas;border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
-#mapBack{flex:none;border:0;background:transparent;color:var(--accent);font-size:.9rem;padding:.3rem .3rem .3rem 0;white-space:nowrap}
-.layerbtn{flex:none;padding:.35rem .7rem;font-size:.78rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:GrayText;white-space:nowrap}
-.layerbtn.on{background:var(--accent);border-color:var(--accent);color:Canvas;font-weight:700}
-.layerbtn:disabled{opacity:.4}
-#mapTimeWrap{flex:none;display:flex;align-items:center;gap:.3rem;font-size:.75rem;color:GrayText;white-space:nowrap;margin-left:.2rem;padding-left:.5rem;border-left:1px solid color-mix(in srgb, GrayText 30%, transparent)}
-#mapTimeSelect{font-size:.78rem;padding:.25rem .35rem;border:1px solid GrayText;border-radius:.4rem;background:Field;color:FieldText}
-/* Full-viewport regardless of the toolbar's own (now variable) height --
-   the toolbar floats on top (z-index:5) rather than sharing document flow
-   with the canvas, so a wrapped second row just covers a little more of the
-   map underneath it instead of requiring the canvas to resize around it. */
-#mapCanvasWrap{position:fixed;inset:0;top:0}
-#mapCanvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
-#mapNote{position:fixed;left:0;right:0;bottom:0;padding:.4rem 0 calc(.4rem + env(safe-area-inset-bottom));text-align:center;font-size:.75rem;color:GrayText;background:color-mix(in srgb, Canvas 75%, transparent);pointer-events:none}
-/* Floating action, not a toolbar pill -- operator-requested 2026-09-23:
-   this is a one-shot action (find me), not a toggleable layer, so it
-   doesn't belong in the same visual language as QSOs/Decodes/POTA/SOTA/
-   Places/Grid squares. Same icon-button language as app.html's own
-   #navSettings (22px stroke icon, currentColor) for visual consistency
-   across the two pages, even though this control only exists here. */
-#mapLocateBtn{position:fixed;right:1rem;bottom:calc(3.2rem + env(safe-area-inset-bottom));z-index:7;width:2.75rem;height:2.75rem;border-radius:50%;border:1px solid color-mix(in srgb, GrayText 35%, transparent);background:Canvas;color:CanvasText;box-shadow:0 2px 8px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;padding:0}
-#mapLocateBtn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-
-/* ---- tap-info popup: a lighter sheet than app.html's callInfoModal, since
-   this page has none of that modal's session decode/QSO-history context to
-   show -- just what the map itself knows about the tapped point. ---- */
-#mapPopup{position:fixed;left:.6rem;right:.6rem;bottom:calc(.6rem + env(safe-area-inset-bottom));z-index:6;background:Canvas;color:CanvasText;border:1px solid color-mix(in srgb, GrayText 35%, transparent);border-radius:.6rem;padding:.7rem .8rem;box-shadow:0 2px 12px rgba(0,0,0,.25)}
-#mapPopup[hidden]{display:none}
-#mapPopupHead{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem}
-#mapPopupCall{font-size:1.05rem;font-weight:700}
-#mapPopupClose{border:0;background:transparent;color:GrayText;font-size:1rem;padding:.1rem .3rem}
-#mapPopupBody{margin-top:.3rem;font-size:.82rem;color:GrayText}
-#mapPopupBody div{margin-top:.15rem}
-#mapPopupQrz{display:inline-block;margin-top:.4rem;color:var(--accent);font-size:.82rem}
-</style>
-
-<div id=mapToolbar>
-  <a id=mapBack href=app.html>&larr; Tools</a>
-  <button id=layerQsos class="layerbtn" type=button>QSOs</button>
-  <button id=layerDecodes class="layerbtn" type=button>Decodes</button>
-  <button id=layerPota class="layerbtn" type=button>POTA</button>
-  <button id=layerSota class="layerbtn" type=button>SOTA</button>
-  <button id=layerPlaces class="layerbtn" type=button>Places</button>
-  <button id=layerGrid class="layerbtn" type=button>Grid squares</button>
-  <button id=layerPsk class="layerbtn" type=button>PSKReporter</button>
-  <label id=mapTimeWrap>Over the last
-    <select id=mapTimeSelect>
-      <option value="900000">15 minutes</option>
-      <option value="1800000">30 minutes</option>
-      <option value="3600000">1 hour</option>
-      <option value="21600000">6 hours</option>
-      <option value="86400000">24 hours</option>
-      <option value="604800000">7 days</option>
-      <option value="2592000000">30 days</option>
-      <option value="">All time</option>
-    </select>
-  </label>
-</div>
-<div id=mapCanvasWrap>
-  <canvas id=mapCanvas></canvas>
-</div>
-<button id=mapLocateBtn type=button aria-label="Zoom to my location">
-  <svg viewBox="0 0 24 24"><circle cx=12 cy=12 r=3></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
-</button>
-<div id=mapNote></div>
-
-<div id=mapPopup hidden>
-  <div id=mapPopupHead>
-    <span id=mapPopupCall></span>
-    <button id=mapPopupClose type=button aria-label=Close>&times;</button>
-  </div>
-  <div id=mapPopupBody></div>
-  <a id=mapPopupQrz target=_blank rel=noopener>QRZ lookup &rarr;</a>
-</div>
-
-<script src=/pairing.js></script>
-<script src=callinfo.js></script>
-<script src=app_name.js></script>
-<script src=pskr_core.js></script>
-<script src=pskr_live.js></script>
-<script src=geo_handoff.js></script>
-<script>
+// The Map tab (docs/architecture/webapp.md, The map): a map filling the tab, with independent layers (QSOs,
+// decodes, POTA/SOTA spots and places, PSKReporter) over the bundled vector basemap. An area file as the others
+// are (Build: The script by area), with one difference: app.html does not load it with the page. page.js's
+// mapShown() adds its <script> the first time the tab is opened, then calls init() once and shown() each time
+// the tab is shown, so a session that never opens the map never fetches this file or the basemap.
+//
+// It reads the page's globals (lastCfg, currentView, themePref, showCallInfo(), fmtKmBearing() and the helpers
+// in helpers.js and bands.js) when called, never while loading. The theme, the callsign-grid cache and
+// PSKReporter's stored spots are the page's own, so a grid learned from a decode or a spot heard while Operate
+// was showing is on the map when it opens.
+var MapUi = (function () {
 'use strict';
-
-// ---- shared helpers (mirrors app.html field-for-field -- see that file's
-// own comments for why each formula/parse is the way it is; not repeated
-// here to avoid the two drifting out of sync in the comments alone). ----
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
-  });
-}
-function toRad(d) { return d * Math.PI / 180; }
-function gridToLatLon(grid) {
-  if (!grid || grid.length < 4) return null;
-  var g = grid.toUpperCase();
-  var A = 'A'.charCodeAt(0), Z0 = '0'.charCodeAt(0);
-  var fl = g.charCodeAt(0) - A, fu = g.charCodeAt(1) - A;
-  var sl = g.charCodeAt(2) - Z0, su = g.charCodeAt(3) - Z0;
-  if (fl < 0 || fl > 17 || fu < 0 || fu > 17 || sl < 0 || sl > 9 || su < 0 || su > 9) return null;
-  var lon = fl * 20 - 180 + sl * 2;
-  var lat = fu * 10 - 90 + su * 1;
-  if (g.length >= 6) {
-    var tl = g.charCodeAt(4) - A, tu = g.charCodeAt(5) - A;
-    if (tl >= 0 && tl <= 23 && tu >= 0 && tu <= 23) {
-      lon += tl * (2 / 24) + (2 / 24) / 2;
-      lat += tu * (1 / 24) + (1 / 24) / 2;
-      return { lat: lat, lon: lon };
-    }
-  }
-  lon += 1;
-  lat += 0.5;
-  return { lat: lat, lon: lon };
-}
-// Same field/square/subsquare parsing as gridToLatLon() above, but returns
-// the square's real extent rather than collapsing it to a point -- needed
-// by the grid deep link below to fit the view to the square's actual size
-// (a 4-char square is ~15x the area of a 6-char one, so "zoomed into the
-// grid square" means a very different zoom for each).
-function gridToBBox(grid) {
-  if (!grid || grid.length < 4) return null;
-  var g = grid.toUpperCase();
-  var A = 'A'.charCodeAt(0), Z0 = '0'.charCodeAt(0);
-  var fl = g.charCodeAt(0) - A, fu = g.charCodeAt(1) - A;
-  var sl = g.charCodeAt(2) - Z0, su = g.charCodeAt(3) - Z0;
-  if (fl < 0 || fl > 17 || fu < 0 || fu > 17 || sl < 0 || sl > 9 || su < 0 || su > 9) return null;
-  var lonMin = fl * 20 - 180 + sl * 2, latMin = fu * 10 - 90 + su * 1;
-  var lonSpan = 2, latSpan = 1;
-  if (g.length >= 6) {
-    var tl = g.charCodeAt(4) - A, tu = g.charCodeAt(5) - A;
-    if (tl >= 0 && tl <= 23 && tu >= 0 && tu <= 23) {
-      lonMin += tl * (2 / 24);
-      latMin += tu * (1 / 24);
-      lonSpan = 2 / 24;
-      latSpan = 1 / 24;
-    }
-  }
-  return { lonMin: lonMin, lonMax: lonMin + lonSpan, latMin: latMin, latMax: latMin + latSpan };
-}
-// Inverse of gridToLatLon() -- a real lat/lon (from GPS, operator-requested
-// 2026-09-23) to a full 6-character Maidenhead locator, same field/square/
-// subsquare partition that function already decodes. 6, not 4: GPS is far
-// more precise than even a 6-character square (~9 km) needs, so there's no
-// reason to throw away resolution the way gridSquareLabel() deliberately
-// does for its own purpose (labeling the *overlay's* 2x1 degree squares,
-// unrelated to this). Lowercase subsquare letters, the same convention
-// every grid string already flowing through this app uses (POTA's own
-// "FN54vh", "DM69wi", ...).
-function latLonToGrid(lat, lon) {
-  var lonShift = ((lon + 180) % 360 + 360) % 360;
-  var latShift = lat + 90;
-  var fieldLon = Math.floor(lonShift / 20), fieldLat = Math.floor(latShift / 10);
-  var sqLon = Math.floor((lonShift - fieldLon * 20) / 2), sqLat = Math.floor((latShift - fieldLat * 10) / 1);
-  var subLon = Math.floor((lonShift - fieldLon * 20 - sqLon * 2) / (2 / 24));
-  var subLat = Math.floor((latShift - fieldLat * 10 - sqLat * 1) / (1 / 24));
-  return String.fromCharCode(65 + fieldLon) + String.fromCharCode(65 + fieldLat) +
-    String(sqLon) + String(sqLat) +
-    String.fromCharCode(97 + subLon) + String.fromCharCode(97 + subLat);
-}
-function greatCircle(a, b) {
-  var R = 6371;
-  var dLat = toRad(b.lat - a.lat), dLon = toRad(b.lon - a.lon);
-  var la1 = toRad(a.lat), la2 = toRad(b.lat);
-  var h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) ** 2;
-  var km = R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-  var y = Math.sin(dLon) * Math.cos(la2);
-  var x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(dLon);
-  var bearing = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-  return { km: km, bearing: bearing };
-}
-// The station's distance unit (dist_unit in the config, loadCfg()).
-var distUnit = 'km';
-function fmtKm(km) {
-  var value = distUnit === 'mi' ? km * 0.621371 : km;
-  return Math.round(value).toLocaleString() + ' ' + distUnit;
-}
-function fmtKmBearing(km, bearingDeg) {
-  var bearing = String(Math.round(bearingDeg)).padStart(3, '0') + '°';
-  return fmtKm(km) + ' ' + bearing;
-}
-function fmtDuration(totalSeconds) {
-  var s = Math.max(0, Math.floor(totalSeconds));
-  var d = Math.floor(s / 86400); s -= d * 86400;
-  var h = Math.floor(s / 3600); s -= h * 3600;
-  var m = Math.floor(s / 60); s -= m * 60;
-  if (d > 0) return d + 'd ' + h + 'h';
-  if (h > 0) return h + 'h ' + m + 'm';
-  if (m > 0) return totalSeconds > 300 ? m + 'm' : m + 'm ' + s + 's';
-  return s + 's';
-}
-function fmtAgo(ts) {
-  if (!ts) return '';
-  var secs = (Date.now() - ts) / 1000;
-  return secs < 1 ? 'just now' : fmtDuration(secs) + ' ago';
-}
-function parseUtcIso(s) {
-  if (!s) return NaN;
-  return Date.parse(/Z$/.test(s) ? s : s + 'Z');
-}
-// file is a day filename ("20260922.ADI"), timeStr is ADIF's "HH:MM" as
-// /api/log/entries already returns it -- same derivation as app.html's own
-// qsoEpochMs() (used there for the Log list's "ago" badge), needed here so
-// the QSOs layer can be filtered by the "over the last..." control below.
-function qsoEpochMs(file, timeStr) {
-  var m = /^(\d{2}):(\d{2})$/.exec(timeStr || '');
-  if (!m || !/^\d{8}/.test(file || '')) return null;
-  var y = parseInt(file.slice(0, 4), 10), mo = parseInt(file.slice(4, 6), 10), d = parseInt(file.slice(6, 8), 10);
-  return Date.UTC(y, mo - 1, d, parseInt(m[1], 10), parseInt(m[2], 10));
-}
-
-var THEME_KEY = 'microft8_theme_v1';
-var themePref = 'system';
-(function loadTheme() {
-  try {
-    var v = localStorage.getItem(THEME_KEY);
-    if (v === 'light' || v === 'dark') themePref = v;
-  } catch (e) { /* default stands */ }
-  if (themePref !== 'system') document.documentElement.setAttribute('data-theme', themePref);
-})();
 
 var CALLSIGN_GRID_CACHE_KEY = 'microft8_callsign_grids_v1';
 function loadCallsignGridCache() {
@@ -281,9 +18,7 @@ function loadCallsignGridCache() {
     return raw ? (JSON.parse(raw) || {}) : {};
   } catch (e) { return {}; }
 }
-// Value shape is {grid, ts} (app.html's own learnCallsignGrid()) -- these
-// read either that or a bare grid string, since an entry written before
-// this page's "over the last..." filter existed has no ts at all yet.
+// An entry is {grid, ts} (CallInfo.learnGrid(), op_cues.js's learnCallsignGrid()).
 function cacheGridOf(entry) {
   return entry ? (typeof entry === 'string' ? entry : (entry.grid || '')) : '';
 }
@@ -291,61 +26,13 @@ function cacheTsOf(entry) {
   return (entry && typeof entry === 'object' && entry.ts) ? entry.ts : null;
 }
 
-// BANDS/parseActiveBands: only needed here to classify a spot's raw
-// frequency against the operator's active_bands filter, same as Tools' own
-// spot card did -- copied rather than shared since there's no module system
-// on this page (plain <script>, same as app.html).
-var BAND_EDGES_KHZ = [
-  { name: '160m', lo: 1800, hi: 2000 },
-  { name: '80m', lo: 3500, hi: 4000 },
-  { name: '60m', lo: 5250, hi: 5450 },
-  { name: '40m', lo: 7000, hi: 7300 },
-  { name: '30m', lo: 10100, hi: 10150 },
-  { name: '20m', lo: 14000, hi: 14350 },
-  { name: '17m', lo: 18068, hi: 18168 },
-  { name: '15m', lo: 21000, hi: 21450 },
-  { name: '12m', lo: 24890, hi: 24990 },
-  { name: '10m', lo: 28000, hi: 29700 },
-  { name: '6m', lo: 50000, hi: 54000 },
-  { name: '2m', lo: 144000, hi: 148000 }
-];
-function khzToBandName(khz) {
-  for (var i = 0; i < BAND_EDGES_KHZ.length; i++) {
-    var e = BAND_EDGES_KHZ[i];
-    if (khz >= e.lo && khz <= e.hi) return e.name;
-  }
-  return '';
-}
-function parseActiveBands(text) {
-  var want = {};
-  var any = false;
-  String(text || '').split(/[\s,;\/]+/).forEach(function (t) {
-    var n = parseInt(t, 10);
-    if (n > 0) { want[n] = true; any = true; }
-  });
-  return { want: want, any: any };
-}
-var BAND_NUM_BY_NAME = { '160m':160,'80m':80,'60m':60,'40m':40,'30m':30,'20m':20,'17m':17,'15m':15,'12m':12,'10m':10,'6m':6,'2m':2 };
+// A spot's band against the station's active bands (active_bands; none set means every band).
 function activeBandFilter() {
   var parsed = parseActiveBands(lastCfg.active_bands);
-  return function (bandName) { return !parsed.any || !!parsed.want[BAND_NUM_BY_NAME[bandName]]; };
+  return function (band) { return !parsed.any || !!parsed.want[band.n]; };
 }
 
-var lastCfg = {};
-async function loadCfg() {
-  try {
-    var r = await fetch('/api/config', { cache: 'no-store' });
-    if (!r.ok) return;
-    var cfg = await r.json();
-    if (cfg.ok === false) return;
-    lastCfg = cfg;
-    if (cfg.dist_unit === 'km' || cfg.dist_unit === 'mi') distUnit = cfg.dist_unit;
-    CallInfo.setDistUnit(distUnit);
-  } catch (e) { /* own-grid marker, spot band-filter and the unit just stay unavailable or as they were */ }
-}
-
-// ===================== basemap (unchanged from the Log tab's own map --
-// see app.html's git history for this code's original comments) =====================
+// ===================== basemap =====================
 var LOG_MAP_LAND_URL = 'ne_110m_land.json';
 var LOG_MAP_COUNTRIES_URL = 'ne_110m_countries.json';
 var LOG_MAP_US_STATES_URL = 'ne_110m_us_states.json';
@@ -375,7 +62,7 @@ var LOG_MAP_PLACES_URL = 'ne_110m_places.json';
 // -- 867,595 B) fetched lazily, once, only once the operator has actually
 // zoomed in far enough to want more than the bundled 243 -- never bundled,
 // this is exactly the "more detail at runtime, if connected" case discussed
-// 2026-09-22. Not same-origin: `map.html` runs from the sidekick's own
+// 2026-09-22. Not same-origin: the app runs from the sidekick's own
 // non-secure `http://micro-ft8.local` (docs/architecture/webapp.md (A non-secure origin)), so this has to come
 // from somewhere that IS reachable, not from the bundle -- served from
 // `micro-ft8.kalikstein.com` (our own site) rather than the vendor's raw
@@ -404,9 +91,6 @@ function logMapDarkMode() {
 }
 function logMapPalette() {
   return logMapDarkMode() ? LOG_MAP_PALETTE.dark : LOG_MAP_PALETTE.light;
-}
-if (window.matchMedia) {
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { renderLogMap(); });
 }
 
 // The app's own files, which the build names by their content (docs/architecture/webapp.md, Build): the
@@ -546,7 +230,7 @@ async function loadLogMapBasemap() {
   renderLogMap();
 }
 
-// force-cache (not no-store, unlike every other fetch on this page): this
+// force-cache (not no-store, unlike the map's other fetches off this origin): this
 // file never changes without a new URL, so once the browser has it, prefer
 // serving that copy over re-fetching -- this is the runtime-caching benefit
 // LOG_MAP_PLACES_FINE_URL's own comment describes finally paying off.
@@ -1047,62 +731,70 @@ function drawGreatCirclePath(ctx, w, h, a, b, band, lonOffset) {
 // ===================== data layers (new: independent of the basemap
 // above, one fetch/build function per toolbar toggle) =====================
 
-// ---- QSOs: the whole log, read by page as app.html's downloadAllAdif() reads it, building map points
-// instead of an ADIF blob. This page has no list to stay in sync with. ----
-var qsoLocations = [];      // [{call, grid, myGrid, ts}], deduped by grid at render
-var qsoLoadState = 'idle';  // 'idle' | 'loading' | 'done' | 'error'
-// The log by record, newest first, a page of 10 at a time, each from the last row of the one before
-// (docs/architecture/webapp.md, QSOs): a larger page comes back short (row ujtv), and a page cut short loses
-// nothing this way. `onPage(rows)` is handed each page as it comes.
-async function readLogByPage(onPage) {
-  for (var before = ''; ;) {
-    var r = await fetch('/api/log/entries?take=10' + (before ? '&before=' + before : ''), { cache: 'no-store' });
-    var j = await r.json();
-    if (!j.ok) throw new Error(j.why || 'entries failed');
-    var page = j.entries || [];
-    if (!page.length) return;
-    onPage(page, j.total);
-    var q = page[page.length - 1];
-    before = (q.date || '0') + '.' + (String(q.time || '').replace(/\D/g, '').slice(0, 4) || '0') + '.' + q.id;
-  }
+// ---- QSOs: the whole log, read by page as the QSOs tab reads it (LogUi.readLogPages()), into map points. The
+// first showing reads all of it, drawing each page as it comes; a later showing reads only what was logged
+// since, down to a QSO already held. ----
+var qsoLocations = [];      // [{call, grid, myGrid, ts}], newest first, deduped by grid at render
+var qsoHeld = {};           // record id -> true, for every QSO read
+var qsoLoadState = 'idle';  // 'idle' | 'loading' | 'loading:N/M' | 'done' | 'error'
+var qsoRefreshing = false;
+function qsoLocationsOf(rows) {
+  var locs = [];
+  rows.forEach(function (q) {
+    qsoHeld[q.id] = true;
+    var qGrid = (q.grid || '').toUpperCase(), qMyGrid = (q.my_grid || '').toUpperCase();
+    if (qGrid && qMyGrid && gridToLatLon(qGrid) && gridToLatLon(qMyGrid)) {
+      locs.push({ call: q.call, grid: qGrid, myGrid: qMyGrid, ts: LogUi.qsoEpochMs(q.date || '', q.time) });
+    }
+    // A logged QSO's grid is at least as good as a decode's, and the QSOs tab may never have listed this one.
+    CallInfo.learnGrid(q.call, q.grid);
+  });
+  return locs;
 }
 async function loadQsoLocations() {
-  if (qsoLoadState.indexOf('loading') === 0 || qsoLoadState === 'done') return;  // 'loading:N/M' while one runs
+  if (qsoLoadState.indexOf('loading') === 0 || qsoRefreshing) return;
+  if (qsoLoadState === 'done') {
+    qsoRefreshing = true;
+    try {
+      var fresh = await LogUi.readLogPages('', '', 0, qsoHeld);
+      if (fresh.rows.length) {
+        qsoLocations = qsoLocationsOf(fresh.rows).concat(qsoLocations);
+        renderLogMap();
+      }
+    } catch (e) { /* what is drawn stands; the next showing reads again */ } finally {
+      qsoRefreshing = false;
+    }
+    return;
+  }
   qsoLoadState = 'loading';
+  qsoLocations = [];
+  qsoHeld = {};
   updateMapNote();
   try {
-    var locs = [];
     var seen = 0;
-    await readLogByPage(function (rows, total) {
-      rows.forEach(function (q) {
-        var qGrid = (q.grid || '').toUpperCase(), qMyGrid = (q.my_grid || '').toUpperCase();
-        var ts = qsoEpochMs(q.date || '', q.time);
-        if (qGrid && qMyGrid && gridToLatLon(qGrid) && gridToLatLon(qMyGrid)) {
-          locs.push({ call: q.call, grid: qGrid, myGrid: qMyGrid, ts: ts });
-        }
-        // Field-found 2026-09-22: a logged QSO's own <gridsquare> is at least as trustworthy as a bare
-        // decode, and a map-only session (never opening the QSOs tab in app.html) would otherwise never
-        // learn it -- app.html's own appendLogRows() does the same, and this is an independent read.
-        CallInfo.learnGrid(q.call, q.grid);
-      });
-      seen += rows.length;
-      qsoLoadState = 'loading:' + seen + (total != null ? '/' + total : '');
-      updateMapNote();
-      qsoLocations = locs;
-      if (layerState.qsos) renderLogMap();
-    });
+    for (var cursor = ''; ;) {
+      var got = await LogUi.readLogPages('', cursor, QSO_PAGE, null);
+      qsoLocations = qsoLocations.concat(qsoLocationsOf(got.rows));
+      seen += got.rows.length;
+      if (got.end) break;
+      cursor = got.cursor;
+      qsoLoadState = 'loading:' + seen + (got.total != null ? '/' + got.total : '');
+      renderLogMap();
+    }
     qsoLoadState = 'done';
   } catch (e) {
     qsoLoadState = 'error';
   }
+  renderLogMap();
   updateMapNote();
-  if (layerState.qsos) renderLogMap();
 }
+var QSO_PAGE = 10;  // rows a read asks for before it is drawn: one request (log_ui.js, LOG_ENTRY_FETCH)
 
-// ---- Decodes: the same opportunistic callsign->grid cache Operate builds
-// (app.html, localStorage) -- read-only here, since only Operate is ever
-// actually listening for decodes. No path drawn (unlike QSOs): a decode
-// isn't a completed contact, just "heard from roughly here". ----
+
+// ---- Decodes: the callsign->grid cache Operate builds from what it decodes
+// (localStorage), read each time the tab is shown with the layer on. No path
+// drawn (unlike QSOs): a decode isn't a completed contact, just "heard from
+// roughly here". ----
 var decodeLocations = []; // [{call, grid, ts}]
 function loadDecodeLocations() {
   var cache = loadCallsignGridCache();
@@ -1114,14 +806,11 @@ function loadDecodeLocations() {
     .filter(function (d) { return d.grid && gridToLatLon(d.grid); });
 }
 
-// ---- POTA/SOTA spots: same sourcing/filtering Tools' own spot card used
-// (docs/architecture/webapp.md (Tools): online-required; SOTA's api-db2 endpoint, found live while
-// building that card -- see app.html git history) -- here as map pins
-// instead of a list, per the operator's request to fold this into the map
-// as a data layer rather than keep it a separate Tools card. ----
+// ---- POTA/SOTA spots (docs/architecture/webapp.md, Tools: online-required; SOTA's is its api-db2
+// endpoint), as map pins: a data layer of the map, not a list. ----
 var POTA_ACTIVATOR_URL = 'https://api.pota.app/spot/activator';
 var SOTA_SPOTS_URL = 'https://api-db2.sota.org.uk/api/spots/50/all/all';
-var spotLocations = []; // [{call, grid, lat, lon, program, ref, name, band, ts, points}] -- points only ever set for SOTA
+var spotLocations = []; // [{call, grid, lat, lon, program, ref, name, band, ts, points}] -- band is its BANDS entry (bands.js); points only ever set for SOTA
 var spotLoadState = 'idle'; // 'idle' | 'loading' | 'done' | 'error'
 async function loadSpotLocations() {
   spotLoadState = 'loading';
@@ -1133,7 +822,7 @@ async function loadSpotLocations() {
     potaRows = pj.map(function (s) {
       var khz = parseFloat(s.frequency);
       return { program: 'POTA', call: s.activator, ref: s.reference, name: s.parkName || s.name,
-               band: khzToBandName(khz), mode: s.mode, grid: (s.grid6 || s.grid4 || '').toUpperCase(),
+               band: khzToBand(khz), mode: s.mode, grid: (s.grid6 || s.grid4 || '').toUpperCase(),
                lat: null, lon: null, ts: s.spotTime };
     });
     anyOk = true;
@@ -1145,7 +834,7 @@ async function loadSpotLocations() {
       .map(function (s) {
         var khz = s.frequency * 1000;
         return { program: 'SOTA', call: s.activatorCallsign, ref: s.summitCode, name: s.summitName,
-                 band: khzToBandName(khz), mode: s.mode, grid: null,
+                 band: khzToBand(khz), mode: s.mode, grid: null,
                  lat: s.latitude, lon: s.longitude, ts: s.timeStamp, points: s.points };
       });
     anyOk = true;
@@ -1417,14 +1106,6 @@ function visibleSpotLocations() {
   });
 }
 
-loadMapTimeWindow();
-var mapTimeSelectEl = document.getElementById('mapTimeSelect');
-mapTimeSelectEl.value = mapTimeWindowMs == null ? '' : String(mapTimeWindowMs);
-mapTimeSelectEl.onchange = function () {
-  mapTimeWindowMs = mapTimeSelectEl.value ? parseInt(mapTimeSelectEl.value, 10) : null;
-  saveMapTimeWindow();
-  renderLogMap();
-};
 
 // Only QSOs is on when the map opens; every other layer starts off
 // (operator decision 2026-10-08). Decodes, spots and Places crowd the first
@@ -1460,62 +1141,6 @@ function refreshLayerBtns() {
   setLayerBtn('layerGrid', layerState.grid);
   setLayerBtn('layerPsk', layerState.psk);
 }
-document.getElementById('layerQsos').onclick = function () {
-  layerState.qsos = !layerState.qsos;
-  refreshLayerBtns();
-  if (layerState.qsos && qsoLoadState === 'idle') loadQsoLocations();
-  renderLogMap();
-};
-document.getElementById('layerDecodes').onclick = function () {
-  layerState.decodes = !layerState.decodes;
-  refreshLayerBtns();
-  if (layerState.decodes) loadDecodeLocations(); // cheap, re-read every toggle-on so a fresh Operate session shows up
-  renderLogMap();
-};
-// Live spot data itself stays one shared fetch (both feeds are cheap and
-// there's no reason to duplicate the request) -- only the toggle, the
-// render-time filter, and the static-location fetch trigger are actually
-// split per program. Either button can be the one that first triggers it,
-// and either non-off state ('spots' or 'all') wants it loaded.
-document.getElementById('layerPota').onclick = function () {
-  layerState.pota = cyclePoiState(layerState.pota);
-  refreshLayerBtns();
-  if (layerState.pota !== 'off' && spotLoadState === 'idle') loadSpotLocations();
-  renderLogMap();
-};
-document.getElementById('layerSota').onclick = function () {
-  layerState.sota = cyclePoiState(layerState.sota);
-  refreshLayerBtns();
-  if (layerState.sota !== 'off' && spotLoadState === 'idle') loadSpotLocations();
-  renderLogMap();
-};
-// No load-on-toggle needed -- unlike the three above, Places' data is
-// bundled (operator-chosen 2026-09-22: cheap enough at ~28 KB for the
-// world's major cities, plus country/US-state names already sitting in
-// data this page loads anyway) and fetched once at boot alongside the rest
-// of the basemap, never lazily. Toggling is pure rendering on/off.
-document.getElementById('layerPlaces').onclick = function () {
-  layerState.places = !layerState.places;
-  refreshLayerBtns();
-  renderLogMap();
-};
-// Also no load-on-toggle -- the grid overlay is pure math (Maidenhead
-// arithmetic on whatever's currently in view), no data to fetch at all.
-document.getElementById('layerGrid').onclick = function () {
-  layerState.grid = !layerState.grid;
-  refreshLayerBtns();
-  renderLogMap();
-};
-// PSKReporter: while the layer is on, this page listens too (pskr_live.js, shared with app.html), so the map keeps
-// filling while it is the page on screen. Turning it off stops listening unless a transmission still wants it.
-document.getElementById('layerPsk').onclick = function () {
-  layerState.psk = !layerState.psk;
-  refreshLayerBtns();
-  PskrLive.tick();
-  renderLogMap();
-  updateMapNote();
-};
-refreshLayerBtns();
 
 function updateMapNote() {
   var note = document.getElementById('mapNote');
@@ -1560,9 +1185,11 @@ function uniqueGridCount(locs) {
 }
 
 // ===================== render =====================
+// Draws only while the tab is the one showing: a layer that finishes loading, a spot or the minute's timer
+// behind another tab draws nothing, and shown() redraws when the tab comes back.
 function renderLogMap() {
   var canvas = document.getElementById('mapCanvas');
-  if (!logMapGeo) return;
+  if (!logMapGeo || currentView !== 'map') return;
   var cssW = canvas.clientWidth, cssH = canvas.clientHeight;
   if (!cssW || !cssH) return;
   var dpr = window.devicePixelRatio || 1;
@@ -1741,7 +1368,7 @@ function renderLogMap() {
   // operator: "your center clustering of the POIs to show is wrong ...
   // choose ones as even spread across the view as possible". **Settled on
   // an adaptive spatial grid again, but without clustering's circles/counts
-  // and without the fixed 14px this page started from**: bucket the
+  // and without the fixed 14px the map started from**: bucket the
   // viewport into cells and keep one representative POI per cell
   // (first-candidate-wins, same as the very first approach), but size the
   // cell so the resulting occupied-cell count lands at poiMaxVisible --
@@ -1867,13 +1494,11 @@ function renderLogMap() {
 
   updateMapNote();
 }
-window.addEventListener('resize', function () { renderLogMap(); });
-setInterval(function () { renderLogMap(); }, 60000); // terminator drift, same interval/reasoning as the original Log map
 
-// ---- tap-to-inspect: a lighter popup than app.html's callInfoModal (no
-// session decode history or full QSO log to show on this page) -- just what
-// the tapped pin itself carries, plus distance/bearing from the operator's
-// own grid when both ends are known. ----
+// ---- tap-to-inspect: a station's pin opens the callsign card every tab opens
+// (showCallInfo()); a park or summit with nobody on it has no call, and gets
+// a lighter popup: what the pin carries, and its distance and bearing from
+// the station's grid. ----
 // Official reference page -- POTA/SOTA only, the two programs this map
 // actually sources locations from. A SOTA summit code is itself two path
 // segments ("W7O/CC-001" == association/summit) -- see callinfo.js's own
@@ -1887,14 +1512,13 @@ function officialPoiLink(program, ref) {
 function showMapPopup(pin) {
   // A real operator callsign (QSO/Decode/an active spot) gets the shared
   // card (operator-requested 2026-09-22: "a common experience any time we
-  // select a callsign anywhere in the web app") -- this page's own lighter
+  // select a callsign anywhere in the web app") -- the map's own lighter
   // #mapPopup is only for a static POTA/SOTA location, which has no
   // operator/callsign to show a callsign card *for* at all.
   if (pin.call) {
     // A receiver's own grid from its spot is a reliable pairing for the shared cache (callinfo.js, learnGrid()).
     if (pin.source === 'PSKReporter') CallInfo.learnGrid(pin.call, pin.grid);
-    CallInfo.show(pin.call, { myGrid: lastCfg.grid, qsoLog: true, heardLog: true,
-                              heardUs: function (c) { return PskrCore.heardBy(PskrLive.state(), c); } });
+    showCallInfo(pin.call);
     return;
   }
   document.getElementById('mapPopupCall').textContent = pin.name || '(unknown)';
@@ -1910,12 +1534,8 @@ function showMapPopup(pin) {
   if (link) body += '<a class=ci-link href="' + esc(link) + '" target=_blank rel=noopener>' +
     esc(pin.source === 'POTA' ? 'View park on POTA' : 'View summit on SOTA') + ' →</a>';
   document.getElementById('mapPopupBody').innerHTML = body;
-  document.getElementById('mapPopupQrz').hidden = true; // no operator to look up for a static location
   document.getElementById('mapPopup').hidden = false;
 }
-document.getElementById('mapPopupClose').onclick = function () {
-  document.getElementById('mapPopup').hidden = true;
-};
 // Tap hit-radius raised 14 -> 22px, operator-reported 2026-09-22 ("we lost
 // the ability for the POIs to be clickable to their detail view"). Traced
 // this specifically, not just assumed: showMapPopup()/the tap-to-pin match
@@ -1978,7 +1598,7 @@ function handleLogMapTap(clientX, clientY) {
 // from it at release time instead of summing per-tick deltas -- correct
 // for "did this drag" regardless of how many noisy samples arrived along
 // the way.
-(function () {
+function initGestures() {
   var canvas = document.getElementById('mapCanvas');
   var DRAG_CLAIM_PX = 10;
   var dragging = false, lastX = 0, lastY = 0, startX = 0, startY = 0;
@@ -2053,111 +1673,12 @@ function handleLogMapTap(clientX, clientY) {
     logMapZoomAt(e.clientX, e.clientY, logMapZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
     renderLogMap();
   }, { passive: false });
-})();
-
-// ===================== geolocation (operator-requested 2026-09-23) =====================
-// geo_handoff.js leaves for geo.html only once the host answers; the return
-// carries ?lat=&lon=, read below.
-document.getElementById('mapLocateBtn').onclick = function () {
-  MicroFT8Geo.handoff(location.origin + location.pathname, function (t) {
-    document.getElementById('mapNote').textContent = t;
-  }, 'No internet right now, so your location cannot be read.');
-};
-
-async function writeGridConfig(grid) {
-  var note = document.getElementById('mapNote');
-  note.textContent = 'Setting grid…';
-  try {
-    var r = await MicroFT8Pairing.authFetch('/api/config', {
-      method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: 'grid=' + grid
-    });
-    if (r.status === 401) {
-      MicroFT8Pairing.needsReauth();
-      note.textContent = 'Press the button on the sidekick';
-      return;
-    }
-    var j = await r.json().catch(function () { return {}; });
-    if (!r.ok || j.ok === false) {
-      note.textContent = 'Setting grid failed: ' + (j.why || r.status);
-      return;
-    }
-    lastCfg.grid = grid; // reflect immediately -- own marker, every distance/bearing reading
-    note.textContent = 'Grid set to ' + grid + '.';
-    renderLogMap();
-  } catch (e) {
-    note.textContent = 'Setting grid failed: ' + (e && e.message ? e.message : e);
-  }
-}
-// boot()'s own pairing logic, not a bare getToken() check -- boot() already
-// knows how to call straight through when a token exists and how to wait
-// for a button press (with a visible status) when it doesn't, so reusing
-// it here rather than half-reimplementing gets the "no token yet" path
-// correct for free, same as every mutating call on app.html already gets.
-function setGridFromGeo(grid) {
-  MicroFT8Pairing.boot({
-    status: document.getElementById('mapNote'),
-    onPaired: function () { writeGridConfig(grid); }
-  });
 }
 
-// Runs once, at boot, only when the URL actually carries a return from
-// geo.html -- an ordinary page load never has these params at all. Cleans
-// them from the URL immediately either way, so a later refresh of this
-// same tab can't replay the prompt against a since-changed lastCfg.grid.
-function handleGeoReturn() {
-  var params = new URLSearchParams(location.search);
-  var latStr = params.get('lat'), lonStr = params.get('lon');
-  if (latStr == null || lonStr == null) return;
-  history.replaceState(null, '', location.pathname);
-  var lat = parseFloat(latStr), lon = parseFloat(lonStr);
-  if (!isFinite(lat) || !isFinite(lon)) return;
-
-  logMapCenterLon = lon;
-  logMapCenterLat = lat;
-  logMapCenterSet = true;
-  logMapZoom = Math.max(logMapZoom, 12);
-  renderLogMap();
-
-  // Compared at whatever precision the operator's own configured grid
-  // already has -- a 4-character lastCfg.grid shouldn't provoke an "update?"
-  // prompt every time just because GPS is naturally more precise than 4
-  // characters; only a real disagreement (or nothing configured at all)
-  // should ask.
-  var newGrid = latLonToGrid(lat, lon);
-  var current = (lastCfg.grid || '').toUpperCase();
-  var comparable = current.length === 4 ? newGrid.slice(0, 4).toUpperCase() : newGrid.toUpperCase();
-  if (comparable === current) return;
-  var prompt = current
-    ? 'Your GPS location is grid ' + newGrid + ', but your station is set to ' + current + '. Update it?'
-    : 'Set your station grid to ' + newGrid + ' (from GPS)?';
-  if (confirm(prompt)) setGridFromGeo(newGrid);
-}
-
-// Deep-link entry point (operator-requested 2026-09-23): a URL of the
-// form map.html?grid=EM10 opens the map already framed on that grid
-// square, rather than requiring the operator to pan/zoom there by hand
-// from wherever the link was clicked (the callsign-info card's Grid
-// square row, callinfo.js). Distinct from handleGeoReturn() above --
-// that's a GPS round-trip through geo.html carrying a lat/lon *point*
-// and bumping to a fixed "close enough" zoom; this carries a grid
-// *square* and fits the zoom to its actual extent, so a 4-char and a
-// 6-char grid both end up framed with the same margin around them
-// instead of one being far tighter than the other.
-// map.html?layer=psk (Tools' Who hears me card, "Show on map") opens with the PSKReporter layer on. The parameter
-// is removed from the address so a reload opens with the usual defaults.
-function handleLayerDeepLink() {
-  var params = new URLSearchParams(location.search);
-  if (params.get('layer') !== 'psk') return;
-  layerState.psk = true;
-  refreshLayerBtns();
-  params.delete('layer');
-  history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params.toString() : ''));
-}
-function handleGridDeepLink() {
-  var params = new URLSearchParams(location.search);
-  var grid = params.get('grid');
-  if (!grid) return;
-  history.replaceState(null, '', location.pathname);
+// ===================== where the map opens =====================
+// A grid link (a decode row's, the callsign card's) opens the map framed on that grid square: its zoom is fitted
+// to the square's own extent, so a 4-character and a 6-character grid are framed with the same margin.
+function frameGrid(grid) {
   var bbox = gridToBBox(grid), center = gridToLatLon(grid);
   if (!bbox || !center) return;
   var canvas = document.getElementById('mapCanvas');
@@ -2165,37 +1686,150 @@ function handleGridDeepLink() {
   logMapCenterLon = center.lon;
   logMapCenterLat = center.lat;
   logMapCenterSet = true;
-  // Fit the square into ~55% of the screen's shorter-constrained
-  // dimension, leaving room around it -- a tight edge-to-edge crop would
-  // leave no context for where the square sits relative to what's
-  // around it. Whichever axis (lon or lat) needs the smaller zoom to fit
-  // is the binding one, same "the tighter constraint wins" reasoning
-  // computeLogMapBaseScale() itself already applies to w/360 vs h/180.
+  // The square fills about 55% of whichever of the width and the height binds, so what is around it shows.
   var baseScale = computeLogMapBaseScale(w, h);
   var fitFrac = 0.55;
   var zoomForLon = (w * fitFrac) / ((bbox.lonMax - bbox.lonMin) * baseScale);
   var zoomForLat = (h * fitFrac) / ((bbox.latMax - bbox.latMin) * baseScale);
   logMapZoom = Math.min(zoomForLon, zoomForLat);
   clampLogMapView(w, h);
-  renderLogMap();
+}
+// The return from geo.html (the locate button): the phone's position, close in. Whether the station's grid
+// should follow it is asked by SettingsUi.handleGeoReturn(), as for Settings' Set from GPS.
+function centreOn(lat, lon) {
+  if (!isFinite(lat) || !isFinite(lon)) return;
+  logMapCenterLon = lon;
+  logMapCenterLat = lat;
+  logMapCenterSet = true;
+  logMapZoom = Math.max(logMapZoom, 12);
 }
 
-// ===================== boot =====================
-(async function boot() {
-  await loadCfg(); // own-grid marker + spots' band filter want this before first render, but basemap load below doesn't depend on it
-  handleGeoReturn(); // wants lastCfg.grid (just loaded) to compare against
-  handleLayerDeepLink();
-  handleGridDeepLink();
-  // Listens while the PSKReporter layer is on; the phone's stored copy (what app.html heard) shows at once.
-  PskrLive.start({
-    call: function () { return lastCfg.call; },
-    want: function () { return layerState.psk; },
-    changed: function () { if (layerState.psk) { renderLogMap(); updateMapNote(); } }
-  });
+// PSKReporter's listener is the page's one (tools_ui.js starts it): it listens for the map while the tab shows
+// with the layer on, and tells the map when a spot arrives.
+function pskWanted() { return currentView === 'map' && layerState.psk; }
+function pskChanged() {
+  if (!pskWanted()) return;
+  renderLogMap();
+  updateMapNote();
+}
+
+// Once, when the file has loaded (page.js, mapShown()): the handlers, the timers and the basemap.
+function init() {
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { renderLogMap(); });
+  }
+
+  loadMapTimeWindow();
+  var mapTimeSelectEl = document.getElementById('mapTimeSelect');
+  mapTimeSelectEl.value = mapTimeWindowMs == null ? '' : String(mapTimeWindowMs);
+  mapTimeSelectEl.onchange = function () {
+    mapTimeWindowMs = mapTimeSelectEl.value ? parseInt(mapTimeSelectEl.value, 10) : null;
+    saveMapTimeWindow();
+    renderLogMap();
+  };
+
+  document.getElementById('layerQsos').onclick = function () {
+    layerState.qsos = !layerState.qsos;
+    refreshLayerBtns();
+    if (layerState.qsos && qsoLoadState === 'idle') loadQsoLocations();
+    renderLogMap();
+  };
+  document.getElementById('layerDecodes').onclick = function () {
+    layerState.decodes = !layerState.decodes;
+    refreshLayerBtns();
+    if (layerState.decodes) loadDecodeLocations(); // cheap, re-read every toggle-on so a fresh Operate session shows up
+    renderLogMap();
+  };
+  // Live spot data itself stays one shared fetch (both feeds are cheap and
+  // there's no reason to duplicate the request) -- only the toggle, the
+  // render-time filter, and the static-location fetch trigger are actually
+  // split per program. Either button can be the one that first triggers it,
+  // and either non-off state ('spots' or 'all') wants it loaded.
+  document.getElementById('layerPota').onclick = function () {
+    layerState.pota = cyclePoiState(layerState.pota);
+    refreshLayerBtns();
+    if (layerState.pota !== 'off' && spotLoadState === 'idle') loadSpotLocations();
+    renderLogMap();
+  };
+  document.getElementById('layerSota').onclick = function () {
+    layerState.sota = cyclePoiState(layerState.sota);
+    refreshLayerBtns();
+    if (layerState.sota !== 'off' && spotLoadState === 'idle') loadSpotLocations();
+    renderLogMap();
+  };
+  // No load-on-toggle needed -- unlike the three above, Places' data is
+  // bundled (operator-chosen 2026-09-22: cheap enough at ~28 KB for the
+  // world's major cities, plus country/US-state names already sitting in
+  // data the map loads anyway) and fetched once, alongside the rest
+  // of the basemap, never lazily. Toggling is pure rendering on/off.
+  document.getElementById('layerPlaces').onclick = function () {
+    layerState.places = !layerState.places;
+    refreshLayerBtns();
+    renderLogMap();
+  };
+  // Also no load-on-toggle -- the grid overlay is pure math (Maidenhead
+  // arithmetic on whatever's currently in view), no data to fetch at all.
+  document.getElementById('layerGrid').onclick = function () {
+    layerState.grid = !layerState.grid;
+    refreshLayerBtns();
+    renderLogMap();
+  };
+  // PSKReporter: while the tab shows with the layer on, the page's listener listens for it (pskWanted()), so the
+  // map keeps filling. Turning it off stops listening unless a transmission still wants it.
+  document.getElementById('layerPsk').onclick = function () {
+    layerState.psk = !layerState.psk;
+    refreshLayerBtns();
+    PskrLive.tick();
+    renderLogMap();
+    updateMapNote();
+  };
+  refreshLayerBtns();
+
+  window.addEventListener('resize', function () { renderLogMap(); });
+  setInterval(function () { renderLogMap(); }, 60000); // the terminator drifts
+
+  document.getElementById('mapPopupClose').onclick = function () {
+    document.getElementById('mapPopup').hidden = true;
+  };
+  initGestures();
+
+  // geo_handoff.js leaves for geo.html only once the host answers; the return is app.html#map with ?lat=&lon=,
+  // which the hash route hands to shown() as `at`.
+  document.getElementById('mapLocateBtn').onclick = function () {
+    MicroFT8Geo.handoff(location.origin + location.pathname + '#map', function (t) {
+      document.getElementById('mapNote').textContent = t;
+    }, 'No internet right now, so your location cannot be read.');
+  };
+
+  loadLogMapBasemap(); // draws as soon as the basemap is in; the data layers follow
+}
+
+// Each time the tab is shown. `opts`, from a link that opened it (page.js, openMap()): layer 'psk' turns the
+// PSKReporter layer on, grid frames that square, at {lat, lon} centres on that point. With none, the map is as
+// it was left. The station's grid, unit and theme may have changed while another tab showed, so it is redrawn.
+function shown(opts) {
+  opts = opts || {};
+  if (opts.layer === 'psk' && !layerState.psk) {
+    layerState.psk = true;
+    refreshLayerBtns();
+  }
+  if (opts.grid) frameGrid(opts.grid);
+  if (opts.at) centreOn(opts.at.lat, opts.at.lon);
   if (layerState.decodes) loadDecodeLocations();
-  loadLogMapBasemap(); // renders as soon as the basemap itself is in, doesn't wait on data layers
-  loadQsoLocations();
-  // A layer that starts off loads on its first tap (the toggles above), so nothing is fetched for it here.
-  if (layerState.pota !== 'off' || layerState.sota !== 'off') loadSpotLocations();
+  if (layerState.qsos) loadQsoLocations();
+  PskrLive.tick();
+  renderLogMap();
+  updateMapNote();
+}
+
+return {
+  init: init, shown: shown, render: renderLogMap, pskWanted: pskWanted, pskChanged: pskChanged,
+  // For the browser tests and the site's captures (webapp/tools/site_shots.mjs): whether the basemap is in,
+  // where the view is, the layers, and the pins as last drawn.
+  drawn: function () { return !!logMapGeo; },
+  pins: function () { return logMapPins; },
+  view: function () { return { lon: logMapCenterLon, lat: logMapCenterLat, zoom: logMapZoom }; },
+  layers: function () { return layerState; },
+  qsoLoadState: function () { return qsoLoadState; }
+};
 })();
-</script>

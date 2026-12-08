@@ -657,7 +657,7 @@ function init() {
 
 return {
   LOG_FETCH_TIMEOUT_MS: LOG_FETCH_TIMEOUT_MS, logFetchJson: logFetchJson, readLogPages: readLogPages,
-  logCursorOf: logCursorOf, logShown: logShown, logLoadedOnce: function () { return logLoadedOnce; },
+  logCursorOf: logCursorOf, qsoEpochMs: qsoEpochMs, logShown: logShown, logLoadedOnce: function () { return logLoadedOnce; },
   logReload: logReload, updateLogFree: updateLogFree, buildAdifRecord: buildAdifRecord, txLogsQso: txLogsQso, kickLogRefresh: kickLogRefresh,
   // For the node tests (test_log_*.js, test_nfer_export.js): the export, the reads and the list's state.
   ADIF_VER: ADIF_VER, adifField: adifField, adifFieldIfSet: adifFieldIfSet, adifBandTag: adifBandTag, adifHeader: adifHeader,

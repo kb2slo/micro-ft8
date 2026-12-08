@@ -31,8 +31,10 @@ var ConfigUi = (function () {
 var prefPending = {};
 var stationCfg = null;  // the newest config reply as the station sent it; null before the first
 function takeConfig(cfg) {
+  var moved = cfg.grid !== lastCfg.grid;
   stationCfg = cfg;
   lastCfg = prefsWithPending(cfg, prefPending);
+  if (moved) mapRedraw();  // the map's own marker and its paths start at the station's grid
   return lastCfg;
 }
 // A write's lines (key=value, one or more) laid over the config now; the returned list ends them (endConfigWrite()).

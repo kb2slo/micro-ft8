@@ -180,7 +180,7 @@ function renderActLine() {
 // the entry (portable/mobile operators, or an earlier bad read). `ts` is
 // re-stamped on *every* such decode, not only one that actually changes the
 // grid -- it means "last heard sending a resolvable grid", which is what
-// map.html's "over the last..." filter needs; stamping it only on a changed
+// the map's "over the last..." filter needs; stamping it only on a changed
 // grid (the first cut of this, 2026-09-22) silently froze it at first-heard
 // for every station whose grid never moves, which is nearly all of them --
 // found from a real phone's decode cache, accumulated over real operating

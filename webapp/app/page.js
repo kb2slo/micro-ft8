@@ -1,5 +1,5 @@
 // The page's core (docs/architecture/webapp.md, Build: The script by area): what app.html's script and every
-// other file share. Toasts and failMsg(), yn(), the app sheet, the tabs and showView(), the config every part
+// other file share. Toasts and failMsg(), yn(), the app sheet, the tabs and showView(), the Map tab's loader, the config every part
 // reads (lastCfg), Operate's pinned regions' layout, the clock sync, radioPost() and the write gate, the display
 // settings and theme, holdRepeat(), and the callsign card's entry points. viewTrack's element is looked up in
 // pageInitTabs(), not as the file loads. APP_BUILD stays in app.html: the build stamps the build id there, in the
@@ -101,16 +101,15 @@ function syncAppSheet() {
 }
 
 // ===================== tabs (the track behind the tab bar) =====================
-// Three panels laid out side by side in #viewTrack (300% wide, each panel
-// 33.3333% = one viewport-width); #viewport clips to one panel at a time. A
+// One panel per tab, side by side in #viewTrack (each one viewport-width);
+// #viewport clips to one panel at a time. A
 // percent transform is relative to the transformed element's own box, so
 // -idx*(100/VIEWS.length)% always lands on panel idx regardless of actual
 // pixel width -- no resize listener needed to keep it correct. Only the tab
 // bar moves it: there is no swipe between tabs (operator decision 2026-10-25),
-// and the switch is instant. Settings is the fourth panel
-// (docs/architecture/webapp.md (Screens)).
+// and the switch is instant (docs/architecture/webapp.md (Screens)).
 
-var VIEWS = ['operate', 'log', 'tools', 'settings'];
+var VIEWS = ['operate', 'log', 'map', 'tools', 'settings'];
 var currentView = 'operate';
 var viewIndex = 0;
 var viewTrack;
@@ -142,8 +141,54 @@ function showView(name) {
   if (name === 'log') QrzUi.qrzRun(false, false);
   if (name === 'tools') ToolsUi.toolsShown();
   if (name === 'tools') PskrLive.tick();
+  if (name === 'map') mapShown();
   if (name === 'settings') SettingsUi.renderSettingsMenu();
 }
+
+// ===================== the Map tab =====================
+// The map's code is map_ui.js (MapUi), which the page does not load until the tab is first opened
+// (docs/architecture/webapp.md, The map): app.html names the file (MAP_SCRIPT), where the build writes its tag.
+// A link that opens the map (a grid link, Show on map, the return from geo.html: app.html's hash route) says
+// what it opens with, which waits here while the code loads.
+var mapOpenWith = null;  // {layer, grid, at}: what the next showing applies
+var mapLoading = false;
+function openMap(opts) {
+  mapOpenWith = opts || null;
+  CallInfo.hide();
+  ToolsUi.closePskrList();
+  showView('map');
+}
+function mapShown() {
+  if (window.MapUi) {
+    var opts = mapOpenWith;
+    mapOpenWith = null;
+    window.MapUi.shown(opts);
+    return;
+  }
+  if (mapLoading) return;
+  mapLoading = true;
+  var note = document.getElementById('mapNote');
+  note.textContent = 'loading the map…';
+  var s = document.createElement('script');
+  s.src = MAP_SCRIPT;
+  s.onload = function () {
+    mapLoading = false;
+    window.MapUi.init();
+    if (currentView === 'map') mapShown();
+  };
+  // Tapping the tab again tries again.
+  s.onerror = function () {
+    mapLoading = false;
+    s.remove();
+    note.textContent = 'The map could not be loaded.';
+  };
+  document.head.appendChild(s);
+}
+// For the page's PSKReporter listener (tools_ui.js): whether the map's layer wants it, and a spot for it.
+function mapPskWanted() { return !!window.MapUi && window.MapUi.pskWanted(); }
+function mapPskChanged() { if (window.MapUi) window.MapUi.pskChanged(); }
+// The station's grid changed (config_ui.js): the map draws from it.
+function mapRedraw() { if (window.MapUi) window.MapUi.render(); }
 // A tab tapped while it shows: Settings goes back to its menu, and QSOs scrolls its list to the top, since
 // it loads as it scrolls and runs long (webapp.md, QSOs), smoothly unless the phone asks for less motion.
 function tabTap(name) {
@@ -448,9 +493,9 @@ function highlightCallInText(text, calls, strong) {
   }).join('');
 }
 
-// Card itself lives in callinfo.js (shared with map.html, operator-
-// requested 2026-09-22: "a common experience any time we select a
-// callsign anywhere in the web app"). It reads the call's QSOs from the station's whole log (qsoLog) and what
+// Card itself lives in callinfo.js (operator-requested 2026-09-22: "a
+// common experience any time we select a callsign anywhere in the web
+// app"), for every tab, the map's pins included. It reads the call's QSOs from the station's whole log (qsoLog) and what
 // the station heard of it (heardLog) itself.
 function showCallInfo(call) {
   if (!call) return;

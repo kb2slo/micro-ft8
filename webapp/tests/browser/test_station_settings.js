@@ -65,13 +65,6 @@ run(async (st) => {
   check('B\'s decode rows show miles and the bearing', rows, (await B.textContent('#opDecodes')).slice(0, 200));
   check('fmtKm() and callinfo.js use miles', await B.evaluate(() => fmtKm(100) === '62 mi'));
 
-  // The map reads the station's unit.
-  const map = await B.context().newPage();
-  await map.goto(st.origin + '/app/map.html');
-  const mapMi = await until(() => map.evaluate(() => typeof distUnit !== 'undefined' && distUnit === 'mi' && fmtKm(100) === '62 mi'), 8000);
-  check('map.html uses miles', mapMi);
-  await map.close();
-
   // A browser that is not paired cannot change them, and is put back.
   const C = await st.browser('C', { relay, paired: false });
   check('C is not paired', !(await C.evaluate(() => !!MicroFT8Pairing.getToken())));

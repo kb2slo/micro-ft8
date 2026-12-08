@@ -2,7 +2,8 @@
 // What the browser keeps between loads (docs/architecture/webapp.md, Build; sidekick.md, Web root): the app's
 // scripts, stylesheet and data, which a page asks for by their content's tag and the station lets it keep. On
 // a copy of the build, so that one script of it can change as the next build's would: a second load of the app
-// asks the station for the page and nothing else of the app; the map's data is kept the same way; and after a
+// asks the station for the page and nothing else of the app; the map's code and data, fetched when its tab is
+// first opened, are kept the same way; and after a
 // build that changed one script, a load fetches that script and no other. Counted from the server's own log,
 // since a file the browser kept is one the station was never asked for.
 'use strict';
@@ -62,14 +63,25 @@ run(async (st) => {
   check('the sidekick\'s own pairing.js is fetched each load, as before',
     st.served.filter((l) => l === 'GET /pairing.js 200').length >= 2);
 
-  // The map draws from five data files. The app has read three of them already, for the card's place names.
-  const mapDrawn = (p) => p.evaluate(() => typeof logMapGeo === 'object' && !!logMapGeo).catch(() => false);
-  const map1 = await load(st, A, 'map.html', mapDrawn);
-  check('the map\'s first load fetches the data the browser does not hold yet',
-    map1.ok && notPage(map1.files).map((f) => f.split('?')[0]).sort().join() === 'ne_110m_lakes.json,ne_110m_land.json', map1.files);
+  // The Map tab's code is fetched when the tab is first opened, and it draws from five data files. The app has
+  // read three of them already, for the card's place names.
+  const mapOpened = () => {
+    let tapped = false;
+    return async (p) => {
+      if (!tapped) {
+        if (!(await booted(p))) return false;
+        await p.click('#tabbar button[data-view=map]');
+        tapped = true;
+      }
+      return p.evaluate(() => !!window.MapUi && MapUi.drawn()).catch(() => false);
+    };
+  };
+  const map1 = await load(st, A, 'app.html', mapOpened());
+  check('the map\'s first opening fetches its code and the data the browser does not hold yet',
+    map1.ok && notPage(map1.files).map((f) => f.split('?')[0]).sort().join() === 'map_ui.js,ne_110m_lakes.json,ne_110m_land.json', map1.files);
   check('each by its tag', notPage(map1.files).every((f) => /\?v=[0-9a-f]{16}$/.test(f)), map1.files);
-  const map2 = await load(st, A, 'map.html', mapDrawn);
-  check('its second draws the map', map2.ok);
+  const map2 = await load(st, A, 'app.html', mapOpened());
+  check('in a later load the tab draws the map', map2.ok);
   check('and fetches none of it', notPage(map2.files).length === 0, notPage(map2.files));
 
   // The next build changed one script: its bytes, so its tag, so the page's reference to it.

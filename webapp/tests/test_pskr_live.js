@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pskr_live.js (docs/architecture/webapp.md, Who hears me): the listener app.html and map.html share, driven with a
+// pskr_live.js (docs/architecture/webapp.md, Who hears me): the listener Tools and the map's layer share, driven with a
 // fake WebSocket, clock, timers and localStorage -- when it connects and stops, the MQTT exchange, a dead socket,
 // back-off, the stored copy both pages read, and a second tab's spots merged in.
 'use strict';
