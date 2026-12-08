@@ -22,6 +22,7 @@
 #include "station_channel.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "hl2_rx_frontend.h"
 #include "hl2_transport.h"
 #include "porta.h"
 #include "porta_out_queue.h"
@@ -152,9 +153,12 @@ static int32_t station_ft4_minus_ft8_hz(void) {
     return band_ft4_minus_ft8_hz(s_station, s_station.band_sel);
 }
 
-// The radio's window holds FT8 and FT4 on this band: a QMX's I/Q while FT4's channel fits it (qmx_iq_channel.h).
-// An HL2 receives one channel today (docs/architecture/hl2.md).
+// The radio's window holds FT8 and FT4 on this band: a QMX's I/Q while FT4's channel fits it (qmx_iq_channel.h),
+// an HL2's receiver while the two dials are close enough (hl2_rx_frontend.h).
 static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
+    if (radio == kStationRadioHl2) {
+        return hl2_iq_channel_refusal(ft4_minus_ft8_hz) == nullptr;
+    }
     return radio == kStationRadioQmx && qmx_iq_channel_refusal(ft4_minus_ft8_hz) == nullptr;
 }
 
@@ -975,13 +979,11 @@ const char *porta_host_config_set(const char *key, const char *value) {
             const bool fit_before = station_both_fit(s_station.radio, band_ft4_minus_ft8_hz(s_station, band));
             if (band >= 0 && band < kStationBandCount && station_listen(after, band) == kStationListenBoth &&
                 !station_both_fit(after.radio, apart_hz) && (listen_key || fit_before)) {
-                if (after.radio != kStationRadioQmx) {
-                    return "the HL2 hears one channel at a time";
-                }
                 static char s_why[112];
-                snprintf(s_why, sizeof s_why,
-                         "FT4's dial would be %+.1f kHz from FT8's on %s; a QMX hears both from -33 to +6 kHz",
-                         apart_hz / 1000.0, kStationBandNames[band]);
+                snprintf(s_why, sizeof s_why, "FT4's dial would be %+.1f kHz from FT8's on %s; %s",
+                         apart_hz / 1000.0, kStationBandNames[band],
+                         after.radio == kStationRadioHl2 ? "an HL2 hears both up to 34 kHz apart"
+                                                         : "a QMX hears both from -33 to +6 kHz");
                 return s_why;
             }
         }

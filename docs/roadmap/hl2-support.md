@@ -30,7 +30,7 @@ Operate FT8 from an iPhone anywhere in the house, asynchronously, on the home st
 ### Receive
 
 * **On transmit, the TX FIFO's recovery flag and count** (address 0's C3) join the receive counters the P4 already logs ([main_board.md](../architecture/main_board.md), **Ethernet**).
-* **As a source of several channels** (epic [u8mc](several-channels.md), Later): four receivers, each on its own band; FT8 and FT4 on one band are two front-end instances on one receiver. The N2ADR receive filter serves every receiver, so it is set for the highest band listened to (as Quisk does), and ADC overload is counted per slot and reported as the source's reason when it rises.
+* **As a source of several channels** (epic [u8mc](several-channels.md), Later): four receivers, each on its own band; FT8 and FT4 on one band are two front-end instances on one receiver, as one receiver does now ([hl2.md](../architecture/hl2.md), **Receive**). The N2ADR receive filter serves every receiver, so it is set for the highest band listened to (as Quisk does), and ADC overload is counted per slot and reported as the source's reason when it rises.
 
 ### Transmit
 
@@ -60,7 +60,7 @@ Every feature the QMX station has, against what the HL2 needs for it. **Fits**: 
 | Feature (QMX today) | On the HL2 | |
 |---|---|---|
 | Decode FT8 from I/Q through the front end | One receiver through the same front end (**Receive**). | Fits (built) |
-| FT4 (receive beside FT8 on a QMX shipped, [decode.md](../architecture/decode.md), **FT4**; replies beside FT8 shipped on a QMX, [autoseq.md](../architecture/autoseq.md), **The slot cycle**; both radios) | Same pipeline; on transmit, BT 1.0. | Fits |
+| FT4 (receive beside FT8 shipped on both radios, [decode.md](../architecture/decode.md), **FT4**; replies beside FT8 shipped on a QMX, [autoseq.md](../architecture/autoseq.md), **The slot cycle**) | Receive: two front ends on the one receiver ([hl2.md](../architecture/hl2.md), **Receive**). On transmit, BT 1.0. | Receive built; transmit fits |
 | Transmit: the QMX makes the tones from `TA` | The P4 makes the waveform and streams it, 381 packets/s on core 0, with no gap allowed (Safety 10). Core 0's headroom while transmitting is unmeasured. | Work ([abkw](#abkw)) |
 | Band change: `FA`, and the QMX's own filters | NCO plus the N2ADR byte, both ours, re-chosen on every band change; its relays click. The receive filter is shared once several receivers run (**Receive**). | Fits (built) |
 | Power and SWR while transmitting (`PC;SW;`, slot bar) | Forward and reverse telemetry through a calibration table. Which word is forward on this unit, and how often telemetry refreshes while keyed, are unread; until calibrated, the watts are Quisk's table, not this unit's. | Work ([abkw](#abkw)) |

@@ -64,8 +64,8 @@ static void send_activity(void * /*ctx*/, int ft4, int64_t slot_idx, int block_m
 
 // Which channels the radio feeds (docs/architecture/decode.md, Channels): the operating band's plan
 // (porta_p4_station_plan(), station_channel.h). FT8 alone, the station's channel in FT8; FT4 alone, the station's
-// channel in FT4 at FT4's dial, on either radio; or FT8 and FT4 beside it, from a QMX's I/Q, FT4's dial this far
-// from FT8's. The main loop works it out each pass; a run of the pipeline is built for one plan and ends when the
+// channel in FT4 at FT4's dial; or FT8 and FT4 beside it, from the one I/Q stream, FT4's dial this far from
+// FT8's. Either radio feeds any of the three. The main loop works it out each pass; a run of the pipeline is built for one plan and ends when the
 // plan changes.
 static constexpr int32_t kNoFt4 = INT32_MIN;          // FT8 alone
 static constexpr int32_t kFt4Alone = INT32_MIN + 1;   // FT4 alone, as the station's channel
@@ -144,25 +144,31 @@ static void decode_audio_task(void * /*arg*/) {
             station_channel.mode = g_protocol;
             pipe_cfg.channels[0] = station_channel;
             hl2_cfg.channels[0] = station_channel;
+            // FT4 beside FT8 if the plan has it.
+            const bool ft4_beside = s_run_plan != kNoFt4 && s_run_plan != kFt4Alone;
+            const ft8_audio_channel_config_t ft4_channel = {
+                .channel = kRxChannel + 1,
+                .mode = &kProtocolFT4,
+                .time_osr = kRxTimeOsr,
+                .freq_osr = kRxFreqOsr,
+                .dial_offset_hz = ft4_beside ? s_run_plan : 0,
+                .station = false,
+            };
+            pipe_cfg.channels[1] = ft4_channel;
+            hl2_cfg.channels[1] = ft4_channel;
+            pipe_cfg.n_channels = hl2_cfg.n_channels = ft4_beside ? 2 : 1;
             if (radio_select_qmx_feeds_decode() && qmx_audio_ready()) {
-                // FT4 beside FT8 if the plan has it.
-                pipe_cfg.n_channels = 1;
-                if (s_run_plan != kNoFt4 && s_run_plan != kFt4Alone) {
-                    pipe_cfg.channels[1] = {
-                        .channel = kRxChannel + 1,
-                        .mode = &kProtocolFT4,
-                        .time_osr = kRxTimeOsr,
-                        .freq_osr = kRxFreqOsr,
-                        .dial_offset_hz = s_run_plan,
-                        .station = false,
-                    };
-                    pipe_cfg.n_channels = 2;
+                if (ft4_beside) {
                     qmx_audio_set_ft4_dial_offset_hz(s_run_plan);
                     ESP_LOGI(TAG, "FT4 beside FT8, its dial %+ld Hz from FT8's", (long)s_run_plan);
                 }
                 cfg = &pipe_cfg;
                 ESP_LOGI(TAG, "QMX UAC streaming; starting decode pipeline in %s", g_protocol->name);
             } else if (radio_select_hl2_feeds_decode() && hl2_audio_ready()) {
+                hl2_audio_set_channels(hl2_cfg.n_channels, ft4_channel.dial_offset_hz);
+                if (ft4_beside) {
+                    ESP_LOGI(TAG, "FT4 beside FT8, its dial %+ld Hz from FT8's", (long)s_run_plan);
+                }
                 cfg = &hl2_cfg;
                 ESP_LOGI(TAG, "HL2 streaming; starting decode pipeline in %s", g_protocol->name);
             } else {

@@ -135,11 +135,23 @@ static StaticStreamBuffer_t s_ring_struct;
 static StreamBufferHandle_t s_ring;
 static EXT_RAM_BSS_ATTR float s_frames[2 * kFramesPerPacket];        // the HL2 task's packet, as floats
 static EXT_RAM_BSS_ATTR float s_zero_frames[2 * kFramesPerPacket];   // a lost packet
+// One front end per channel on the one stream: FT8's, or the station's alone, and FT4's beside it
+// (hl2_rx_frontend.h; docs/architecture/hl2.md, Receive).
 static EXT_RAM_BSS_ATTR iq_frontend_t s_frontend;
+static EXT_RAM_BSS_ATTR iq_frontend_t s_frontend_ft4;
 static EXT_RAM_BSS_ATTR float s_read_frames[2 * 8 * kFramesPerPacket];  // the reader's chunk
 static std::atomic<bool> s_streaming{false};   // samples are arriving; the reader may run
 static std::atomic<uint32_t> s_stream_gen{0};  // bumped at each stream start, so the reader resets the front end
 static uint32_t s_reader_gen = 0;              // ingest task only
+// The channels the pipeline's run asks for (hl2_audio_set_channels()): FT4's dial minus FT8's while FT4 is heard
+// beside it, and the NCO's place against the dial that goes with it, which the HL2 task tunes to.
+constexpr int32_t kNoFt4Beside = INT32_MIN;
+static std::atomic<int32_t> s_ft4_offset_hz{kNoFt4Beside};
+static std::atomic<int32_t> s_nco_shift_hz{0};
+static std::atomic<uint32_t> s_channels_request{0};  // bumped by each run
+static uint32_t s_reader_request = UINT32_MAX;       // ingest task only: the request the front ends are set up for
+static bool s_ft8_ready = false;
+static bool s_ft4_ready = false;
 static std::atomic<uint32_t> s_frontend_us{0};
 static std::atomic<uint32_t> s_ring_drops{0};  // packets with no room in the ring
 static std::atomic<uint32_t> s_dial_hz{0};     // the station's dial: the receiver's NCO
@@ -329,10 +341,11 @@ static void stream(int sock, const sockaddr_in& hl2)
 {
     Hl2Register config{}, nco{}, lna{};
     uint32_t dial = s_dial_hz.load();
+    int32_t shift = s_nco_shift_hz.load();  // the NCO against the dial: off it while FT4 beside FT8 needs it
     hl2_config_register(Hl2RxRate::Rate48k, 1, &config, hl2_n2adr_receive_filters(dial));
     int lna_db = kLnaStartDb;
     hl2_lna_register(lna_db, &lna);
-    if (!hl2_nco_register(0, dial, &nco)) {
+    if (!hl2_nco_register(0, static_cast<uint32_t>(static_cast<int64_t>(dial) + shift), &nco)) {
         ESP_LOGE(TAG, "dial %lu Hz is outside the HL2's range; not streaming", (unsigned long)dial);
         vTaskDelay(pdMS_TO_TICKS(1000));
         return;
@@ -399,14 +412,17 @@ static void stream(int sock, const sockaddr_in& hl2)
         }
         ring_write_packet(s_frames);
         const uint32_t want = s_dial_hz.load(std::memory_order_relaxed);
-        if (want != dial) {  // the band changed: retune and refilter from the next control packet on
+        const int32_t want_shift = s_nco_shift_hz.load(std::memory_order_relaxed);
+        if (want != dial || want_shift != shift) {
+            // The band or its channels changed: retune and refilter from the next control packet on.
             dial = want;
-            if (!hl2_nco_register(0, want, &nco)) {
+            shift = want_shift;
+            if (!hl2_nco_register(0, static_cast<uint32_t>(static_cast<int64_t>(want) + shift), &nco)) {
                 ESP_LOGE(TAG, "dial %lu Hz is outside the HL2's range; NCO kept", (unsigned long)want);
             }
             hl2_config_register(Hl2RxRate::Rate48k, 1, &config, hl2_n2adr_receive_filters(want));
-            ESP_LOGI(TAG, "N2ADR filters 0x%02x for %lu Hz", (unsigned)((config.value >> 17) & 0x7F),
-                     (unsigned long)want);
+            ESP_LOGI(TAG, "NCO %lu Hz, N2ADR filters 0x%02x for %lu Hz", (unsigned long)nco.value,
+                     (unsigned)((config.value >> 17) & 0x7F), (unsigned long)want);
         }
         for (const Hl2Status& s : pkt.status) {
             hl2_apply_status(s, &tel);
@@ -466,13 +482,6 @@ static void hl2_task(void* /*arg*/)
         vTaskDelete(nullptr);
         return;
     }
-    // The front end's design calls libm (soft double), so it runs here, before any stream, on this task's stack.
-    if (iq_frontend_init(&s_frontend, &kHl2RxFrontendConfig) != IQ_FRONTEND_OK) {
-        ESP_LOGE(TAG, "I/Q front end init failed: the HL2 cannot be decoded");
-        debug_log_line("HL2 I/Q front end init failed; no HL2 decode this boot");
-    }
-    ESP_LOGI(TAG, "I/Q front end ready, NCO %.3f Hz above the LO; stack %u bytes free", iq_frontend_nco_hz(&s_frontend),
-             (unsigned)uxTaskGetStackHighWaterMark(nullptr));
     const int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     const int on = 1;
     timeval timeout = {0, kRecvTimeoutMs * 1000};
@@ -611,17 +620,59 @@ uint32_t hl2_audio_take_frontend_us(void* /*ctx*/)
     return s_frontend_us.exchange(0, std::memory_order_relaxed);
 }
 
-// One receiver is one channel: the pipeline asks for one.
+void hl2_audio_set_channels(int n_channels, int32_t ft4_dial_offset_hz)
+{
+    const bool beside = n_channels > 1 && hl2_iq_channel_refusal(ft4_dial_offset_hz) == nullptr;
+    s_ft4_offset_hz.store(beside ? ft4_dial_offset_hz : kNoFt4Beside);
+    s_nco_shift_hz.store(beside ? hl2_iq_nco_shift_hz(ft4_dial_offset_hz) : 0);
+    s_channels_request.fetch_add(1);
+}
+
+// Sets the front ends up for the channels the run asked for, if they are not already, and empties them for a new
+// stream. Both are set up together, so they decimate in step and each read gives each channel the same count.
+// Ingest task.
+static void ensure_frontends(void)
+{
+    const uint32_t gen = s_stream_gen.load();
+    const uint32_t request = s_channels_request.load();
+    if (request != s_reader_request) {
+        const int32_t ft4_offset = s_ft4_offset_hz.load();
+        const int32_t shift = s_nco_shift_hz.load();
+        iq_frontend_config_t config = kHl2RxFrontendConfig;
+        config.center_hz = hl2_iq_channel_center_hz(0, shift);
+        s_ft8_ready = iq_frontend_init(&s_frontend, &config) == IQ_FRONTEND_OK;
+        s_ft4_ready = false;
+        if (ft4_offset != kNoFt4Beside) {
+            config.center_hz = hl2_iq_channel_center_hz(ft4_offset, shift);
+            s_ft4_ready = iq_frontend_init(&s_frontend_ft4, &config) == IQ_FRONTEND_OK;
+            ESP_LOGI(TAG, "front ends %.0f Hz (the dial's) and %.0f Hz (FT4's) from the NCO, the NCO %+ld Hz from the dial: %s",
+                     hl2_iq_channel_center_hz(0, shift), config.center_hz, (long)shift,
+                     s_ft8_ready && s_ft4_ready ? "ok" : "init failed");
+        }
+        if (!s_ft8_ready) {
+            ESP_LOGE(TAG, "I/Q front end init failed: the HL2 cannot be decoded");
+            debug_log_line("HL2 I/Q front end init failed; no HL2 decode");
+        }
+    } else if (gen != s_reader_gen) {
+        iq_frontend_reset(&s_frontend);  // a new stream: no filter history from the last one
+        if (s_ft4_ready) {
+            iq_frontend_reset(&s_frontend_ft4);
+        }
+    }
+    s_reader_request = request;
+    s_reader_gen = gen;
+}
+
+// One receiver, one or two channels: the dial's, and FT4's beside FT8 from the same I/Q.
 int hl2_audio_read_ft8_samples(void* /*ctx*/, float* const* outs, int n_channels, int max_samples)
 {
-    if (!s_ring || !outs || n_channels != 1 || max_samples <= 0) {
+    if (!s_ring || !outs || n_channels < 1 || n_channels > 2 || max_samples <= 0) {
         return 0;
     }
     float* out = outs[0];
-    const uint32_t gen = s_stream_gen.load();
-    if (gen != s_reader_gen) {
-        iq_frontend_reset(&s_frontend);  // a new stream: no filter history from the last one
-        s_reader_gen = gen;
+    ensure_frontends();
+    if (!s_ft8_ready) {
+        return 0;
     }
     size_t frames = sizeof s_read_frames / kFrameBytes;
     while (frames > 1 && iq_frontend_output_capacity(&s_frontend, frames) > static_cast<size_t>(max_samples)) {
@@ -632,8 +683,24 @@ int hl2_audio_read_ft8_samples(void* /*ctx*/, float* const* outs, int n_channels
         return 0;
     }
     const int64_t t0 = esp_timer_get_time();
-    const int n = iq_frontend_process(&s_frontend, s_read_frames, got / kFrameBytes, out,
-                                      static_cast<size_t>(max_samples));
+    int n = iq_frontend_process(&s_frontend, s_read_frames, got / kFrameBytes, out,
+                                static_cast<size_t>(max_samples));
+    if (n_channels > 1) {
+        const int n4 = s_ft4_ready ? iq_frontend_process(&s_frontend_ft4, s_read_frames, got / kFrameBytes, outs[1],
+                                                         static_cast<size_t>(max_samples))
+                                   : 0;
+        if (!s_ft4_ready && n > 0) {
+            memset(outs[1], 0, static_cast<size_t>(n) * sizeof(float));  // silence, in step with the dial's channel
+        } else if (n4 != n) {
+            // Set up together, they decimate in step; a mismatch would slide one channel against the other.
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                ESP_LOGE(TAG, "FT4 channel gave %d samples to the dial's %d", n4, n);
+            }
+            if (n4 < n) n = n4;
+        }
+    }
     s_frontend_us.fetch_add(static_cast<uint32_t>(esp_timer_get_time() - t0), std::memory_order_relaxed);
     return n > 0 ? n : 0;
 }
