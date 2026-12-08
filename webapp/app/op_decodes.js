@@ -512,16 +512,20 @@ function openDvPanel(pillId) {
   (sheet.querySelector('.dvfopt[aria-checked=true]') || sheet.querySelector('.dvfopt')).focus({ preventScroll: true });
 }
 // Under the Decodes bar, as wide as it, the caret at the open pill's middle. The bar's place moves with
-// the slot bar and the activation line, so this runs on open and on a resize or a rotation.
+// the slot bar and the activation line, so this runs on open and on a resize or a rotation. A panel that
+// names its own bar (the CQ row's, `bar`) hangs from that one, and one that rises (`up`) sits above its bar.
 function placeDvPanel() {
   if (!dvOpen) return;
-  var bar = document.getElementById('dvBar').getBoundingClientRect();
+  var own = !!dvOpen.panel.bar;
+  var bar = document.getElementById(dvOpen.panel.bar || 'dvBar').getBoundingClientRect();
   var pill = dvOpen.pill.getBoundingClientRect();
+  var inset = own ? 0 : 8;  // the Decodes bar runs edge to edge; the CQ row is already inside the page's margin
   var st = dvOpen.sheet.style;
-  st.setProperty('--dvf-top', Math.round(bar.bottom) + 'px');
-  st.setProperty('--dvf-left', Math.round(bar.left + 8) + 'px');
-  st.setProperty('--dvf-width', Math.round(bar.width - 16) + 'px');
-  st.setProperty('--dvf-caret', Math.round(pill.left + pill.width / 2 - bar.left - 8) + 'px');
+  if (dvOpen.panel.up) st.setProperty('--dvf-bottom', Math.round(window.innerHeight - bar.top) + 'px');
+  else st.setProperty('--dvf-top', Math.round(bar.bottom) + 'px');
+  st.setProperty('--dvf-left', Math.round(bar.left + inset) + 'px');
+  st.setProperty('--dvf-width', Math.round(bar.width - 2 * inset) + 'px');
+  st.setProperty('--dvf-caret', Math.round(pill.left + pill.width / 2 - bar.left - inset) + 'px');
 }
 // Whether a tap landed on the pill, which sits under the open panel's clear layer.
 function dvTapOnPill(ev, pill) {
@@ -534,7 +538,8 @@ function closeDvPanel(apply) {
   dvOpen = null;
   if (apply) {
     o.panel.apply(dvRows(o.sheet));
-    saveDecodeView(); renderDecodeControls(); renderDecodes(true);
+    // A panel with a bar of its own is not the decode list's: it has nothing of decodeView to keep or redraw.
+    if (!o.panel.bar) { saveDecodeView(); renderDecodeControls(); renderDecodes(true); }
   }
   o.sheet.hidden = true;
   o.sheet.classList.remove('open');

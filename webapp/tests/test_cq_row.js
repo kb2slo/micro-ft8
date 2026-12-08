@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// The CQ row's channel (docs/architecture/webapp.md, The CQ row): app.html's own cqChannels(), cqChannelFor(),
-// cqCallBody(), cqStatusText() and slotBarsModel(). Call CQ names a channel, its mode and dial in Hz, as the
-// main board does (porta_proto_parse_cq_body()); it calls on the channels listened to (listenedChannels()); the
-// status line names the mode while there are two, and an FT4 CQ's periods; the slot bar counts the armed TX's
-// mode's slots.
+// The CQ row (docs/architecture/webapp.md, The CQ row): op_queue.js's own cqChannels(), cqChannelFor(),
+// cqCallShown(), cqCallBody(), cqSendsChoices() and cqStatusText(), and op_clock.js's slotBarsModel(). A call
+// button names a channel, its mode and its dial in Hz, as the main board does (porta_proto_parse_cq_body());
+// there is one for each channel listened to (listenedChannels()), and none once a CQ is queued; the chooser
+// offers a plain CQ, the named modifiers and any other; the status line says an FT4 CQ's periods; the slot bar
+// counts the armed TX's mode's slots.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -11,7 +12,10 @@ const path = require('path');
 const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
-const ctx = vm.createContext({});
+const ctx = vm.createContext({ lastCfg: {} });
+// The modifiers Type offers by name (CQ_MOD_PRESETS): settings_ui.js, loaded whole after app_name.js, as the page
+// loads them.
+['app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ctx));
 // The real band table, and bandFreq(), which reads a bandN override from CONFIG.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'bands.js'), 'utf8'), ctx);
 vm.runInContext('var SLOT_MS = 15000; var QMX_FT4_BESIDE_MIN_HZ = -33000, QMX_FT4_BESIDE_MAX_HZ = 6000;' +
@@ -39,14 +43,31 @@ assert.deepStrictEqual(plain(ctx.cqChannels({ band_sel: B40, listen3: '3' })),
 assert.deepStrictEqual(plain(ctx.cqChannels({ band_sel: B20, band5: '14075.5', listen5: '1' })),
                        [{ mode: 'FT8', dial_hz: 14075500 }], "a band's own dial, as the main board sets it");
 
-// The chosen mode falls back to FT8 when FT4 is not listened to.
+// Each mode's button calls on its own channel, and on no other.
 const both = { band_sel: B20, listen5: '3' };
-assert.strictEqual(ctx.cqChannelFor(both, 'FT4').mode, 'FT4');
-assert.strictEqual(ctx.cqChannelFor({ band_sel: B20, listen5: '1' }, 'FT4').mode, 'FT8',
-                   'a remembered FT4 calls in FT8 once FT4 is not listened to');
-assert.deepStrictEqual(plain(ctx.cqChannelFor({ band_sel: '7', listen7: '2' }, 'FT8')), { mode: 'FT4', dial_hz: 21140000 },
-                       'FT4 alone on 15 m: the CQ calls in FT4 at 21.140 MHz');
+assert.deepStrictEqual(plain(ctx.cqChannelFor(both, 'FT8')), { mode: 'FT8', dial_hz: 14074000 });
+assert.deepStrictEqual(plain(ctx.cqChannelFor(both, 'FT4')), { mode: 'FT4', dial_hz: 14080000 });
+assert.strictEqual(ctx.cqChannelFor({ band_sel: B20, listen5: '1' }, 'FT4'), null, 'FT4 not listened to: no FT4 channel');
+assert.deepStrictEqual(plain(ctx.cqChannelFor({ band_sel: '7', listen7: '2' }, 'FT4')), { mode: 'FT4', dial_hz: 21140000 },
+                       'FT4 alone on 15 m: its CQ calls at 21.140 MHz');
+assert.strictEqual(ctx.cqChannelFor({ band_sel: '7', listen7: '2' }, 'FT8'), null, 'FT4 alone: no FT8 channel');
 assert.strictEqual(ctx.cqChannelFor({}, 'FT8'), null, 'no channel before the first config');
+
+// The call buttons: one for each mode listened to, none once a CQ is queued.
+assert.deepStrictEqual(plain(ctx.cqCallShown({ band_sel: B20, listen5: '1' }, false)), { FT8: true, FT4: false }, 'FT8 alone: CQ FT8');
+assert.deepStrictEqual(plain(ctx.cqCallShown({ band_sel: '7', listen7: '2' }, false)), { FT8: false, FT4: true }, 'FT4 alone: CQ FT4');
+assert.deepStrictEqual(plain(ctx.cqCallShown(both, false)), { FT8: true, FT4: true }, 'both: CQ FT8 and CQ FT4');
+assert.deepStrictEqual(plain(ctx.cqCallShown(both, true)), { FT8: false, FT4: false }, 'a CQ queued: neither');
+assert.deepStrictEqual(plain(ctx.cqCallShown({}, false)), { FT8: true, FT4: false }, 'before the first config: one, to say No band yet');
+
+// The chooser: a plain CQ, the modifiers Settings › Station's Type names, and any other, one of them marked.
+const choices = (mod) => plain(ctx.cqSendsChoices({ cq_mod: mod })).map((r) => [r.mod, r.label, r.on]);
+assert.deepStrictEqual(choices(''), [['', 'CQ', true], ['DX', 'CQ DX', false], ['POTA', 'CQ POTA', false],
+  ['SOTA', 'CQ SOTA', false], ['QRP', 'CQ QRP', false], ['*', 'Other\u2026', false]], 'a plain CQ');
+assert.deepStrictEqual(choices('pota').filter((r) => r[2]), [['POTA', 'CQ POTA', true]], 'a named modifier, in any case');
+assert.deepStrictEqual(choices('HI').filter((r) => r[2]), [['*', 'CQ HI', true]], "any other shows as the last row's own text");
+assert.strictEqual(plain(ctx.cqSendsChoices({})).length, (src.split('<div id=cqSendsSheet')[1].split('</div>\n</div>')[0].match(/class=dvfopt/g) || []).length,
+                   "a row in the sheet's markup for each choice");
 
 // The body the sidekick takes.
 assert.strictEqual(ctx.cqCallBody({ mode: 'FT4', dial_hz: 14080000 }), 'FT4 14080000');
@@ -118,7 +139,9 @@ assert.strictEqual(two[0].frac.toFixed(3), (7600 / 15000).toFixed(3), "FT8's bar
 assert.strictEqual(two[1].frac.toFixed(3), (100 / 7500).toFixed(3), "FT4's over 7.5 s");
 assert.strictEqual(two[1].parity, Math.floor(T / 7500) % 2, "FT4's parity counts its own periods");
 
-// The mode button sits before Call CQ in the row.
-const row = src.indexOf('<div id=opCqRow>');
-assert(row > 0 && src.indexOf('id=cqModeBtn', row) < src.indexOf('id=cqCallBtn', row), 'the mode button, then Call CQ');
+// The row's markup: the CQ's text is the chooser's button, then CQ FT8 before CQ FT4, and no gear.
+const row = src.slice(src.indexOf('<div id=opCqRow>'), src.indexOf('<div id=opTriesEdit'));
+assert(row.indexOf('id=cqSendsBtn') > 0 && row.indexOf('id=cqSendsBtn') < row.indexOf('id=cqCallFt8')
+  && row.indexOf('id=cqCallFt8') < row.indexOf('id=cqCallFt4'), 'the text, then CQ FT8, then CQ FT4');
+assert(!/cqSettingsBtn|cqModeBtn|cqCallBtn/.test(src), 'no gear, mode button or Call CQ');
 console.log('PASS: CQ row');

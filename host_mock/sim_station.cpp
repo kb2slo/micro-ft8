@@ -88,7 +88,6 @@ static void seed_config(const TestData& td)
     g_cfg["qrz_book"] = "";
     g_cfg["qrz_live"] = "";
     g_cfg["dist_unit"] = "km";
-    g_cfg["cq_mode"] = "FT8";
     g_cfg["show_bearing"] = "0";
     g_cfg["queue_marks"] = "1";
     g_cfg["worked_marks"] = "1";

@@ -215,7 +215,6 @@ enum class StationKey {
     QrzBook,
     QrzLive,
     DistUnit,
-    CqMode,
     ShowBearing,
     QueueMarks,
     WorkedMarks,
@@ -251,7 +250,6 @@ StationKey key_from_name(const std::string& name)
     if (name == "qrz_book") return StationKey::QrzBook;
     if (name == "qrz_live") return StationKey::QrzLive;
     if (name == "dist_unit") return StationKey::DistUnit;
-    if (name == "cq_mode") return StationKey::CqMode;
     if (name == "show_bearing") return StationKey::ShowBearing;
     if (name == "queue_marks") return StationKey::QueueMarks;
     if (name == "worked_marks") return StationKey::WorkedMarks;
@@ -288,8 +286,6 @@ const char* pref_check(StationKey key, const std::string& v)
         }
         case StationKey::DistUnit:
             return v == "km" || v == "mi" ? nullptr : "units are km or mi";
-        case StationKey::CqMode:
-            return v == "FT8" || v == "FT4" ? nullptr : "the CQ mode is FT8 or FT4";
         case StationKey::ShowBearing:
         case StationKey::QueueMarks:
         case StationKey::WorkedMarks:
@@ -411,7 +407,6 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
         case StationKey::QrzBook:
         case StationKey::QrzLive:
         case StationKey::DistUnit:
-        case StationKey::CqMode:
         case StationKey::ShowBearing:
         case StationKey::QueueMarks:
         case StationKey::WorkedMarks:
@@ -428,7 +423,6 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
             if (key == StationKey::QrzBook) io->qrz_book = trim_upper_copy(v);
             if (key == StationKey::QrzLive) io->qrz_live = v;
             if (key == StationKey::DistUnit) io->dist_unit = v;
-            if (key == StationKey::CqMode) io->cq_mode = v;
             if (key == StationKey::ShowBearing) io->show_bearing = (v == "1");
             if (key == StationKey::QueueMarks) io->queue_marks = (v == "1");
             if (key == StationKey::WorkedMarks) io->worked_marks = (v == "1");
@@ -595,7 +589,6 @@ std::string station_serialize(const StationSettings& in)
     put_str(out, "qrz_book", in.qrz_book);
     put_str(out, "qrz_live", in.qrz_live);
     put_str(out, "dist_unit", in.dist_unit);
-    put_str(out, "cq_mode", in.cq_mode);
     put_int(out, "show_bearing", in.show_bearing ? 1 : 0);
     put_int(out, "queue_marks", in.queue_marks ? 1 : 0);
     put_int(out, "worked_marks", in.worked_marks ? 1 : 0);

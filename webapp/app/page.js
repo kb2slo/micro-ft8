@@ -277,7 +277,7 @@ function enableWrites(on) {
   document.getElementById('opRadioUse').disabled = !on;
   document.getElementById('opTune').disabled = !on;
   document.getElementById('rbStop').disabled = !on;
-  ['cqModeBtn', 'cqCallBtn', 'cqParityBtn', 'cqTriesBtn', 'cqCancelBtn',
+  ['cqCallFt8', 'cqCallFt4', 'cqParityBtn', 'cqTriesBtn', 'cqCancelBtn',
    'triesDown', 'triesUp', 'triesDefault', 'triesEnd'].forEach(function (id) {
     document.getElementById(id).disabled = !on;
   });
@@ -338,7 +338,6 @@ function applyStationPrefs(cfg, quiet) {
   document.getElementById('dist_unit').value = distUnit;
   if (dvOpen && dvOpen.panel === DV_PANELS.dvRows) dvOpen.panel.fill(dvRows(dvOpen.sheet));
   document.getElementById('pskr_report').value = cfg.pskr_report === '1' ? '1' : '0';
-  if (cfg.cq_mode === 'FT8' || cfg.cq_mode === 'FT4') cqMode = cfg.cq_mode;
   if (changed && !quiet) {
     // Cheap, already-in-memory data; Log rows already on screen don't retroactively update.
     renderDecodeControls();

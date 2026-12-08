@@ -24,7 +24,7 @@ struct Member {
 const Member kStationStrings[] = {
     {"call", "call"},         {"grid", "grid"},         {"comment1", "comment1"}, {"act_refs", "act_refs"},
     {"cq_mod", "cq_mod"},     {"qrz_key", "qrz_key"},   {"qrz_book", "qrz_book"}, {"qrz_live", "qrz_live"},
-    {"dist_unit", "dist_unit"}, {"cq_mode", "cq_mode"},
+    {"dist_unit", "dist_unit"},
 };
 const Member kStationInts[] = {
     {"tries", "tries"}, {"cq_tries", "cq_tries"}, {"offset_hz", "offset"}, {"gps_baud", "gps_baud"},
@@ -351,7 +351,6 @@ void station_file_put(StationFile* file, const char* radio, const StationSetting
     set_string(station, "qrz_book", in.qrz_book);
     set_string(station, "qrz_live", in.qrz_live);
     set_string(station, "dist_unit", in.dist_unit);
-    set_string(station, "cq_mode", in.cq_mode);
     set_bool(station, "show_bearing", in.show_bearing);
     set_bool(station, "queue_marks", in.queue_marks);
     set_bool(station, "worked_marks", in.worked_marks);
