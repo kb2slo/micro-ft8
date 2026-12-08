@@ -57,6 +57,9 @@ run(async (st) => {
   // Settings' active bands: two ticks off in quick succession.
   await A.settings('radio');
   await A.waitForSelector('#bandList .bandactive[data-n="40"]');
+  // The line under the radio select names the radio the bands are kept for (the station's radio_id).
+  check('Radio & bands names the radio its settings are kept for',
+    /kept for this radio: .*0123-ABCD\.$/.test(await A.evaluate(() => document.getElementById('radioKept').textContent)));
   const ticks = () => ['40', '30'].map((n) => document.querySelector('#bandList .bandactive[data-n="' + n + '"]').checked ? 1 : 0).join('');
   check('40 m and 30 m start ticked', (await A.evaluate(ticks)) === '11');
   await A.click('#bandList label:has(.bandactive[data-n="40"])');

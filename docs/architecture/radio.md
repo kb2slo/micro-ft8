@@ -37,6 +37,16 @@ Once IQ mode is settled at a link-up (above), the backend reads the radio's sett
 * **The settings go to the app in the main board's config reply** (`radio_control_get_config()`, formatted by `radio_config_format()`, host-tested): `radio_model`, `radio_bands`, `radio_band_tx`, `radio_ptt`, `radio_ptt_serial` and each setting read (`radio_tune_pct`), absent until this radio's read has finished. Settings › Amplifier checks the PTT outputs against how the amp is keyed ([webapp.md](webapp.md), **Settings › Amplifier: the PTT check**). Settings › Radio & bands offers only the radio's bands, and Operate's band grid only the active ones among them ([webapp.md](webapp.md), **Band and frequency**).
 * **The bands bound what is offered, not what may transmit** (maintainer, 2026-11-15). A band whose Transmit is DISABLED in the radio is refused by the radio itself, so the main board adds no transmit block of its own. Which bands transmit stays the operator's, in the radio (**Setting the PTT outputs**).
 
+## The radio's identity
+
+The station keeps each radio's bands and amplifier settings in a section of the settings file named for the radio ([main_board.md](main_board.md), **The settings file**). What a QMX is named by, the first of these it gives (`radio_identity_tick()`, `poe_p4/main/radio_identity.cpp`, once its settings have been read at link-up):
+
+1. **Its answer to `UI;`,** sent with `VN;` (`qmx_query_version()`): 4 to 32 printable characters with no space (`cat_reply_parser`).
+2. **Its USB serial number,** from its device descriptor (`note_usb_serial()`, `qmx_transport.cpp`).
+3. **Its model,** from the band table's version (**The QMX's settings, read at link-up**), when half a second after the firmware version there is neither. A model tells a QMX from a QMX+ but not two of one model apart, which then share a section.
+
+**Unproven:** whether a QMX answers `UI;` or carries a USB serial number has not been seen on one; the fall to the model is what makes that safe. The console says which was used (`radio is "<identity>" (<source>)`, and `QMX USB serial number: <it|none>` at attach), and [TEST_PLAN.md](../TEST_PLAN.md) **Pending** holds the check. Until a radio is named, the station works from the section last in use, so a radio swapped for another runs on the first one's bands for the second or so before its own are read, and the dial is set again once they are (`porta_p4_radio_identified()`).
+
 ## Setting the PTT outputs
 
 Settings › Amplifier's **Set the radio's PTT outputs** (`POST /api/radio/ptt`, the `RADIO_SET_PTT` action, `porta_host_radio_set_ptt()`) writes the radio's own settings with the Menu Manager, as its menu would: on every band whose Transmit is ENABLED, the chosen TX PTT output ENABLED and the other three DISABLED (an RX one would key the amp on receive), and Serial 6 on PTT DISABLED. The sequence is `qmx_menu_write.h` (host-tested); `radio_control_qmx.cpp` runs it in the main loop in place of the read.

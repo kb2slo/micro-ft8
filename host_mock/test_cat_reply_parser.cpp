@@ -181,6 +181,21 @@ int main()
     feed(&parser, "SW140;");
     cat_reply_parser_reset(&parser);
     expect(strcmp(parser.vn, "1_04_004"), 0, "reset keeps the firmware version");
+
+    // UI: who the radio is, kept and forgotten as the version is. A radio that does not know the
+    // command answers "?;", which is none.
+    expect(parser.ui[0], 0, "no identity before UI answers");
+    feed(&parser, "?;");
+    expect(parser.ui[0], 0, "an unknown command's answer is no identity");
+    feed(&parser, "UI;");
+    feed(&parser, "UI12;");
+    expect(parser.ui[0], 0, "an empty or short answer is no identity");
+    feed(&parser, "UI0123-ABCD;");
+    expect(strcmp(parser.ui, "0123-ABCD"), 0, "UI reply is the identity");
+    feed(&parser, "UI01 23;");
+    expect(strcmp(parser.ui, "0123-ABCD"), 0, "an answer with a space in it keeps the last");
+    cat_reply_parser_reset(&parser);
+    expect(strcmp(parser.ui, "0123-ABCD"), 0, "reset keeps the identity");
     feed(&parser, "VN;");
     expect(strcmp(parser.vn, "1_04_004"), 0, "an empty VN is ignored");
     feed(&parser, "VN1_04_0 04;");
@@ -191,6 +206,7 @@ int main()
     expect(strcmp(parser.vn, "1_04_005"), 0, "a later VN replaces it");
     cat_reply_parser_forget_version(&parser);
     expect(parser.vn[0], 0, "forget clears the version");
+    expect(parser.ui[0], 0, "and the identity");
 
     // MM: a Menu Manager value, counted; "?;": a refusal, counted. Neither count is reset.
     {

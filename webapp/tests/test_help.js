@@ -123,8 +123,9 @@ check('the email carries the shared settings and the section of the radio in use
   assert.deepStrictEqual(e.station, file.station);
   assert.strictEqual(e.app, 'micro-FT8');
   // Once a radio has said who it is, the file names it.
-  const named = Object.assign({}, file, { last_radio: 'hl2' });
-  assert.deepStrictEqual(Object.keys(emailSettings(named).radios), ['hl2']);
+  const named = Object.assign({}, file, { last_radio: { qmx: 'qmx:0123-ABCD', hl2: 'hl2' } });
+  named.radios = Object.assign({ 'qmx:0123-ABCD': { band_sel: '40m' } }, file.radios);
+  assert.deepStrictEqual(Object.keys(emailSettings(named).radios), ['qmx:0123-ABCD']);
   const body = new URLSearchParams(helpEmail(versions, 'QMX', file).split('?')[1]).get('body');
   const at = body.indexOf('Station settings:\n');
   assert(at > 0, body);

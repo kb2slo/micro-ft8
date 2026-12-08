@@ -149,6 +149,28 @@ function radioReportText(name, cfg) {
   return /\(.+\)$/.test(fw) || !name ? fw : name + ' ' + fw;
 }
 
+// Settings › Radio & bands: which radio the bands and amplifier settings on these pages are kept for
+// (webapp.md, Settings; main_board.md, The settings file). radio_id is the section in use: "qmx:<identity>"
+// once the radio has said who it is, its kind alone before. An identity that is the radio's model is one
+// the radio fell back to, and tells a QMX from a QMX+ but not two of one model apart. Pure, so
+// webapp/tests/test_radio_kept.js runs it.
+function radioKeptText(cfg) {
+  var id = String(cfg.radio_id || ''), at = id.indexOf(':');
+  if (!id) return '';
+  if (String(cfg.radio) === '6') return 'Bands and amplifier settings are kept apart for the HL2.';
+  if (at < 0) return 'Bands and amplifier settings are kept for each radio. This one has not said which it is yet.';
+  var name = id.slice(at + 1), model = String(cfg.radio_model || '');
+  if (model && name === model.replace(/[^0-9A-Za-z._+-]/g, '')) {
+    return 'Bands and amplifier settings are kept for this model of radio: ' + model + '.';
+  }
+  return 'Bands and amplifier settings are kept for this radio: ' + (model ? model + ' \u00b7 ' : '') + name + '.';
+}
+function renderRadioKept(cfg) {
+  var el = document.getElementById('radioKept'), text = radioKeptText(cfg);
+  if (el.textContent !== text) el.textContent = text;
+  el.hidden = !text;
+}
+
 // The ways to get help (webapp.md, Settings › Help & about). GitHub is one link, to its choice of a bug
 // report or a feature: the form's fields are not filled from the link, since the GitHub app on a phone
 // drops them (maintainer, 2026-11-25), so the report's versions are copied from the page. The email carries
@@ -187,9 +209,9 @@ function settingsFileName(file, now) {
   var call = String(file.station.call || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return 'micro-ft8-' + (call ? call + '-' : '') + now.toISOString().slice(0, 10).replace(/-/g, '') + '.json';
 }
-// The radio in use is the one the file names: its last radio, or before a radio has said who it is, its kind.
+// The radio in use is the one the file names: the last radio of the kind chosen, or before one has said who it is, the kind.
 function emailSettings(file) {
-  var key = file.last_radio || file.station.radio, radios = {};
+  var kind = file.station.radio, key = (file.last_radio && file.last_radio[kind]) || kind, radios = {};
   if (file.radios && file.radios[key]) radios[key] = file.radios[key];
   var out = {};
   Object.keys(file).forEach(function (k) { out[k] = k === 'radios' ? radios : file[k]; });
@@ -923,6 +945,7 @@ function updateNetInfo(cfg) {
   document.getElementById('netHostVersion').textContent = FwUpdates.versionText(cfg.host_fw_version) || '—';
   document.getElementById('updInstalled').textContent = UpdatesUi.installedText(cfg);
   renderHelp(cfg);
+  renderRadioKept(cfg);
   var isStation = mode === 'station';
   document.getElementById('netForget').hidden = !isStation;
   document.getElementById('netModeSwitch').hidden = !isStation;
@@ -1218,7 +1241,7 @@ return {
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
-  versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
+  radioKeptText: radioKeptText, versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
   settingsFileName: settingsFileName, emailSettings: emailSettings, HELP_MAIL_MAX: HELP_MAIL_MAX, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
   waitForSetupPage: waitForSetupPage, updateNetInfo: updateNetInfo, apDefaultName: function () { return apDefaultName; },

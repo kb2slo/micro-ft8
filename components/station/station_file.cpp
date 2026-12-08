@@ -376,14 +376,57 @@ void station_file_put(StationFile* file, const char* radio, const StationSetting
     set_bool(amp, "prime_on_band_change", in.amp_prime_on_band_change);
 }
 
-void station_file_switch_radio(StationFile* file, const char* from, const char* to, StationSettings* io,
-                               const char* written_by)
+std::string station_radio_section_of(int radio, const std::string& identity)
 {
-    if (!file || !io) {
+    std::string name;
+    for (char c : identity) {
+        const bool ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' ||
+                        c == '_' || c == '.' || c == '+';
+        if (ok && name.size() < 32) {
+            name += c;
+        }
+    }
+    return name.empty() ? "" : std::string(station_radio_section(radio)) + ":" + name;
+}
+
+std::string station_file_section_in_use(const StationFile* file, int radio)
+{
+    const char* kind = station_radio_section(radio);
+    const char* last = file ? string_of(member(file->root, "last_radio"), kind) : nullptr;
+    return last && station_file_has_radio(file, last) ? last : kind;
+}
+
+void station_file_use_section(StationFile* file, const std::string& from, const std::string& to,
+                              StationSettings* io, const StationSettings& defaults, const char* written_by)
+{
+    if (!file || !io || to.empty()) {
         return;
     }
-    station_file_put(file, from, *io, written_by);
-    station_file_get(file, to, io);
+    const std::string kind = to.substr(0, to.find(':'));
+    const bool same_kind = from.substr(0, from.find(':')) == kind;
+    cJSON* radios = object_in(file->root, "radios");
+    if (station_file_has_radio(file, to.c_str())) {
+        station_file_put(file, from.c_str(), *io, written_by);
+        station_file_get(file, to.c_str(), io);
+    } else if (same_kind && from == kind && cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(radios, from.c_str()))) {
+        // The unnamed section becomes this radio's: moved, with whatever it holds that this build does not know.
+        cJSON_AddItemToObject(radios, to.c_str(), cJSON_DetachItemFromObjectCaseSensitive(radios, from.c_str()));
+    } else {
+        station_file_put(file, from.c_str(), *io, written_by);
+        if (!same_kind) {
+            const int radio = io->radio;
+            StationSettings fresh = defaults;
+            // What every radio shares stays as it is: only the radio's own settings start over.
+            StationFile* shared = station_file_new();
+            station_file_put(shared, "x", *io, written_by);
+            station_file_get(shared, nullptr, &fresh);
+            station_file_free(shared);
+            fresh.radio = radio;
+            *io = fresh;
+        }
+    }
+    station_file_put(file, to.c_str(), *io, written_by);
+    set_string(object_in(file->root, "last_radio"), kind.c_str(), to);
 }
 
 std::string station_file_text(const StationFile* file)

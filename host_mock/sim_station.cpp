@@ -84,6 +84,7 @@ static void seed_config(const TestData& td)
     g_cfg["active_bands"] = "40 30 20 17 15 12 10";
     g_cfg["act_refs"] = "";
     g_cfg["qrz_key"] = "";
+    g_cfg["radio_id"] = "qmx:0123-ABCD";  // the section in use, as the main board names it
     g_cfg["qrz_book"] = "";
     g_cfg["qrz_live"] = "";
     g_cfg["dist_unit"] = "km";

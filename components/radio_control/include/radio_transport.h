@@ -39,6 +39,9 @@ void cat_cdc_reset_parsed_if(void);
 // The radio's firmware version from its VN reply ("1_04_004"), copied into `out`; false when it
 // has not answered since the radio connected.
 bool cat_cdc_get_version(char* out, size_t cap);
+// What tells this radio from another of its kind: its answer to UI;, else its USB serial number.
+// False when it has given neither.
+bool cat_cdc_get_identity(char* out, size_t cap);
 // How many Menu Manager (MM) replies have arrived since boot, and the last one's value copied into
 // `out` (without `MM` and `;`). Never reset: a caller remembers the count it saw when it asked.
 uint32_t cat_cdc_get_mm(char* out, size_t cap);

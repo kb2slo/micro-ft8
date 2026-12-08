@@ -255,6 +255,11 @@ bool radio_control_get_version(char* out, size_t cap) {
     return ops && ops->get_version && ops->get_version(out, cap);
 }
 
+bool radio_control_get_identity(char* out, size_t cap) {
+    const radio_control_ops_t* ops = current_ops();
+    return ops && ops->get_identity && ops->get_identity(out, cap);
+}
+
 bool radio_control_get_config(radio_config_t* out) {
     const radio_control_ops_t* ops = current_ops();
     return ops && ops->get_config && ops->get_config(out);

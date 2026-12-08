@@ -73,10 +73,10 @@ Every feature the QMX station has, against what the HL2 needs for it. **Fits**: 
 | Read-back and pushed state (`IF;`, `AI2;`): **Put it back** / **Use it** when the radio moved | No front panel, so the HL2 is only where we set it. Its "radio moved" is another client holding the stream (Protocol 1), shown as **busy**; a lost stream is **Stream lost**. | None; the fault is built |
 | Setting the radio's clock (`can_set_time`) | The HL2 has no clock. | None |
 | The IQ-mode probe at link-up (`Q9`) | The HL2 is always I/Q. | None |
-| Bands offered from the radio (the QMX's: its band table, [radio.md](../architecture/radio.md), **The QMX's settings, read at link-up**) | The HL2 covers 160–10 m. Which bands may transmit follows the N2ADR filters, and whether the board can be detected (the MCP23008 read-back, Open) is unknown; if not, it is a setting. Listen-only bands per radio: row [mtd6](../ROADMAP.md#mtd6). | Open |
-| Per-radio settings (row [mtd6](../ROADMAP.md#mtd6)) | Identity is the MAC from discovery. | Fits |
+| Bands offered from the radio (the QMX's: its band table, [radio.md](../architecture/radio.md), **The QMX's settings, read at link-up**) | The HL2 covers 160–10 m. Which bands may transmit follows the N2ADR filters, and whether the board can be detected (the MCP23008 read-back, Open) is unknown; if not, it is a setting. Listen-only bands are per radio, in the radio's section of the settings file ([main_board.md](../architecture/main_board.md), **The settings file**). | Open |
+| Per-radio settings ([main_board.md](../architecture/main_board.md), **The settings file**) | The HL2's section is its kind alone, `hl2`; naming it by the MAC from discovery is [abkw](#abkw)'s. | Fits |
 | Receive gain: none to set on a QMX | The LNA starts at +20 dB and steps down 3 dB a second while the ADC clips, never back up within a stream; on 80 m at night it settled at +11 dB. Stepping back up would gain nothing measured ([hl2.md](../architecture/hl2.md), **Receive**). | Fits (built) |
-| Frequency accuracy: the QMX's own reference | The HL2's reference sets every NCO. An error of a few ppm is tens of Hz on 10 m, within FT8's search but visible in `df`; unmeasured. A correction is per radio (row [mtd6](../ROADMAP.md#mtd6)) if one is needed. | Open (Later) |
+| Frequency accuracy: the QMX's own reference | The HL2's reference sets every NCO. An error of a few ppm is tens of Hz on 10 m, within FT8's search but visible in `df`; unmeasured. A correction is per radio, in the radio's section of the settings file ([main_board.md](../architecture/main_board.md), **The settings file**), if one is needed. | Open (Later) |
 | Listen on the phone (row [fc6w](ideas.md#fc6w)): the QMX demodulates | The front end already makes upper-sideband audio, so listening on the FT8 window is nearly free; other modes need demodulators of ours. | Work ([fc6w](ideas.md#fc6w)) |
 | Field power from one bank | 12 V for the HL2; its receive and transmit current unmeasured. | Work ([kgyh](#kgyh)) |
 | TX watchdog ([radio.md](../architecture/radio.md), **The TX watchdog**), AP decoding (row [qauk](../ROADMAP.md#qauk)), autoseq, the log | Independent of the radio; the log names the HL2. | Fits |
@@ -90,7 +90,7 @@ Every feature the QMX station has, against what the HL2 needs for it. **Fits**: 
 Only the next child is a row in the index ([ROADMAP.md](../ROADMAP.md)); none is yet: [abkw](#abkw) waits on row [I40](ideas.md#I40), and the rest wait here, in order.
 
 * <a id="abkw"></a>**abkw: transmit, barefoot.** After row [I40](ideas.md#I40). Waveform, PTT lead, filter, drive cap, SWR latch, stream loss, the band table, transmit off by default. The safety policy host-tested (category 1); everything RF on the bench (category 2). **Done-when:** which telemetry word is forward on this unit, read while transmitting; the bench procedure (Safety, 8) passes into a dummy load and is recorded in TEST_PLAN; then a QSO on the air at 5 W (field). **Lands in:** `hl2.md` (transmit, and a **Safety** section holding each item as built with its bench result and host test; item 6 is in radio.md, **The TX watchdog**, which the HL2 joins by noting its key in `radio_control`; item 9 lands with epic [u8mc](several-channels.md)); radio.md (the tone lead, TX timing beside the QMX's); system.md (who may key it); webapp.md (power and SWR for the HL2); TEST_PLAN (the bench procedure's result); the site, what is verified on the air.
-* <a id="kgyh"></a>**kgyh: in the park.** After [abkw](#abkw). AP mode with the HL2, field power measured, listen-only bands (row [mtd6](../ROADMAP.md#mtd6) holds them per radio). **Done-when:** a POTA activation on the HL2 station, with the power draw recorded (field). **Lands in:** main_board.md (**Field power** with the HL2); `hl2.md` (its current draw).
+* <a id="kgyh"></a>**kgyh: in the park.** After [abkw](#abkw). AP mode with the HL2, field power measured, listen-only bands (the settings file holds them per radio, [main_board.md](../architecture/main_board.md), **The settings file**). **Done-when:** a POTA activation on the HL2 station, with the power draw recorded (field). **Lands in:** main_board.md (**Field power** with the HL2); `hl2.md` (its current draw).
 
 **Later** (slices not yet rows; grooming makes each one a row when it is next):
 
@@ -112,7 +112,7 @@ Only the next child is a row in the index ([ROADMAP.md](../ROADMAP.md)); none is
 * **Whether the MCP23008 reads back** over the HL2's I2C read, for Safety 7 ([abkw](#abkw)).
 * **Bench instruments** for Safety 8: dummy load, attenuator, a second receiver or a spectrum analyser ([abkw](#abkw)).
 * **The HL2's enclosure and I/O board** (before [kgyh](#kgyh)).
-* **How the operator marks a band listen-only** for the antenna in use ([kgyh](#kgyh), with [mtd6](../ROADMAP.md#mtd6)).
+* **How the operator marks a band listen-only** for the antenna in use ([kgyh](#kgyh)).
 * **Telemetry while keyed:** how often forward and reverse power refresh, which sets the client latch's reaction time ([abkw](#abkw)).
 * **Retuning while keyed,** and telemetry settling after a key or retune (the SWR sweep).
 * **Tune's drive level** against the latch's minimum forward power (Tune).

@@ -40,6 +40,10 @@ typedef struct {
     // readings above, reset() leaves it: it is a fact about the radio, not about the last
     // transmission. forget_version() clears it when the radio goes.
     char vn[16];
+    // UI: what the radio answers when asked who it is, as it sent it; empty until it answers, and when
+    // it answers nothing usable (a radio that does not know UI; says "?;"). Kept and forgotten as the
+    // version is.
+    char ui[33];
     // MM: the last Menu Manager reply's value ("ENABLED", "40", "QMX+ 160-6m"), and how many MM
     // replies have arrived since boot. The value is written before the count, so a reader that
     // sees the count move reads the value that came with it. Never reset: a reader remembers the
@@ -61,7 +65,7 @@ void cat_reply_parser_init(cat_reply_parser_t* parser);
 // the version, Q9 is set by a command at link-up and a transmission's end must not lose its answer.
 void cat_reply_parser_reset(cat_reply_parser_t* parser);
 
-// Forgets the firmware version.
+// Forgets the firmware version and the radio's identity.
 void cat_reply_parser_forget_version(cat_reply_parser_t* parser);
 
 void cat_reply_parser_feed(cat_reply_parser_t* parser, const uint8_t* data, size_t len);

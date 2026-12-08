@@ -211,7 +211,7 @@ A menu and nine pages, with **Licences** a page under **Help & about**, one show
   | Heading | Page | Holds |
   | --- | --- | --- |
   | Operating | **Station** | **Settings › Station**: identity, how it calls CQ, QSOs, activation references |
-  | | **Radio & bands** | Radio, In the radio (the radio's own settings: Tune power, Max. PA voltage), the active bands |
+  | | **Radio & bands** | Radio, a line naming the radio the bands and amplifier settings are kept for (`radioKeptText()`, from the config reply's `radio_id` and the radio's model; [main_board.md](main_board.md), **The settings file**), In the radio (the radio's own settings: Tune power, Max. PA voltage), the active bands |
   | | **Amplifier** | the **Amplifier** switch and, while it is On, **Settings › Amplifier: the PTT check**, Min TX delay and the two RF-sensing options |
   | System | **Network** | the sidekick's mode, network and address, Forget WiFi, the sidekick's own network |
   | | **Pairing** | whether this browser is paired, and the token |

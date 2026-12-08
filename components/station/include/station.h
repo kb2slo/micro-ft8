@@ -8,6 +8,10 @@
 static constexpr int kStationBandCount = 12;
 // The bands by their index, "160m" to "2m": band<N>'s N, and a band's name in station.json.
 extern const char* const kStationBandNames[kStationBandCount];
+// Each band's standard FT8 and FT4 dials in kHz, as webapp/app/bands.js has them: what a band
+// listens on until the operator sets another (docs/architecture/decode.md, FT4).
+extern const float kStationFt8DefaultKhz[kStationBandCount];
+extern const float kStationFt4DefaultKhz[kStationBandCount];
 
 // Least time from TX; (PTT) to the first RF of a QMX transmission, for an amplifier
 // keyed from the radio's PTT (architecture/radio.md, TX timing on a QMX).

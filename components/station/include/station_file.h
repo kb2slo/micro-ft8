@@ -20,8 +20,17 @@ StationFile* station_file_new();
 StationFile* station_file_parse(const std::string& text);
 void station_file_free(StationFile* file);
 
-// The name a radio's section goes by: its kind, "qmx" or "hl2" (kStationRadio*).
+// A radio's kind as the file names it, "qmx" or "hl2" (kStationRadio*). It is also the name of the
+// section a radio of that kind uses before one has said who it is.
 const char* station_radio_section(int radio);
+
+// The name of an identified radio's section, "qmx:<identity>": the identity cut down to letters,
+// digits, '-', '_', '.' and '+', at most 32 of them. "" when nothing of it is left.
+std::string station_radio_section_of(int radio, const std::string& identity);
+
+// The section in use for a radio of this kind: the last one of the kind the file names
+// ("last_radio"), else the kind's own.
+std::string station_file_section_in_use(const StationFile* file, int radio);
 
 // Lays the file's settings over *io: the shared ones, then `radio`'s section when the file has one.
 // A member that is missing, or holds what the CONFIG write of its key would not take, leaves *io as
@@ -34,11 +43,15 @@ bool station_file_has_radio(const StationFile* file, const char* radio);
 // `written_by` is the build doing it. Members this build does not know are left as they are.
 void station_file_put(StationFile* file, const char* radio, const StationSettings& in, const char* written_by);
 
-// The radio changed from `from` to `to`: the settings in *io, which were in force, go to `from`'s
-// section, and `to`'s are laid over them. A radio with no section yet keeps them, so it starts from
-// the last radio's.
-void station_file_switch_radio(StationFile* file, const char* from, const char* to, StationSettings* io,
-                               const char* written_by);
+// The radio in use changed from section `from` to section `to`: another radio of the kind said who it
+// is, or the other kind was chosen (io->radio is already the new kind). The settings in *io, which were
+// in force, go to `from`, and `to`'s are laid over them. A `to` the file does not have yet:
+//  - `from` is its kind's unnamed section: the radio takes that section over, under its own name;
+//  - `from` is another radio of its kind: it starts as a copy of that radio's;
+//  - `from` is the other kind: its bands and amplifier settings are `defaults`'.
+// The file then names `to` as the last radio of its kind.
+void station_file_use_section(StationFile* file, const std::string& from, const std::string& to,
+                              StationSettings* io, const StationSettings& defaults, const char* written_by);
 
 // The file as text.
 std::string station_file_text(const StationFile* file);

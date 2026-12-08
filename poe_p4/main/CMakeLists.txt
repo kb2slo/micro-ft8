@@ -7,6 +7,7 @@ idf_component_register(
          "porta_board.cpp"
          "porta_host.cpp"
          "station_storage.cpp"
+         "radio_identity.cpp"
          "tx_scheduler.cpp"
     INCLUDE_DIRS "."
     REQUIRES usb usb_host_cdc_acm usb_host_uac esp_timer radio_control amp_band_prime swr_sweep swr_trip tx_watchdog

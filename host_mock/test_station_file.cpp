@@ -192,23 +192,66 @@ int main()
         station_file_free(file);
     }
 
-    // Choosing the other radio: each keeps its own bands, and a new one starts from the last radio's.
+    // A section's name from what a radio says of itself.
+    CHECK(station_radio_section_of(kStationRadioQmx, "0123-ABCD") == "qmx:0123-ABCD", "an identity names a section");
+    CHECK(station_radio_section_of(kStationRadioQmx, "QMX+ 160-6m") == "qmx:QMX+160-6m", "cut down to a name's letters");
+    CHECK(station_radio_section_of(kStationRadioHl2, "00:1c:c0:a2:13:dd") == "hl2:001cc0a213dd", "a MAC too");
+    CHECK(station_radio_section_of(kStationRadioQmx, std::string(80, 'a')).size() == 4 + 32, "and no longer than 32");
+    CHECK(station_radio_section_of(kStationRadioQmx, "").empty() && station_radio_section_of(kStationRadioQmx, "?;").empty(),
+          "nothing usable names none");
+
+    // Two radios of a kind, and the other kind: each keeps its own bands and amplifier settings.
     {
         StationFile* file = station_file_new();
-        StationSettings s = busy();  // the QMX on 20 m, amp on
+        StationSettings s = busy();  // set up before any radio said who it is: 20 m, amp on
+        station_file_put(file, "qmx", s, "t");
+        CHECK(station_file_section_in_use(file, kStationRadioQmx) == "qmx", "before a radio is known: the kind's section");
+
+        // The first QMX to say who it is takes the unnamed section over.
+        station_file_use_section(file, "qmx", "qmx:AAA", &s, defaults(), "t");
+        CHECK(s.band_sel == 5 && s.amp, "the first radio keeps the settings in force");
+        CHECK(station_file_has_radio(file, "qmx:AAA") && !station_file_has_radio(file, "qmx"), "under its own name");
+        CHECK(station_file_section_in_use(file, kStationRadioQmx) == "qmx:AAA", "and is the last radio of its kind");
+
+        // A second QMX starts as a copy of the first, then goes its own way.
+        station_file_use_section(file, "qmx:AAA", "qmx:BBB", &s, defaults(), "t");
+        CHECK(s.band_sel == 5 && s.active_bands == "40 20 15" && s.amp, "a second radio starts from the last one's");
+        s.band_sel = 0;
+        s.active_bands = "160 80";
+        s.amp = false;
+        station_file_use_section(file, "qmx:BBB", "qmx:AAA", &s, defaults(), "t");
+        CHECK(s.band_sel == 5 && s.active_bands == "40 20 15" && s.amp, "the first radio's are as it left them");
+        station_file_use_section(file, "qmx:AAA", "qmx:BBB", &s, defaults(), "t");
+        CHECK(s.band_sel == 0 && s.active_bands == "160 80" && !s.amp, "and the second's as it left them");
+        CHECK(station_file_section_in_use(file, kStationRadioQmx) == "qmx:BBB", "the last one attached is named");
+
+        // The other kind, never seen: its own settings start from the defaults, the shared ones stay.
+        s.call = "K1ABC";
         s.radio = kStationRadioHl2;  // CONFIG has just set radio=hl2
-        station_file_switch_radio(file, "qmx", "hl2", &s, "t");
-        CHECK(s.band_sel == 5 && s.amp && s.radio == kStationRadioHl2, "a new radio starts from the last one's");
+        station_file_use_section(file, "qmx:BBB", station_file_section_in_use(file, kStationRadioHl2), &s, defaults(), "t");
+        CHECK(s.band_sel == defaults().band_sel && s.active_bands == defaults().active_bands && !s.amp,
+              "another kind of radio starts from the defaults");
+        CHECK(s.call == "K1ABC" && s.radio == kStationRadioHl2 && s.tries == 7, "what every radio shares stays");
         s.band_sel = 9;
-        s.active_bands = "10";
         s.radio = kStationRadioQmx;
-        station_file_switch_radio(file, "hl2", "qmx", &s, "t");
-        CHECK(s.band_sel == 5 && s.active_bands == "40 20 15", "the QMX's settings are as it left them");
-        CHECK(s.radio == kStationRadioQmx, "and the radio chosen stays chosen");
+        station_file_use_section(file, "hl2", station_file_section_in_use(file, kStationRadioQmx), &s, defaults(), "t");
+        CHECK(s.band_sel == 0 && s.active_bands == "160 80", "back to the QMX last in use");
         s.radio = kStationRadioHl2;
-        station_file_switch_radio(file, "qmx", "hl2", &s, "t");
-        CHECK(s.band_sel == 9 && s.active_bands == "10", "the HL2's are as it left them");
+        station_file_use_section(file, "qmx:BBB", station_file_section_in_use(file, kStationRadioHl2), &s, defaults(), "t");
+        CHECK(s.band_sel == 9, "and the HL2's are as it left them");
+
+        // The file says which, through a save and a start.
+        const std::string text = station_file_text(file);
         station_file_free(file);
+        StationFile* back = station_file_parse(text);
+        CHECK(station_file_section_in_use(back, kStationRadioQmx) == "qmx:BBB" &&
+                  station_file_section_in_use(back, kStationRadioHl2) == "hl2",
+              "the last radio of each kind is read back");
+        // A last radio whose section is gone falls back to the kind's.
+        StationFile* odd = station_file_parse("{\"last_radio\":{\"qmx\":\"qmx:GONE\"},\"radios\":{\"qmx\":{}}}");
+        CHECK(station_file_section_in_use(odd, kStationRadioQmx) == "qmx", "a named radio with no section is not used");
+        station_file_free(odd);
+        station_file_free(back);
     }
 
     // Members this build does not know are kept through a rewrite, wherever they are.

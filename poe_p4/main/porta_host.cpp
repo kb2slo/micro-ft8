@@ -58,17 +58,6 @@ static std::atomic<uint32_t> s_amp_prime_end_ms{0};
 
 extern AdifLoggerDedupe s_adif_logger_dedupe;
 
-static const float kFt8DefaultKhz[kStationBandCount] = {
-    1840.f, 3573.f, 5357.f, 7074.f, 10136.f, 14074.f,
-    18100.f, 21074.f, 24915.f, 28074.f, 50313.f, 144174.f,
-};
-// FT4's dials, as webapp/app/bands.js has them: where an FT4 channel beside FT8 listens
-// (docs/architecture/decode.md, FT4).
-static const float kFt4DefaultKhz[kStationBandCount] = {
-    1843.f, 3575.f, 5357.f, 7047.5f, 10140.f, 14080.f,
-    18104.f, 21140.f, 24919.f, 28180.f, 50318.f, 144170.f,
-};
-
 static std::string grid_ft8_4(const std::string &grid) {
     if (grid.size() <= 4) {
         return grid;
@@ -91,25 +80,32 @@ static void set_station_call(void) {
     decode_pipeline_set_my_call(g_call);
 }
 
-static void station_seed_adv_defaults(void) {
-    station_settings_init(&s_station);
+// The settings of a station nothing has been saved for, and of a kind of radio never yet chosen.
+static StationSettings station_defaults(void) {
+    StationSettings s;
+    station_settings_init(&s);
     for (int i = 0; i < kStationBandCount; ++i) {
-        s_station.band_freq[i] = kFt8DefaultKhz[i];
-        s_station.band_freq_set[i] = true;
+        s.band_freq[i] = kStationFt8DefaultKhz[i];
+        s.band_freq_set[i] = true;
     }
-    s_station.offset_hz = 1500;
-    s_station.band_sel = 1;  // 80m
-    s_station.cq_mod.clear();
-    s_station.skip_tx1 = false;
-    s_station.call = "YOURCALL";
-    s_station.grid = "CM97";
-    s_station.offset_src = 0;  // RANDOM
-    s_station.radio = 2;       // QMX (also station_settings_init)
-    s_station.gps_baud = 115200;
-    s_station.comment1 = MICROFT8_APP_NAME " /Radio";
-    s_station.active_bands = "80 40 30 20 17 15 12 10";
-    s_station.tries = AUTOSEQ_TRIES;
-    s_station.cq_tries = AUTOSEQ_CQ_TRIES;
+    s.offset_hz = 1500;
+    s.band_sel = 1;  // 80m
+    s.cq_mod.clear();
+    s.skip_tx1 = false;
+    s.call = "YOURCALL";
+    s.grid = "CM97";
+    s.offset_src = 0;  // RANDOM
+    s.radio = 2;       // QMX (also station_settings_init)
+    s.gps_baud = 115200;
+    s.comment1 = MICROFT8_APP_NAME " /Radio";
+    s.active_bands = "80 40 30 20 17 15 12 10";
+    s.tries = AUTOSEQ_TRIES;
+    s.cq_tries = AUTOSEQ_CQ_TRIES;
+    return s;
+}
+
+static void station_seed_adv_defaults(void) {
+    s_station = station_defaults();
     set_station_call();
     s_seeded = true;
     sync_autoseq_station();
@@ -147,8 +143,8 @@ static int32_t band_ft4_minus_ft8_hz(const StationSettings &st, int idx) {
     if (idx < 0 || idx >= kStationBandCount) {
         return 0;
     }
-    const double ft8_khz = st.band_freq_set[idx] ? st.band_freq[idx] : kFt8DefaultKhz[idx];
-    const double ft4_khz = st.ft4_freq_set[idx] ? st.ft4_freq[idx] : kFt4DefaultKhz[idx];
+    const double ft8_khz = st.band_freq_set[idx] ? st.band_freq[idx] : kStationFt8DefaultKhz[idx];
+    const double ft4_khz = st.ft4_freq_set[idx] ? st.ft4_freq[idx] : kStationFt4DefaultKhz[idx];
     return (int32_t)lround((ft4_khz - ft8_khz) * 1000.0);
 }
 
@@ -325,6 +321,14 @@ void porta_p4_set_decode_failed(bool failed) {
 
 void porta_p4_station_boot(void) {
     load_station_from_storage();
+}
+
+bool porta_p4_radio_identified(const char *identity) {
+    if (!station_storage_identify(identity, &s_station, station_defaults())) {
+        return false;
+    }
+    (void)sync_vfo("radio identified");
+    return true;
 }
 
 const char *porta_p4_sync_vfo(const char *reason) {
@@ -842,6 +846,7 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
 
     // What the radio last said of itself (IF;), against what micro-FT8 means it to be: both in
     // Hz, so the page can tell a knob turned from a band changed. Absent until a reply arrives.
+    text += std::string("radio_id=") + station_storage_section(s_station) + "\n";
     char fw[16];
     if (radio_control_get_version(fw, sizeof(fw))) {
         text += std::string("radio_fw=") + fw + "\n";
@@ -1035,7 +1040,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
 
     if (s_station.radio != radio_was) {
         // Each radio has its own bands and amplifier settings (main_board.md, The settings file).
-        station_storage_switch_radio(radio_was, &s_station);
+        station_storage_switch_radio(radio_was, &s_station, station_defaults());
     }
 
     persist_station();
@@ -1379,7 +1384,7 @@ void fill_browse_bands(void) {
     s_porta_read_bands.reserve(kStationBandCount);
     for (int i = 0; i < kStationBandCount; ++i) {
         const float khz =
-            (s_station.band_freq_set[i] ? s_station.band_freq[i] : kFt8DefaultKhz[i]);
+            (s_station.band_freq_set[i] ? s_station.band_freq[i] : kStationFt8DefaultKhz[i]);
         s_porta_read_bands.push_back({kStationBandNames[i], khz});
     }
 }

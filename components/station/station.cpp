@@ -10,6 +10,13 @@ const char* const kStationBandNames[kStationBandCount] = {
     "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m",
 };
 
+const float kStationFt8DefaultKhz[kStationBandCount] = {
+    1840.f, 3573.f, 5357.f, 7074.f, 10136.f, 14074.f, 18100.f, 21074.f, 24915.f, 28074.f, 50313.f, 144174.f,
+};
+const float kStationFt4DefaultKhz[kStationBandCount] = {
+    1843.f, 3575.f, 5357.f, 7047.5f, 10140.f, 14080.f, 18104.f, 21140.f, 24919.f, 28180.f, 50318.f, 144170.f,
+};
+
 namespace {
 
 std::string trim_copy(const std::string& s)

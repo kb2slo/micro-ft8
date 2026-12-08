@@ -26,6 +26,7 @@
 #include "station.h"
 #include "qmx_transport.h"
 #include "radio_control.h"
+#include "radio_identity.h"
 #include "radio_select.h"
 #include "storage_service.h"
 #include "swr_sweep.h"
@@ -236,6 +237,7 @@ extern "C" void app_main(void) {
             case RADIO_RX_PATH_MATCHED:
                 break;
         }
+        radio_identity_tick(rx_busy);
         // Set by qmx_transport on every CAT open; retried until it lands.
         if (decode_tx_state_get_cdc_initial_sync_pending() && radio_control_ready() &&
             !decode_tx_state_get_tx_active() && !porta_p4_tune_active() && !amp_band_prime_busy() &&
