@@ -22,8 +22,8 @@ namespace {
 
 constexpr char kPartitionLabel[] = "storage";
 constexpr char kBasePath[] = "/storage";
-constexpr char kStationFile[] = "Station.txt";
-constexpr char kStationTemp[] = "Station.tmp";
+constexpr char kStationFile[] = "station.json";
+constexpr char kStationTemp[] = "station.tmp";
 const char* TAG = "storage_service";
 
 StaticSemaphore_t s_mutex_buffer;
@@ -325,6 +325,17 @@ bool storage_file_write_atomic(const std::string& name, const std::string& conte
     return guard.held() && write_atomic_locked(name, content);
 }
 
+bool storage_file_rename(const std::string& from, const std::string& to) {
+    StorageGuard guard;
+    std::string from_path, to_path;
+    if (!guard.held() || !firmware_owns_storage_locked() || !build_path(from, from_path) ||
+        !build_path(to, to_path)) {
+        return false;
+    }
+    // LittleFS replaces `to` in one step, so there is no moment with neither file.
+    return rename(from_path.c_str(), to_path.c_str()) == 0;
+}
+
 bool storage_file_append(const std::string& name,
                          const std::string& content,
                          const std::string& header_if_new,
@@ -346,7 +357,7 @@ bool storage_file_append(const std::string& name,
     const off_t expected_grow =
         static_cast<off_t>((need_header ? header_if_new.size() : 0) + content.size());
 
-    // Empty/missing files: same path as Station.txt (temp + fsync + rename).
+    // Empty/missing files: same path as station.json (temp + fsync + rename).
     // fopen("ab") was creating a 0-byte dirent that never grew on this volume.
     if (size_before == 0) {
         std::string payload;

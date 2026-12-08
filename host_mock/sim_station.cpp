@@ -18,6 +18,7 @@
 #include "autoseq.h"
 #include "porta_proto.h"
 #include "station.h"
+#include "station_file.h"
 #include "swr_sweep.h"
 #include "heard_ring.h"
 
@@ -83,6 +84,7 @@ static void seed_config(const TestData& td)
     g_cfg["active_bands"] = "40 30 20 17 15 12 10";
     g_cfg["act_refs"] = "";
     g_cfg["qrz_key"] = "";
+    g_cfg["radio_id"] = "qmx:0123-ABCD";  // the section in use, as the main board names it
     g_cfg["qrz_book"] = "";
     g_cfg["qrz_live"] = "";
     g_cfg["dist_unit"] = "km";
@@ -112,6 +114,24 @@ static void seed_config(const TestData& td)
     gmtime_r(&now, &tm);
     snprintf(day, sizeof(day), "%04d%02d%02d.adi", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     g_log_file = day;
+}
+
+// GET /api/station.json: the settings as the main board's file would hold them, written and masked by
+// the firmware's own code (station_file_text_masked()), so a browser test reads what a station sends.
+static std::string station_file_json()
+{
+    StationSettings settings;
+    station_settings_init(&settings);
+    std::string lines;
+    for (const auto& kv : g_cfg) {
+        lines += kv.first + "=" + kv.second + "\n";
+    }
+    station_parse(lines, &settings);
+    StationFile* file = station_file_new();
+    station_file_put(file, station_radio_section(settings.radio), settings, "sim");
+    const std::string text = station_file_text_masked(file);
+    station_file_free(file);
+    return text;
 }
 
 // The open read masks the QRZ key, as the main board does (station_mask_secret()); `key` names one
@@ -677,6 +697,9 @@ static std::string handle(const std::string& method, const std::string& url,
     }
     if (method == "GET" && path == "/api/config") {
         return config_json();
+    }
+    if (method == "GET" && path == "/api/station.json") {
+        return station_file_json();
     }
     if (method == "GET" && path == "/api/qrz_key") {
         if (!token_ok()) {

@@ -8,7 +8,7 @@
  * Pins: one RR73 to a silent DX; a resent R+report, at once or minutes later
  * inside the parked window, gets RR73 each time and logs nothing new; a failed
  * log write keeps RR73 going, which retries the write, up to the setting; the
- * earlier states still resend up to the Station.txt setting.
+ * earlier states still resend up to the station's tries setting.
  */
 #include <cstdio>
 #include <string>

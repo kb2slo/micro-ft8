@@ -116,7 +116,8 @@ porta_event_json.o: ../components/porta_proto/porta_event_json.c
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
 SIM_OBJ = sim_station.o scenario.o host_mocks.o json_parser.o \
-          ../components/autoseq/autoseq.o porta_proto.o porta_event_json.o swr_sweep.o heard_grid.o station.o heard_ring.o
+          ../components/autoseq/autoseq.o porta_proto.o porta_event_json.o swr_sweep.o heard_grid.o station.o heard_ring.o \
+          station_file.o cJSON.o
 $(SIM_TARGET): $(SIM_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
@@ -484,6 +485,22 @@ clean: qso_log_store_clean
 qso_log_store_clean:
 	rm -f qso_log_store.o test_qso_log_store.o $(QSO_LOG_STORE_TARGET)
 .PHONY: qso_log_store_clean
+
+# station.json: the settings file, with flash stood in for in memory. Its whole build is this block,
+# `all` and `clean` included.
+STATION_FILE_TARGET = host_test_station_file
+STATION_FILE_OBJ = station.o station_file.o cJSON.o test_station_file.o
+all: $(STATION_FILE_TARGET)
+station_file.o: ../components/station/station_file.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -I../components/cjson -c $< -o $@
+cJSON.o: ../components/cjson/cJSON.c
+	$(CC) -O2 -c $< -o $@
+$(STATION_FILE_TARGET): $(STATION_FILE_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: station_file_clean
+station_file_clean:
+	rm -f station_file.o cJSON.o test_station_file.o $(STATION_FILE_TARGET)
+.PHONY: station_file_clean
 
 # The QSO store. Its whole build is this block, `all` and `clean` included.
 QSO_STORE_TARGET = host_test_qso_store

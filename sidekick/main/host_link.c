@@ -809,6 +809,33 @@ static void gather_abandon(void)
     lock_give();
 }
 
+// STATION_FILE (docs/architecture/main_board.md, The settings file): the file's text, joined row by row in the
+// same buffer as LOG_PAGE's, which is free while this runs. The text is the reply's whole body: it is the
+// main board's JSON, with nothing of the sidekick's around it. A file longer than the buffer is refused
+// whole, since a cut one would not parse.
+static void station_text_begin(void)
+{
+    lock_take();
+    s_file_entries_gathering = true;
+    s_file_entries_cut = false;
+    s_file_entries_json_len = 0;
+    lock_give();
+}
+
+static void station_text_add(const char *text, size_t len)
+{
+    lock_take();
+    if (s_file_entries_gathering) {
+        if (s_file_entries_json_len + len < FILE_ENTRIES_JSON_MAX) {
+            memcpy(s_file_entries_json + s_file_entries_json_len, text, len);
+            s_file_entries_json_len += len;
+        } else {
+            s_file_entries_cut = true;
+        }
+    }
+    lock_give();
+}
+
 // HEARD_PAGE (docs/architecture/decode.md, The heard ring): its rows, groups and summary gathered into the same buffer as LOG_PAGE's, which is
 // free while this runs since one main-board request runs at a time, as `{"ok":true,"decodes":[rows],
 // "groups":[...],"total":…,…}`. A row past the room kept for the tail is left out and the body says
@@ -996,7 +1023,7 @@ static esp_err_t wait_reply(httpd_req_t *req, uint8_t verb, bool message)
         if (config_get) {
             return send_config_reply(req, NULL);
         }
-        if (message && (verb == PORTA_MSG_LOG_PAGE || verb == PORTA_MSG_HEARD_PAGE)) {
+        if (message && (verb == PORTA_MSG_LOG_PAGE || verb == PORTA_MSG_HEARD_PAGE || verb == PORTA_MSG_STATION_FILE)) {
             static char body[FILE_ENTRIES_JSON_MAX];
             lock_take();
             size_t n = s_file_entries_json_len;
@@ -1509,6 +1536,23 @@ static esp_err_t get_heard(httpd_req_t *req)
     return wait_message_reply(req, PORTA_MSG_HEARD_PAGE);
 }
 
+// GET /api/station.json -- the station's settings file as the main board holds it, every radio's section
+// in it, for the app's download and the help email. Open, as /api/config is: the main board masks the
+// secrets before the text leaves it (station_file_text_masked()).
+static esp_err_t get_station_file(httpd_req_t *req)
+{
+    station_text_begin();
+    reply_reset();
+    uint8_t frame[PORTA_PROTO_MAX_FRAME];
+    const size_t n = porta_proto_encode_station_file_req(frame, sizeof(frame));
+    if (!porta_send(frame, n)) {
+        gather_abandon();
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"why\":\"host link busy\"}");
+    }
+    return wait_message_reply(req, PORTA_MSG_STATION_FILE);
+}
+
 // PATCH /api/log/entries?id=N  body: ADIF fields (`<app_qrzlog_logid:10>1234567890...`) to set on record N;
 // a field of no length removes it. Token required: it changes the log.
 static esp_err_t patch_log_entry(httpd_req_t *req)
@@ -1750,7 +1794,7 @@ bool host_link_fw_end(bool abort, int timeout_ms, porta_fw_reply_t *out)
     return fw_exchange(frame, porta_proto_encode_fw_end(abort, frame, sizeof(frame)), PORTA_MSG_FW_END, timeout_ms, out);
 }
 
-// GET /api/config — Station.txt surface as JSON, plus the sidekick's own
+// GET /api/config — the station's settings as JSON, plus the sidekick's own
 // facts on every reply (send_config_reply()). Open read: call/grid are on
 // the air; WiFi secrets are not in this object.
 static esp_err_t config_get_reply(httpd_req_t *req, const char *key)
@@ -1781,7 +1825,7 @@ static esp_err_t get_qrz_key(httpd_req_t *req)
     return config_get_reply(req, "qrz_key");
 }
 
-// PUT /api/config  body: one or more Station.txt lines (key=value\n).
+// PUT /api/config  body: one or more settings lines (key=value\n).
 // Token required: this changes the station.
 //
 // A key the host refuses does not stop the keys after it: the refusals are
@@ -2020,6 +2064,8 @@ static void porta_rx_task(void *arg)
     static porta_heard_row_t heard_row;
     static porta_heard_group_t heard_group;
     static porta_heard_summary_t heard_summary;
+    const char *station_text = NULL;
+    size_t station_text_len = 0;
     uint32_t reported_crc = 0;
 
     while (1) {
@@ -2130,6 +2176,8 @@ static void porta_rx_task(void *arg)
                 file_entries_json_add(&qrow);
             } else if (porta_proto_parse_file_summary_row(&frame, &file_summary)) {
                 file_entries_json_summary(&file_summary);
+            } else if (porta_proto_parse_station_text(&frame, &station_text, &station_text_len)) {
+                station_text_add(station_text, station_text_len);
             } else if (porta_proto_parse_heard_row(&frame, &heard_row)) {
                 heard_json_add(&heard_row);
             } else if (porta_proto_parse_heard_group(&frame, &heard_group)) {
@@ -2158,10 +2206,17 @@ static void porta_rx_task(void *arg)
                     case PORTA_MSG_HEARD_PAGE:
                         heard_json_end_locked();
                         break;
+                    case PORTA_MSG_STATION_FILE:
+                        s_file_entries_gathering = false;
+                        break;
                     default:
                         break;
                     }
-                    reply_publish_locked(reply_verb, true, NULL);
+                    if (reply_verb == PORTA_MSG_STATION_FILE && s_file_entries_cut) {
+                        reply_publish_locked(reply_verb, false, "the settings file is too long to send");
+                    } else {
+                        reply_publish_locked(reply_verb, true, NULL);
+                    }
                     lock_give();
                 } else if (porta_proto_parse_nak(&frame, &reply_verb, reply_reason)) {
                     lock_take();
@@ -2406,6 +2461,9 @@ void host_link_register_uris(httpd_handle_t server)
     static const httpd_uri_t heard = {
         .uri = "/api/heard", .method = HTTP_GET, .handler = get_heard,
     };
+    static const httpd_uri_t station_file = {
+        .uri = "/api/station.json", .method = HTTP_GET, .handler = get_station_file,
+    };
     static const httpd_uri_t log_import = {
         .uri = "/api/log/import", .method = HTTP_POST, .handler = post_log_import,
     };
@@ -2452,6 +2510,7 @@ void host_link_register_uris(httpd_handle_t server)
         { &log_files_delete, PAIRING_REQUIRED, HTTP_WORKER_MAIN_BOARD },
         { &log_entries, PAIRING_OPEN, HTTP_WORKER_MAIN_BOARD },
         { &heard, PAIRING_OPEN, HTTP_WORKER_MAIN_BOARD },
+        { &station_file, PAIRING_OPEN, HTTP_WORKER_MAIN_BOARD },
         { &log_entry_patch, PAIRING_REQUIRED, HTTP_WORKER_MAIN_BOARD },
         { &log_import, PAIRING_REQUIRED, HTTP_WORKER_MAIN_BOARD },
     };

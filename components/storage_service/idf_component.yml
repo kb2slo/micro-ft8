@@ -1,4 +1,4 @@
 dependencies:
-  # I29: internal Station.txt / .adi on LittleFS (same component version the
+  # I29: internal station.json / QSO journal on LittleFS (same component version the
   # sidekick web root pins).
   joltwallet/littlefs: "1.23.4"

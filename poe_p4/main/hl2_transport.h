@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 // The HL2 over the P4's Ethernet port, receive only (row mg9c, docs/roadmap/hl2-support.md; hl2_transport.cpp).
@@ -31,6 +32,11 @@ const char* hl2_transport_state_name(void);
 
 // The ADC clipped with the LNA already at its floor, within the last 15 s: the slot bar's Overload cue. Any task.
 bool hl2_transport_overloaded(void);
+
+// The MAC address the HL2 last answered discovery with this boot, as twelve hex digits: what tells it from another
+// HL2, so the station's settings are kept by it (docs/architecture/radio.md, The radio's identity). False until an
+// HL2 has answered. Any task.
+bool hl2_transport_mac(char* out, size_t cap);
 
 // The gateware version the HL2 last answered discovery with this boot (74.2 is 74 and 2), for the drawer, so a
 // report names it (docs/architecture/hl2.md, Gateware). False until an HL2 has answered. Any task.

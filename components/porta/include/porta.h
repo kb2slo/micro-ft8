@@ -142,5 +142,7 @@ void porta_emit_file_summary(const porta_log_summary_t& summary);
 void porta_emit_heard_row(const porta_heard_row_t& row);
 void porta_emit_heard_group(const porta_heard_group_t& group);
 void porta_emit_heard_summary(const porta_heard_summary_t& summary);
+// STATION_FILE's reply (porta_host_station_file()): the file's text, cut into rows.
+void porta_emit_station_text(const char* text, size_t len);
 void porta_emit_ack(uint8_t verb);
 void porta_emit_nak(uint8_t verb, const char* reason);

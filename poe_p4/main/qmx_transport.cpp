@@ -708,6 +708,15 @@ static void forget_radio_version(void) {
     cat_reply_parser_forget_version(&s_cat_parser);
 }
 
+bool cat_cdc_get_identity(char* out, size_t cap) {
+    const char* id = s_cat_parser.ui;
+    if (id[0] == 0 || !out || cap == 0) {
+        return false;
+    }
+    snprintf(out, cap, "%s", id);
+    return true;
+}
+
 bool cat_cdc_get_version(char* out, size_t cap) {
     if (s_cat_parser.vn[0] == 0 || !out || cap == 0) {
         return false;

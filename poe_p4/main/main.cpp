@@ -26,6 +26,7 @@
 #include "station.h"
 #include "qmx_transport.h"
 #include "radio_control.h"
+#include "radio_identity.h"
 #include "radio_select.h"
 #include "storage_service.h"
 #include "swr_sweep.h"
@@ -38,7 +39,7 @@ static const char *TAG = "poe_p4";
 
 const ProtocolConfig* g_protocol = &kProtocolFT8;
 
-// Default until Station.txt loads; porta_host overwrites on CONFIG_SET.
+// Default until station.json loads; porta_host overwrites on CONFIG_SET.
 std::string g_call = "YOURCALL";
 
 static_assert(FT8_ACTIVITY_BATCH_MAX <= PORTA_ACTIVITY_LEVELS_MAX,
@@ -236,8 +237,10 @@ extern "C" void app_main(void) {
             case RADIO_RX_PATH_MATCHED:
                 break;
         }
-        // Set by qmx_transport on every CAT open; retried until it lands.
-        if (decode_tx_state_get_cdc_initial_sync_pending() && radio_control_ready() &&
+        radio_identity_tick(rx_busy);
+        // Set by qmx_transport on every CAT open; retried until it lands. Held until the radio has said
+        // who it is, so the dial is set from its own section and never another radio's band.
+        if (decode_tx_state_get_cdc_initial_sync_pending() && radio_control_ready() && radio_identity_settled() &&
             !decode_tx_state_get_tx_active() && !porta_p4_tune_active() && !amp_band_prime_busy() &&
             !swr_sweep_busy() &&
             porta_p4_sync_vfo("QMX connect") == nullptr) {

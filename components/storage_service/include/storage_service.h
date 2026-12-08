@@ -31,6 +31,8 @@ bool storage_file_remove(const std::string& name);
 bool storage_file_list(std::vector<std::string>& files);
 bool storage_file_read_text(const std::string& name, std::string& content);
 bool storage_file_write_atomic(const std::string& name, const std::string& content);
+// Renames `from` to `to`, replacing a `to` that is there. False when `from` is missing.
+bool storage_file_rename(const std::string& from, const std::string& to);
 // A file's size in bytes. False when it is missing or storage is not the firmware's.
 bool storage_file_size(const std::string& name, size_t* size_out);
 // Reads a whole file into `buffer`. False when it is missing, unreadable, or longer than `capacity`.

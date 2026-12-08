@@ -2,28 +2,35 @@
 
 #include <string>
 
-// Station.txt parse/serialize. No ESP-IDF. Host tests and firmware both link this.
+// The station's settings as key=value lines, the form a CONFIG message carries: parse and serialize.
+// The file they are kept in is station.json (station_file.h). No ESP-IDF. Host tests and firmware both link this.
 
 static constexpr int kStationBandCount = 12;
+// The bands by their index, "160m" to "2m": band<N>'s N, and a band's name in station.json.
+extern const char* const kStationBandNames[kStationBandCount];
+// Each band's standard FT8 and FT4 dials in kHz, as webapp/app/bands.js has them: what a band
+// listens on until the operator sets another (docs/architecture/decode.md, FT4).
+extern const float kStationFt8DefaultKhz[kStationBandCount];
+extern const float kStationFt4DefaultKhz[kStationBandCount];
 
 // Least time from TX; (PTT) to the first RF of a QMX transmission, for an amplifier
 // keyed from the radio's PTT (architecture/radio.md, TX timing on a QMX).
 static constexpr int kStationTxMinDelayDefaultMs = 50;
 static constexpr int kStationTxMinDelayMaxMs = 500;
 
-// Station.txt's radio= values: the QMX keeps Mini-FT8's number; the HL2 is ours (row mg9c, docs/roadmap/hl2-support.md). Anything else
+// radio='s values: the QMX keeps Mini-FT8's number; the HL2 is ours (row mg9c, docs/roadmap/hl2-support.md). Anything else
 // reads as the QMX.
 constexpr int kStationRadioQmx = 2;
 constexpr int kStationRadioHl2 = 6;
 
-// Station.txt's amp_ptt= values: how an amplifier is keyed from the QMX's PTT jack, which Settings
+// amp_ptt='s values: how an amplifier is keyed from the QMX's PTT jack, which Settings
 // checks against the radio's own per-band PTT outputs (architecture/radio.md, The QMX's settings).
 // Anything else reads as none.
 constexpr int kStationAmpPttNone = 0;
 constexpr int kStationAmpPttGround = 1;  // TX PTT grounded: a Micro PA100+
 constexpr int kStationAmpPtt5v = 2;      // TX PTT +5V
 
-// Station.txt's listen<N>= values: the channels the station listens to on band N, as a set of modes
+// listen<N>='s values: the channels the station listens to on band N, as a set of modes
 // (docs/architecture/decode.md, Channels). Each channel's frequency is the band's dial for that mode, band<N>
 // and ft4band<N>. Unset, or anything else, reads as FT8 alone.
 constexpr int kStationListenFt8 = 1;
@@ -93,13 +100,13 @@ bool station_amp_prime_on_band_change(const StationSettings& s);
 // rtc_comp=, and rtc_sleep_epoch= are ignored (clock is not persisted).
 void station_parse(const std::string& text, StationSettings* io);
 
-// Writes the same keys save_station_data() does.
+// The settings as lines, every key CONFIG reads.
 std::string station_serialize(const StationSettings& in);
 
 // The channels band `band` listens to (kStationListen*): FT8 alone unless set.
 int station_listen(const StationSettings& s, int band);
 
-// True for Station.txt keys CONFIG may set (call, grid, band0…, ft4band0…, listen0…, …). Clock
+// True for the keys CONFIG may set (call, grid, band0…, ft4band0…, listen0…, …). Clock
 // lines are not included — the clock is not persisted here.
 bool station_key_known(const char* name);
 

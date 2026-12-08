@@ -306,7 +306,9 @@ static bool qmx_get_state(radio_state_t* out) {
 }
 
 static esp_err_t qmx_query_version(void) {
-    return qmx_send_cmd("VN;", 50);
+    // UI; with it: who the radio is (architecture/radio.md, The radio's identity). One that does not
+    // know the command answers "?;", which is no identity.
+    return qmx_send_cmd("VN;UI;", 50);
 }
 
 // Puts the QMX in IQ mode at each CAT link-up and reads it back: the P4 decodes only its I/Q, and the
@@ -582,6 +584,10 @@ static radio_rx_path_event_t qmx_rx_path_tick(bool busy) {
     return event;
 }
 
+static bool qmx_get_identity(char* out, size_t cap) {
+    return cat_cdc_get_identity(out, cap);
+}
+
 static bool qmx_get_version(char* out, size_t cap) {
     return cat_cdc_get_version(out, cap);
 }
@@ -632,6 +638,7 @@ static const radio_control_ops_t k_ops = {
     .get_state = qmx_get_state,
     .query_version = qmx_query_version,
     .get_version = qmx_get_version,
+    .get_identity = qmx_get_identity,
     .rx_path_tick = qmx_rx_path_tick,
     .set_push = qmx_set_push,
     .state_changes = qmx_state_changes,

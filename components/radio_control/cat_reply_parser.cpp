@@ -104,6 +104,21 @@ static void parse_frame(cat_reply_parser_t* parser)
         parser->vn[len] = 0;
         return;
     }
+    if (frame[0] == 'U' && frame[1] == 'I') {
+        // Whatever follows, when it is printable and long enough to tell two radios apart.
+        const size_t len = parser->frame_len - 2;
+        if (len < 4 || len >= sizeof(parser->ui)) {
+            return;
+        }
+        for (size_t i = 0; i < len; ++i) {
+            if (frame[2 + i] <= ' ' || frame[2 + i] > '~') {
+                return;
+            }
+        }
+        memcpy(parser->ui, frame + 2, len);
+        parser->ui[len] = 0;
+        return;
+    }
     if (frame[0] == 'I' && frame[1] == 'F') {
         parse_if(parser, frame + 2, parser->frame_len - 2);
         return;
@@ -130,6 +145,7 @@ static void parse_frame(cat_reply_parser_t* parser)
 void cat_reply_parser_forget_version(cat_reply_parser_t* parser)
 {
     parser->vn[0] = 0;
+    parser->ui[0] = 0;
 }
 
 void cat_reply_parser_init(cat_reply_parser_t* parser)
