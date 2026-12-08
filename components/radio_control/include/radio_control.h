@@ -120,8 +120,8 @@ esp_err_t radio_control_query_state(void);
 esp_err_t radio_control_query_version(void);
 // The radio's firmware version, such as "1_04_004", once it has answered; false before that.
 bool radio_control_get_version(char* out, size_t cap);
-// What tells this radio from another of its kind, asked with the version (a QMX's UI; answer, else
-// its USB serial number); false when it has given none. The station's settings are kept by it
+// What tells this radio from another of its kind, asked with the version (a QMX's UI;
+// answer); false when it has given none. The station's settings are kept by it
 // (docs/architecture/main_board.md, The settings file).
 bool radio_control_get_identity(char* out, size_t cap);
 // The last IF reply; false when none has arrived since the radio's replies were last reset.

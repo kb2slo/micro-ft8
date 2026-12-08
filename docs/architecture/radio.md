@@ -42,10 +42,9 @@ Once IQ mode is settled at a link-up (above), the backend reads the radio's sett
 The station keeps each radio's bands and amplifier settings in a section of the settings file named for the radio ([main_board.md](main_board.md), **The settings file**). What a QMX is named by, the first of these it gives (`radio_identity_tick()`, `poe_p4/main/radio_identity.cpp`, once its settings have been read at link-up):
 
 1. **Its answer to `UI;`,** sent with `VN;` (`qmx_query_version()`): 4 to 32 printable characters with no space (`cat_reply_parser`).
-2. **Its USB serial number,** from its device descriptor (`note_usb_serial()`, `qmx_transport.cpp`).
-3. **Its model,** from the band table's version (**The QMX's settings, read at link-up**), when half a second after the firmware version there is neither. A model tells a QMX from a QMX+ but not two of one model apart, which then share a section.
+2. **Its model,** from the band table's version (**The QMX's settings, read at link-up**), when half a second after the firmware version there is no answer. A model tells a QMX from a QMX+ but not two of one model apart, which then share a section.
 
-**Unproven:** whether a QMX answers `UI;` or carries a USB serial number has not been seen on one; the fall to the model is what makes that safe. The console says which was used (`radio is "<identity>" (<source>)`, and `QMX USB serial number: <it|none>` at attach), and [TEST_PLAN.md](../TEST_PLAN.md) **Pending** holds the check. Until a radio is named, the station works from the section last in use, so a radio swapped for another runs on the first one's bands for the second or so before its own are read, and the dial is set again once they are (`porta_p4_radio_identified()`).
+A QMX on firmware 1_04_010 answers `UI;` with 24 hex digits (bench, 2026-12-08); a QMX+ has not been asked yet ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**), and the fall to the model covers one that does not answer. The console says which was used (`radio is "<identity>" (<source>)`). Until a radio is named, the station works from the section last in use, so a radio swapped for another runs on the first one's bands for the second or so before its own are read, and the dial is set again once they are (`porta_p4_radio_identified()`).
 
 ## Setting the PTT outputs
 

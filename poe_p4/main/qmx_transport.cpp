@@ -235,31 +235,6 @@ static bool cdc_data_cb(const uint8_t *data, size_t data_len, void* /*user_arg*/
 // USB Host installed and try_open()'s attempt-1 will still be the slow one --
 // if it lands ~11s in instead, that's the host core's own enumeration being
 // slow, not anything in try_open()'s retry loop.
-// The radio's USB serial number, when its descriptor carries one: what tells it from another QMX
-// when it does not answer UI; (cat_cdc_get_identity()). "" for none. Written by the CDC client's
-// task at plug-in and read by the main loop seconds later, once the radio's settings are read.
-static char s_usb_serial[33];
-
-static void note_usb_serial(usb_device_handle_t usb_dev) {
-    s_usb_serial[0] = 0;
-    usb_device_info_t info = {};
-    if (usb_host_device_info(usb_dev, &info) != ESP_OK || !info.str_desc_serial_num) {
-        ESP_LOGI(TAG, "QMX USB serial number: none");
-        return;
-    }
-    // UTF-16 in the descriptor: the characters a name is made of, as they are.
-    const usb_str_desc_t *str = info.str_desc_serial_num;
-    size_t n = 0;
-    for (int i = 0; i < (str->bLength - 2) / 2 && n + 1 < sizeof(s_usb_serial); ++i) {
-        const uint16_t c = str->wData[i];
-        if (c > ' ' && c <= '~') {
-            s_usb_serial[n++] = (char)c;
-        }
-    }
-    s_usb_serial[n] = 0;
-    ESP_LOGI(TAG, "QMX USB serial number: %s", n ? s_usb_serial : "none");
-}
-
 static void cdc_new_dev_cb(usb_device_handle_t usb_dev) {
     const usb_device_desc_t *desc = nullptr;
     esp_err_t err = usb_host_get_device_descriptor(usb_dev, &desc);
@@ -267,9 +242,6 @@ static void cdc_new_dev_cb(usb_device_handle_t usb_dev) {
         ESP_LOGI(TAG, "B67: CDC client saw new USB dev at %lld ms (VID:0x%04x PID:0x%04x)",
                  (long long)now_ms(), desc->idVendor, desc->idProduct);
         const bool radio = desc->idVendor == kQmxVid && desc->idProduct == kQmxPid;
-        if (radio) {
-            note_usb_serial(usb_dev);
-        }
         porta_emit_usb_status(true, radio ? kUsbKindRadio : kUsbKindOther,
                               desc->idVendor, desc->idProduct);
         s_usb_announced = true;
@@ -737,7 +709,7 @@ static void forget_radio_version(void) {
 }
 
 bool cat_cdc_get_identity(char* out, size_t cap) {
-    const char* id = s_cat_parser.ui[0] ? s_cat_parser.ui : s_usb_serial;
+    const char* id = s_cat_parser.ui;
     if (id[0] == 0 || !out || cap == 0) {
         return false;
     }

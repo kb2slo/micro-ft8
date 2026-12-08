@@ -43,14 +43,14 @@ void radio_identity_tick(bool busy)
         return;
     }
     char identity[40];
-    const char* source = "its UI; answer or USB serial number";
+    const char* source = "its UI; answer";
     if (!radio_control_get_identity(identity, sizeof(identity))) {
         if (s_settle++ < kSettleTicks) {
             return;
         }
         // Neither: its model tells a QMX from a QMX+, though not two of one model apart.
         snprintf(identity, sizeof(identity), "%s", config.model);
-        source = "its model: it gave no UI; answer and no USB serial number";
+        source = "its model: it gave no UI; answer";
     }
     s_done = true;
     const bool changed = porta_p4_radio_identified(identity);
