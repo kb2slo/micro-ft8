@@ -247,6 +247,54 @@ static void test_json_carries_not_keyed()
 }
 
 // GET /api/events?since=: where a reply starts, and whether it says the client fell behind.
+// A main board that restarted (BOOT with another id): what was kept of the one before is dropped, but
+// for the decodes, and a reader behind the restart is told.
+static void test_boot()
+{
+    static event_state_t s;
+    event_state_init(&s);
+    check(!event_state_boot(&s, 0xAAAA0001u), "the first start heard is not a restart");
+    check(!event_state_boot(&s, 0xAAAA0001u), "the same start again is not a restart");
+
+    event_t e = decode(7, 1);
+    event_state_note(&s, &e, 0);
+    e = queue_entry(3, 1);
+    event_state_note(&s, &e, 0);
+    e = single(PORTA_EVT_TX_HUD);
+    e.u.tx_hud.active = true;
+    e.u.tx_hud.aborted = true;
+    event_state_note(&s, &e, 0);
+    e = single(PORTA_EVT_SLOT_STATE);
+    event_state_note(&s, &e, 0);
+    e = single(PORTA_EVT_USB_STATUS);
+    event_state_note(&s, &e, 0);
+    e = single(PORTA_EVT_RADIO_STATE);
+    event_state_note(&s, &e, 0);
+    check(!event_state_boot(&s, 0xAAAA0001u) && walk(s, EVENT_STATE_SLOTS_CAP, 0).size() == 6,
+          "the same start: everything kept");
+
+    check(event_state_boot(&s, 0xBBBB0002u), "another id: the main board restarted");
+    std::vector<event_t> got = walk(s, EVENT_STATE_SLOTS_CAP, 0);
+    check(got.size() == 1 && got[0].kind == PORTA_EVT_DECODE,
+          "a restart drops the queue, TX HUD, slot state, USB status and radio state, and keeps the decodes");
+    check(!event_state_boot(&s, 0xBBBB0002u), "the new start again is not another restart");
+
+    // What the new start says is kept as before.
+    e = single(PORTA_EVT_USB_STATUS);
+    event_state_note(&s, &e, 0);
+    e = queue_entry(1, 1);
+    event_state_note(&s, &e, 0);
+    got = walk(s, EVENT_STATE_SLOTS_CAP, 0);
+    check(got.size() == 3 && count_kind(got, PORTA_EVT_USB_STATUS) == 1 && count_kind(got, PORTA_EVT_QUEUE_ENTRY) == 1,
+          "the new start's own state is kept");
+
+    check(!event_ring_restarted(40, 0), "no restart seen: nobody is behind one");
+    check(event_ring_restarted(40, 41), "a reader caught up as the restart was seen is behind it");
+    check(event_ring_restarted(5, 41), "and one further back");
+    check(!event_ring_restarted(41, 41), "a reader that has read since is not");
+    check(!event_ring_restarted(0, 41), "a new reader has nothing of the start before");
+}
+
 static void test_ring_from()
 {
     uint32_t from = 99;
@@ -266,6 +314,7 @@ int main()
     test_full_slots_fit();
     test_queue();
     test_singles_and_cursor();
+    test_boot();
     test_json_carries_not_keyed();
     if (g_fail) {
         std::printf("%d failure(s)\n", g_fail);

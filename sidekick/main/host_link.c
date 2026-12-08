@@ -98,6 +98,11 @@ static SemaphoreHandle_t s_lock;
 // The station as it is now, built from the same events (event_state.h); s_lock covers it.
 static event_state_t s_state;
 
+// The ring's next seq as the main board was last seen to have restarted (event_state_boot()), 0 if it
+// has not been: a reader whose cursor is before it holds the station of the start before, and is told so
+// (event_ring_restarted()). s_lock covers it.
+static uint32_t s_restart_floor;
+
 // Ring-buffer gaps (get_events() below): the browser's `since` cursor landed
 // behind the oldest event the ring still has, so at least one event -- worst
 // case, a TX_HUD falling edge -- was silently skipped. Counted, not just
@@ -230,15 +235,18 @@ static void send_event_row(httpd_req_t *req, batch_t *b, const event_t *e, bool 
 }
 
 // `lost` (/api/events only): events after the client's `since` are gone from the ring, so this
-// reply does not carry everything since then; the page reads /api/state instead.
-static esp_err_t send_events_tail(httpd_req_t *req, batch_t *b, uint32_t head, bool lost)
+// reply does not carry everything since then; the page reads /api/state instead. `restarted`, with
+// it: the main board restarted since the client's `since`, so what the page holds of the station,
+// beyond what /api/state replaces, is the start before's.
+static esp_err_t send_events_tail(httpd_req_t *req, batch_t *b, uint32_t head, bool lost, bool restarted)
 {
     // `hold`: seconds the sidekick button has been held toward the AP reset (0
     // when not), `hold_of`: the seconds that complete it. It rides here because this is the one reply the page reads
     // every second.
-    char tail[96];
-    snprintf(tail, sizeof(tail), "],\"seq\":%" PRIu32 "%s,\"hold\":%d,\"hold_of\":%d}", head,
-             lost ? ",\"lost\":1" : "", wifi_prov_ap_reset_hold(), WIFI_PROV_AP_RESET_HOLD_SECS);
+    char tail[112];
+    snprintf(tail, sizeof(tail), "],\"seq\":%" PRIu32 "%s%s,\"hold\":%d,\"hold_of\":%d}", head,
+             lost ? ",\"lost\":1" : "", restarted ? ",\"restarted\":1" : "", wifi_prov_ap_reset_hold(),
+             WIFI_PROV_AP_RESET_HOLD_SECS);
     batch_add(req, b, tail);
     batch_flush(req, b);
     return httpd_resp_send_chunk(req, NULL, 0);
@@ -278,6 +286,13 @@ static esp_err_t get_events(httpd_req_t *req)
     if (lost) {
         s_ring_gap_events++;
     }
+    // The main board restarted since this client last read: it is told, and sent no rows, since it
+    // reads /api/state next. Not counted as a gap: nothing was skipped.
+    const bool restarted = event_ring_restarted(since, s_restart_floor);
+    if (restarted) {
+        lost = true;
+        from = head;
+    }
     for (uint32_t s = from; s < head; ++s) {
         event_t e = s_ring[s % RING_LEN];
         if (e.seq != s) {
@@ -290,7 +305,7 @@ static esp_err_t get_events(httpd_req_t *req)
     }
     xSemaphoreGive(s_lock);
 
-    return send_events_tail(req, b, head, lost);
+    return send_events_tail(req, b, head, lost, restarted);
 }
 
 // GET /api/state?slots=<n>
@@ -330,7 +345,7 @@ static esp_err_t get_state(httpd_req_t *req)
     }
     xSemaphoreGive(s_lock);
 
-    return send_events_tail(req, b, head, false);
+    return send_events_tail(req, b, head, false, false);
 }
 
 // Last reply the host sent to an action, so the browser learns whether its
@@ -2115,6 +2130,29 @@ static void porta_rx_task(void *arg)
                     // out when it restarted (its own, or one it lost power in) is over.
                     if (first) {
                         host_link_update_mode(false);
+                    }
+                    continue;
+                }
+                uint32_t boot_id = 0;
+                if (porta_proto_parse_boot(&frame, &boot_id)) {
+                    // A main board that restarted: what was kept of the one before is dropped, a line
+                    // in the log says so, and every reader behind that line is sent to /api/state. All
+                    // under one hold of the lock: a reader served between the line and the mark would
+                    // be handed the line's seq, which is not behind the mark, and never be told.
+                    event_t line;
+                    memset(&line, 0, sizeof(line));
+                    line.kind = PORTA_EVT_LOG;
+                    snprintf(line.u.log.text, sizeof(line.u.log.text), "main board restarted");
+                    lock_take();
+                    const bool restarted = event_state_boot(&s_state, boot_id);
+                    if (restarted) {
+                        line.seq = s_next_seq++;
+                        s_ring[line.seq % RING_LEN] = line;
+                        s_restart_floor = s_next_seq;
+                    }
+                    lock_give();
+                    if (restarted) {
+                        ESP_LOGW(TAG, "%s", line.u.log.text);
                     }
                     continue;
                 }
