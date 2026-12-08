@@ -75,7 +75,12 @@ Missing either, it is rows. **Not an epic:** a single large row, however large (
 
 **When a child ships,** its commit drops the row, promotes the epic's next child into the index, placed deliberately, and moves what is now true about the code into the docs its **Lands in:** line names ([AGENTS.md](../../AGENTS.md), **Architecture docs match the code too**), deleting it from the epic file. So the epic file describes only the plan, and architecture docs only what is built.
 
-**When the last child ships or is dropped,** that commit deletes the file and the Epics row, after moving anything still true into an architecture doc. An epic abandoned before then is deleted with one line in `declined.md`.
+**When a child ships or is dropped and leaves the epic with none,** that turn tests the goal, clause by clause against the tree, and says the outcome in chat and in the pull request's audit:
+
+* **Goal met:** the commit deletes the file and the Epics row, after moving anything still true into an architecture doc and giving each **Later** slice and **Open** question an end: built, handed to the row or epic that owns it, or dropped.
+* **Not met:** a **Later** slice becomes the next child, proposed as intake is, in that turn.
+
+An epic never rests with no child and slices waiting: that is a category kept open for rows to come (**What qualifies**). An epic abandoned before then is deleted with one line in `declined.md`.
 
 **One epic per row.** A row that serves two epics belongs to the one whose goal it finishes, and names the other as **After:**.
 
