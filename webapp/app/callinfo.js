@@ -1,9 +1,7 @@
 // Shared callsign-info card, operator-requested 2026-09-22: "make it a
 // common experience any time we select a callsign anywhere in the web
-// app." Loaded by both app.html (Operate's decode rows, QSOs' log rows)
-// and map.html (QSO/Decode/active-spot pins) via a plain <script> tag --
-// there's no module system across these pages (same reasoning every other
-// shared helper on this page set already accepts), so this file is a
+// app." Loaded by app.html via a plain <script> tag, for Operate's decode
+// rows, QSOs' log rows and the map's pins; this file is a
 // single self-contained IIFE that injects its own markup/styles into
 // whichever page loads it and exposes one small API, `window.CallInfo`,
 // rather than assuming the host page already defines any particular
@@ -26,11 +24,10 @@ function esc(s) {
 // Every place a grid square is printed anywhere in the app (operator-
 // requested 2026-09-23: "universal ... decodes, QSOs, call sign detail
 // cards") should route through here rather than a bare esc(grid), so the
-// deep link (map.html?grid=..., handleGridDeepLink() in map.html) and its
-// exact URL shape live in exactly one place. A relative href, so it
-// resolves correctly whether the caller is app.html or map.html itself.
+// link (#map?grid=..., app.html's hash route, which opens the Map tab
+// framed on the square) and its exact shape live in one place.
 function gridLink(grid) {
-  return '<a class=gridlink href="map.html?grid=' + encodeURIComponent(grid) + '">' + esc(grid) + '</a>';
+  return '<a class=gridlink href="#map?grid=' + encodeURIComponent(grid) + '">' + esc(grid) + '</a>';
 }
 function toRad(d) { return d * Math.PI / 180; }
 function gridToLatLon(grid) {
@@ -593,10 +590,9 @@ function officialLink(program, ref) {
 // Static reference data (country/state borders, world cities), not spot
 // data -- fetched once and cached for the life of the page, unlike the
 // POTA/SOTA cache above which has to keep expiring. These are the same
-// three files map.html already draws its own map from (ne_110m_*.json),
-// but this file fetches its own copy rather than depending on map.html
-// having loaded them first: app.html has no map and never loads these on
-// its own, same "host supplies what only it can know, this file owns
+// three files the map draws from (ne_110m_*.json), but this file
+// fetches its own copy rather than depending on the map having loaded
+// them first: the map's code loads only when its tab is opened, same "host supplies what only it can know, this file owns
 // what's genuinely the same everywhere" reasoning the rest of this file
 // already follows for POTA/SOTA.
 var geoData = null;
@@ -749,7 +745,7 @@ function shortLocation(grid) {
 // [hidden]{display:none} -- #callInfoModal's own display:flex (an author
 // rule) wins over it purely on origin precedence regardless of specificity,
 // so the modal would stay visible despite hidden=true without this. Found
-// live 2026-09-22 on a host page (map.html) that had no global
+// live 2026-09-22 on a host page (the map, then a page of its own) that had no global
 // [hidden]{display:none!important} override of its own (app.html does, so
 // it never hit there) -- self-contained here rather than assuming every
 // future host page defines one, same reasoning this whole file exists for.
@@ -803,7 +799,7 @@ function hide() { document.getElementById('callInfoModal').hidden = true; }
 
 // ---- card assembly ----
 // opts (all optional -- a section is simply omitted when the host page
-// can't supply it, e.g. map.html has no session decode history at all):
+// can't supply it):
 //   myGrid            operator's own grid (string)
 //   qsoLog            true: the section of this call's QSOs, read from the station's whole log (fillCallQsos())
 //   heardLog          true: the section of what the station heard of this call (fillCallHeard())
@@ -933,7 +929,7 @@ setInterval(function () {
   });
 }, 5000);
 
-// Injected at load, not lazily on first show() -- map.html's own lighter
+// Injected at load, not lazily on first show() -- the map's own lighter
 // static-location popup (#mapPopup, not this file's modal) reuses this
 // file's .ci-link class for its "official page" link, so that class needs
 // to exist as soon as the page can tap anything, not only after the first

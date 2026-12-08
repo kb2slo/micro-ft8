@@ -11,16 +11,6 @@
 // Plain global, like callinfo.js: no module system. Not strict, as app.html's script is not.
 var ToolsUi = (function () {
 
-// Both NOAA's time_tag and SOTA's timeStamp are UTC with no offset, but only
-// SOTA's already carries a trailing Z (NOAA's and POTA's spotTime don't) --
-// Date.parse() treats an offset-less string as *local* time, which would be
-// wrong here, so every timestamp from these three sources goes through this
-// rather than a bare Date.parse().
-function parseUtcIso(s) {
-  if (!s) return NaN;
-  return Date.parse(/Z$/.test(s) ? s : s + 'Z');
-}
-
 var toolsLoadedOnce = false;
 
 // ---- online-optional: space weather ----
@@ -163,8 +153,9 @@ function renderSpaceWx() {
 }
 
 // ---- online-required: who hears me (PSKReporter) ----
-// docs/architecture/webapp.md (Who hears me). pskr_live.js listens (shared with map.html) and pskr_core.js holds the
-// logic; this page names the call, listens while Tools or the list is on screen, and draws the card and the list.
+// docs/architecture/webapp.md (Who hears me). pskr_live.js listens and pskr_core.js holds the logic; this file
+// names the call, listens while Tools or the list is on screen or the map's layer wants it (page.js,
+// mapPskWanted()), and draws the card and the list.
 // The list's rows are built only while it is open.
 var PSKR_ROWS = 200;
 var PSKR_NOTE = { connecting: 'connecting…', listening: 'listening', offline: 'offline',
@@ -296,10 +287,11 @@ function init() {
   };
   PskrLive.start({
     call: function () { return lastCfg.call; },
-    want: function () { return currentView === 'tools' || pskrListOpen(); },
-    // A new spot can mark a decode already listed (heardMarkText()).
+    want: function () { return currentView === 'tools' || pskrListOpen() || mapPskWanted(); },
+    // A new spot can mark a decode already listed (heardMarkText()), and is a diamond on the map's layer.
     changed: function (what) {
       renderPskr(what);
+      mapPskChanged();
       if (what === 'spots' && showHeardMarks) renderDecodes();
     }
   });

@@ -235,7 +235,7 @@ async function reply(args) {
   });
   const p = await openApp(st);
   const map = await st.ctx.newPage();   // listens for who hears us from the first transmission on
-  await map.goto(st.origin + '/map.html?layer=psk', { waitUntil: 'domcontentloaded' });
+  await map.goto(st.origin + '/app.html#map?layer=psk', { waitUntil: 'domcontentloaded' });
   await p.bringToFront();
 
   const t0 = Date.now(), frames = [];
@@ -436,7 +436,7 @@ async function tour(args) {
   await tapOn('#callInfoClose'); await sleep(900);
   // The map with who heard us on it: two fingers in, a drag, then the QSOs alone and a tap on one.
   await tapOn('#tabbar button[data-view="tools"]'); await sleep(1600);
-  await tapOn('#pskrMapLink'); await p.waitForLoadState('domcontentloaded'); await sleep(4200);
+  await tapOn('#pskrMapLink'); await sleep(4200);
   const box = await p.locator('#mapCanvas').boundingBox();
   const mx = box.x + box.width * 0.6, my = box.y + box.height * 0.42;
   await pinch(mx, my, 70, 150); await sleep(900);
@@ -447,7 +447,7 @@ async function tour(args) {
     const r = document.getElementById('mapCanvas').getBoundingClientRect();
     // A pin low on the map, where the card will cover it: in Chrome the click that follows a touch lands on
     // whatever is under the finger by then, and above the card that is the backdrop, which closes it.
-    const seen = logMapPins.filter((q) => q.source === 'QSO' && q.x > 40 && q.x < r.width - 40 && q.y > r.height * 0.66 && q.y < r.height - 150);
+    const seen = MapUi.pins().filter((q) => q.source === 'QSO' && q.x > 40 && q.x < r.width - 40 && q.y > r.height * 0.66 && q.y < r.height - 150);
     seen.sort((a, b) => Math.hypot(a.x - r.width / 2, a.y - r.height * 0.74) - Math.hypot(b.x - r.width / 2, b.y - r.height * 0.74));
     return seen.length ? { x: r.left + seen[0].x, y: r.top + seen[0].y, call: seen[0].call } : null;
   });
@@ -458,7 +458,7 @@ async function tour(args) {
     console.log('tapped the QSO with ' + pin.call + (opened ? '' : ', but no card opened'));
     if (opened) { await tapOn('#callInfoClose'); await sleep(700); }
   } else console.log('no QSO pin was in view to tap');
-  await p.goBack(); await p.waitForLoadState('domcontentloaded'); await sleep(4500);
+  await tapOn('#tabbar button[data-view="operate"]'); await sleep(1600);
   // Back on Operate. A band change, and that band's first decodes arriving, played faster.
   if (args.band) {
     await tapOn('#rbToggle'); await sleep(1800);

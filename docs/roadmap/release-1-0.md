@@ -20,7 +20,7 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 1. **The settings format:** `station.json` ([main_board.md](../architecture/main_board.md), **The settings file**), built, so the first update after 1.0 is not a migration.
 2. **`storage` grown to the rest of the flash, over the air:** [xksa](#xksa).
 3. **What an update must keep:** [n75z](#n75z).
-4. **The map as a tab, then Tools as a menu of pages:** [h7zx](../ROADMAP.md#h7zx), [f8xf](../ROADMAP.md#f8xf), so the sheet, the site's screenshots and the walk-through show the navigation 1.0 ships.
+4. **Tools as a menu of pages,** after the map became a tab: [f8xf](../ROADMAP.md#f8xf), so the sheet, the site's screenshots and the walk-through show the navigation 1.0 ships.
 5. **A queued station brought to the top from its row:** [m7kp](smart-queue.md#m7kp).
 6. **Why a reconnected QMX leaves its first queries unanswered:** [zybt](../ROADMAP.md#zybt)'s capture, and a fix decided from it.
 7. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Sorted 2026-12-07, these gate: on a phone along the setup path, a factory reset keeping the app, the sidekick's own network's name, password and button reset, the AP's eight clients, `micro-ft8.local` in both WiFi modes, the Saved page's **Open the app**, the browser keeping the app's scripts, Settings as a menu, and Main board not connected; the sidekick under load, its two rows; a QMX+ logging as QMX+. Not gating, and still owed: the HL2's two rows, the PROG console, the landing page's capture tool, the sidekick's batching measurement, and the activation cues' step at a real activation.

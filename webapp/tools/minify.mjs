@@ -4,7 +4,7 @@
 //   node webapp/tools/minify.mjs webapp/dist/app
 //
 // Conservative on purpose (docs/architecture/webapp.md, Build):
-// * Top-level names are never renamed. map.html and app.html call globals
+// * Top-level names are never renamed. The pages call globals
 //   that callinfo.js and the sidekick's /pairing.js define (CallInfo,
 //   MicroFT8Pairing), and a readable top-level name is what makes an error
 //   on a device traceable back to the source.

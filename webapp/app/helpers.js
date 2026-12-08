@@ -2,7 +2,7 @@
 // area): escaping, durations and ages, UTC times and the day file's name, frequencies, reports, and the grid
 // and great-circle maths. Plain functions, like
 // bands.js's: none reads the page or a global of app.html's, so a node test loads the file whole.
-// callinfo.js and map.html keep copies of their own of some of these.
+// callinfo.js keeps copies of its own of some of these.
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -46,6 +46,13 @@ function fmtAgo(ts) {
   return secs < 1 ? 'just now' : fmtDuration(secs) + ' ago';
 }
 
+// NOAA's time_tag, POTA's spotTime and SOTA's timeStamp are UTC with no offset, and only SOTA's carries a
+// trailing Z. Date.parse() reads an offset-less string as local time, so each goes through this.
+function parseUtcIso(s) {
+  if (!s) return NaN;
+  return Date.parse(/Z$/.test(s) ? s : s + 'Z');
+}
+
 function utcDayFile() {
   var t = new Date();
   return t.getUTCFullYear() + String(t.getUTCMonth() + 1).padStart(2, '0') +
@@ -82,8 +89,31 @@ function gridToLatLon(grid) {
   return { lat: lat, lon: lon };
 }
 
+// The square's extent, where gridToLatLon() gives its centre: a 4-character square is about 15 times the area
+// of a 6-character one, so the map frames each by its own size (map_ui.js, frameGrid()).
+function gridToBBox(grid) {
+  if (!grid || grid.length < 4) return null;
+  var g = grid.toUpperCase();
+  var A = 'A'.charCodeAt(0), Z0 = '0'.charCodeAt(0);
+  var fl = g.charCodeAt(0) - A, fu = g.charCodeAt(1) - A;
+  var sl = g.charCodeAt(2) - Z0, su = g.charCodeAt(3) - Z0;
+  if (fl < 0 || fl > 17 || fu < 0 || fu > 17 || sl < 0 || sl > 9 || su < 0 || su > 9) return null;
+  var lonMin = fl * 20 - 180 + sl * 2, latMin = fu * 10 - 90 + su * 1;
+  var lonSpan = 2, latSpan = 1;
+  if (g.length >= 6) {
+    var tl = g.charCodeAt(4) - A, tu = g.charCodeAt(5) - A;
+    if (tl >= 0 && tl <= 23 && tu >= 0 && tu <= 23) {
+      lonMin += tl * (2 / 24);
+      latMin += tu * (1 / 24);
+      lonSpan = 2 / 24;
+      latSpan = 1 / 24;
+    }
+  }
+  return { lonMin: lonMin, lonMax: lonMin + lonSpan, latMin: latMin, latMax: latMin + latSpan };
+}
+
 // Inverse of gridToLatLon() -- a real lat/lon (from GPS, operator-requested
-// 2026-09-23, shared with map.html's own copy of this exact function) to a
+// 2026-09-23) to a
 // full 6-character Maidenhead locator. 6, not 4: GPS is far more precise
 // than even a 6-character square (~9 km) needs, so there's no reason to
 // throw resolution away. Lowercase subsquare letters, the same convention

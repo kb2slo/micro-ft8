@@ -1,5 +1,5 @@
 'use strict';
-// The geolocation hand-off, shared by app.html's Set from GPS and map.html's
+// The geolocation hand-off, for Settings' Set from GPS and the map's
 // locate button (docs/architecture/webapp.md, A non-secure origin): this
 // origin cannot call navigator.geolocation, so the page navigates to geo.html
 // on the HTTPS release host, which reads the position and navigates back

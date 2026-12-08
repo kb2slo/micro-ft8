@@ -29,6 +29,15 @@ var BAND_EDGES_KHZ = {
   12: [24890, 24990], 10: [28000, 29700], 6: [50000, 54000], 2: [144000, 148000]
 };
 
+// The BANDS entry a frequency falls in, or null: a spot's band, from the frequency it was spotted on.
+function khzToBand(khz) {
+  for (var i = 0; i < BANDS.length; i++) {
+    var e = BAND_EDGES_KHZ[BANDS[i].n];
+    if (e && khz >= e[0] && khz <= e[1]) return BANDS[i];
+  }
+  return null;
+}
+
 // Parses active_bands leniently -- whitespace/comma/semicolon/slash separated
 // band numbers, "m" suffix tolerated implicitly since parseInt stops at the
 // first non-digit. Empty or unrecognized text means "no filter", i.e. every

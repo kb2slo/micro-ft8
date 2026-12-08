@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// The Map tab (docs/architecture/webapp.md, The map), in one browser on a simulated station, 320 px wide: the
+// tab bar's five tabs fit; the map's code and basemap are not fetched until the tab is first opened, and then
+// once; the map opens from the tab bar and Operate comes back with its decodes and queue as they were, the page
+// never loaded again; Show on map opens the tab with the PSKReporter layer on; a grid link, on a decode row and
+// on the callsign card, opens it framed on that square; and map.html is gone. PSKReporter's feed is stood in
+// for, as in test_tools.js: the page's socket goes nowhere.
+'use strict';
+const { run, check, until } = require('./harness');
+
+run(async (st) => {
+  const feeds = [];
+  const A = await st.browser('A', {
+    route: (ctx) => ctx.routeWebSocket(/mqtt\.pskreporter\.info/, (ws) => { feeds.push(ws.url()); }),
+  });
+  await A.setViewportSize({ width: 320, height: 640 });
+  const fetched = (name) => st.served.filter((l) => l.startsWith('GET /app/' + name)).length;
+  const view = () => A.evaluate(() => currentView);
+
+  // ---- the tab bar ----
+  const bar = await A.evaluate(() => {
+    const nav = document.getElementById('tabbar');
+    return {
+      tabs: [...nav.querySelectorAll('button')].map((b) => b.getAttribute('data-view')),
+      fit: [...nav.querySelectorAll('button')].every((b) => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= innerWidth + 0.5),
+      wide: nav.scrollWidth, page: innerWidth,
+    };
+  });
+  check('the tab bar is Operate, QSOs, Map, Tools, Settings', bar.tabs.join() === 'operate,log,map,tools,settings', bar.tabs);
+  check('and fits at 320 px, every label whole', bar.page === 320 && bar.fit && bar.wide <= 320, bar);
+
+  // ---- Operate, with something to lose ----
+  await A.evaluate(() => showView('operate'));
+  const listed = () => A.evaluate(() => ({
+    slots: decodeSlots.map((s) => s.ts), rows: document.querySelectorAll('#opDecodeRows .drow').length,
+    queue: document.getElementById('opQueueRows').textContent.replace(/\s+/g, ' ').trim(),
+  }));
+  await until(async () => (await listed()).rows > 0, 60000);
+  const before = await listed();
+  check('Operate lists decodes', before.rows > 0, before);
+  await A.evaluate(() => { window.__sameLoad = true; });
+
+  // ---- the first opening ----
+  check('the map\'s code and basemap are not fetched before the tab is opened',
+    fetched('map_ui.js') === 0 && fetched('ne_110m_land.json') === 0 && !(await A.evaluate(() => !!window.MapUi)));
+  await A.click('#tabbar button[data-view=map]');
+  const drawn = await until(() => A.evaluate(() => !!window.MapUi && MapUi.drawn()), 15000);
+  check('the tab opens the map and draws its basemap', drawn && (await view()) === 'map');
+  check('fetching its code once, by its tag', st.served.filter((l) => /^GET \/app\/map_ui\.js\?v=[0-9a-f]{16} 200$/.test(l)).length === 1,
+    st.served.filter((l) => l.includes('map_ui')));
+  check('only QSOs is on', await A.evaluate(() => {
+    const l = MapUi.layers();
+    return l.qsos && !l.decodes && l.pota === 'off' && l.sota === 'off' && !l.places && !l.grid && !l.psk
+      && document.querySelectorAll('#mapToolbar .layerbtn.on').length === 1;
+  }));
+  const qsos = await until(() => A.evaluate(() => MapUi.qsoLoadState() === 'done'), 20000);
+  check('the QSOs layer reads the log', qsos, await A.evaluate(() => MapUi.qsoLoadState()));
+  check('and the note counts its grids', /\d+ QSO grids?/.test(await A.textContent('#mapNote')), await A.textContent('#mapNote'));
+  check('the canvas fills the tab, between the slot bar and the tab bar', await A.evaluate(() => {
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    const c = box('mapCanvas'), port = box('viewport');
+    return c.width === port.width && c.height > 300 && Math.abs(c.top - box('opTop').bottom) < 1 && Math.abs(c.bottom - box('tabbar').top) < 1;
+  }));
+
+  // ---- back to Operate ----
+  await A.click('#tabbar button[data-view=operate]');
+  const after = await listed();
+  check('Operate is back, its decodes as they were', (await view()) === 'operate' && after.rows >= before.rows
+    && before.slots.every((ts) => after.slots.includes(ts)), [before, after]);
+  check('and its queue', after.queue === before.queue, [before.queue, after.queue]);
+  check('with no reload', (await A.evaluate(() => window.__sameLoad === true && performance.getEntriesByType('navigation').length === 1))
+    && fetched('app.html') === 1, fetched('app.html'));
+  await A.click('#tabbar button[data-view=map]');
+  check('a second opening fetches no code again', (await view()) === 'map' && fetched('map_ui.js') === 1);
+
+  // ---- Show on map ----
+  await A.click('#tabbar button[data-view=tools]');
+  await A.click('#pskrMapLink');
+  check('Show on map opens the tab with the PSKReporter layer on', await until(() => A.evaluate(() => currentView === 'map'
+    && MapUi.layers().psk && document.getElementById('layerPsk').classList.contains('on')), 5000));
+  check('and the link leaves nothing in the address', await A.evaluate(() => location.hash === '' && location.search === ''));
+  check('the page listens to the feed for the layer', (await until(() => feeds.length >= 1, 5000)) && /PSKReporter|heard/.test(await A.textContent('#mapNote')),
+    [feeds.length, await A.textContent('#mapNote')]);
+
+  // ---- a grid link on a decode row ----
+  await A.click('#tabbar button[data-view=operate]');
+  const link = await until(() => A.evaluate(() => {
+    const a = document.querySelector('#opDecodeRows a.gridlink');
+    return a ? decodeURIComponent(a.getAttribute('href').split('grid=')[1]) : null;
+  }), 60000);
+  check('a decode row links its grid', !!link, link);
+  const framed = async () => A.evaluate((grid) => {
+    const at = gridToLatLon(grid), v = MapUi.view();
+    return currentView === 'map' && Math.abs(v.lon - at.lon) < 1e-6 && Math.abs(v.lat - at.lat) < 1e-6 && v.zoom > 4;
+  }, link);
+  await A.click('#opDecodeRows a.gridlink');
+  check('which opens the map framed on that square', await until(framed, 5000), await A.evaluate(() => [currentView, MapUi.view()]));
+  check('Operate was not left for another page', await A.evaluate(() => window.__sameLoad === true && location.hash === ''));
+  await A.click('#tabbar button[data-view=operate]');
+  await A.click('#opDecodeRows a.gridlink');
+  check('and does so again when tapped again', await until(async () => (await view()) === 'map', 5000));
+
+  // ---- a grid link on the callsign card ----
+  await A.click('#tabbar button[data-view=operate]');
+  const call = await A.evaluate(() => {
+    const id = document.querySelector('#opDecodeRows a.gridlink').closest('.drow').getAttribute('data-id');
+    for (const slot of decodeSlots) for (const d of slot) if (String(d.id) === id) return extractSenderCall(d.x);
+    return null;
+  });
+  if (call) {
+    await A.evaluate((c) => showCallInfo(c), call);
+    const card = await until(() => A.evaluate(() => !document.getElementById('callInfoModal').hidden
+      && !!document.querySelector('#callInfoModal a.gridlink')), 8000);
+    check('the callsign card links the station\'s grid', card, call);
+    await A.click('#callInfoModal a.gridlink');
+    check('which closes the card and opens the map', await until(() => A.evaluate(() => currentView === 'map'
+      && document.getElementById('callInfoModal').hidden), 5000));
+  } else {
+    check('a decode with a grid link names a call', false);
+  }
+
+  // ---- no page of its own ----
+  check('map.html is gone', (await fetch(st.origin + '/app/map.html')).status === 404);
+  check('Tools no longer links to a map page', await A.evaluate(() => !document.getElementById('toolsMapLink')
+    && ![...document.querySelectorAll('a[href]')].some((a) => /map\.html/.test(a.getAttribute('href')))));
+});

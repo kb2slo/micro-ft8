@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // app.html's script by area (docs/architecture/webapp.md, Build: The script by area) holds to two rules, checked
 // on every file that holds part of it: the area files (*_ui.js), Operate's files (op_*.js), page.js, helpers.js
-// and the inline script itself.
+// and the inline script itself. map_ui.js is one of them, though no <script> tag names it: the inline script
+// names it (MAP_SCRIPT) and page.js loads it when the Map tab is first opened, after every other.
 //
 // 1. Loading a file only defines. Loaded after the scripts app.html loads before it, with the page (document,
 //    window, storage, timers, fetch, the pairing script) out of reach, it loads without error.
@@ -20,8 +21,11 @@ const { minify_sync } = require(path.join(__dirname, '..', 'tools', 'node_module
 const ROOT = path.join(__dirname, '..', '..');
 const APP = path.join(ROOT, 'webapp', 'app');
 const html = fs.readFileSync(path.join(APP, 'app.html'), 'utf8');
-const order = [...html.matchAll(/<script src=([a-z_]+\.js)><\/script>/g)].map((m) => m[1]);
+const tagged = [...html.matchAll(/<script src=([a-z_]+\.js)><\/script>/g)].map((m) => m[1]);
 const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
+const lazy = [...inline.matchAll(/^var [A-Z_]+_SCRIPT = '([a-z_]+\.js)';$/gm)].map((m) => m[1]);
+assert.deepStrictEqual(lazy, ['map_ui.js'], 'the inline script names the scripts loaded later: ' + lazy.join(' '));
+const order = tagged.concat(lazy);
 const pairing = fs.readFileSync(path.join(ROOT, 'sidekick', 'main', 'web', 'pairing.js'), 'utf8');  // served as /pairing.js
 const read = (f) => fs.readFileSync(path.join(APP, f), 'utf8');
 const ofTheScript = (f) => /_ui\.js$/.test(f) || /^op_.*\.js$/.test(f) || f === 'page.js' || f === 'helpers.js';

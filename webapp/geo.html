@@ -15,12 +15,9 @@
   micro-ft8.kalikstein.com, which already carries a real certificate for
   the unrelated reason of serving the release manifests over HTTPS -- and back.
 
-  Generic (a `return` URL, not a hardcoded destination) rather than
-  map.html-specific, operator-requested 2026-09-22: this exists so both
-  map.html's own "locate me" button and Settings' still-unbuilt "set my
-  grid from GPS" (the feature the handoff was first designed for) can share
-  one implementation instead of two near-identical copies -- neither of
-  which is this page's business to know about.
+  Generic (a `return` URL, not a hardcoded destination), operator-requested
+  2026-09-22: the map's locate button and Settings' Set from GPS share this
+  one page, and neither is this page's business to know about.
 
   Cached aggressively (see webapp/_headers' rule for this exact path) so a *repeat* use of this page needs no network at all, even
   though a first-ever use does (there's nothing to have cached yet).

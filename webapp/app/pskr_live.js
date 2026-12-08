@@ -1,4 +1,4 @@
-// Who hears me's listener, shared by app.html and map.html (docs/architecture/webapp.md, Who hears me): the socket
+// Who hears me's listener, for Tools and the map's layer (docs/architecture/webapp.md, Who hears me): the socket
 // to PSKReporter's live feed, its reconnects, and the phone's copy of the spots. Needs pskr_core.js first;
 // webapp/tests/test_pskr_live.js drives it with a fake socket and clock.
 //

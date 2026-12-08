@@ -163,11 +163,11 @@ button:disabled{opacity:.45}
    inside it, so Operate's decode list cannot leave QSOs or Tools parked
    below their own content. min-height:0 is load-bearing: without it a flex
    child won't shrink below its content, and the tallest panel would grow
-   the strip. Four panels (Operate/QSOs/Tools/Settings, docs/architecture/webapp.md
+   the strip. Five panels (Operate/QSOs/Map/Tools/Settings, docs/architecture/webapp.md
    (Screens)), switched only from the tab bar. */
 #viewport{flex:1 1 auto;min-height:0;overflow:hidden;position:relative}
-#viewTrack{display:flex;height:100%;min-height:0;width:400%}
-#viewTrack>section{flex:0 0 25%;width:25%;height:100%;min-height:0;max-height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;-webkit-overflow-scrolling:touch}
+#viewTrack{display:flex;height:100%;min-height:0;width:500%}
+#viewTrack>section{flex:0 0 20%;width:20%;height:100%;min-height:0;max-height:100%;overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;-webkit-overflow-scrolling:touch}
 /* The pinned top (slot bar, activation line) covers the top of this strip on every tab, so every
    panel starts below it (--optop-h); Operate's pinned bottom covers the bottom of Operate only,
    so that panel is also shortened by --dock-h (kept while the bottom is hidden, so leaving
@@ -751,9 +751,35 @@ a.navrow{text-decoration:none}
 .callink{text-decoration:underline;text-decoration-style:dotted;cursor:pointer}
 .gridlink{text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:inherit}
 .qrow .call,.frow .call{cursor:pointer;text-decoration:underline;text-decoration-style:dotted}
-/* #callInfoModal and friends: injected by callinfo.js (shared with
-   map.html, operator-requested 2026-09-22 -- "a common experience any
-   time we select a callsign anywhere in the web app"), not defined here. */
+/* #callInfoModal and friends: injected by callinfo.js (operator-requested
+   2026-09-22 -- "a common experience any time we select a callsign
+   anywhere in the web app"), not defined here. */
+
+/* ---- the Map tab (webapp.md, The map; drawn by map_ui.js, loaded when the tab is first opened) ---- */
+/* The panel does not scroll: the canvas fills it, and the toolbar, the note, the locate button and the
+   popup float over the canvas, placed against the panel (absolute, since the track's transform would carry a
+   fixed element). */
+#viewTrack>#view-map{position:relative;overflow:hidden}
+/* flex-wrap, not overflow-x:auto: a toolbar that scrolls sideways hides controls with no hint they exist.
+   Wrapping keeps every control in reach at any width; a second row covers a little more of the map. */
+#mapToolbar{position:absolute;left:0;right:0;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.5rem .6rem;background:Canvas;border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
+.layerbtn{flex:none;padding:.35rem .7rem;font-size:.78rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:GrayText;white-space:nowrap}
+.layerbtn.on{background:var(--accent);border-color:var(--accent);color:Canvas;font-weight:700}
+#mapTimeWrap{flex:none;display:flex;align-items:center;gap:.3rem;font-size:.75rem;color:GrayText;white-space:nowrap;text-transform:none;letter-spacing:normal;margin-left:.2rem;padding-left:.5rem;border-left:1px solid color-mix(in srgb, GrayText 30%, transparent)}
+#mapTimeSelect{width:auto;margin-top:0;font-size:.78rem;padding:.25rem .35rem;border:1px solid GrayText;border-radius:.4rem;background:Field;color:FieldText}
+#mapCanvasWrap{position:absolute;inset:0}
+#mapCanvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#mapNote{position:absolute;left:0;right:0;bottom:0;padding:.4rem 0;text-align:center;font-size:.75rem;color:GrayText;background:color-mix(in srgb, Canvas 75%, transparent);pointer-events:none}
+/* A floating action, not a toolbar pill: finding me is done once, not a layer switched on. */
+#mapLocateBtn{position:absolute;right:1rem;bottom:3.2rem;z-index:7;width:2.75rem;height:2.75rem;border-radius:50%;border:1px solid color-mix(in srgb, GrayText 35%, transparent);background:Canvas;color:CanvasText;box-shadow:0 2px 8px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;padding:0}
+#mapLocateBtn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* A park's or summit's popup: lighter than the callsign card, since there is no station to show. */
+#mapPopup{position:absolute;left:.6rem;right:.6rem;bottom:.6rem;z-index:6;background:Canvas;color:CanvasText;border:1px solid color-mix(in srgb, GrayText 35%, transparent);border-radius:.6rem;padding:.7rem .8rem;box-shadow:0 2px 12px rgba(0,0,0,.25)}
+#mapPopupHead{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem}
+#mapPopupCall{font-size:1.05rem;font-weight:700}
+#mapPopupClose{border:0;background:transparent;color:GrayText;font-size:1rem;padding:.1rem .3rem}
+#mapPopupBody{margin-top:.3rem;font-size:.82rem;color:GrayText}
+#mapPopupBody div{margin-top:.15rem}
 </style>
 
 <div id=bootSplash role=status aria-label="Loading micro-FT8">
@@ -854,10 +880,50 @@ function bootDone() {
     <div id=logMore hidden>Loading older QSOs…</div>
   </section>
 
+  <!-- ================= MAP ================= -->
+  <!-- docs/architecture/webapp.md (The map): QSOs, decodes, spots and who hears us as layers over the bundled
+       basemap. The markup is the page's; what draws it is map_ui.js, loaded when the tab is first opened. -->
+  <section id=view-map>
+    <div id=mapToolbar>
+      <button id=layerQsos class="layerbtn on" type=button>QSOs</button>
+      <button id=layerDecodes class="layerbtn" type=button>Decodes</button>
+      <button id=layerPota class="layerbtn" type=button>POTA</button>
+      <button id=layerSota class="layerbtn" type=button>SOTA</button>
+      <button id=layerPlaces class="layerbtn" type=button>Places</button>
+      <button id=layerGrid class="layerbtn" type=button>Grid squares</button>
+      <button id=layerPsk class="layerbtn" type=button>PSKReporter</button>
+      <label id=mapTimeWrap>Over the last
+        <select id=mapTimeSelect>
+          <option value="900000">15 minutes</option>
+          <option value="1800000">30 minutes</option>
+          <option value="3600000">1 hour</option>
+          <option value="21600000">6 hours</option>
+          <option value="86400000">24 hours</option>
+          <option value="604800000">7 days</option>
+          <option value="2592000000">30 days</option>
+          <option value="">All time</option>
+        </select>
+      </label>
+    </div>
+    <div id=mapCanvasWrap>
+      <canvas id=mapCanvas></canvas>
+    </div>
+    <button id=mapLocateBtn type=button aria-label="Zoom to my location">
+      <svg viewBox="0 0 24 24"><circle cx=12 cy=12 r=3></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+    </button>
+    <div id=mapNote></div>
+    <div id=mapPopup hidden>
+      <div id=mapPopupHead>
+        <span id=mapPopupCall></span>
+        <button id=mapPopupClose type=button aria-label=Close>&times;</button>
+      </div>
+      <div id=mapPopupBody></div>
+    </div>
+  </section>
+
   <!-- ================= TOOLS ================= -->
   <!-- What the operator consults *instead of* the radio (docs/architecture/webapp.md (Tools)):
-       band conditions (offline-derived half + online-optional space
-       weather) and the full-screen map (I30, its own page per docs/architecture/webapp.md (The map) -- QSOs/Decodes/Spots as independent data layers).
+       who hears the station, space weather and the SWR sweep.
        Every card names its own tier and degrades visibly --
        never a stale value rendered as a current one. -->
   <section id=view-tools>
@@ -865,14 +931,11 @@ function bootDone() {
     <div id=pskrSummary class=pskrsum></div>
     <div class=pskrlinks>
       <button id=pskrOpenList class=dlink type=button>Open list &rarr;</button>
-      <a id=pskrMapLink class=dlink href="map.html?layer=psk">Show on map &rarr;</a>
+      <a id=pskrMapLink class=dlink href="#map?layer=psk">Show on map &rarr;</a>
     </div>
 
     <div class="hd sep">Space weather &middot; online <span id=spaceWxNote class=toolsnote></span></div>
     <div id=spaceWxRow></div>
-
-    <div class="hd sep">Map</div>
-    <a id=toolsMapLink class=dlink href=map.html>Open map &rarr;</a>
 
     <div class="hd sep">SWR sweep</div>
     <a id=toolsSwrLink class=dlink href=swr.html>Open SWR sweep &rarr;</a>
@@ -1561,6 +1624,10 @@ function bootDone() {
     <svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
     QSOs<span id=tabQrz class=tabdot aria-label="QRZ needs attention" hidden></span>
   </button>
+  <button type=button data-view=map>
+    <svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>
+    Map
+  </button>
   <button type=button data-view=tools>
     <svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
     Tools
@@ -1747,6 +1814,9 @@ function bootDone() {
 // is built into, or "<git sha>[-dirty] <UTC date>" for a build on its own, which is what a bench
 // push carries. The unbuilt source (a local preview) keeps the placeholder.
 var APP_BUILD = '__APP_BUILD__';
+// The map's code, loaded when the Map tab is first opened (page.js, mapShown()). Named here, in the page, so the
+// build writes its tag into the name (docs/architecture/webapp.md, Build): a script naming a script is not tagged.
+var MAP_SCRIPT = 'map_ui.js';
 // page.js: these load-time statements run here, where this script held them.
 pageInit();
 
@@ -1837,9 +1907,13 @@ if (paired()) autoSyncClock();
 // its Network page; #tools (docs/architecture/webapp.md (Tools)) switches straight to the Tools
 // tab; #station (operator-requested 2026-09-23, the geolocation
 // handoff's own return route -- see handleGeoReturn() below) opens
-// Settings' Station page, where Grid lives (webapp.md, Settings › Station). All
-// three run once at boot and again on hashchange, so a link clicked while
-// the app is already open (not just a fresh load) still routes.
+// Settings' Station page, where Grid lives (webapp.md, Settings › Station);
+// #map opens the Map tab, framed on a grid square (#map?grid=EM10, every grid
+// link), with the PSKReporter layer on (#map?layer=psk, Show on map), or
+// centred on the phone (the locate button's return from geo.html, which
+// carries ?lat=&lon= as #station's does). All run once at boot and again on
+// hashchange, so a link clicked while the app is already open (not just a
+// fresh load) still routes.
 function applyHashRoute() {
   if (location.hash === '#network') {
     SettingsUi.openSettings();
@@ -1853,6 +1927,16 @@ function applyHashRoute() {
     // (below) has populated lastCfg.grid, and that comparison needs the
     // real value, not the empty {} lastCfg starts as. Chained onto
     // loadConfig() itself instead, near the bottom of this script.
+  } else if (/^#map(\?|$)/.test(location.hash)) {
+    var want = new URLSearchParams(location.hash.slice(5)), search = new URLSearchParams(location.search);
+    var opts = { grid: want.get('grid'), layer: want.get('layer') };
+    if (search.get('lat') != null && search.get('lon') != null) {
+      opts.at = { lat: parseFloat(search.get('lat')), lon: parseFloat(search.get('lon')) };
+    }
+    // The hash goes, so the same link tapped again is a change of hash again. ?lat=&lon= stay for
+    // handleGeoReturn(), which asks whether the station's grid should follow and then removes them.
+    history.replaceState(null, '', location.pathname + location.search);
+    openMap(opts);
   }
 }
 applyHashRoute();
