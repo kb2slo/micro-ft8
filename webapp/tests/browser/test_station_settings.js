@@ -111,14 +111,19 @@ run(async (st) => {
 
   // The browser that is not paired cannot reach QRZ. With nothing unsent it would read Up to date from the
   // station alone (test_qrz_marks.js), so one QSO is marked unsent again, as a write-back that never reached
-  // the station leaves it.
+  // the station leaves it. A and B send by themselves now, and either sends that QSO again when it next
+  // looks: C read Up to date in CI when one did so first (2026-12-08). So C is ready before the QSO is
+  // marked, reads at once, and the pair of steps is made again if a paired browser was quicker still.
   const unmark = () => fetch(st.origin + '/api/log/entries?id=1', { method: 'PATCH', headers: { 'X-MicroFT8-Token': TOKEN },
     body: '<app_qrzlog_logid:0><qrzcom_qso_upload_status:0>' });
-  await unmark();
-  await C.evaluate(() => { QrzUi.qrz.result = null; showView('log'); return ConfigUi.loadConfig().catch(() => {}); });
+  await C.evaluate(() => { showView('log'); return ConfigUi.loadConfig().catch(() => {}); });
   await until(() => C.evaluate(() => QrzUi.qrz.phase === 'idle'), 10000);
-  await C.evaluate(() => QrzUi.qrzRun(false, true));
-  check('C\'s row asks to pair', (await C.textContent('#qrzRowText')) === 'Pair this browser to reach QRZ', await C.textContent('#qrzRowText'));
+  const asksToPair = await until(async () => {
+    await unmark();
+    await C.evaluate(() => { QrzUi.qrz.result = null; return QrzUi.qrzRun(false, true); });
+    return (await C.textContent('#qrzRowText')) === 'Pair this browser to reach QRZ';
+  }, 15000);
+  check('C\'s row asks to pair', asksToPair, await C.textContent('#qrzRowText'));
   check('C made no relay call', C.relayCalls.length === 0, C.relayCalls);
   await C.click('#qrzRow');
   check('a tap on it opens Pairing', await until(() => C.isVisible('#setp-pairing'), 2000));
