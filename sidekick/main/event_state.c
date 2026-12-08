@@ -25,6 +25,8 @@ size_t event_json(const event_t *e, char *out, size_t cap)
         return porta_event_json_activity(out, cap, e->seq, &e->u.activity);
     case PORTA_EVT_UNDECODED:
         return porta_event_json_undecoded(out, cap, e->seq, &e->u.undecoded);
+    case PORTA_EVT_BOOT:
+        break;  // the sidekick's own, never a row
     }
     return 0;
 }
@@ -137,8 +139,29 @@ void event_state_note(event_state_t *s, const event_t *e, uint32_t now_ms)
     case PORTA_EVT_SWEEP:
     case PORTA_EVT_ACTIVITY:
     case PORTA_EVT_UNDECODED:
+    case PORTA_EVT_BOOT:
         break;
     }
+}
+
+bool event_state_boot(event_state_t *s, uint32_t boot_id)
+{
+    const uint32_t before = s->boot_id;
+    s->boot_id = boot_id;
+    if (before == 0 || before == boot_id) {
+        return false;
+    }
+    s->n_queue = 0;
+    s->slot.seq = 0;
+    s->tx_hud.seq = 0;
+    s->usb.seq = 0;
+    s->radio.seq = 0;
+    return true;
+}
+
+bool event_ring_restarted(uint32_t since, uint32_t floor)
+{
+    return since > 0 && since < floor;
 }
 
 // Keeps `e` in `best` if it is in (after, before) and earlier than what `best` has.

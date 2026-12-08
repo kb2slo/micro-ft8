@@ -3,7 +3,9 @@
 // runs every 5 s, whether or not the last one answered. Runs op_poll.js's own two functions with a fetch that
 // never answers until its signal aborts: while one is out, the next call asks nothing; at the timeout it is
 // given up, and the next call asks again. Whether a given browser really rejects on abort is not seen here.
-// Also pins the resync: a reply saying the page fell behind the sidekick's ring is replaced by /api/state.
+// Also pins the resync: a reply saying the page fell behind the sidekick's ring is replaced by /api/state, and
+// one saying the main board restarted also drops what the page kept of its own account: the stop the radio
+// bar holds and the count of SWR trips, with the queue and the transmit banner (resetLiveState()).
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -113,8 +115,9 @@ async function resyncWhenLost() {
   const p = page();
   const applied = [];
   let resets = 0;
+  const restarts = [];
   p.applyEvent = (e) => applied.push(e.s);
-  p.resetLiveState = () => { resets++; };
+  p.resetLiveState = (restarted) => { resets++; restarts.push(!!restarted); };
   p.answers.push({ events: [{ s: 900, d: 1 }], seq: 901, lost: 1, hold: 0, hold_of: 10 });
   p.answers.push({ events: [{ s: 880, d: 3 }, { s: 899, d: 1 }], seq: 901, hold: 0, hold_of: 10 });
   p.pollEvents();
@@ -145,6 +148,64 @@ async function resyncWhenLost() {
   await settle();
   assert.strictEqual(renders, 1, 'a decode among them: one redraw');
   assert.strictEqual(p.filled, 1, 'not lost: no read of the ring');
+  assert.deepStrictEqual(restarts, [false], 'lost alone: the page is not told of a restart');
+  // The main board restarted: the same resync, and the page is told so.
+  p.answers.push({ events: [], seq: 906, lost: 1, restarted: 1, hold: 0, hold_of: 10 });
+  p.answers.push({ events: [{ s: 890, d: 1 }], seq: 906, hold: 0, hold_of: 10 });
+  p.pollEvents();
+  await settle();
+  assert.deepStrictEqual(p.urls.slice(-2), ['/api/events?since=905', '/api/state?slots=4'], 'restarted: reads /api/state');
+  assert.deepStrictEqual(restarts, [false, true], 'restarted: what the page held is cleared, as a restart');
+  assert.strictEqual(p.evSeq, 906, 'restarted: later polls follow from the snapshot');
+  // A first read (no cursor yet) is a page that has just loaded: nothing to be told.
+  p.evSeq = 0;
+  p.answers.push({ events: [], seq: 906, restarted: 1, hold: 0, hold_of: 10 });
+  p.pollEvents();
+  await settle();
+  assert.deepStrictEqual(restarts, [false, true, false], 'a first read is not a restart');
+}
+
+// What a restart drops, on the page's own state: op_queue.js, op_radio.js, op_decodes.js and op_poll.js, each
+// loaded whole. The page holds a queue row, the banner of a transmission SWR protection stopped, the stop the
+// radio bar keeps saying until it is seen, and two trips in a row.
+function restartClearsThePage() {
+  const hold = () => {
+    const c = vm.createContext({});
+    ['op_queue.js', 'op_radio.js', 'op_decodes.js', 'op_poll.js'].forEach((f) =>
+      vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), c));
+    c.resetOlderDecodes = () => {};  // the older decodes' place in the document: not this test's
+    const hud = { active: true, aborted: true, nk: false, reason: 'SWR protection', x: 'K1ABC KB2SLO EM10' };
+    c.queue = { 7: { dxcall: 'K1ABC', state: 0 } };
+    c.queueOrder = ['7'];
+    c.txHud = hud;
+    c.lastTxHudEventMs = 1000;
+    c.noteTxHud(c.swrTrack, hud);
+    c.swrTrack.count = 2;
+    const ctx = { band: '20m', freq: '14.074', radio: 'QMX', swrTrips: 0, act: '', wantMHz: '' };
+    const live = c.radioBarState('ready', Object.assign({}, hud, { reason: 'CAT write failed' }), ctx);
+    c.heldStop = c.noteHeldStop(null, live, 'ready', true);
+    c.radioBarLive = live.state;
+    assert.strictEqual(c.heldStop && c.heldStop.state, 'aborted', 'the bar holds the stop');
+    return c;
+  };
+  // Fell behind: the queue and the banner go, to be read again; the held stop and the count stay.
+  let c = hold();
+  c.resetLiveState(false);
+  assert.strictEqual(Object.keys(c.queue).length, 0);
+  assert.strictEqual(c.txHud, null);
+  assert.strictEqual(c.heldStop.state, 'aborted', 'fell behind: the stop is still to be seen');
+  assert.strictEqual(c.swrTrack.count, 2, 'fell behind: the trips still count');
+  // The main board restarted: all of it goes, and the bar is back to what the station says.
+  c = hold();
+  c.resetLiveState(true);
+  assert.strictEqual(Object.keys(c.queue).length, 0, 'restarted: the queue row is dropped');
+  assert.deepStrictEqual(Array.from(c.queueOrder), []);
+  assert.strictEqual(c.txHud, null, 'restarted: the transmit banner is dropped');
+  assert.strictEqual(c.heldStop, null, 'restarted: the held stop and its reason are dropped');
+  assert.strictEqual(c.swrTrack.count, 0, 'restarted: no trips in a row');
+  assert.strictEqual(c.swrTrack.cur, null);
+  assert.strictEqual(c.lastTxHudEventMs, 0, 'restarted: no TX HUD event seen, as on a page that has just loaded');
+  assert.strictEqual(c.radioBarLive, '');
 }
 
 (async () => {
@@ -152,5 +213,6 @@ async function resyncWhenLost() {
                    { events: [], seq: 5, hold: 0, hold_of: 10 });
   await oneAtATime('pollLiveStatus', '/api/config', STATUS_MS, 'cfgPolling', { ok: true });
   await resyncWhenLost();
+  restartClearsThePage();
   console.log('test_live_poll: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

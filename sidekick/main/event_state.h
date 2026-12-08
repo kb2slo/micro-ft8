@@ -73,6 +73,7 @@ typedef struct {
     event_t  tx_hud;
     event_t  usb;
     event_t  radio;
+    uint32_t boot_id;  // the main board's start these were built from (BOOT, porta_proto.h); 0 before one is heard
 } event_state_t;
 
 void event_state_init(event_state_t *s);
@@ -87,6 +88,17 @@ void event_state_note(event_state_t *s, const event_t *e, uint32_t now_ms);
 // is left.
 bool event_state_next(const event_state_t *s, uint32_t after, uint32_t before, unsigned slots,
                       uint32_t now_ms, event_t *out);
+
+// The main board said which start of it this is (BOOT). True when it is not the one the state was
+// built from: the main board restarted, so the queue, slot state, TX HUD, USB status and radio state
+// kept here are the one before's and are dropped, for the new one to say its own. The decodes stay:
+// they were heard, whichever start heard them. False for the first one heard and for the same again.
+bool event_state_boot(event_state_t *s, uint32_t boot_id);
+
+// Whether a reader at `since` last read the station before the main board restarted. `floor` is the
+// ring's next seq as the restart was seen, 0 if none has been. Such a reader is told (`restarted`,
+// with `lost`), and reads /api/state as one that fell behind does. `since` 0 is a new reader.
+bool event_ring_restarted(uint32_t since, uint32_t floor);
 
 // Where a GET /api/events?since= reply starts, in a ring of `ring_len` events whose next seq is
 // `head`: `since`, or the oldest event the ring still holds when `since` is older. True when it is

@@ -725,6 +725,40 @@ static void test_undecoded_event()
     }
 }
 
+// BOOT: which start of the main board this is, for the sidekick to tell a restart by. Its bytes are
+// pinned: it is sent beside HELLO to whatever sidekick is there.
+static void test_boot_event()
+{
+    porta_decoder_t d;
+    porta_decoder_init(&d);
+    uint8_t buf[PORTA_PROTO_MAX_FRAME];
+
+    size_t n = porta_proto_encode_boot(0x1234ABCDu, buf, sizeof(buf));
+    auto got = run(&d, std::vector<uint8_t>(buf, buf + n));
+    check(got.size() == 1, "boot event decodes");
+    if (got.size() == 1) {
+        const uint8_t want[] = {PORTA_EVT_BOOT, 0xCD, 0xAB, 0x34, 0x12};
+        check(got[0].type == PORTA_MSG_EVENT && got[0].len == sizeof(want) &&
+                  std::memcmp(got[0].payload, want, sizeof(want)) == 0,
+              "boot event: the subtype, then the id, low byte first");
+        uint32_t id = 0;
+        check(porta_proto_parse_boot(&got[0], &id) && id == 0x1234ABCDu, "boot event round-trips");
+        porta_undecoded_event_t und;
+        porta_usb_status_event_t usb;
+        uint32_t epoch = 0;
+        char text[PORTA_EVENT_TEXT_MAX + 1];
+        check(!porta_proto_parse_undecoded(&got[0], &und) && !porta_proto_parse_usb_status(&got[0], &usb) &&
+                  !porta_proto_parse_log(&got[0], &epoch, text),
+              "a boot event is no other event");
+        got[0].len = (uint8_t)(got[0].len - 1);
+        check(!porta_proto_parse_boot(&got[0], &id), "a short boot event is refused");
+    }
+    n = porta_proto_encode_boot(0, buf, sizeof(buf));
+    got = run(&d, std::vector<uint8_t>(buf, buf + n));
+    uint32_t id = 7;
+    check(got.size() == 1 && !porta_proto_parse_boot(&got[0], &id), "an id of 0 is no start: refused");
+}
+
 static void test_tx_hud_event()
 {
     porta_decoder_t d;
@@ -2280,6 +2314,7 @@ int main()
     test_radio_state_event();
     test_activity_event();
     test_undecoded_event();
+    test_boot_event();
     test_log_page_and_set();
     test_heard_page();
     test_station_file();

@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -208,6 +209,16 @@ void enqueue(const uint8_t* bytes, size_t len) {
   out_lock();
   porta_out_queue_push(&s_out, bytes, len);
   out_unlock();
+}
+
+// Which start of this board this is (porta_proto.h, BOOT): the first frame queued once the link is up,
+// ahead of any event, since the sidekick drops what it kept of the start before when it reads it, and
+// again with each HELLO, so one lost frame cannot hide a restart.
+void enqueue_boot() {
+  static uint32_t s_boot_id = 0;
+  while (s_boot_id == 0) s_boot_id = esp_random();
+  uint8_t boot[PORTA_PROTO_MAX_FRAME];
+  enqueue(boot, porta_proto_encode_boot(s_boot_id, boot, sizeof(boot)));
 }
 
 uint32_t out_dropped() {
@@ -1477,6 +1488,7 @@ void porta_start() {
   s_fw_slot = esp_ota_get_next_update_partition(nullptr);
   s_fw_ops.slot_bytes = s_fw_slot ? s_fw_slot->size : 0;
   porta_fw_rx_init(&s_fw, &s_fw_ops, nullptr);
+  enqueue_boot();  // before anything an emit could queue
   s_running = true;
   s_rx_stop.store(false);
   s_rx_hold.store(false);
@@ -1554,6 +1566,8 @@ void porta_tick() {
   const uint32_t tick_ms = now_ms();
   if (s_hello_ms == 0 || tick_ms - s_hello_ms >= 5000) {
     s_hello_ms = tick_ms ? tick_ms : 1;
+    // HELLO says the same before and after a restart, so which start this is goes with it.
+    enqueue_boot();
     uint8_t hello[PORTA_PROTO_MAX_FRAME];
     enqueue(hello, porta_proto_encode_hello(PORTA_PROTO_VERSION, esp_app_get_description()->version,
                                             hello, sizeof(hello)));
