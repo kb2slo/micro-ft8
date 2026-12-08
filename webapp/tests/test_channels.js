@@ -3,7 +3,8 @@
 // bandBothFit(), bandChannels(), listenedChannels(), listenChipTap() and listenedLabel(), against the real
 // bands.js. The same cases as station_plan() in host_mock/test_channel_entries.cpp: FT8 alone by default, FT4
 // beside FT8 where a QMX's window holds both, FT4 alone on any band, 15 m and 10 m included, and both where they
-// do not fit read as FT8 alone. The app's window bounds are held to qmx_iq_channel.h's numbers.
+// do not fit read as FT8 alone, on an HL2 as on a QMX. The app's window bounds are held to qmx_iq_channel.h's
+// numbers and hl2_rx_frontend.h's.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -33,7 +34,18 @@ assert.strictEqual(ctx.QMX_FT4_BESIDE_MIN_HZ, -(edge - half) - centre, "the app'
 const fits = ctx.BANDS.filter((b) => ctx.bandBothFit({ radio: '2' }, b.i)).map((b) => b.name);
 assert.deepStrictEqual(plain(fits), ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '12m', '6m', '2m'],
                        'a QMX hears FT8 and FT4 together on every band but 15 m and 10 m');
-assert.strictEqual(ctx.bandBothFit({ radio: '6' }, B.m20), false, 'an HL2 hears one channel at a time');
+// An HL2: the two dials up to 34 kHz apart, hl2_rx_frontend.h's edge less a channel's 3 kHz, twice, its NCO midway.
+const hl2Hdr = fs.readFileSync(path.join(root, 'components', 'hl2_proto', 'include', 'hl2_rx_frontend.h'), 'utf8');
+const hl2Num = (n) => parseFloat(hl2Hdr.match(new RegExp(n + ' = ([0-9.]+)'))[1]);
+assert.strictEqual(ctx.HL2_FT4_BESIDE_MAX_HZ, 2 * (hl2Num('kHl2IqWindowEdgeHz') - 2 * hl2Num('kHl2IqChannelHalfHz')),
+                   "the app's HL2 bound is the header's");
+const hl2Fits = ctx.BANDS.filter((b) => ctx.bandBothFit({ radio: '6' }, b.i)).map((b) => b.name);
+assert.deepStrictEqual(plain(hl2Fits), plain(fits), 'an HL2 hears both on the bands a QMX does');
+assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14108' }, B.m20), true, 'an HL2, FT4 34 kHz above FT8: inside');
+assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14108.1' }, B.m20), false, 'a tenth of a kHz more: outside');
+assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14040' }, B.m20), true, 'and 34 kHz below');
+assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14039.9' }, B.m20), false, 'but no further');
+assert.strictEqual(ctx.bandBothFit({ radio: '9' }, B.m20), false, 'a radio not known hears one channel');
 
 // The channels.
 assert.deepStrictEqual(plain(ctx.bandChannels({}, B.m20)),
@@ -44,8 +56,10 @@ assert.deepStrictEqual(plain(ctx.bandChannels({ listen7: '2' }, B.m15)).map((c) 
                        'FT4 alone on 15 m');
 assert.deepStrictEqual(plain(ctx.bandChannels({ listen7: '3' }, B.m15)).map((c) => c.on), [true, false],
                        'both where they do not fit read as FT8 alone, as the main board plans it');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '3', radio: '6' }, B.m20)).map((c) => c.on), [true, false],
-                       'and on an HL2');
+assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '3', radio: '6' }, B.m20)).map((c) => c.on), [true, true],
+                       'both on 20 m on an HL2');
+assert.deepStrictEqual(plain(ctx.bandChannels({ listen7: '3', radio: '6' }, B.m15)).map((c) => c.on), [true, false],
+                       'and on 15 m an HL2 too reads both as FT8 alone');
 assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '9' }, B.m20)).map((c) => c.on), [true, false],
                        'anything but 1, 2 or 3 is FT8 alone');
 assert.deepStrictEqual(plain(ctx.bandChannels({}, 99)), [], 'no band, no channels');

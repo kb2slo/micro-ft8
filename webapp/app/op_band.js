@@ -12,10 +12,12 @@
 // Each band listens to FT8's channel, FT4's, or both: Station's listen<N>, 1, 2 or 3, FT8 alone when unset. A
 // channel's frequency is the band's dial for its mode: FT8's (bandN, else its default), FT4's from BANDS. Both are
 // heard only where the radio's window holds them: a QMX's I/Q, FT4's dial from 33 kHz below FT8's to 6 kHz above it
-// (qmx_iq_channel.h: the channel's centre 13.5 kHz plus the offset, 1.5 kHz either side, inside 21 kHz of the LO).
+// (qmx_iq_channel.h: the channel's centre 13.5 kHz plus the offset, 1.5 kHz either side, inside 21 kHz of the LO);
+// an HL2's receiver, the two dials up to 34 kHz apart either way (hl2_rx_frontend.h: its NCO goes midway).
 // Mirrors station_plan() (station_channel.h); webapp/tests/test_channels.js holds both to the same cases.
 var QMX_FT4_BESIDE_MIN_HZ = -33000;
 var QMX_FT4_BESIDE_MAX_HZ = 6000;
+var HL2_FT4_BESIDE_MAX_HZ = 34000;
 var LISTEN_FT8 = 1, LISTEN_FT4 = 2, LISTEN_BOTH = 3;
 function listenMask(cfg, idx) {
   var v = parseInt(cfg['listen' + idx], 10);
@@ -31,9 +33,11 @@ function bandFt4Khz(cfg, idx) {
 }
 function bandBothFit(cfg, idx) {
   var band = BANDS[idx];
-  if (!band || String(cfg.radio || '2') !== '2') return false;  // a QMX; an HL2 hears one channel today
+  var radio = String(cfg.radio || '2');  // 2 a QMX, 6 an HL2
+  if (!band || (radio !== '2' && radio !== '6')) return false;
   var ft8 = parseFloat(bandFreq(cfg, idx) || band.ft8);
   var apart = Math.round((bandFt4Khz(cfg, idx) - ft8) * 1000);
+  if (radio === '6') return Math.abs(apart) <= HL2_FT4_BESIDE_MAX_HZ;
   return apart >= QMX_FT4_BESIDE_MIN_HZ && apart <= QMX_FT4_BESIDE_MAX_HZ;
 }
 // Band idx's two channels, each { mode, khz, dial_hz, on }: on as the station hears them, so both where they do
@@ -155,7 +159,7 @@ function syncDockBandGrid(cfg) {
 // after a band change's confirmation, and the main board moves the dial when FT4 alone is chosen or left.
 var listenNote = '';
 // The band and radio the note was written for: another band's chips, or another radio's, start without it (bench,
-// 2026-11-21: an HL2 tap's "hears one at a time" stayed on after switching back to the QMX, where both fit).
+// 2026-11-21: a tap's "hears one at a time" stayed on after switching to a radio where both fit).
 var listenNoteFor = '';
 function renderListenChips(cfg) {
   var idx = operatingBandIdx(cfg);

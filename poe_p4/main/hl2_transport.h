@@ -18,8 +18,12 @@ bool hl2_transport_set_active(bool active);
 void hl2_transport_set_dial(uint32_t hz);
 
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.
-// Ready while a stream is arriving; read and the front end run on the pipeline's ingest task.
+// Ready while a stream is arriving; read and the front ends run on the pipeline's ingest task.
 bool hl2_audio_ready(void);
+// The channels the next pipeline run reads: one, the station's at the dial, or two, FT8 at the dial and FT4 its
+// dial ft4_dial_offset_hz from it, both from the one receiver (docs/architecture/hl2.md, Receive). Called before
+// every run; it moves the receiver's NCO off the dial where the pair needs it (hl2_rx_frontend.h).
+void hl2_audio_set_channels(int n_channels, int32_t ft4_dial_offset_hz);
 bool hl2_audio_should_stop(void* ctx);
 int hl2_audio_read_ft8_samples(void* ctx, float* const* out, int n_channels, int max_samples);
 uint32_t hl2_audio_take_frontend_us(void* ctx);
