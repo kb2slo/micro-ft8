@@ -63,7 +63,7 @@ Mockups, private to the operator: "Operate Dock Options" (https://claude.ai/arti
 
 ### The partner's reference (row [w5nj](#w5nj))
 
-A P2P or S2S contact counts for the hunter only if our log carries their reference. It reaches the record at log time from a live spot when online (`callinfo.js` already matches spots to callsigns), or from a reference the operator attaches to the queue entry, shown on its queue row. The record logs `POTA_REF`/`SOTA_REF`, and the n-fer export writes one `SIG_INFO` line per partner park ([logging.md](../architecture/logging.md), **What POTA and SOTA require**). Adding one *after* logging needs record editing (row [I31](ideas.md#I31), epic [I32](qso-store.md)).
+A P2P or S2S contact counts for the hunter only if our log carries their reference. It reaches the record at log time from a live spot when online (`callinfo.js` already matches spots to callsigns), or from a reference the operator attaches to the queue entry, shown on its queue row. The record logs `POTA_REF`/`SOTA_REF`, and the n-fer export writes one `SIG_INFO` line per partner park ([logging.md](../architecture/logging.md), **What POTA and SOTA require**). Adding one *after* logging needs record editing (row [I31](ideas.md#I31)).
 
 ### Planning (Later: A6)
 
@@ -91,6 +91,7 @@ Prior art read for this design (read, not copied): Ham2K PoLo (offline park and 
 * **More programs:** WWFF (`MY_WWFF_REF`, 44 QSOs) and others PoLo supports.
 * **Park boundaries** (PAD-US, as potamap.us uses) for real n-fer detection and an "inside the park" check.
 * **Self-spotting** (**Spotting**).
+* **A per-park upload mark for POTA,** as the store marks what QRZ holds ([logging.md](../architecture/logging.md), **The store on the main board**).
 
 ## Open
 
