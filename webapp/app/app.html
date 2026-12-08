@@ -402,11 +402,14 @@ body:not(.on-operate) #opDock{display:none}
 #opCqRow .cqleft{flex:1;min-width:0}
 #cqStatusLine{display:block;font-size:.75rem;color:GrayText;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #opCqRow .cqctl{flex:none;display:flex;align-items:center;gap:.35rem}
-#cqCallBtn{font-size:.85rem;padding:.35rem .8rem;white-space:nowrap;min-height:40px}
-#cqParityBtn,#cqModeBtn{font-size:.75rem;padding:.25rem .5rem;white-space:nowrap;min-height:36px}
+#opCqRow .cqcall{font-size:.85rem;padding:.35rem .6rem;white-space:nowrap;min-height:40px}
+#cqParityBtn{font-size:.75rem;padding:.25rem .5rem;white-space:nowrap;min-height:36px}
 #cqTriesBtn{white-space:nowrap;min-height:36px}
-#cqSettingsBtn{flex:none;border:0;background:transparent;color:var(--accent);padding:0;min-width:40px;min-height:40px;display:flex;align-items:center;justify-content:center}
-#cqSettingsBtn svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* The CQ's text is the button that opens its chooser (#cqSendsSheet): the text, cut short with an ellipsis
+   when the row is tight, then the mark a menu carries, which is never cut. */
+#cqSendsBtn{display:flex;align-items:center;gap:.3rem;max-width:100%;margin:0;padding:.3rem 0 .1rem;border:0;border-radius:.3rem;background:transparent;color:inherit;text-align:left}
+#cqSendsBtn::after{content:"";flex:none;width:0;height:0;border-left:.28rem solid transparent;border-right:.28rem solid transparent;border-top:.34rem solid var(--accent)}
+#cqSendsBtn.open{box-shadow:0 0 0 2px Canvas,0 0 0 4px var(--accent)}
 .cqline{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 #opTriesEdit{padding:.5rem 0 .6rem;border-top:1px solid color-mix(in srgb, GrayText 30%, transparent);font-size:.8rem}
 .stepper{display:flex;align-items:center;gap:.6rem;margin-top:.4rem}
@@ -448,6 +451,12 @@ button{touch-action:manipulation}
    it is a sibling, moved with the same variables. */
 .dvpcaret{position:absolute;top:calc(var(--dvf-top,0px) + .45rem - .4rem);left:calc(var(--dvf-left,0px) + var(--dvf-caret,50%) - .4rem);width:.8rem;height:.8rem;background:Canvas;border-left:1px solid color-mix(in srgb, GrayText 30%, transparent);border-top:1px solid color-mix(in srgb, GrayText 30%, transparent);transform:rotate(45deg);z-index:1;opacity:0;transition:opacity .15s ease}
 .dvpanel.open .dvpcaret{opacity:1}
+/* A panel that rises from a bar at the bottom (the CQ row's chooser; placeDvPanel() sets --dvf-bottom): dimmed
+   above the bar, clear over it and what is under it, the caret on the panel's bottom edge. */
+.dvpanel.up .dvpback{top:0;bottom:var(--dvf-bottom,0)}
+.dvpanel.up .dvpcard{top:auto;bottom:calc(var(--dvf-bottom,0px) + .45rem);max-height:calc(100% - var(--dvf-bottom,0px) - 1rem);transform:translateY(.5rem);transform-origin:var(--dvf-caret,50%) 100%}
+.dvpanel.up.open .dvpcard{transform:none}
+.dvpanel.up .dvpcaret{top:auto;bottom:calc(var(--dvf-bottom,0px) + .45rem - .4rem);border:0;border-right:1px solid color-mix(in srgb, GrayText 30%, transparent);border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
 #dvBar button.open{box-shadow:0 0 0 2px Canvas,0 0 0 4px var(--accent)}
 @media (prefers-reduced-motion: reduce){.dvpcard,.dvpcaret{transition:none}}
 .dvpcard h2{font-size:1.05rem;margin:0 0 .4rem}
@@ -1427,25 +1436,23 @@ function bootDone() {
         <div id=opQueueAbove class=qmore aria-hidden=true hidden></div>
         <div id=opQueueBelow class=qmore aria-hidden=true hidden></div>
       </div>
-      <!-- Always present (webapp.md, The CQ row): Call CQ when no CQ is queued;
-           otherwise the queued CQ, with its parity, its tries and its x. See
+      <!-- Always present (webapp.md, The CQ row): a call button for each mode listened
+           to when no CQ is queued; otherwise the queued CQ, with its parity, its tries
+           and its x. The CQ's text opens the chooser for what it sends. See
            the CSS comment above #opCqRow for why this is static markup rather
            than part of opQueueRows. -->
       <div id=opCqRow>
         <div class=cqleft>
-          <span id=cqSendsText class="cqsends callink">—</span>
+          <button id=cqSendsBtn type=button aria-haspopup=dialog aria-label="What the CQ sends"><span id=cqSendsText class=cqsends>—</span></button>
           <span id=cqStatusLine>Not calling</span>
         </div>
         <div class=cqctl>
-          <button id=cqModeBtn type=button disabled hidden>FT8 &#x21c4;</button>
-          <button id=cqCallBtn type=button disabled>Call CQ</button>
+          <button id=cqCallFt8 type=button class=cqcall disabled>CQ FT8</button>
+          <button id=cqCallFt4 type=button class=cqcall disabled hidden>CQ FT4</button>
           <button id=cqParityBtn type=button disabled hidden>Even</button>
           <button id=cqTriesBtn type=button class=qtries disabled hidden></button>
           <button id=cqCancelBtn type=button class=qcancel disabled hidden aria-label="End the CQ">&times;</button>
         </div>
-        <button id=cqSettingsBtn type=button aria-label="CQ settings">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.34 1.87l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.87-.34 1.7 1.7 0 00-1 1.55V21a2 2 0 01-4 0v-.09A1.7 1.7 0 009 19.4a1.7 1.7 0 00-1.87.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.7 1.7 0 004.6 15a1.7 1.7 0 00-1.55-1H3a2 2 0 010-4h.09A1.7 1.7 0 004.6 9a1.7 1.7 0 00-.34-1.87l-.06-.06a2 2 0 112.83-2.83l.06.06A1.7 1.7 0 009 4.6a1.7 1.7 0 001-1.55V3a2 2 0 014 0v.09A1.7 1.7 0 0015 4.6a1.7 1.7 0 001.87-.34l.06-.06a2 2 0 112.83 2.83l-.06.06A1.7 1.7 0 0019.4 9a1.7 1.7 0 001.55 1H21a2 2 0 010 4h-.09a1.7 1.7 0 00-1.55 1z"/></svg>
-        </button>
       </div>
       <!-- The tries stepper for one queue entry (webapp.md, Tries on a queue
            row), opened from a row's count. -->
@@ -1598,6 +1605,23 @@ function bootDone() {
       <button type=button class=dvfopt data-key=snr role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Strongest<small>By signal, strongest first</small></span></button>
       <button type=button class=dvfopt data-key=near role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Nearest<small>Closest to your grid first</small></span></button>
       <button type=button class=dvfopt data-key=far role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Farthest<small>Farthest first, for DX</small></span></button>
+    </div>
+  </div>
+</div>
+<!-- What the CQ sends (cqSendsChoices(), op_queue.js): a menu that rises from the CQ row. Its rows' text and
+     ticks are filled as it opens; the last is any other modifier, typed on Settings › Station. -->
+<div id=cqSendsSheet class="dvpanel up" role=dialog aria-modal=true aria-labelledby=cqSendsTitle hidden>
+  <div class=dvpback></div>
+  <div class=dvpcaret></div>
+  <div class=dvpcard>
+    <h2 id=cqSendsTitle>The CQ sends</h2>
+    <div role=radiogroup aria-labelledby=cqSendsTitle>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ<small>Anyone</small></span></button>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ DX<small>Distant stations</small></span></button>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ POTA<small>From a park</small></span></button>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ SOTA<small>From a summit</small></span></button>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ QRP<small>Low power</small></span></button>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Other&hellip;<small>Any other, on Settings &rsaquo; Station</small></span></button>
     </div>
   </div>
 </div>

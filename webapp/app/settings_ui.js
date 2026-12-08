@@ -137,6 +137,19 @@ function renderSettingsMenu() {
 // The CQ row's gear and text and the radio drawer's Station > open Settings on its Station page
 // (webapp.md, Settings › Station). Its Back then reads Operate and returns there.
 function openStationPage() { ToolsUi.closePskrList(); showView('settings'); showSetPage('station', 'operate'); }
+// The CQ row's chooser, for a modifier Type does not offer by name: the page, with Type on Other and its
+// field ready to type in.
+function openStationCqOther() {
+  openStationPage();
+  sheetCqOther = true;
+  setStationForm(lastCfg);
+  document.getElementById('cq_mod').focus();
+}
+// Sets the CQ's modifier, '' for a plain CQ: Type's write, and the CQ row's chooser's.
+function setCqMod(mod) {
+  sheetCqOther = false;
+  sheetPutLine('cq_mod=' + mod, 'Setting CQ…');
+}
 
 // ---- Settings › Help & about (webapp.md) ----
 // The radio and its firmware as a report names them, as Versions shows them: "1.04.010 (QMX)" (a QMX's
@@ -1116,7 +1129,7 @@ function initForm() {
       document.getElementById('cq_mod').focus();
       return;
     }
-    sheetPutLine('cq_mod=' + this.value, 'Setting CQ…');
+    setCqMod(this.value);
   };
 
   // Refused here, in a toast, and by the main board (porta_host_config_set()): anything else is
@@ -1127,8 +1140,7 @@ function initForm() {
       failMsg('Not a CQ modifier: "' + v + '". Use 1 to 4 letters, or 3 digits, e.g. HI or 123.');
       return;
     }
-    sheetCqOther = false;
-    sheetPutLine('cq_mod=' + v, 'Setting CQ…');
+    setCqMod(v);
   };
 
   // Malformed input is refused client-side, in a toast -- station_parse() would otherwise
@@ -1236,7 +1248,7 @@ function initSpotting() {
 
 return {
   openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
-  openStationPage: openStationPage, renderHelp: renderHelp, loadLicences: loadLicences,
+  openStationPage: openStationPage, openStationCqOther: openStationCqOther, setCqMod: setCqMod, renderHelp: renderHelp, loadLicences: loadLicences,
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,

@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// The CQ row as a phone shows it (docs/architecture/webapp.md, The CQ row), 320 px wide, on one simulated
+// station: one call button with one mode listened to and two with both, each posting its own mode's channel;
+// the row inside the screen before a CQ is queued and after; and the chooser that rises from the CQ's text,
+// which changes what the CQ sends from the row, shows in a second browser, and sends any other modifier to
+// Settings › Station.
+'use strict';
+const { run, check, until } = require('./harness');
+
+run(async (st) => {
+  const A = await st.browser('A');
+  await A.setViewportSize({ width: 320, height: 568 });
+  await A.evaluate(() => showView('operate'));
+  const cqPosts = [];
+  A.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/cq' && r.method() === 'POST') cqPosts.push(r.postData());
+  });
+  // Whether the row and everything shown in it is inside the screen, and nothing in it runs past its edge.
+  const fits = () => A.evaluate(() => {
+    const row = document.getElementById('opCqRow');
+    const r = row.getBoundingClientRect();
+    const shown = Array.prototype.filter.call(row.querySelectorAll('button'), (b) => b.offsetParent !== null);
+    return r.left >= 0 && r.right <= window.innerWidth && row.scrollWidth <= row.clientWidth
+      && shown.every((b) => { const q = b.getBoundingClientRect(); return q.left >= r.left - 0.5 && q.right <= r.right + 0.5; });
+  });
+  const sendsWidth = () => A.evaluate(() => document.getElementById('cqSendsText').getBoundingClientRect().width);
+
+  // One mode listened to: one button.
+  check('FT8 alone: CQ FT8, and no CQ FT4', (await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4')));
+  check('its label is CQ FT8', (await A.textContent('#cqCallFt8')).trim() === 'CQ FT8');
+  check('no gear, mode button or Call CQ', await A.evaluate(() =>
+    !document.getElementById('cqSettingsBtn') && !document.getElementById('cqModeBtn') && !document.getElementById('cqCallBtn')));
+  check('the row fits at 320 px with one button', await fits());
+
+  // Both: two, and the row still fits.
+  await st.put('listen5=3');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  check('FT8 and FT4: CQ FT8 and CQ FT4', (await A.isVisible('#cqCallFt8')) && (await A.isVisible('#cqCallFt4')));
+  check('the row fits at 320 px with two buttons', await fits());
+  check('and still shows the start of what the CQ sends', (await sendsWidth()) >= 60, await sendsWidth());
+
+  // The chooser rises from the CQ's text, above the row.
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  // Read once it has finished rising (it eases up over 0.15 s).
+  const placed = () => A.evaluate(() => {
+    const card = document.querySelector('#cqSendsSheet .dvpcard').getBoundingClientRect();
+    const row = document.getElementById('opCqRow').getBoundingClientRect();
+    return { cardTop: card.top, cardBottom: card.bottom, cardLeft: card.left, cardRight: card.right, rowTop: row.top, w: window.innerWidth };
+  });
+  const above = (p) => p.cardBottom <= p.rowTop && p.cardTop >= 0 && p.cardLeft >= 0 && p.cardRight <= p.w;
+  check('the chooser is above the row, inside the screen', await until(async () => above(await placed()), 2000), await placed());
+  const ticked = () => A.evaluate(() => Array.prototype.map.call(
+    document.querySelectorAll('#cqSendsSheet .dvfopt[aria-checked=true]'), (b) => b.dataset.mod));
+  check('a plain CQ is the one marked', (await ticked()).join() === '', await ticked());
+
+  // A choice writes the Station key, and the row says what the CQ now sends.
+  await A.click('#cqSendsSheet [data-mod=POTA]');
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+  check('the station holds cq_mod=POTA', await until(async () => (await st.station()).cq_mod === 'POTA', 5000), (await st.station()).cq_mod);
+  check('the row reads CQ POTA', await until(async () => /^CQ POTA /.test(await A.textContent('#cqSendsText')), 5000),
+    await A.textContent('#cqSendsText'));
+  check('the row still fits', await fits());
+
+  // A second browser shows it, on the row and on Settings › Station.
+  const B = await st.browser('B');
+  check("B's row reads CQ POTA", /^CQ POTA /.test(await B.textContent('#cqSendsText')), await B.textContent('#cqSendsText'));
+  await B.settings('station');
+  check("B's Type reads CQ POTA", (await B.inputValue('#cq_mod_sel')) === 'POTA');
+
+  // Open again: POTA is marked. A tap outside closes it unchanged.
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  check('POTA is the one marked', (await ticked()).join() === 'POTA', await ticked());
+  await A.click('#cqSendsSheet .dvpback', { position: { x: 5, y: 5 } });
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+  check('a tap outside changes nothing', (await st.station()).cq_mod === 'POTA');
+
+  // Each button calls on its own mode's channel. The simulator decodes FT8 alone, so it refuses FT4's.
+  await A.click('#cqCallFt4');
+  check('CQ FT4 posts FT4 and its dial', await until(() => cqPosts.length === 1, 3000) && /^FT4 \d+$/.test(cqPosts[0]), cqPosts);
+  const ft4Dial = await A.evaluate(() => cqChannelFor(lastCfg, 'FT4').dial_hz);
+  check("the dial is the band's FT4 one", cqPosts[0] === 'FT4 ' + ft4Dial, [cqPosts[0], ft4Dial]);
+  await A.click('#cqCallFt8');
+  check('CQ FT8 posts FT8 and its dial', await until(() => cqPosts.length === 2, 3000) && /^FT8 \d+$/.test(cqPosts[1])
+    && cqPosts[1] !== 'FT8 ' + ft4Dial, cqPosts);
+
+  // Once queued: no call button, the CQ's own controls, and the row still fits.
+  const queued = await until(() => A.isVisible('#cqCancelBtn'), 20000);
+  check('the CQ is queued: its parity, tries and x show', queued && (await A.isVisible('#cqParityBtn')) && (await A.isVisible('#cqTriesBtn')));
+  check('and neither call button', !(await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4')));
+  check('the row fits at 320 px with a CQ queued', await fits());
+  check('the status line says it is calling', /^(Calling|Waits for the queue) · /.test(await A.textContent('#cqStatusLine')),
+    await A.textContent('#cqStatusLine'));
+
+  // Any other modifier is typed on Settings › Station: the last row opens it, on Other, ready to type.
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  await A.click('#cqSendsSheet [data-mod="*"]');
+  check('Other opens Settings › Station', await until(() => A.isVisible('#setp-station'), 3000));
+  check('with Type on Other and its field in focus', (await A.inputValue('#cq_mod_sel')) === '*' && (await A.isVisible('#cqModRow'))
+    && await A.evaluate(() => document.activeElement === document.getElementById('cq_mod')));
+  check('and nothing written yet', (await st.station()).cq_mod === 'POTA');
+  await A.fill('#cq_mod', 'hi');
+  await A.evaluate(() => document.getElementById('cq_mod').blur());
+  check('a typed modifier is the station\'s', await until(async () => (await st.station()).cq_mod === 'HI', 5000), (await st.station()).cq_mod);
+  await A.evaluate(() => showView('operate'));
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  check("the chooser's last row reads CQ HI, marked", await A.evaluate(() => {
+    const b = document.querySelector('#cqSendsSheet [data-mod="*"]');
+    return b.getAttribute('aria-checked') === 'true' && b.querySelector('.dvftext').firstChild.nodeValue === 'CQ HI';
+  }));
+  await A.keyboard.press('Escape');
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+});

@@ -78,7 +78,6 @@ struct StationSettings {
     std::string qrz_book;  // the logbook's callsign, once QRZ has said, "" before
     std::string qrz_live;  // the UTC day (YYYYMMDD) sending to QRZ by itself was turned on, "" for off
     std::string dist_unit = "km";  // "km" or "mi"
-    std::string cq_mode = "FT8";   // the mode the CQ row calls in, "FT8" or "FT4"
     bool show_bearing = false;     // decode rows show the bearing beside the distance
     bool queue_marks = true;       // decodes about a queued station are marked and sorted next
     bool worked_marks = true;      // decode rows carry what the log knows of the sender, and its filter shows
@@ -111,7 +110,7 @@ int station_listen(const StationSettings& s, int band);
 bool station_key_known(const char* name);
 
 // The refusal for a CONFIG write of one of the web app's settings (qrz_key, qrz_book, qrz_live,
-// dist_unit, cq_mode, show_bearing, queue_marks, worked_marks, heard_marks, show_sent,
+// dist_unit, show_bearing, queue_marks, worked_marks, heard_marks, show_sent,
 // pskr_report) whose value station_parse() would not take, or
 // nullptr. nullptr too for any other key: those are checked where they are used.
 const char* station_pref_refusal(const char* key, const std::string& value);

@@ -94,7 +94,7 @@ static StationSettings busy()
     StationSettings s = defaults();
     station_parse("call=kb2slo\ngrid=EM10dk\ncomment1=QMX 5W\nact_refs=pota:us-1234,SOTA:W7O/CC-001\n"
                   "cq_mod=POTA\nskiptx1=1\ntries=7\ncq_tries=42\noffset=1234\noffset_src=2\ngps_baud=9600\n"
-                  "qrz_key=ABCD-1234-EF56-7890\nqrz_book=KB2SLO\nqrz_live=20261207\ndist_unit=mi\ncq_mode=FT4\n"
+                  "qrz_key=ABCD-1234-EF56-7890\nqrz_book=KB2SLO\nqrz_live=20261207\ndist_unit=mi\n"
                   "show_bearing=1\nqueue_marks=0\nworked_marks=0\nheard_marks=0\nshow_sent=0\npskr_report=1\n"
                   "band_sel=5\nactive_bands=40 20 15\nband5=14074\nft4band5=14083.5\nlisten5=3\nlisten7=2\n"
                   "band3=7074\nft4band3=7047.5\namp=1\ntx_min_delay_ms=200\namp_swr_guard=1\namp_ptt=1\n"

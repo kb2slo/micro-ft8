@@ -36,8 +36,8 @@ function triesLabel(q) {
 // is exactly "Waits for the queue" and its absence is exactly "Calling". An FT4
 // CQ's 7.5 s periods are "periods", an FT8 one's 15 s slots "slots". The mode is
 // not named: beside the CQ's own buttons it cut the line off on a phone (bench,
-// 2026-11-21), and the mode button said it before calling and the CQ's slot bar
-// says it while calling (renderCountdown()).
+// 2026-11-21), and the button tapped named it and the CQ's slot bar says it while
+// calling (renderCountdown()).
 function cqStatusText(cq, queueNow) {
   if (!cq) return 'Not calling';
   var hasQso = Object.keys(queueNow).some(function (id) { return queueNow[id].dxcall !== 'CQ'; });
@@ -45,19 +45,43 @@ function cqStatusText(cq, queueNow) {
   return (hasQso ? 'Waits for the queue · ' : 'Calling · ') + (cq.parity ? 'odd' : 'even') + (ft4 ? ' periods' : ' slots');
 }
 
-// The channels Call CQ can call on (autoseq.md, The queue): the ones listened to (listenedChannels()). A channel is
-// its mode and its dial in Hz, as the main board names it; it refuses one it does not listen to. Empty before the
-// first config.
+// The channels a CQ can be called on (autoseq.md, The queue): the ones listened to (listenedChannels()), each with
+// a button of its own on the row, CQ FT8 and CQ FT4. A channel is its mode and its dial in Hz, as the main board
+// names it; it refuses one it does not listen to. Empty before the first config.
 function cqChannels(cfg) {
   return listenedChannels(cfg).map(function (c) { return { mode: c.mode, dial_hz: c.dial_hz }; });
 }
 
-// The channel the CQ row calls on: the one the operator last chose with the mode button, while it is
-// listened to, else the first listened to. Null before the first config.
+// The channel a mode's button calls on, or null while that mode is not listened to.
 function cqChannelFor(cfg, mode) {
   var chans = cqChannels(cfg);
   for (var i = 0; i < chans.length; i++) if (chans[i].mode === mode) return chans[i];
-  return chans.length ? chans[0] : null;
+  return null;
+}
+
+// The row's call buttons, by mode: one for each mode listened to, none once a CQ is queued (a queued CQ keeps
+// its channel: end it and call again to change it). Before the first config there is no channel, and FT8's
+// button stands alone, to say so when tapped.
+var CQ_CALL_BUTTONS = { FT8: 'cqCallFt8', FT4: 'cqCallFt4' };
+function cqCallShown(cfg, queued) {
+  var chans = cqChannels(cfg);
+  var shown = {};
+  Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
+    shown[mode] = !queued && (chans.length ? !!cqChannelFor(cfg, mode) : mode === 'FT8');
+  });
+  return shown;
+}
+
+// The chooser's rows for what the CQ sends (webapp.md, The CQ row): a plain CQ, the modifiers Settings ›
+// Station's Type offers by name, and a last row for any other, which is typed on that page. `mod` is the row's
+// cq_mod value, '*' for the last; `on` marks the one the station holds.
+function cqSendsChoices(cfg) {
+  var mod = String(cfg.cq_mod || '').toUpperCase();
+  var named = [''].concat(SettingsUi.CQ_MOD_PRESETS);
+  var rows = named.map(function (m) { return { mod: m, label: m ? 'CQ ' + m : 'CQ', on: m === mod }; });
+  var other = named.indexOf(mod) < 0;
+  rows.push({ mod: '*', label: other ? 'CQ ' + mod : 'Other\u2026', on: other });
+  return rows;
 }
 
 // POST /api/cq's body: "<mode> <dial_hz>" (porta_proto_parse_cq_body(), porta_proto.h).
@@ -70,13 +94,10 @@ function renderCqRow() {
   var cq = id ? queue[id] : null;
   document.getElementById('cqSendsText').textContent = cqSendsText();
   document.getElementById('sheetSendsText').textContent = cqSendsText();
-  document.getElementById('cqCallBtn').hidden = !!cq;
-  // The mode button chooses the channel before a CQ is queued, and only while there are two to choose from;
-  // a queued CQ keeps its channel: end it and call again to change it.
-  var chans = cqChannels(lastCfg);
-  var modeBtn = document.getElementById('cqModeBtn');
-  modeBtn.hidden = !!cq || chans.length < 2;
-  if (chans.length > 1) modeBtn.innerHTML = cqChannelFor(lastCfg, cqMode).mode + ' &#x21c4;';
+  var shown = cqCallShown(lastCfg, !!cq);
+  Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
+    document.getElementById(CQ_CALL_BUTTONS[mode]).hidden = !shown[mode];
+  });
   ['cqParityBtn', 'cqTriesBtn', 'cqCancelBtn'].forEach(function (b) {
     document.getElementById(b).hidden = !cq;
   });
@@ -88,10 +109,6 @@ function renderCqRow() {
   }
   document.getElementById('cqStatusLine').textContent = cqStatusText(cq, queue);
 }
-
-// The mode the CQ row calls in, FT8 or FT4: the station's (cq_mode in the config, applyStationPrefs()),
-// so every phone calls in the same one.
-var cqMode = 'FT8';
 
 // ===================== Operate: the tries stepper (webapp.md, Tries on a queue row) =====================
 // Changes one entry's count in place. A step applies on its own once the taps
@@ -336,21 +353,18 @@ var QUEUE_STATE_NAMES = ['CALLING', 'REPLYING', 'REPORT', 'ROGER REPORT', 'ROGER
 
 // What ran as app.html's script loaded, run from there at the same place.
 function opQueueInit() {
-  // One tap keys the transmitter, as Reply does: Call CQ is the explicit action.
-  // The main board picks the parity (an active QSO's, or the slot it can still
-  // key) and the tries (the Tries setting); both show on the row once queued.
-  document.getElementById('cqCallBtn').onclick = function () {
-    var chan = cqChannelFor(lastCfg, cqMode);
-    if (!chan) { failMsg('No band yet'); return; }
-    radioPost('/api/cq', cqCallBody(chan), 'Calling CQ' + (cqChannels(lastCfg).length > 1 ? ' in ' + chan.mode : '') + '…')
-      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-  };
-
-  document.getElementById('cqModeBtn').onclick = function () {
-    cqMode = cqChannelFor(lastCfg, cqMode).mode === 'FT4' ? 'FT8' : 'FT4';
-    renderCqRow();
-    putStationPref('cq_mode=' + cqMode, 'Setting the CQ mode…');
-  };
+  // One tap keys the transmitter, as Reply does: a call button is the explicit action,
+  // and it names the mode it calls in. The main board picks the parity (an active QSO's,
+  // or the slot it can still key) and the tries (the CQs setting); both show on the row
+  // once queued.
+  Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
+    document.getElementById(CQ_CALL_BUTTONS[mode]).onclick = function () {
+      var chan = cqChannelFor(lastCfg, mode);
+      if (!chan) { failMsg('No band yet'); return; }
+      radioPost('/api/cq', cqCallBody(chan), 'Calling CQ in ' + mode + '…')
+        .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+    };
+  });
 
   // A tap moves the queued CQ to the other period, for a strong station nearby.
   document.getElementById('cqParityBtn').onclick = function () {
@@ -393,11 +407,33 @@ function opQueueInit() {
 
   document.getElementById('triesEditDone').onclick = closeTriesEdit;
 
-  // The CQ text and the gear both open Settings' Station page (webapp.md,
-  // Settings › Station), where Calling CQ (Sends preview, type) lives.
-  document.getElementById('cqSendsText').onclick = SettingsUi.openStationPage;
-
-  document.getElementById('cqSettingsBtn').onclick = SettingsUi.openStationPage;
+  // A tap on the CQ's text opens the chooser for what it sends (webapp.md, The CQ row): a menu that rises
+  // from the row, one of the Decodes bar's panels (openDvPanel(), which opDecodesInit() wires to the button).
+  // A choice writes the Station key cq_mod, the one Settings › Station's Type writes; the last row opens that
+  // page, where any other modifier is typed.
+  DV_PANELS.cqSendsBtn = {
+    sheet: 'cqSendsSheet',
+    menu: true,
+    bar: 'opCqRow',
+    up: true,
+    fill: function (rows) {
+      var choices = cqSendsChoices(lastCfg);
+      rows.forEach(function (b, i) {
+        b.dataset.mod = choices[i].mod;
+        b.querySelector('.dvftext').firstChild.nodeValue = choices[i].label;
+        b.setAttribute('aria-checked', choices[i].on ? 'true' : 'false');
+      });
+    },
+    tap: function (rows, b) { rows.forEach(function (r) { r.setAttribute('aria-checked', r === b ? 'true' : 'false'); }); },
+    apply: function (rows) {
+      var picked = rows.filter(function (b) { return b.getAttribute('aria-checked') === 'true'; })[0];
+      if (!picked) return;
+      if (picked.dataset.mod === '*') { SettingsUi.openStationCqOther(); return; }
+      if (picked.dataset.mod === String(lastCfg.cq_mod || '').toUpperCase()) return;
+      SettingsUi.setCqMod(picked.dataset.mod);
+      renderCqRow();
+    },
+  };
 
   document.getElementById('opQueueRows').addEventListener('scroll', renderQueueMore, { passive: true });
 }

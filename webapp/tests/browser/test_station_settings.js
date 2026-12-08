@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Settings that live on the station (docs/architecture/webapp.md, Settings that live on the station), end to
 // end in three browsers on one simulated station: A and B paired, C never. The display settings (Settings'
-// units, the Decodes bar's Rows panel) and the CQ row's mode set in one show in the others; theme stays in its browser; a browser that is not paired cannot
+// units, the Decodes bar's Rows panel) set in one show in the others; theme stays in its browser; a browser that is not paired cannot
 // change them and is put back; the QRZ key is masked on every open config read, read whole only with the
 // token, and sent whole to the relay, which is stood in for, by a paired browser alone.
 'use strict';
@@ -82,18 +82,6 @@ run(async (st) => {
   check('C\'s change is refused, with a toast', told, await C.toasts());
   check('C\'s control is back to miles', (await C.inputValue('#dist_unit')) === 'mi' && await C.evaluate(() => distUnit === 'mi'));
   check('the station still says mi', (await st.station()).dist_unit === 'mi');
-
-  // The CQ row's mode is the station's.
-  await st.put('listen5=3');  // band_sel 5 listens to FT8 and FT4, so there are two to choose from
-  await A.evaluate(() => { showView('operate'); return ConfigUi.loadConfig(); });
-  await B.evaluate(() => { showView('operate'); return ConfigUi.loadConfig(); });
-  check('the mode button shows with both channels', await A.isVisible('#cqModeBtn'));
-  const before = (await A.textContent('#cqModeBtn')).trim();
-  await A.click('#cqModeBtn');
-  const ft4 = await until(async () => (await st.station()).cq_mode === 'FT4', 5000);
-  check('a tap on A sets cq_mode=FT4 on the station', ft4 && /^FT8/.test(before), before);
-  const follows = await until(async () => /^FT4/.test((await B.textContent('#cqModeBtn')).trim()), 15000);
-  check('B\'s button follows by its own poll', follows, (await B.textContent('#cqModeBtn')).trim());
 
   // The QRZ key, typed on A: kept on the station, masked on the open read.
   await A.settings('station');
