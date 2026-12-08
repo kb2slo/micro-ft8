@@ -15,15 +15,20 @@ const char* TAG = "radio_identity";
 // is waited for after VN;'s, which is sent with it and answered first.
 constexpr int kAskEveryTicks = 200;
 constexpr int kSettleTicks = 50;
+// How long a linked radio whose settings are never read holds the link-up's dial set back.
+constexpr int kGiveUpTicks = 500;
+
+bool s_done;
+int s_linked_ticks;
 
 }  // namespace
 
 void radio_identity_tick(bool busy)
 {
-    static bool s_done;
     static int s_ticks;
     static int s_settle;
     radio_config_t config;
+    s_linked_ticks = radio_control_ready() ? s_linked_ticks + 1 : 0;
     // The radio's settings are read once a link-up and forgotten when it goes, so each radio
     // plugged in is asked afresh.
     if (porta_p4_station_radio() != kStationRadioQmx || !radio_control_get_config(&config)) {
@@ -56,4 +61,9 @@ void radio_identity_tick(bool busy)
     const bool changed = porta_p4_radio_identified(identity);
     ESP_LOGI(TAG, "radio is \"%s\" (%s); settings %s", identity, source,
              changed ? "switched to this radio's" : "already this radio's");
+}
+
+bool radio_identity_settled()
+{
+    return s_done || porta_p4_station_radio() != kStationRadioQmx || s_linked_ticks > kGiveUpTicks;
 }
