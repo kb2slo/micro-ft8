@@ -179,6 +179,8 @@ function restartClearsThePage() {
     c.queueOrder = ['7'];
     c.txHud = hud;
     c.lastTxHudEventMs = 1000;
+    c.usbState = { present: true, kind: 0, vid: 0x0483, pid: 0xa34c };
+    c.everCatUp = true;
     c.noteTxHud(c.swrTrack, hud);
     c.swrTrack.count = 2;
     const ctx = { band: '20m', freq: '14.074', radio: 'QMX', swrTrips: 0, act: '', wantMHz: '' };
@@ -195,6 +197,7 @@ function restartClearsThePage() {
   assert.strictEqual(c.txHud, null);
   assert.strictEqual(c.heldStop.state, 'aborted', 'fell behind: the stop is still to be seen');
   assert.strictEqual(c.swrTrack.count, 2, 'fell behind: the trips still count');
+  assert.strictEqual(c.usbState.present, true, 'fell behind: the USB device stands until /api/state says');
   // The main board restarted: all of it goes, and the bar is back to what the station says.
   c = hold();
   c.resetLiveState(true);
@@ -206,6 +209,8 @@ function restartClearsThePage() {
   assert.strictEqual(c.swrTrack.cur, null);
   assert.strictEqual(c.lastTxHudEventMs, 0, 'restarted: no TX HUD event seen, as on a page that has just loaded');
   assert.strictEqual(c.radioBarLive, '');
+  assert.strictEqual(c.usbState, null, 'restarted: no USB device until the new start reports one');
+  assert.strictEqual(c.everCatUp, false, 'restarted: CAT was never up on this start');
 }
 
 (async () => {

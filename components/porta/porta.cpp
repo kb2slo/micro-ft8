@@ -213,8 +213,17 @@ void enqueue(const uint8_t* bytes, size_t len) {
 
 // Which start of this board this is (porta_proto.h, BOOT): the first frame queued once the link is up,
 // ahead of any event, since the sidekick drops what it kept of the start before when it reads it, and
-// again with each HELLO, so one lost frame cannot hide a restart.
-void enqueue_boot() {
+// again with each HELLO, so one lost frame cannot hide a restart. `first`: the link's first, sent behind
+// the bytes that put the sidekick's decoder back to hunting for sync (PORTA_PROTO_RESYNC_LEN). A board
+// that restarted partway through a frame left that decoder waiting for the rest of it, and it would take
+// this frame as that rest; read 5 s late, with the next HELLO, BOOT would drop the USB status and radio
+// state this start had said by then, which are said once.
+void enqueue_boot(bool first = false) {
+  if (first) {
+    static const uint8_t filler[PORTA_PROTO_RESYNC_LEN] = {};  // zeros: PORTA_PROTO_RESYNC_BYTE
+    static_assert(PORTA_PROTO_RESYNC_BYTE == 0, "the filler is zero-initialised");
+    enqueue(filler, sizeof(filler));
+  }
   static uint32_t s_boot_id = 0;
   while (s_boot_id == 0) s_boot_id = esp_random();
   uint8_t boot[PORTA_PROTO_MAX_FRAME];
@@ -1488,7 +1497,7 @@ void porta_start() {
   s_fw_slot = esp_ota_get_next_update_partition(nullptr);
   s_fw_ops.slot_bytes = s_fw_slot ? s_fw_slot->size : 0;
   porta_fw_rx_init(&s_fw, &s_fw_ops, nullptr);
-  enqueue_boot();  // before anything an emit could queue
+  enqueue_boot(true);  // before anything an emit could queue
   s_running = true;
   s_rx_stop.store(false);
   s_rx_hold.store(false);

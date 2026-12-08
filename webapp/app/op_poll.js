@@ -526,9 +526,10 @@ async function fillDecodeHistory() {
 // live queue, and the last slot state and TX HUD, in /api/events' shape. That replaces whatever
 // loadStateCache() seeded, however old, and later polls follow from its `seq`.
 // `restarted`: the main board restarted (pollEvents()), so what the page keeps of its own account goes
-// too, as on a page that has just loaded: the stop the radio bar holds until it is seen, and the count
-// of SWR trips in a row, were the start before's, and a restarted board that is idle sends nothing to
-// replace them. A page that only fell behind keeps both: the stop has still not been seen.
+// too, as on a page that has just loaded: the stop the radio bar holds until it is seen, the count of SWR
+// trips in a row, and the USB device last reported (with whether CAT was ever up), were the start before's,
+// and a restarted board that is idle, or whose radio was unplugged meanwhile, sends nothing to replace
+// them. A page that only fell behind keeps them: the stop has still not been seen, and /api/state says the rest.
 function resetLiveState(restarted) {
   liveGen++;
   if (restarted) {
@@ -537,6 +538,8 @@ function resetLiveState(restarted) {
     swrTrack.count = 0;
     swrTrack.cur = null;
     lastTxHudEventMs = 0;
+    usbState = null;
+    everCatUp = false;
   }
   decodeSlots = [];
   resetOlderDecodes();

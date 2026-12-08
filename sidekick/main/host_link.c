@@ -2136,15 +2136,23 @@ static void porta_rx_task(void *arg)
                 uint32_t boot_id = 0;
                 if (porta_proto_parse_boot(&frame, &boot_id)) {
                     // A main board that restarted: what was kept of the one before is dropped, a line
-                    // in the log says so, and every reader behind that line is sent to /api/state.
+                    // in the log says so, and every reader behind that line is sent to /api/state. All
+                    // under one hold of the lock: a reader served between the line and the mark would
+                    // be handed the line's seq, which is not behind the mark, and never be told.
+                    event_t line;
+                    memset(&line, 0, sizeof(line));
+                    line.kind = PORTA_EVT_LOG;
+                    snprintf(line.u.log.text, sizeof(line.u.log.text), "main board restarted");
                     lock_take();
                     const bool restarted = event_state_boot(&s_state, boot_id);
+                    if (restarted) {
+                        line.seq = s_next_seq++;
+                        s_ring[line.seq % RING_LEN] = line;
+                        s_restart_floor = s_next_seq;
+                    }
                     lock_give();
                     if (restarted) {
-                        host_link_log("main board restarted");
-                        lock_take();
-                        s_restart_floor = s_next_seq;
-                        lock_give();
+                        ESP_LOGW(TAG, "%s", line.u.log.text);
                     }
                     continue;
                 }
