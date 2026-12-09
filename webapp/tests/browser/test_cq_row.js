@@ -91,7 +91,7 @@ run(async (st) => {
   check('the CQ is queued: its parity, tries and x show', queued && (await A.isVisible('#cqParityBtn')) && (await A.isVisible('#cqTriesBtn')));
   check('and neither call button', !(await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4')));
   check('the row fits at 320 px with a CQ queued', await fits());
-  check('the status line says it is calling', /^(Calling|Waits for the queue) · /.test(await A.textContent('#cqStatusLine')),
+  check('the status line says it is calling', /^FT8 \d+\.\d{3,4} · (Calling|Waits for the queue) · (even|odd)$/.test(await A.textContent('#cqStatusLine')),
     await A.textContent('#cqStatusLine'));
 
   // Any other modifier is typed in the chooser: Other shows its box and the panel stays.

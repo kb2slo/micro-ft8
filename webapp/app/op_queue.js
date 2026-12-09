@@ -41,8 +41,9 @@ function triesLabel(q) {
 function cqStatusText(cq, queueNow) {
   if (!cq) return 'Not calling';
   var hasQso = Object.keys(queueNow).some(function (id) { return queueNow[id].dxcall !== 'CQ'; });
-  var ft4 = cq.mode === 1;
-  return (hasQso ? 'Waits for the queue · ' : 'Calling · ') + (cq.parity ? 'odd' : 'even') + (ft4 ? ' periods' : ' slots');
+  // The channel first: the row's end is what a narrow phone cuts off, and the parity is on its own button too.
+  var chan = (cq.mode === 1 ? 'FT4' : 'FT8') + (cq.dial_hz ? ' ' + khzToMhzLabel(cq.dial_hz / 1000) : '');
+  return chan + ' · ' + (hasQso ? 'Waits for the queue' : 'Calling') + ' · ' + (cq.parity ? 'odd' : 'even');
 }
 
 // The channels a CQ can be called on (autoseq.md, The queue): the ones listened to (listenedChannels()), each with

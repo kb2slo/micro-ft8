@@ -96,14 +96,15 @@ assert.strictEqual(ctx.cqCallBody({ mode: 'FT4', dial_hz: 14080000 }), 'FT4 1408
 assert.strictEqual(ctx.cqCallBody({ mode: 'FT8', dial_hz: 7074000 }), 'FT8 7074000');
 
 // The status line.
-const cq8 = { dxcall: 'CQ', parity: 0, mode: 0 };
-const cq4 = { dxcall: 'CQ', parity: 1, mode: 1 };
-assert.strictEqual(ctx.cqStatusText(null, {}, true), 'Not calling');
-assert.strictEqual(ctx.cqStatusText(cq8, { 1: cq8 }, false), 'Calling · even slots', 'FT8 alone: as before');
-assert.strictEqual(ctx.cqStatusText(cq8, { 1: cq8 }), 'Calling · even slots', 'beside FT4 too: no mode, which cut it off');
-assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4 }), 'Calling · odd periods', "FT4's periods");
-assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4, 2: { dxcall: 'K1ABC' } }, true),
-                   'Waits for the queue · odd periods', 'a QSO goes first');
+const cq8 = { dxcall: 'CQ', parity: 0, mode: 0, dial_hz: 14074000 };
+const cq4 = { dxcall: 'CQ', parity: 1, mode: 1, dial_hz: 14080000 };
+assert.strictEqual(ctx.cqStatusText(null, {}), 'Not calling');
+assert.strictEqual(ctx.cqStatusText(cq8, { 1: cq8 }), 'FT8 14.074 · Calling · even', 'the channel first, then what it is doing');
+assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4 }), 'FT4 14.080 · Calling · odd');
+assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4, 2: { dxcall: 'K1ABC' } }),
+                   'FT4 14.080 · Waits for the queue · odd', 'a QSO goes first');
+assert.strictEqual(ctx.cqStatusText({ dxcall: 'CQ', parity: 0, mode: 0, dial_hz: 7047500 }, {}), 'FT8 7.0475 · Calling · even', "a band's own dial");
+assert.strictEqual(ctx.cqStatusText({ dxcall: 'CQ', parity: 0, mode: 0, dial_hz: 0 }, {}), 'FT8 · Calling · even', 'no dial told: the mode alone');
 
 // The slot bar's period.
 // The slot bars: one per channel listened to, each on its own mode's slot, the armed TX's on its own channel's.
