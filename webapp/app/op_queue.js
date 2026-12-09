@@ -41,8 +41,9 @@ function triesLabel(q) {
 function cqStatusText(cq, queueNow) {
   if (!cq) return 'Not calling';
   var hasQso = Object.keys(queueNow).some(function (id) { return queueNow[id].dxcall !== 'CQ'; });
-  var ft4 = cq.mode === 1;
-  return (hasQso ? 'Waits for the queue · ' : 'Calling · ') + (cq.parity ? 'odd' : 'even') + (ft4 ? ' periods' : ' slots');
+  // The channel first: the row's end is what a narrow phone cuts off, and the parity is on its own button too.
+  var chan = (cq.mode === 1 ? 'FT4' : 'FT8') + (cq.dial_hz ? ' ' + khzToMhzLabel(cq.dial_hz / 1000) : '');
+  return chan + ' · ' + (hasQso ? 'Waits for the queue' : 'Calling') + ' · ' + (cq.parity ? 'odd' : 'even');
 }
 
 // The channels a CQ can be called on (autoseq.md, The queue): the ones listened to (listenedChannels()), each with
@@ -73,8 +74,8 @@ function cqCallShown(cfg, queued) {
 }
 
 // The chooser's rows for what the CQ sends (webapp.md, The CQ row): a plain CQ, the modifiers Settings ›
-// Station's Type offers by name, and a last row for any other, which is typed on that page. `mod` is the row's
-// cq_mod value, '*' for the last; `on` marks the one the station holds.
+// Station's Type offers by name, and a last row for any other, which is typed in the chooser. `mod` is the
+// row's cq_mod value, '*' for the last; `on` marks the one the station holds.
 function cqSendsChoices(cfg) {
   var mod = String(cfg.cq_mod || '').toUpperCase();
   var named = [''].concat(SettingsUi.CQ_MOD_PRESETS);
@@ -82,6 +83,16 @@ function cqSendsChoices(cfg) {
   var other = named.indexOf(mod) < 0;
   rows.push({ mod: '*', label: other ? 'CQ ' + mod : 'Other\u2026', on: other });
   return rows;
+}
+
+// The link beside CQ POTA and CQ SOTA in the chooser: to where the park or summit is set, Settings › Station's
+// references. It reads the reference of that program when one is set, "+1" for each more, and asks for one when
+// none is. A CQ POTA goes out the same with or without one; the reference is what each contact is logged with.
+var CQ_REF_ASK = { POTA: 'Add a park reference', SOTA: 'Add a summit reference' };
+function cqRefLinkText(cfg, program) {
+  var refs = SettingsUi.parseActRefs(cfg).filter(function (r) { return r.program === program; });
+  if (!refs.length) return CQ_REF_ASK[program] + ' \u203a';
+  return refs[0].ref + (refs.length > 1 ? ' +' + (refs.length - 1) : '') + ' \u203a';
 }
 
 // POST /api/cq's body: "<mode> <dial_hz>" (porta_proto_parse_cq_body(), porta_proto.h).
@@ -409,8 +420,10 @@ function opQueueInit() {
 
   // A tap on the CQ's text opens the chooser for what it sends (webapp.md, The CQ row): a menu that rises
   // from the row, one of the Decodes bar's panels (openDvPanel(), which opDecodesInit() wires to the button).
-  // A choice writes the Station key cq_mod, the one Settings › Station's Type writes; the last row opens that
-  // page, where any other modifier is typed.
+  // A choice writes the Station key cq_mod, the one Settings › Station's Type writes. The last row, any other
+  // modifier, stays open on a box to type it in, held to Type's rule (cqModOk()); the panel lifts over the
+  // keyboard while the box has it (placeDvPanel()). The links beside CQ POTA and CQ SOTA leave for Settings ›
+  // Station's references and change nothing here.
   DV_PANELS.cqSendsBtn = {
     sheet: 'cqSendsSheet',
     menu: true,
@@ -423,17 +436,51 @@ function opQueueInit() {
         b.querySelector('.dvftext').firstChild.nodeValue = choices[i].label;
         b.setAttribute('aria-checked', choices[i].on ? 'true' : 'false');
       });
+      Array.prototype.forEach.call(document.querySelectorAll('#cqSendsSheet .dvflink'), function (a) {
+        a.textContent = cqRefLinkText(lastCfg, a.dataset.ref);
+      });
+      document.getElementById('cqOtherRow').hidden = true;
     },
-    tap: function (rows, b) { rows.forEach(function (r) { r.setAttribute('aria-checked', r === b ? 'true' : 'false'); }); },
+    // Other keeps the panel open (false) and shows its box, holding the modifier in use when it is one of its own.
+    tap: function (rows, b) {
+      rows.forEach(function (r) { r.setAttribute('aria-checked', r === b ? 'true' : 'false'); });
+      if (b.dataset.mod !== '*') return true;
+      var mod = String(lastCfg.cq_mod || '').toUpperCase();
+      var box = document.getElementById('cqOtherInput');
+      box.value = cqSendsChoices(lastCfg).filter(function (c) { return c.mod === '*' && c.on; }).length ? mod : '';
+      document.getElementById('cqOtherRow').hidden = false;
+      box.focus();
+      return false;
+    },
     apply: function (rows) {
       var picked = rows.filter(function (b) { return b.getAttribute('aria-checked') === 'true'; })[0];
-      if (!picked) return;
-      if (picked.dataset.mod === '*') { SettingsUi.openStationCqOther(); return; }
+      // Other is set from its box (cqOtherSet()), not by closing the panel on it.
+      if (!picked || picked.dataset.mod === '*') return;
       if (picked.dataset.mod === String(lastCfg.cq_mod || '').toUpperCase()) return;
       SettingsUi.setCqMod(picked.dataset.mod);
       renderCqRow();
     },
   };
+
+  // Other's box: Set, or the keyboard's Enter, writes it and closes the chooser; a word a CQ cannot carry is
+  // refused here in Settings › Station's words, and the box stays.
+  function cqOtherSet() {
+    var v = document.getElementById('cqOtherInput').value.trim().toUpperCase();
+    if (!v || !SettingsUi.cqModOk(v)) {
+      failMsg('Not a CQ modifier: "' + v + '". Use 1 to 4 letters, or 3 digits, e.g. HI or 123.');
+      return;
+    }
+    closeDvPanel(false);
+    if (v !== String(lastCfg.cq_mod || '').toUpperCase()) SettingsUi.setCqMod(v);
+    renderCqRow();
+  }
+  document.getElementById('cqOtherSet').onclick = cqOtherSet;
+  document.getElementById('cqOtherInput').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); cqOtherSet(); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#cqSendsSheet .dvflink'), function (a) {
+    a.onclick = function () { closeDvPanel(false); SettingsUi.openStationRefs(); };
+  });
 
   document.getElementById('opQueueRows').addEventListener('scroll', renderQueueMore, { passive: true });
 }

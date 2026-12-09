@@ -3,8 +3,9 @@
 // cqCallShown(), cqCallBody(), cqSendsChoices() and cqStatusText(), and op_clock.js's slotBarsModel(). A call
 // button names a channel, its mode and its dial in Hz, as the main board does (porta_proto_parse_cq_body());
 // there is one for each channel listened to (listenedChannels()), and none once a CQ is queued; the chooser
-// offers a plain CQ, the named modifiers and any other; the status line says an FT4 CQ's periods; the slot bar
-// counts the armed TX's mode's slots.
+// offers a plain CQ, the named modifiers and any other, with a link beside CQ POTA and CQ SOTA to where the
+// reference is set (cqRefLinkText()), and lifts over the on-screen keyboard (op_decodes.js's dvPanelLift()); the
+// status line says an FT4 CQ's periods; the slot bar counts the armed TX's mode's slots.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
@@ -69,19 +70,41 @@ assert.deepStrictEqual(choices('HI').filter((r) => r[2]), [['*', 'CQ HI', true]]
 assert.strictEqual(plain(ctx.cqSendsChoices({})).length, (src.split('<div id=cqSendsSheet')[1].split('</div>\n</div>')[0].match(/class=dvfopt/g) || []).length,
                    "a row in the sheet's markup for each choice");
 
+// The link beside CQ POTA and CQ SOTA: the reference of that program, or the ask for one.
+const link = (refs, program) => ctx.cqRefLinkText({ act_refs: refs }, program);
+assert.strictEqual(link('', 'POTA'), 'Add a park reference \u203a');
+assert.strictEqual(link('', 'SOTA'), 'Add a summit reference \u203a');
+assert.strictEqual(link('POTA:US-1234', 'POTA'), 'US-1234 \u203a', 'the park set');
+assert.strictEqual(link('POTA:US-1234', 'SOTA'), 'Add a summit reference \u203a', "a park is not a summit's reference");
+assert.strictEqual(link('POTA:US-1234,SOTA:W7O/CC-001,POTA:US-5678', 'POTA'), 'US-1234 +1 \u203a', 'two parks: the first, and how many more');
+assert.strictEqual(link('POTA:US-1234,SOTA:W7O/CC-001', 'SOTA'), 'W7O/CC-001 \u203a');
+assert.strictEqual((src.split('<div id=cqSendsSheet')[1].split('</div>\n</div>')[0].match(/class=dvflink data-ref=(POTA|SOTA)/g) || []).length, 2,
+                   'a link beside CQ POTA and CQ SOTA, and no other');
+
+// A rising panel's foot (dvPanelLift(), op_decodes.js, loaded whole): above its bar, or above the on-screen
+// keyboard once that covers the bar, with the room left in view.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8'), ctx);
+assert.deepStrictEqual(plain(ctx.dvPanelLift(568, 0, 568, 400)), { bottom: 168, lifted: false, room: 400 }, 'no keyboard: on its bar');
+assert.deepStrictEqual(plain(ctx.dvPanelLift(568, 0, 308, 400)), { bottom: 260, lifted: true, room: 308 }, 'a keyboard over the bar: on the keyboard');
+assert.deepStrictEqual(plain(ctx.dvPanelLift(568, 40, 268, 400)), { bottom: 260, lifted: true, room: 268 },
+                       'the view scrolled down by the browser: still the keyboard\'s top, and less room');
+assert.deepStrictEqual(plain(ctx.dvPanelLift(568, 0, 468, 400)), { bottom: 168, lifted: false, room: 400 },
+                       'a short keyboard bar that stops below the bar: not lifted');
+
 // The body the sidekick takes.
 assert.strictEqual(ctx.cqCallBody({ mode: 'FT4', dial_hz: 14080000 }), 'FT4 14080000');
 assert.strictEqual(ctx.cqCallBody({ mode: 'FT8', dial_hz: 7074000 }), 'FT8 7074000');
 
 // The status line.
-const cq8 = { dxcall: 'CQ', parity: 0, mode: 0 };
-const cq4 = { dxcall: 'CQ', parity: 1, mode: 1 };
-assert.strictEqual(ctx.cqStatusText(null, {}, true), 'Not calling');
-assert.strictEqual(ctx.cqStatusText(cq8, { 1: cq8 }, false), 'Calling · even slots', 'FT8 alone: as before');
-assert.strictEqual(ctx.cqStatusText(cq8, { 1: cq8 }), 'Calling · even slots', 'beside FT4 too: no mode, which cut it off');
-assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4 }), 'Calling · odd periods', "FT4's periods");
-assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4, 2: { dxcall: 'K1ABC' } }, true),
-                   'Waits for the queue · odd periods', 'a QSO goes first');
+const cq8 = { dxcall: 'CQ', parity: 0, mode: 0, dial_hz: 14074000 };
+const cq4 = { dxcall: 'CQ', parity: 1, mode: 1, dial_hz: 14080000 };
+assert.strictEqual(ctx.cqStatusText(null, {}), 'Not calling');
+assert.strictEqual(ctx.cqStatusText(cq8, { 1: cq8 }), 'FT8 14.074 · Calling · even', 'the channel first, then what it is doing');
+assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4 }), 'FT4 14.080 · Calling · odd');
+assert.strictEqual(ctx.cqStatusText(cq4, { 1: cq4, 2: { dxcall: 'K1ABC' } }),
+                   'FT4 14.080 · Waits for the queue · odd', 'a QSO goes first');
+assert.strictEqual(ctx.cqStatusText({ dxcall: 'CQ', parity: 0, mode: 0, dial_hz: 7047500 }, {}), 'FT8 7.0475 · Calling · even', "a band's own dial");
+assert.strictEqual(ctx.cqStatusText({ dxcall: 'CQ', parity: 0, mode: 0, dial_hz: 0 }, {}), 'FT8 · Calling · even', 'no dial told: the mode alone');
 
 // The slot bar's period.
 // The slot bars: one per channel listened to, each on its own mode's slot, the armed TX's on its own channel's.

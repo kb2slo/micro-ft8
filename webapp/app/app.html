@@ -456,6 +456,18 @@ button{touch-action:manipulation}
 .dvpanel.up .dvpback{top:0;bottom:var(--dvf-bottom,0)}
 .dvpanel.up .dvpcard{top:auto;bottom:calc(var(--dvf-bottom,0px) + .45rem);max-height:calc(100% - var(--dvf-bottom,0px) - 1rem);transform:translateY(.5rem);transform-origin:var(--dvf-caret,50%) 100%}
 .dvpanel.up.open .dvpcard{transform:none}
+.dvpanel.up.lifted .dvpcard{max-height:calc(var(--dvf-room,100%) - 1.5rem)}
+.dvpanel.up.lifted .dvpcaret{display:none}
+/* A choice with a link beside it (the chooser's CQ POTA and CQ SOTA): the choice takes the row, the link its
+   end, a tap target of its own under the same rule. */
+.dvfrow{display:flex;align-items:stretch}
+.dvfrow .dvfopt{flex:1;min-width:0}
+.dvflink{flex:none;max-width:45%;margin:0;padding:.65rem 0 .65rem .6rem;border:0;border-top:1px solid color-mix(in srgb, GrayText 20%, transparent);border-radius:0;background:transparent;color:var(--accent);font-size:.8rem;line-height:1.25;text-align:right;overflow-wrap:anywhere}
+/* Other's box: 1rem, since iOS zooms the page for a box whose text is smaller. */
+#cqOtherRow{display:flex;align-items:center;gap:.5rem;padding:.2rem 0 .1rem 2.15rem;font-family:ui-monospace,monospace;font-weight:700}
+#cqOtherRow[hidden]{display:none}
+#cqOtherInput{flex:1;min-width:0;width:auto;margin:0;font:inherit;font-size:1rem;text-transform:uppercase;padding:.4rem .5rem;min-height:44px;box-sizing:border-box}
+#cqOtherSet{flex:none;width:auto;margin:0;min-height:44px;padding:.3rem .9rem;font-family:system-ui;font-weight:600}
 .dvpanel.up .dvpcaret{top:auto;bottom:calc(var(--dvf-bottom,0px) + .45rem - .4rem);border:0;border-right:1px solid color-mix(in srgb, GrayText 30%, transparent);border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
 #dvBar button.open{box-shadow:0 0 0 2px Canvas,0 0 0 4px var(--accent)}
 @media (prefers-reduced-motion: reduce){.dvpcard,.dvpcaret{transition:none}}
@@ -1676,7 +1688,8 @@ function bootDone() {
   </div>
 </div>
 <!-- What the CQ sends (cqSendsChoices(), op_queue.js): a menu that rises from the CQ row. Its rows' text and
-     ticks are filled as it opens; the last is any other modifier, typed on Settings › Station. -->
+     ticks are filled as it opens. Beside CQ POTA and CQ SOTA, a link to where the park or summit is set
+     (cqRefLinkText()); the last row is any other modifier, typed in the box under it. -->
 <div id=cqSendsSheet class="dvpanel up" role=dialog aria-modal=true aria-labelledby=cqSendsTitle hidden>
   <div class=dvpback></div>
   <div class=dvpcaret></div>
@@ -1685,10 +1698,22 @@ function bootDone() {
     <div role=radiogroup aria-labelledby=cqSendsTitle>
       <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ<small>Anyone</small></span></button>
       <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ DX<small>Distant stations</small></span></button>
-      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ POTA<small>From a park</small></span></button>
-      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ SOTA<small>From a summit</small></span></button>
+      <div class=dvfrow>
+        <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ POTA<small>From a park</small></span></button>
+        <button type=button class=dvflink data-ref=POTA>Add a park reference &rsaquo;</button>
+      </div>
+      <div class=dvfrow>
+        <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ SOTA<small>From a summit</small></span></button>
+        <button type=button class=dvflink data-ref=SOTA>Add a summit reference &rsaquo;</button>
+      </div>
       <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>CQ QRP<small>Low power</small></span></button>
-      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Other&hellip;<small>Any other, on Settings &rsaquo; Station</small></span></button>
+      <button type=button class=dvfopt role=radio aria-checked=false><span class="dvfbox dvfradio"></span><span class=dvftext>Other&hellip;<small>Any other word: 1 to 4 letters, or 3 digits</small></span></button>
+    </div>
+    <!-- Other's box, shown when Other is tapped (DV_PANELS.cqSendsBtn's tap()). -->
+    <div id=cqOtherRow hidden>
+      <span>CQ</span>
+      <input id=cqOtherInput data-select=all autocomplete=off autocapitalize=characters autocorrect=off spellcheck=false maxlength=4 enterkeyhint=done placeholder="HI" aria-label="The word after CQ">
+      <button id=cqOtherSet type=button>Set</button>
     </div>
   </div>
 </div>

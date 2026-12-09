@@ -514,6 +514,19 @@ function openDvPanel(pillId) {
 // Under the Decodes bar, as wide as it, the caret at the open pill's middle. The bar's place moves with
 // the slot bar and the activation line, so this runs on open and on a resize or a rotation. A panel that
 // names its own bar (the CQ row's, `bar`) hangs from that one, and one that rises (`up`) sits above its bar.
+// A rising panel with a box to type in is lifted over the on-screen keyboard (dvPanelLift()), which covers the
+// bottom of the screen and the bar with it; the browser says so by its visual viewport, which this follows.
+// How far above the bottom of the page a rising panel's foot sits, and the room it has. innerH: the page's
+// height. vvTop, vvH: the visual viewport's top and height, what the keyboard leaves in view (the page's own
+// where the browser has no visual viewport). barTop: the top of the bar it rises from. Returns {bottom, lifted,
+// room}: lifted when the keyboard reaches above the bar, and then the foot is the keyboard's top and the room
+// what is left in view.
+function dvPanelLift(innerH, vvTop, vvH, barTop) {
+  var keyboard = Math.max(0, innerH - (vvTop + vvH));
+  var overBar = innerH - barTop;
+  var lifted = keyboard > overBar;
+  return { bottom: Math.round(lifted ? keyboard : overBar), lifted: lifted, room: Math.round(lifted ? vvH : innerH - overBar) };
+}
 function placeDvPanel() {
   if (!dvOpen) return;
   var own = !!dvOpen.panel.bar;
@@ -521,8 +534,16 @@ function placeDvPanel() {
   var pill = dvOpen.pill.getBoundingClientRect();
   var inset = own ? 0 : 8;  // the Decodes bar runs edge to edge; the CQ row is already inside the page's margin
   var st = dvOpen.sheet.style;
-  if (dvOpen.panel.up) st.setProperty('--dvf-bottom', Math.round(window.innerHeight - bar.top) + 'px');
-  else st.setProperty('--dvf-top', Math.round(bar.bottom) + 'px');
+  if (dvOpen.panel.up) {
+    var vv = window.visualViewport;
+    var lift = dvPanelLift(window.innerHeight, vv ? vv.offsetTop : 0, vv ? vv.height : window.innerHeight, bar.top);
+    st.setProperty('--dvf-bottom', lift.bottom + 'px');
+    st.setProperty('--dvf-room', lift.room + 'px');
+    dvOpen.sheet.classList.toggle('lifted', lift.lifted);
+    // Lifted, the panel may be taller than what is in view: the box being typed in stays in it.
+    var typing = dvOpen.sheet.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+    if (lift.lifted && typing) document.activeElement.scrollIntoView({ block: 'nearest' });
+  } else st.setProperty('--dvf-top', Math.round(bar.bottom) + 'px');
   st.setProperty('--dvf-left', Math.round(bar.left + inset) + 'px');
   st.setProperty('--dvf-width', Math.round(bar.width - 2 * inset) + 'px');
   st.setProperty('--dvf-caret', Math.round(pill.left + pill.width / 2 - bar.left - inset) + 'px');
@@ -543,6 +564,7 @@ function closeDvPanel(apply) {
   }
   o.sheet.hidden = true;
   o.sheet.classList.remove('open');
+  o.sheet.classList.remove('lifted');
   o.pill.classList.remove('open');
   if (o.back && o.back.focus && document.contains(o.back)) o.back.focus({ preventScroll: true });
 }
@@ -955,11 +977,17 @@ function replyFrequencyMismatch(decodeId) {
 // What ran as app.html's script loaded, run from there at the same place.
 function opDecodesInit() {
   window.addEventListener('resize', placeDvPanel);
+  // The on-screen keyboard coming and going resizes the visual viewport, not the window.
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', placeDvPanel);
+    window.visualViewport.addEventListener('scroll', placeDvPanel);
+  }
 
   Object.keys(DV_PANELS).forEach(function (pillId) {
     var panel = DV_PANELS[pillId], sheet = document.getElementById(panel.sheet), rows = dvRows(sheet);
     rows.forEach(function (b) {
-      b.onclick = function () { panel.tap(rows, b); if (panel.menu) closeDvPanel(true); };
+      // A menu closes on its choice, unless the row says it has more to ask (tap() returns false).
+      b.onclick = function () { if (panel.tap(rows, b) !== false && panel.menu) closeDvPanel(true); };
     });
     // The sheet itself is the clear layer over the bar and the dimmed area below it. A tap on the open panel's own
     // pill, under that layer, closes it unchanged, as a second tap on a menu's button does (maintainer, 2026-11-28);

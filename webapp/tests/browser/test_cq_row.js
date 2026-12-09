@@ -2,8 +2,9 @@
 // The CQ row as a phone shows it (docs/architecture/webapp.md, The CQ row), 320 px wide, on one simulated
 // station: one call button with one mode listened to and two with both, each posting its own mode's channel;
 // the row inside the screen before a CQ is queued and after; and the chooser that rises from the CQ's text,
-// which changes what the CQ sends from the row, shows in a second browser, and sends any other modifier to
-// Settings › Station.
+// which changes what the CQ sends from the row, shows in a second browser, takes any other modifier in a box
+// of its own, and links CQ POTA and CQ SOTA to where the reference is set. Headless Chrome has no on-screen
+// keyboard: the panel lifting over one is a field check.
 'use strict';
 const { run, check, until } = require('./harness');
 
@@ -90,27 +91,75 @@ run(async (st) => {
   check('the CQ is queued: its parity, tries and x show', queued && (await A.isVisible('#cqParityBtn')) && (await A.isVisible('#cqTriesBtn')));
   check('and neither call button', !(await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4')));
   check('the row fits at 320 px with a CQ queued', await fits());
-  check('the status line says it is calling', /^(Calling|Waits for the queue) · /.test(await A.textContent('#cqStatusLine')),
+  check('the status line says it is calling', /^FT8 \d+\.\d{3,4} · (Calling|Waits for the queue) · (even|odd)$/.test(await A.textContent('#cqStatusLine')),
     await A.textContent('#cqStatusLine'));
 
-  // Any other modifier is typed on Settings › Station: the last row opens it, on Other, ready to type.
+  // Any other modifier is typed in the chooser: Other shows its box and the panel stays.
   await A.click('#cqSendsBtn');
   await A.waitForSelector('#cqSendsSheet.open');
+  check('the box is hidden until Other is tapped', !(await A.isVisible('#cqOtherRow')));
   await A.click('#cqSendsSheet [data-mod="*"]');
-  check('Other opens Settings › Station', await until(() => A.isVisible('#setp-station'), 3000));
-  check('with Type on Other and its field in focus', (await A.inputValue('#cq_mod_sel')) === '*' && (await A.isVisible('#cqModRow'))
-    && await A.evaluate(() => document.activeElement === document.getElementById('cq_mod')));
+  check('Other shows its box, in focus, and the panel stays', (await A.isVisible('#cqOtherInput')) && (await A.isVisible('#cqSendsSheet'))
+    && await A.evaluate(() => document.activeElement === document.getElementById('cqOtherInput')));
+  check('the box and Set are inside the panel at 320 px', await A.evaluate(() => {
+    const card = document.querySelector('#cqSendsSheet .dvpcard').getBoundingClientRect();
+    return ['cqOtherInput', 'cqOtherSet'].every((id) => {
+      const r = document.getElementById(id).getBoundingClientRect();
+      return r.left >= card.left && r.right <= card.right && r.width > 40;
+    });
+  }));
   check('and nothing written yet', (await st.station()).cq_mod === 'POTA');
-  await A.fill('#cq_mod', 'hi');
-  await A.evaluate(() => document.getElementById('cq_mod').blur());
-  check('a typed modifier is the station\'s', await until(async () => (await st.station()).cq_mod === 'HI', 5000), (await st.station()).cq_mod);
+  // A word a CQ cannot carry is refused, and the box stays.
+  await A.fill('#cqOtherInput', 'cq d');
+  await A.keyboard.press('Enter');
+  check('a bad word is refused with a toast', await until(async () => (await A.toasts()).some((t) => /Not a CQ modifier/.test(t)), 3000), await A.toasts());
+  check('the panel and its box stay, the station unchanged', (await A.isVisible('#cqOtherInput')) && (await st.station()).cq_mod === 'POTA');
+  await A.fill('#cqOtherInput', 'hi');
+  await A.keyboard.press('Enter');
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+  check('a typed modifier is the station\'s, upper-cased', await until(async () => (await st.station()).cq_mod === 'HI', 5000), (await st.station()).cq_mod);
+  check('the row reads CQ HI', await until(async () => /^CQ HI /.test(await A.textContent('#cqSendsText')), 5000), await A.textContent('#cqSendsText'));
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  check("the chooser's last row reads CQ HI, marked, its box hidden again", await A.evaluate(() => {
+    const b = document.querySelector('#cqSendsSheet [data-mod="*"]');
+    return b.getAttribute('aria-checked') === 'true' && b.querySelector('.dvftext').firstChild.nodeValue === 'CQ HI'
+      && document.getElementById('cqOtherRow').hidden;
+  }));
+  await A.click('#cqSendsSheet [data-mod="*"]');
+  check('tapped again, the box holds the word in use', (await A.inputValue('#cqOtherInput')) === 'HI');
+  await A.click('#cqOtherSet');
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+  check('Set on the same word closes and changes nothing', (await st.station()).cq_mod === 'HI');
+
+  // The links beside CQ POTA and CQ SOTA: to Settings › Station's references, changing nothing here.
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  const links = () => A.evaluate(() => Array.prototype.map.call(document.querySelectorAll('#cqSendsSheet .dvflink'), (a) => a.textContent));
+  check('with no reference set, each asks for one', (await links()).join('|') === 'Add a park reference \u203a|Add a summit reference \u203a', await links());
+  check('the links are inside the panel at 320 px', await A.evaluate(() => {
+    const card = document.querySelector('#cqSendsSheet .dvpcard').getBoundingClientRect();
+    return Array.prototype.every.call(document.querySelectorAll('#cqSendsSheet .dvflink'), (a) => {
+      const r = a.getBoundingClientRect();
+      return r.left >= card.left && r.right <= card.right && a.scrollWidth <= a.clientWidth;
+    });
+  }));
+  await A.click('#cqSendsSheet .dvflink[data-ref=POTA]');
+  check('the park link opens Settings › Station', await until(() => A.isVisible('#setp-station'), 3000));
+  check('with the reference box in focus, in view', await A.evaluate(() => {
+    const box = document.getElementById('actRefAdd'), r = box.getBoundingClientRect();
+    return document.activeElement === box && r.top >= 0 && r.bottom <= window.innerHeight;
+  }));
+  check('the chooser is closed and the CQ unchanged', !(await A.isVisible('#cqSendsSheet')) && (await st.station()).cq_mod === 'HI');
+  // A reference set: the link reads it.
+  await A.fill('#actRefAdd', 'US-1234');
+  await A.click('#actRefAddBtn');
+  check('the station holds the park', await until(async () => /POTA:US-1234/.test((await st.station()).act_refs || ''), 5000), (await st.station()).act_refs);
   await A.evaluate(() => showView('operate'));
   await A.click('#cqSendsBtn');
   await A.waitForSelector('#cqSendsSheet.open');
-  check("the chooser's last row reads CQ HI, marked", await A.evaluate(() => {
-    const b = document.querySelector('#cqSendsSheet [data-mod="*"]');
-    return b.getAttribute('aria-checked') === 'true' && b.querySelector('.dvftext').firstChild.nodeValue === 'CQ HI';
-  }));
+  check('the park link reads the park, the summit link still asks',
+    (await links()).join('|') === 'US-1234 \u203a|Add a summit reference \u203a', await links());
   await A.keyboard.press('Escape');
   await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
 });
