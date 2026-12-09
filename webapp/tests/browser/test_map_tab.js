@@ -3,7 +3,7 @@
 // tab bar's five tabs fit; the map's code and basemap are not fetched until the tab is first opened, and then
 // once; the map opens from the tab bar and Operate comes back with its decodes and queue as they were, the page
 // never loaded again; Show on map opens the tab with the PSKReporter layer on; a grid link, on a decode row and
-// on the callsign card, opens it framed on that square; and map.html is gone. PSKReporter's feed is stood in
+// on the callsign card, opens it framed on that square; zoomed all the way out it shows the whole world across; and map.html is gone. PSKReporter's feed is stood in
 // for, as in test_tools.js: the page's socket goes nowhere.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -72,6 +72,30 @@ run(async (st) => {
     && fetched('app.html') === 1, fetched('app.html'));
   await A.click('#tabbar button[data-view=map]');
   check('a second opening fetches no code again', (await view()) === 'map' && fetched('map_ui.js') === 1);
+
+  // ---- zoomed all the way out: the whole world across, on a canvas taller than it is wide ----
+  const box = await A.evaluate(() => { const r = document.getElementById('mapCanvas').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; });
+  check('at first the map fills the canvas, part of the world across', (await A.evaluate(() => MapUi.view().zoom)) === 1 && box.h > box.w / 2);
+  await A.mouse.move(box.x, box.y);
+  for (let i = 0; i < 30; i++) await A.mouse.wheel(0, 400);
+  const out = await A.evaluate(() => MapUi.view().zoom);
+  const whole = (box.w / 360) / Math.max(box.w / 360, box.h / 180);
+  check('zooming out stops with the whole world across the canvas', Math.abs(out - whole) < 2e-3 && out < 1, [out, whole]);
+  // The world is then shorter than the canvas: its turns over the poles fill the rest, so land is drawn in
+  // every sixth of the canvas, top to bottom.
+  const strips = await A.evaluate(() => {
+    const c = document.getElementById('mapCanvas'), g = c.getContext('2d'), n = 6, got = [];
+    for (let i = 0; i < n; i++) {
+      const d = g.getImageData(0, Math.floor(c.height * i / n), c.width, Math.floor(c.height / n)).data, seen = {};
+      for (let k = 0; k < d.length; k += 4) seen[d[k] + ',' + d[k + 1] + ',' + d[k + 2]] = 1;
+      got.push(Object.keys(seen).length);
+    }
+    return got;
+  });
+  check('and the canvas is drawn top to bottom, none of it bare ocean', strips.every((n) => n > 1), strips);
+  for (let i = 0; i < 30; i++) await A.mouse.wheel(0, -400);
+  for (let i = 0; i < 60 && (await A.evaluate(() => MapUi.view().zoom)) > 1.001; i++) await A.mouse.wheel(0, 100);
+
 
   // ---- Show on map ----
   await A.click('#tabbar button[data-view=tools]');
