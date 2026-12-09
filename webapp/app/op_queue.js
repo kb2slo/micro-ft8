@@ -422,8 +422,8 @@ function opQueueInit() {
   // from the row, one of the Decodes bar's panels (openDvPanel(), which opDecodesInit() wires to the button).
   // A choice writes the Station key cq_mod, the one Settings › Station's Type writes. The last row, any other
   // modifier, stays open on a box to type it in, held to Type's rule (cqModOk()); the panel lifts over the
-  // keyboard while the box has it (placeDvPanel()). The links beside CQ POTA and CQ SOTA leave for Settings ›
-  // Station's references and change nothing here.
+  // keyboard while the box has it (placeDvPanel()). The links beside CQ POTA and CQ SOTA open the references
+  // sheet over Operate (SettingsUi.openRefsSheet()).
   DV_PANELS.cqSendsBtn = {
     sheet: 'cqSendsSheet',
     menu: true,
@@ -480,7 +480,7 @@ function opQueueInit() {
     if (ev.key === 'Enter') { ev.preventDefault(); cqOtherSet(); }
   });
   Array.prototype.forEach.call(document.querySelectorAll('#cqSendsSheet .dvflink'), function (a) {
-    a.onclick = function () { closeDvPanel(false); SettingsUi.openStationRefs(); };
+    a.onclick = function () { closeDvPanel(false); SettingsUi.openRefsSheet(a.dataset.ref); };
   });
   // The grid the CQ carries, set here as on Settings › Station: the same check, the same write. A grid that
   // is not one is refused in that page's words, and the box stays; the one already set closes and writes nothing.

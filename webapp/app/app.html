@@ -204,6 +204,19 @@ button:disabled{opacity:.45}
    It covers the app while an update runs, on every phone, since nothing behind it can transmit. */
 #fwSheet,#askSheet,#appSheet{position:fixed;inset:0;z-index:41;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:color-mix(in srgb, Canvas 88%, transparent);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
 #fwSheet[hidden],#askSheet[hidden],#appSheet[hidden]{display:none}
+/* The references sheet (openRefsSheet()): its card at the top of the screen, so the keyboard its box brings up covers none of it. */
+#refsSheet{position:fixed;inset:0;z-index:41;display:flex;align-items:flex-start;justify-content:center;padding:3.5rem 1rem 1rem;background:color-mix(in srgb, Canvas 88%, transparent);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+#refsSheet[hidden]{display:none}
+#refsCard{width:100%;max-width:26rem;max-height:100%;overflow-y:auto;box-sizing:border-box;background:Canvas;color:CanvasText;border:1px solid color-mix(in srgb, GrayText 30%, transparent);border-radius:.75rem;padding:1rem;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+#refsCard h2{font-size:1.05rem;margin:0 0 .3rem}
+#refsCard p{margin:0 0 .6rem;font-size:.85rem;color:GrayText}
+#refsSheetRows .refrow{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.35rem 0;border-top:1px solid color-mix(in srgb, GrayText 20%, transparent)}
+#refsSheetRows .refrow span{font-family:ui-monospace,monospace;font-weight:700}
+#refsAddRow{display:flex;align-items:center;gap:.5rem;margin:.6rem 0}
+#refsSheetAdd{flex:1;min-width:0;width:auto;margin:0;font-family:ui-monospace,monospace;font-weight:700;font-size:1rem;text-transform:uppercase;padding:.4rem .5rem;min-height:44px;box-sizing:border-box}
+#refsSheetAdd::placeholder{font-weight:400;text-transform:none}
+#refsSheetAddBtn{flex:none;width:auto;margin:0;min-height:44px;padding:.3rem .9rem;font-weight:600}
+#refsDone{width:100%;margin:0}
 #askSheet{z-index:42}
 #fwCard,#askCard,#appCard{max-width:24rem;width:100%;max-height:100%;overflow:auto;background:Canvas;color:CanvasText;border:1px solid color-mix(in srgb, GrayText 40%, transparent);border-radius:.8rem;padding:1.25rem;box-shadow:0 8px 30px rgba(0,0,0,.25)}
 #fwCard h2,#askCard h2,#appCard h2{font-size:1.05rem;margin:0 0 .6rem}
@@ -540,6 +553,11 @@ button{touch-action:manipulation}
 /* What we sent (webapp.md, What we sent): a filled row in WSJT-X's Tx yellow, its time styled as a slot
    header's; one not sent is an empty dashed box, so the two differ by fill, not by hue alone. */
 .sentline{display:flex;align-items:baseline;gap:.55rem;padding:.4rem 1rem .4rem calc(1rem - 3px);border-left:3px solid var(--tx-fill);background:var(--tx-fill);color:var(--on-tx-fill)}
+/* Sending: the fill crosses the line as its slot runs (sentFill(), op_decodes.js), over a paler yellow the
+   text reads on in both themes. A negative delay starts it where the slot is. */
+.sentline.s-on{background:linear-gradient(to right,var(--tx-fill) 50%,color-mix(in srgb, var(--tx-fill) 40%, #fff) 50%) 100% 0/200% 100% no-repeat;animation:sentfill var(--sent-len,15000ms) linear var(--sent-at,0ms) both}
+@keyframes sentfill{from{background-position:100% 0}to{background-position:0 0}}
+@media (prefers-reduced-motion: reduce){.sentline.s-on{animation:none;background:var(--tx-fill)}}
 .sentline .sentlbl{font-size:.72rem;font-weight:700;white-space:nowrap;min-width:4.6em}
 .sentline .senttxt{flex:1;min-width:0;font-size:1.05rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sentline .senttime{font-size:.75rem;font-weight:700;white-space:nowrap}
@@ -1673,6 +1691,21 @@ function bootDone() {
     <div id=askText></div>
     <button id=askOk type=button class=btn-primary></button>
     <button id=askNo type=button>Cancel</button>
+  </div>
+</div>
+
+<!-- The activation's references, over Operate (SettingsUi.openRefsSheet()), from the links in the CQ row's
+     chooser: Settings › Station's list and Add, in a sheet. -->
+<div id=refsSheet role=dialog aria-modal=true aria-labelledby=refsTitle hidden>
+  <div id=refsCard>
+    <h2 id=refsTitle>Activation references</h2>
+    <p id=refsNote>The parks and summits you are activating.</p>
+    <div id=refsSheetRows></div>
+    <div id=refsAddRow>
+      <input id=refsSheetAdd data-select=off:empty autocomplete=off autocapitalize=characters autocorrect=off spellcheck=false enterkeyhint=done placeholder="US-1234 or W7O/CC-001" aria-label="Reference to add">
+      <button id=refsSheetAddBtn type=button>Add</button>
+    </div>
+    <button id=refsDone type=button class=btn-primary>Done</button>
   </div>
 </div>
 

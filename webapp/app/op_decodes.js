@@ -108,9 +108,19 @@ function decodeListOrder(slotEntries, sents) {
   return items.map(function (it) { return it.item; });
 }
 
+// A Sending line fills with its slot (.sentline.s-on, app.html): how long the slot is and how far into it
+// `nowMs` is, so a line drawn part way through starts part way filled, in step with the slot bar. The slot,
+// not the keyed time: the line turns to Sent when the slot ends.
+function sentFill(s, nowMs) {
+  var len = s.lenMs || 0;
+  return { lenMs: len, atMs: Math.max(0, Math.min(len, nowMs - (s.ts - len))) };
+}
+
 function sentLineHtml(s, both) {
   var m = sentLineModel(s, both);
-  return '<div class="sentline s-' + s.st + '"><span class=sentlbl>' + esc(m.label) + '</span>' +
+  var fill = s.st === 'on' ? sentFill(s, Date.now()) : null;
+  return '<div class="sentline s-' + s.st + '"' +
+    (fill ? ' style="--sent-len:' + fill.lenMs + 'ms;--sent-at:-' + fill.atMs + 'ms"' : '') + '><span class=sentlbl>' + esc(m.label) + '</span>' +
     '<span class=senttxt>' + esc(s.x) + '</span><span class=senttime>' + m.time + ' · ' +
     // Its age counted from its slot's end, as a decode slot's header counts it; refreshVisibleAgo() ticks it.
     '<span class=ago data-ts="' + s.ts + '">' + fmtAgo(s.ts) + '</span></span></div>' +
