@@ -60,6 +60,14 @@ run(async (st) => {
     return l.some((x) => /^sent:Sending:/.test(x)) ? l : null;
   }, 40000);
   check('a transmission on the air reads Sending', !!seen, await listed(A));
+  // While it reads Sending the line fills with its slot: an animation as long as the slot, begun where the slot is.
+  const fill = await until(() => A.evaluate(() => {
+    const el = document.querySelector('#opDecodeRows .sentline.s-on');
+    if (!el) return null;
+    const cs = getComputedStyle(el), a = el.getAnimations()[0];
+    return { name: cs.animationName, dur: parseFloat(cs.animationDuration), delay: parseFloat(cs.animationDelay), running: !!a && a.playState === 'running' };
+  }), 20000);
+  check('the Sending line fills over its slot, begun where the slot is', !!fill && fill.name === 'sentfill' && fill.dur === 15 && fill.delay <= 0 && fill.delay >= -15 && fill.running, fill);
 
   // The station replays no history of what we sent: the line after a reload is the page's own record.
   await A.evaluate(() => { saveStateCache(); location.reload(); });

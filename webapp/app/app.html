@@ -553,6 +553,11 @@ button{touch-action:manipulation}
 /* What we sent (webapp.md, What we sent): a filled row in WSJT-X's Tx yellow, its time styled as a slot
    header's; one not sent is an empty dashed box, so the two differ by fill, not by hue alone. */
 .sentline{display:flex;align-items:baseline;gap:.55rem;padding:.4rem 1rem .4rem calc(1rem - 3px);border-left:3px solid var(--tx-fill);background:var(--tx-fill);color:var(--on-tx-fill)}
+/* Sending: the fill crosses the line as its slot runs (sentFill(), op_decodes.js), over a paler yellow the
+   text reads on in both themes. A negative delay starts it where the slot is. */
+.sentline.s-on{background:linear-gradient(to right,var(--tx-fill) 50%,color-mix(in srgb, var(--tx-fill) 40%, #fff) 50%) 100% 0/200% 100% no-repeat;animation:sentfill var(--sent-len,15000ms) linear var(--sent-at,0ms) both}
+@keyframes sentfill{from{background-position:100% 0}to{background-position:0 0}}
+@media (prefers-reduced-motion: reduce){.sentline.s-on{animation:none;background:var(--tx-fill)}}
 .sentline .sentlbl{font-size:.72rem;font-weight:700;white-space:nowrap;min-width:4.6em}
 .sentline .senttxt{flex:1;min-width:0;font-size:1.05rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sentline .senttime{font-size:.75rem;font-weight:700;white-space:nowrap}

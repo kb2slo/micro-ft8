@@ -21,6 +21,7 @@ vm.createContext(sandbox);
 // helpers.js (esc(), fmtUtcSecs(), fmtAgo()) and op_decodes.js, each loaded whole.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8'), sandbox);
+const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 const { noteSentTx, sentShown, sentKept, sentLineModel, decodeListOrder, sentLineHtml, SENT_TX_MAX } = sandbox;
 
 let failed = 0;
@@ -56,6 +57,21 @@ check('a whole transmission is one line, Sent, in its slot', () => {
 check('while on the air it reads Sending', () => {
   const l = noteSentTx([], on(T0 + 1), ctx());
   assert.strictEqual(sentLineModel(l[0], false).label, 'Sending');
+});
+
+check('a Sending line fills with its slot, from wherever the slot is', () => {
+  const s = { ts: 1000000 + 15000, lenMs: 15000, st: 'on', x: 'CQ K1ABC FN42', md: 'FT8' };
+  const fill = (now) => plain(sandbox.sentFill(s, now));
+  assert.deepStrictEqual(fill(1000000), { lenMs: 15000, atMs: 0 }, "at the slot's start: empty");
+  assert.deepStrictEqual(fill(1004000), { lenMs: 15000, atMs: 4000 }, 'drawn 4 s in: 4 s filled');
+  assert.deepStrictEqual(fill(1020000), { lenMs: 15000, atMs: 15000 }, 'past its end: full, never more');
+  assert.deepStrictEqual(fill(999000), { lenMs: 15000, atMs: 0 }, 'a clock a little behind: empty, never negative');
+  assert.deepStrictEqual(plain(sandbox.sentFill({ ts: 1007500, lenMs: 7500 }, 1002500)), { lenMs: 7500, atMs: 2500 }, "an FT4 period's 7.5 s");
+  const html = sentLineHtml(Object.assign({}, s, { ts: Date.now() + 5000 }), false);
+  assert.ok(/class="sentline s-on" style="--sent-len:15000ms;--sent-at:-\d+ms"/.test(html), html);
+  assert.ok(!/style=/.test(sentLineHtml(Object.assign({}, s, { st: 'sent' }), false)), 'a line already sent is whole: no fill to run');
+  assert.ok(/\.sentline\.s-on\{[^}]*animation:sentfill var\(--sent-len/.test(appSrc) && /prefers-reduced-motion: reduce\)\{\.sentline\.s-on\{animation:none/.test(appSrc),
+            'the fill is the Sending line\'s, and off where the phone asks for less motion');
 });
 
 check('an event replayed in the same slot makes no second line', () => {
