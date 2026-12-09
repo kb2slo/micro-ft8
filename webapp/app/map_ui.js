@@ -291,8 +291,12 @@ function unprojectXY(x, y, w, h) {
 // already applies to longitude, and by an exact multiple of 360 so the
 // wrap can never change which vertical band a given pan position means
 // (see computeVerticalBands()'s own comment for what "band" means here).
+// The furthest out: the whole world across the canvas. Zoom 1 fills the canvas both ways
+// (computeLogMapBaseScale()), which on a phone held upright is its height, a third of the world across; a
+// canvas wider than 2:1 already shows it all at 1.
+function logMapMinZoom(w, h) { return Math.min(1, (w / 360) / computeLogMapBaseScale(w, h)); }
 function clampLogMapView(w, h) {
-  logMapZoom = Math.max(1, Math.min(LOG_MAP_MAX_ZOOM, logMapZoom));
+  logMapZoom = Math.max(logMapMinZoom(w, h), Math.min(LOG_MAP_MAX_ZOOM, logMapZoom));
   logMapCenterLat = ((logMapCenterLat + 360) % 720 + 720) % 720 - 360;
   logMapCenterLon = ((logMapCenterLon + 180) % 360 + 360) % 360 - 180;
 }
@@ -372,12 +376,16 @@ function computeVerticalBands(halfHDeg) {
   var k0 = Math.round(logMapCenterLat / 360);
   var bands = [{ shift: 360 * k0, mirror: false, lonShift: 0 }];
   var loT = logMapCenterLat - halfHDeg, hiT = logMapCenterLat + halfHDeg;
-  [k0 - 1, k0].forEach(function (k) {
-    var bandLo = 90 + 360 * k, bandHi = 270 + 360 * k;
-    if (bandLo < hiT - 0.5 && bandHi > loT + 0.5) {
+  // Zoomed out past 1 (logMapMinZoom()) an upright phone shows more than one turn top to bottom, so the
+  // bands are every one the window reaches, not only the primary's two neighbours.
+  for (var k = Math.floor((loT - 270) / 360); k <= Math.ceil((hiT + 90) / 360); k++) {
+    if (k !== k0 && -90 + 360 * k < hiT - 0.5 && 90 + 360 * k > loT + 0.5) {
+      bands.push({ shift: 360 * k, mirror: false, lonShift: 0 });
+    }
+    if (90 + 360 * k < hiT - 0.5 && 270 + 360 * k > loT + 0.5) {
       bands.push({ shift: 180 + 360 * k, mirror: true, lonShift: 180 });
     }
-  });
+  }
   return bands;
 }
 
