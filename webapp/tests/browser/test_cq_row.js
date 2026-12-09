@@ -3,7 +3,7 @@
 // station: one call button with one mode listened to and two with both, each posting its own mode's channel;
 // the row inside the screen before a CQ is queued and after; and the chooser that rises from the CQ's text,
 // which changes what the CQ sends from the row, shows in a second browser, takes any other modifier in a box
-// of its own, and links CQ POTA and CQ SOTA to where the reference is set. Headless Chrome has no on-screen
+// of its own, links CQ POTA and CQ SOTA to where the reference is set, and sets the grid the CQ carries. Headless Chrome has no on-screen
 // keyboard: the panel lifting over one is a field check.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -162,4 +162,51 @@ run(async (st) => {
     (await links()).join('|') === 'US-1234 \u203a|Add a summit reference \u203a', await links());
   await A.keyboard.press('Escape');
   await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+
+  // The grid the CQ carries is set in the chooser too: a box holding it, Set, and Set from GPS.
+  const grid0 = (await st.station()).grid;
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  check('the chooser shows the grid in a box of its own', (await A.isVisible('#cqGridInput')) && (await A.inputValue('#cqGridInput')) === grid0, await A.inputValue('#cqGridInput'));
+  check('the grid box, Set and Set from GPS are inside the panel at 320 px', await A.evaluate(() => {
+    const card = document.querySelector('#cqSendsSheet .dvpcard').getBoundingClientRect();
+    return ['cqGridInput', 'cqGridSet', 'cqGridGps'].every((id) => {
+      const r = document.getElementById(id).getBoundingClientRect();
+      return r.left >= card.left && r.right <= card.right && r.width > 40;
+    });
+  }));
+  await A.fill('#cqGridInput', 'ZZ99');
+  await A.keyboard.press('Enter');
+  check('a grid that is not one is refused with a toast', await until(async () => (await A.toasts()).some((t) => /Not a valid grid/.test(t)), 3000), await A.toasts());
+  check('the panel stays and the station is unchanged', (await A.isVisible('#cqGridInput')) && (await st.station()).grid === grid0);
+  await A.fill('#cqGridInput', 'FN20aa');
+  await A.click('#cqGridSet');
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+  check('a typed grid is the station\'s', await until(async () => (await st.station()).grid === 'FN20aa', 5000), (await st.station()).grid);
+  check('the row reads its first four characters', await until(async () => / FN20$/.test((await A.textContent('#cqSendsText')).trim()), 5000), await A.textContent('#cqSendsText'));
+  check('and the CQ\'s modifier is as it was', (await st.station()).cq_mod === 'HI');
+  await A.evaluate(() => showView('settings'));
+  await A.evaluate(() => SettingsUi.openStationPage());
+  check('Settings › Station shows the same grid', await until(async () => (await A.inputValue('#grid')) === 'FN20aa', 5000), await A.inputValue('#grid'));
+  await A.evaluate(() => showView('operate'));
+  // Set from GPS leaves for the location page (stood in for: it is on the internet) and comes back to Operate,
+  // not to Settings.
+  await A.evaluate(() => { window.__geo = []; MicroFT8Geo.handoff = (back, say) => { window.__geo.push(back); say('Checking for internet…'); }; });
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
+  check('reopened, the box holds the new grid', (await A.inputValue('#cqGridInput')) === 'FN20aa');
+  await A.click('#cqGridGps');
+  await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
+  check('Set from GPS closes the chooser and stays on Operate', (await A.evaluate(() => currentView)) === 'operate');
+  check('starts the location hand-off, to come back to Operate', await A.evaluate(() => window.__geo.length === 1 && /app\.html#operate$/.test(window.__geo[0])), await A.evaluate(() => window.__geo));
+  check('and says so in a toast', await until(async () => /Checking for internet/.test(await A.textContent('#opToastText')) && await A.isVisible('#opToast'), 3000), await A.textContent('#opToastText'));
+  // The return: Operate, and the question about the grid, answered yes.
+  const asked = [];
+  A.on('dialog', (d) => { asked.push(d.message()); d.accept(); });
+  await A.evaluate(() => showView('settings'));
+  await A.goto(st.origin + '/app/app.html?lat=30.5&lon=-97.5#operate');
+  check('the phone comes back to Operate', await until(() => A.evaluate(() => typeof currentView !== 'undefined' && currentView === 'operate'), 10000));
+  check('is asked about the grid it is at', await until(() => asked.length === 1, 10000) && /EM10/.test(asked[0]), asked);
+  check('and the station takes it', await until(async () => /^EM10/i.test((await st.station()).grid), 5000), (await st.station()).grid);
+  check('the address is left clean', await A.evaluate(() => location.search === '' && location.hash === ''), await A.evaluate(() => location.href));
 });

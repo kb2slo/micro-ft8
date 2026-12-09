@@ -440,6 +440,7 @@ function opQueueInit() {
         a.textContent = cqRefLinkText(lastCfg, a.dataset.ref);
       });
       document.getElementById('cqOtherRow').hidden = true;
+      document.getElementById('cqGridInput').value = String(lastCfg.grid || '');
     },
     // Other keeps the panel open (false) and shows its box, holding the modifier in use when it is one of its own.
     tap: function (rows, b) {
@@ -481,6 +482,22 @@ function opQueueInit() {
   Array.prototype.forEach.call(document.querySelectorAll('#cqSendsSheet .dvflink'), function (a) {
     a.onclick = function () { closeDvPanel(false); SettingsUi.openStationRefs(); };
   });
+  // The grid the CQ carries, set here as on Settings › Station: the same check, the same write. A grid that
+  // is not one is refused in that page's words, and the box stays; the one already set closes and writes nothing.
+  function cqGridSet() {
+    var v = document.getElementById('cqGridInput').value.trim();
+    if (v && !SettingsUi.gridFormatOk(v)) {
+      failMsg('Not a valid grid: "' + v + '". A grid is 4, 6 or 8 characters, e.g. FN20 or FN20aa.');
+      return;
+    }
+    closeDvPanel(false);
+    if (v !== String(lastCfg.grid || '')) SettingsUi.setGrid(v);
+  }
+  document.getElementById('cqGridSet').onclick = cqGridSet;
+  document.getElementById('cqGridInput').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); cqGridSet(); }
+  });
+  document.getElementById('cqGridGps').onclick = function () { closeDvPanel(false); SettingsUi.locateGrid(); };
 
   document.getElementById('opQueueRows').addEventListener('scroll', renderQueueMore, { passive: true });
 }
