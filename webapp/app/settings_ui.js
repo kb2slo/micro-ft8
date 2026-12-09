@@ -137,13 +137,13 @@ function renderSettingsMenu() {
 // The CQ row's gear and text and the radio drawer's Station > open Settings on its Station page
 // (webapp.md, Settings › Station). Its Back then reads Operate and returns there.
 function openStationPage() { ToolsUi.closePskrList(); showView('settings'); showSetPage('station', 'operate'); }
-// The CQ row's chooser, for a modifier Type does not offer by name: the page, with Type on Other and its
-// field ready to type in.
-function openStationCqOther() {
+// The CQ row's chooser, from the link beside CQ POTA or CQ SOTA: the page, at its references, the box to add
+// one ready to type in.
+function openStationRefs() {
   openStationPage();
-  sheetCqOther = true;
-  setStationForm(lastCfg);
-  document.getElementById('cq_mod').focus();
+  var box = document.getElementById('actRefAdd');
+  box.scrollIntoView({ block: 'center' });
+  box.focus({ preventScroll: true });
 }
 // Sets the CQ's modifier, '' for a plain CQ: Type's write, and the CQ row's chooser's.
 function setCqMod(mod) {
@@ -1248,7 +1248,7 @@ function initSpotting() {
 
 return {
   openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
-  openStationPage: openStationPage, openStationCqOther: openStationCqOther, setCqMod: setCqMod, renderHelp: renderHelp, loadLicences: loadLicences,
+  openStationPage: openStationPage, openStationRefs: openStationRefs, setCqMod: setCqMod, renderHelp: renderHelp, loadLicences: loadLicences,
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
