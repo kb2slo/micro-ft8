@@ -731,13 +731,24 @@ function drawGreatCirclePath(ctx, w, h, a, b, band, lonOffset) {
 // ===================== data layers (new: independent of the basemap
 // above, one fetch/build function per toolbar toggle) =====================
 
-// ---- QSOs: the whole log, read by page as the QSOs tab reads it (LogUi.readLogPages()), into map points. The
-// first showing reads all of it, drawing each page as it comes; a later showing reads only what was logged
-// since, down to a QSO already held. ----
+// ---- QSOs: the log as far back as the time filter shows, read by page as the QSOs tab reads it
+// (LogUi.readLogPages()), into map points. Never the whole log unless All time asks for it: each page is a
+// request to the main board, which every other reader of the station waits behind, and a long log is hundreds
+// of them. A showing reads what was logged since the last one, down to a QSO already held, then carries on
+// back from the oldest row read while the filter reaches past it. A read that fails keeps what it has, and
+// the next carries on from there. ----
 var qsoLocations = [];      // [{call, grid, myGrid, ts}], newest first, deduped by grid at render
 var qsoHeld = {};           // record id -> true, for every QSO read
-var qsoLoadState = 'idle';  // 'idle' | 'loading' | 'loading:N/M' | 'done' | 'error'
-var qsoRefreshing = false;
+var qsoLoadState = 'idle';  // 'idle' | 'loading' | 'loading:N' | 'loading:N/M' | 'done' | 'error'
+var qsoBusy = false, qsoAgain = false;
+var qsoStarted = false;     // a page has been read
+var qsoCursor = '';         // the oldest row read, as the next page's `before`
+var qsoOldestMs = null;     // that row's time
+var qsoEnd = false;         // the log's oldest QSO is in
+var qsoSeen = 0;
+var QSO_PAGE = 10;          // rows a read asks for: one request (log_ui.js, LOG_ENTRY_FETCH)
+var QSO_PAGES_A_DRAW = 4;   // pages read between drawings of a long read
+var QSO_PAGE_GAP_MS = 100;  // between pages, for the station's other readers
 function qsoLocationsOf(rows) {
   var locs = [];
   rows.forEach(function (q) {
@@ -751,44 +762,52 @@ function qsoLocationsOf(rows) {
   });
   return locs;
 }
+// Whether the time filter shows QSOs older than the oldest read: `windowMs` null is All time.
+function qsoReadWanted(end, oldestMs, windowMs, now) {
+  if (end) return false;
+  if (windowMs == null || oldestMs == null || isNaN(oldestMs)) return true;
+  return oldestMs >= now - windowMs;
+}
 async function loadQsoLocations() {
-  if (qsoLoadState.indexOf('loading') === 0 || qsoRefreshing) return;
-  if (qsoLoadState === 'done') {
-    qsoRefreshing = true;
-    try {
-      var fresh = await LogUi.readLogPages('', '', 0, qsoHeld);
-      if (fresh.rows.length) {
-        qsoLocations = qsoLocationsOf(fresh.rows).concat(qsoLocations);
-        renderLogMap();
-      }
-    } catch (e) { /* what is drawn stands; the next showing reads again */ } finally {
-      qsoRefreshing = false;
-    }
-    return;
-  }
-  qsoLoadState = 'loading';
-  qsoLocations = [];
-  qsoHeld = {};
-  updateMapNote();
+  if (qsoBusy) { qsoAgain = true; return; }
+  qsoBusy = true;
   try {
-    var seen = 0;
-    for (var cursor = ''; ;) {
-      var got = await LogUi.readLogPages('', cursor, QSO_PAGE, null);
-      qsoLocations = qsoLocations.concat(qsoLocationsOf(got.rows));
-      seen += got.rows.length;
-      if (got.end) break;
-      cursor = got.cursor;
-      qsoLoadState = 'loading:' + seen + (got.total != null ? '/' + got.total : '');
-      renderLogMap();
-    }
+    do {
+      qsoAgain = false;
+      if (qsoStarted) {
+        var fresh = await LogUi.readLogPages('', '', 0, qsoHeld);
+        if (fresh.rows.length) {
+          qsoLocations = qsoLocationsOf(fresh.rows).concat(qsoLocations);
+          qsoSeen += fresh.rows.length;
+          renderLogMap();
+        }
+      }
+      for (var pages = 0; qsoReadWanted(qsoEnd, qsoOldestMs, mapTimeWindowMs, Date.now()); pages++) {
+        if (pages) await new Promise(function (r) { setTimeout(r, QSO_PAGE_GAP_MS); });
+        var got = await LogUi.readLogPages('', qsoCursor, QSO_PAGE, null);
+        qsoStarted = true;
+        qsoLocations = qsoLocations.concat(qsoLocationsOf(got.rows));
+        qsoSeen += got.rows.length;
+        qsoEnd = got.end;
+        if (got.rows.length) {
+          var last = got.rows[got.rows.length - 1];
+          qsoCursor = got.cursor;
+          qsoOldestMs = LogUi.qsoEpochMs(last.date || '', last.time);
+        }
+        qsoLoadState = 'loading:' + qsoSeen + (mapTimeWindowMs == null && got.total != null ? '/' + got.total : '');
+        if (pages % QSO_PAGES_A_DRAW === QSO_PAGES_A_DRAW - 1) renderLogMap(); else updateMapNote();
+      }
+    } while (qsoAgain);
     qsoLoadState = 'done';
   } catch (e) {
     qsoLoadState = 'error';
+  } finally {
+    qsoBusy = false;
   }
   renderLogMap();
   updateMapNote();
 }
-var QSO_PAGE = 10;  // rows a read asks for before it is drawn: one request (log_ui.js, LOG_ENTRY_FETCH)
+
 
 
 // ---- Decodes: the callsign->grid cache Operate builds from what it decodes
@@ -1064,12 +1083,16 @@ function triggerPoiFetches(w, h) {
 // to be recent; it still shows under "All time", which has no age claim to
 // make.
 var MAP_TIME_WINDOW_KEY = 'microft8_map_time_window_v1';
-var mapTimeWindowMs = null;
+// 7 days until the operator chooses: All time reads the whole log from the station (loadQsoLocations()), so
+// it is a choice and not where a browser starts. A stored '' is that choice.
+var MAP_TIME_WINDOW_DEFAULT_MS = 604800000;
+var mapTimeWindowMs = MAP_TIME_WINDOW_DEFAULT_MS;
 function loadMapTimeWindow() {
   try {
     var v = localStorage.getItem(MAP_TIME_WINDOW_KEY);
-    if (v) { var n = parseInt(v, 10); mapTimeWindowMs = (n > 0) ? n : null; }
-  } catch (e) { /* default (All time) stands */ }
+    if (v === '') mapTimeWindowMs = null;
+    else if (v) { var n = parseInt(v, 10); if (n > 0) mapTimeWindowMs = n; }
+  } catch (e) { /* the default stands */ }
 }
 function saveMapTimeWindow() {
   try { localStorage.setItem(MAP_TIME_WINDOW_KEY, mapTimeWindowMs == null ? '' : String(mapTimeWindowMs)); }
@@ -1150,7 +1173,7 @@ function updateMapNote() {
       var n = uniqueGridCount(visibleQsoLocations());
       parts.push(n + ' QSO grid' + (n === 1 ? '' : 's'));
     } else if (qsoLoadState.indexOf('loading') === 0) parts.push('QSOs: ' + qsoLoadState.replace('loading:', 'loading '));
-    else if (qsoLoadState === 'error') parts.push('QSOs unavailable');
+    else if (qsoLoadState === 'error') parts.push(qsoStarted ? 'QSOs: ' + qsoSeen + ' read, then no reply from the station' : 'QSOs unavailable');
   }
   if (layerState.pota !== 'off' || layerState.sota !== 'off') {
     if (spotLoadState === 'done') {
@@ -1725,13 +1748,14 @@ function init() {
   mapTimeSelectEl.onchange = function () {
     mapTimeWindowMs = mapTimeSelectEl.value ? parseInt(mapTimeSelectEl.value, 10) : null;
     saveMapTimeWindow();
+    if (layerState.qsos) loadQsoLocations();  // a longer window reaches further back in the log
     renderLogMap();
   };
 
   document.getElementById('layerQsos').onclick = function () {
     layerState.qsos = !layerState.qsos;
     refreshLayerBtns();
-    if (layerState.qsos && qsoLoadState === 'idle') loadQsoLocations();
+    if (layerState.qsos) loadQsoLocations();
     renderLogMap();
   };
   document.getElementById('layerDecodes').onclick = function () {
@@ -1830,6 +1854,6 @@ return {
   pins: function () { return logMapPins; },
   view: function () { return { lon: logMapCenterLon, lat: logMapCenterLat, zoom: logMapZoom }; },
   layers: function () { return layerState; },
-  qsoLoadState: function () { return qsoLoadState; }
+  qsoLoadState: function () { return qsoLoadState; }, qsoReadWanted: qsoReadWanted
 };
 })();
