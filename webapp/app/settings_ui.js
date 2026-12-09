@@ -137,13 +137,21 @@ function renderSettingsMenu() {
 // The CQ row's gear and text and the radio drawer's Station > open Settings on its Station page
 // (webapp.md, Settings › Station). Its Back then reads Operate and returns there.
 function openStationPage() { ToolsUi.closePskrList(); showView('settings'); showSetPage('station', 'operate'); }
-// The CQ row's chooser, from the link beside CQ POTA or CQ SOTA: the page, at its references, the box to add
-// one ready to type in.
-function openStationRefs() {
-  openStationPage();
-  var box = document.getElementById('actRefAdd');
-  box.scrollIntoView({ block: 'center' });
-  box.focus({ preventScroll: true });
+
+// The activation's references in a sheet over Operate, from the links beside CQ POTA and CQ SOTA in the CQ row's
+// chooser (webapp.md, The CQ row): Settings › Station's own list and Add (renderActRefs(), addActRef()), so
+// a reference is added where the CQ is chosen. `program` picks the box's example. Done, Escape or a tap
+// outside the card closes it; each add or remove has already been written.
+function openRefsSheet(program) {
+  var box = document.getElementById('refsSheetAdd');
+  box.value = '';
+  box.placeholder = program === 'SOTA' ? 'W7O/CC-001' : program === 'POTA' ? 'US-1234' : 'US-1234 or W7O/CC-001';
+  renderActRefs(lastCfg);
+  document.getElementById('refsSheet').hidden = false;
+  box.focus();
+}
+function closeRefsSheet() {
+  document.getElementById('refsSheet').hidden = true;
 }
 // Sets the CQ's modifier, '' for a plain CQ: Type's write, and the CQ row's chooser's.
 function setCqMod(mod) {
@@ -826,21 +834,47 @@ function parseActRefs(cfg) {
   }).filter(Boolean);
 }
 
-function renderActRefs(cfg) {
-  var rows = document.getElementById('actRefRows');
-  var refs = parseActRefs(cfg);
-  rows.innerHTML = refs.map(function (r) {
-    return '<div class=setrow style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">' +
+// A reference's row, in Settings › Station's list and the references sheet alike.
+function actRefRowsHtml(refs) {
+  return refs.map(function (r) {
+    return '<div class="setrow refrow" style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">' +
       '<span>' + esc(r.program) + ' ' + esc(r.ref) + '</span>' +
       '<button type=button class=qcancel data-ref="' + esc(r.token) + '" aria-label="Remove ' + esc(r.ref) + '">&times;</button>' +
       '</div>';
   }).join('');
-  rows.querySelectorAll('.qcancel').forEach(function (b) {
-    b.onclick = function () {
-      var keep = parseActRefs(lastCfg).filter(function (r) { return r.token !== b.getAttribute('data-ref'); });
-      sheetPutLine('act_refs=' + keep.map(function (r) { return r.token; }).join(','), 'Removing reference…');
-    };
+}
+function renderActRefs(cfg) {
+  var refs = parseActRefs(cfg);
+  ['actRefRows', 'refsSheetRows'].forEach(function (id) {
+    var rows = document.getElementById(id);
+    rows.innerHTML = actRefRowsHtml(refs);
+    rows.querySelectorAll('.qcancel').forEach(function (b) {
+      b.onclick = function () {
+        var keep = parseActRefs(lastCfg).filter(function (r) { return r.token !== b.getAttribute('data-ref'); });
+        sheetPutLine('act_refs=' + keep.map(function (r) { return r.token; }).join(','), 'Removing reference…');
+      };
+    });
   });
+  document.getElementById('refsNote').textContent = refs.length
+    ? 'The parks and summits you are activating.'
+    : 'No park or summit yet. Adding the first makes the CQ a CQ POTA or CQ SOTA.';
+}
+// What an Add box holds becomes a reference of the activation: POTA, or SOTA when it has a "/". "," and ":"
+// are act_refs' own list/token delimiters (station.cpp's normalize_act_refs()), so a reference containing
+// either can never round-trip and is refused here before it ever reaches the station.
+function addActRef(input) {
+  var ref = input.value.trim().toUpperCase();
+  if (!ref) return;
+  if (ref.indexOf(',') >= 0 || ref.indexOf(':') >= 0) {
+    failMsg('A reference can\'t contain "," or ":".');
+    return;
+  }
+  var program = ref.indexOf('/') >= 0 ? 'SOTA' : 'POTA';
+  var token = program + ':' + ref;
+  var existing = parseActRefs(lastCfg).map(function (r) { return r.token; });
+  if (existing.indexOf(token) < 0) existing.push(token);
+  sheetPutLine('act_refs=' + existing.join(','), 'Adding reference…');
+  input.value = '';
 }
 
 // Each control below writes its own key the moment it changes (webapp.md,
@@ -1115,26 +1149,16 @@ function initForm() {
 
   document.getElementById('comment1').addEventListener('input', function () { updateCommentHint(); });
 
-  // A slash means SOTA, otherwise POTA (the same rule the
-  // eventual add screen's typed-reference path uses, docs/roadmap/activator-mode.md). ',' and ':' are our
-  // own list/token delimiters (station.cpp's normalize_act_refs()), so a
-  // reference containing either can never round-trip and is refused here
-  // before it ever reaches the station.
-  document.getElementById('actRefAddBtn').onclick = function () {
-    var input = document.getElementById('actRefAdd');
-    var ref = input.value.trim().toUpperCase();
-    if (!ref) return;
-    if (ref.indexOf(',') >= 0 || ref.indexOf(':') >= 0) {
-      failMsg('A reference can\'t contain "," or ":".');
-      return;
-    }
-    var program = ref.indexOf('/') >= 0 ? 'SOTA' : 'POTA';
-    var token = program + ':' + ref;
-    var existing = parseActRefs(lastCfg).map(function (r) { return r.token; });
-    if (existing.indexOf(token) < 0) existing.push(token);
-    sheetPutLine('act_refs=' + existing.join(','), 'Adding reference…');
-    input.value = '';
-  };
+  document.getElementById('actRefAddBtn').onclick = function () { addActRef(document.getElementById('actRefAdd')); };
+  document.getElementById('refsSheetAddBtn').onclick = function () { addActRef(document.getElementById('refsSheetAdd')); };
+  document.getElementById('refsSheetAdd').addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter') { ev.preventDefault(); addActRef(this); }
+  });
+  document.getElementById('refsDone').onclick = closeRefsSheet;
+  document.getElementById('refsSheet').addEventListener('click', function (ev) { if (ev.target === this) closeRefsSheet(); });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !document.getElementById('refsSheet').hidden) closeRefsSheet();
+  });
 
   // Other writes nothing by itself: it shows the field, and the CQ changes when a modifier is entered.
   document.getElementById('cq_mod_sel').onchange = function () {
@@ -1263,7 +1287,7 @@ function initSpotting() {
 
 return {
   openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
-  openStationPage: openStationPage, openStationRefs: openStationRefs, setCqMod: setCqMod, setGrid: setGrid, locateGrid: locateGrid, gridFormatOk: gridFormatOk, renderHelp: renderHelp, loadLicences: loadLicences,
+  openStationPage: openStationPage, openRefsSheet: openRefsSheet, actRefRowsHtml: actRefRowsHtml, setCqMod: setCqMod, setGrid: setGrid, locateGrid: locateGrid, gridFormatOk: gridFormatOk, renderHelp: renderHelp, loadLicences: loadLicences,
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,

@@ -3,7 +3,8 @@
 // station: one call button with one mode listened to and two with both, each posting its own mode's channel;
 // the row inside the screen before a CQ is queued and after; and the chooser that rises from the CQ's text,
 // which changes what the CQ sends from the row, shows in a second browser, takes any other modifier in a box
-// of its own, links CQ POTA and CQ SOTA to where the reference is set, and sets the grid the CQ carries. Headless Chrome has no on-screen
+// of its own, opens the activation's references in a sheet from the links beside CQ POTA and CQ SOTA, and sets the
+// grid the CQ carries. Headless Chrome has no on-screen
 // keyboard: the panel lifting over one is a field check.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -132,7 +133,7 @@ run(async (st) => {
   await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
   check('Set on the same word closes and changes nothing', (await st.station()).cq_mod === 'HI');
 
-  // The links beside CQ POTA and CQ SOTA: to Settings › Station's references, changing nothing here.
+  // The links beside CQ POTA and CQ SOTA open the references in a sheet over Operate.
   await A.click('#cqSendsBtn');
   await A.waitForSelector('#cqSendsSheet.open');
   const links = () => A.evaluate(() => Array.prototype.map.call(document.querySelectorAll('#cqSendsSheet .dvflink'), (a) => a.textContent));
@@ -145,21 +146,47 @@ run(async (st) => {
     });
   }));
   await A.click('#cqSendsSheet .dvflink[data-ref=POTA]');
-  check('the park link opens Settings › Station', await until(() => A.isVisible('#setp-station'), 3000));
-  check('with the reference box in focus, in view', await A.evaluate(() => {
-    const box = document.getElementById('actRefAdd'), r = box.getBoundingClientRect();
-    return document.activeElement === box && r.top >= 0 && r.bottom <= window.innerHeight;
+  check('the park link opens the references sheet, over Operate', (await until(() => A.isVisible('#refsSheet'), 3000))
+    && (await A.evaluate(() => currentView)) === 'operate' && !(await A.isVisible('#cqSendsSheet')));
+  check('its box in focus, with a park for its example', await A.evaluate(() => {
+    const box = document.getElementById('refsSheetAdd');
+    return document.activeElement === box && box.placeholder === 'US-1234';
   }));
-  check('the chooser is closed and the CQ unchanged', !(await A.isVisible('#cqSendsSheet')) && (await st.station()).cq_mod === 'HI');
-  // A reference set: the link reads it.
-  await A.fill('#actRefAdd', 'US-1234');
-  await A.click('#actRefAddBtn');
+  check('the sheet is inside the screen at 320 px, in its upper half', await A.evaluate(() => {
+    const r = document.getElementById('refsCard').getBoundingClientRect();
+    return r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight / 2 + 40;
+  }), await A.evaluate(() => JSON.stringify(document.getElementById('refsCard').getBoundingClientRect())));
+  check('with none it says what the first one does', /No park or summit yet/.test(await A.textContent('#refsNote')));
+  // A reference it cannot hold is refused; a park is added and listed, the sheet staying for another.
+  await A.fill('#refsSheetAdd', 'US:1');
+  await A.keyboard.press('Enter');
+  check('a reference with a colon is refused', await until(async () => (await A.toasts()).some((t) => /can't contain/.test(t)), 3000), await A.toasts());
+  await A.fill('#refsSheetAdd', 'us-1234');
+  await A.keyboard.press('Enter');
   check('the station holds the park', await until(async () => /POTA:US-1234/.test((await st.station()).act_refs || ''), 5000), (await st.station()).act_refs);
+  check('the sheet lists it and stays open, its box empty', (await until(async () => /POTA US-1234/.test(await A.textContent('#refsSheetRows')), 5000))
+    && (await A.isVisible('#refsSheet')) && (await A.inputValue('#refsSheetAdd')) === '');
+  await A.fill('#refsSheetAdd', 'W7O/CC-001');
+  await A.click('#refsSheetAddBtn');
+  check('a summit is added beside it', await until(async () => /POTA:US-1234,SOTA:W7O\/CC-001/.test((await st.station()).act_refs || ''), 5000), (await st.station()).act_refs);
+  await A.click('#refsSheetRows .qcancel[data-ref="SOTA:W7O/CC-001"]');
+  check('its x removes it', await until(async () => (await st.station()).act_refs === 'POTA:US-1234', 5000), (await st.station()).act_refs);
+  await A.click('#refsDone');
+  check('Done closes the sheet, on Operate', !(await A.isVisible('#refsSheet')) && (await A.evaluate(() => currentView)) === 'operate');
+  await A.evaluate(() => { showView('settings'); SettingsUi.openStationPage(); });
+  check('Settings › Station lists the same park', await until(async () => /POTA US-1234/.test(await A.textContent('#actRefRows')), 5000), await A.textContent('#actRefRows'));
   await A.evaluate(() => showView('operate'));
   await A.click('#cqSendsBtn');
   await A.waitForSelector('#cqSendsSheet.open');
   check('the park link reads the park, the summit link still asks',
     (await links()).join('|') === 'US-1234 \u203a|Add a summit reference \u203a', await links());
+  await A.click('#cqSendsSheet .dvflink[data-ref=SOTA]');
+  check('the summit link opens the sheet with a summit for its example', (await until(() => A.isVisible('#refsSheet'), 3000))
+    && (await A.getAttribute('#refsSheetAdd', 'placeholder')) === 'W7O/CC-001');
+  await A.keyboard.press('Escape');
+  check('Escape closes it', !(await A.isVisible('#refsSheet')));
+  await A.click('#cqSendsBtn');
+  await A.waitForSelector('#cqSendsSheet.open');
   await A.keyboard.press('Escape');
   await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
 

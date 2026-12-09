@@ -14,9 +14,9 @@ const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 const ctx = vm.createContext({ lastCfg: {} });
-// The modifiers Type offers by name (CQ_MOD_PRESETS): settings_ui.js, loaded whole after app_name.js, as the page
-// loads them.
-['app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ctx));
+// The modifiers Type offers by name (CQ_MOD_PRESETS): settings_ui.js, loaded whole after helpers.js (esc()) and
+// app_name.js, as the page loads them.
+['helpers.js', 'app_name.js', 'settings_ui.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', f), 'utf8'), ctx));
 // The real band table, and bandFreq(), which reads a bandN override from CONFIG.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'bands.js'), 'utf8'), ctx);
 vm.runInContext('var SLOT_MS = 15000; var QMX_FT4_BESIDE_MIN_HZ = -33000, QMX_FT4_BESIDE_MAX_HZ = 6000;' +
@@ -87,6 +87,13 @@ assert.ok(/<input id=cqGridInput data-select=all [^>]*maxlength=8/.test(sheet) &
           "the chooser holds the grid's box, Set and Set from GPS");
 assert.ok(ctx.SettingsUi.gridFormatOk('EM10') && ctx.SettingsUi.gridFormatOk('FN20aa') && !ctx.SettingsUi.gridFormatOk('ZZ99') && !ctx.SettingsUi.gridFormatOk('EM1'),
           "the chooser's check is Settings › Station's");
+
+// The references sheet those links open lists a reference as Settings › Station does, from the same code.
+const refRows = ctx.SettingsUi.actRefRowsHtml(ctx.SettingsUi.parseActRefs({ act_refs: 'POTA:US-1234,SOTA:W7O/CC-001' }));
+assert.strictEqual((refRows.match(/class=qcancel data-ref="(POTA:US-1234|SOTA:W7O\/CC-001)"/g) || []).length, 2, 'a row and its x for each reference');
+assert.ok(/<span>POTA US-1234<\/span>/.test(refRows) && /aria-label="Remove W7O\/CC-001"/.test(refRows));
+assert.ok(/<div id=refsSheet role=dialog aria-modal=true[^>]* hidden>/.test(src) && /<input id=refsSheetAdd data-select=off:empty /.test(src),
+          'the sheet is in the page, hidden, its box starting empty');
 
 // A rising panel's foot (dvPanelLift(), op_decodes.js, loaded whole): above its bar, or above the on-screen
 // keyboard once that covers the bar, with the room left in view.
