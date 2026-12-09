@@ -81,6 +81,13 @@ assert.strictEqual(link('POTA:US-1234,SOTA:W7O/CC-001', 'SOTA'), 'W7O/CC-001 \u2
 assert.strictEqual((src.split('<div id=cqSendsSheet')[1].split('</div>\n</div>')[0].match(/class=dvflink data-ref=(POTA|SOTA)/g) || []).length, 2,
                    'a link beside CQ POTA and CQ SOTA, and no other');
 
+// The grid's box is in the chooser, selected whole on a tap as Settings › Station's is, with Set from GPS.
+const sheet = src.split('<div id=cqSendsSheet')[1].split('<div id=dvRowsSheet')[0];
+assert.ok(/<input id=cqGridInput data-select=all [^>]*maxlength=8/.test(sheet) && /id=cqGridSet/.test(sheet) && /id=cqGridGps/.test(sheet),
+          "the chooser holds the grid's box, Set and Set from GPS");
+assert.ok(ctx.SettingsUi.gridFormatOk('EM10') && ctx.SettingsUi.gridFormatOk('FN20aa') && !ctx.SettingsUi.gridFormatOk('ZZ99') && !ctx.SettingsUi.gridFormatOk('EM1'),
+          "the chooser's check is Settings › Station's");
+
 // A rising panel's foot (dvPanelLift(), op_decodes.js, loaded whole): above its bar, or above the on-screen
 // keyboard once that covers the bar, with the room left in view.
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8'), ctx);

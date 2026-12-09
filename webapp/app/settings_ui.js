@@ -151,6 +151,21 @@ function setCqMod(mod) {
   sheetPutLine('cq_mod=' + mod, 'Setting CQ…');
 }
 
+// The grid, written as the Grid field writes it: the CQ row's chooser has a box for it too (webapp.md, The
+// CQ row), checked by gridFormatOk() there as here.
+function setGrid(grid) {
+  sheetPutLine('grid=' + grid, 'Setting grid…');
+}
+// Set from GPS, from the chooser: the same hand-off as the Grid field's button, but the phone comes back to
+// Operate, where it was asked for (app.html's #operate route), and the progress and a refusal are toasts,
+// the chooser having closed. handleGeoReturn() asks about the grid whichever page the phone comes back to.
+var GEO_OFFLINE_TEXT = 'No internet right now, so GPS cannot be read. Type the grid instead.';
+function locateGrid() {
+  MicroFT8Geo.handoff(location.origin + location.pathname + '#operate',
+    function (t) { if (t === GEO_OFFLINE_TEXT) failMsg(t); else showToast(t, '', null, 4000, false); },
+    GEO_OFFLINE_TEXT);
+}
+
 // ---- Settings › Help & about (webapp.md) ----
 // The radio and its firmware as a report names them, as Versions shows them: "1.04.010 (QMX)" (a QMX's
 // answer names its model, so the radio's name is not put before it again), "HL2 gateware 74.2", the name
@@ -1152,7 +1167,7 @@ function initForm() {
       failMsg('Not a valid grid: "' + v + '". A grid is 4, 6 or 8 characters, e.g. FN20 or FN20aa.');
       return;
     }
-    sheetPutLine('grid=' + v, 'Setting grid…');
+    setGrid(v);
   };
 
   holdRepeat(document.getElementById('sheetTriesDown'), function () { sheetTriesStep('tries', -1); });
@@ -1212,7 +1227,7 @@ function initStation() {
     // Its progress and its refusal go under the Grid field, beside the button that was tapped.
     MicroFT8Geo.handoff(location.origin + location.pathname + '#station',
       function (t) { document.getElementById('gridHint').textContent = t; },
-      'No internet right now, so GPS cannot be read. Type the grid instead.');
+      GEO_OFFLINE_TEXT);
   };
 
   document.getElementById('dist_unit').onchange = function () { setDistUnit(this.value); };
@@ -1248,7 +1263,7 @@ function initSpotting() {
 
 return {
   openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
-  openStationPage: openStationPage, openStationRefs: openStationRefs, setCqMod: setCqMod, renderHelp: renderHelp, loadLicences: loadLicences,
+  openStationPage: openStationPage, openStationRefs: openStationRefs, setCqMod: setCqMod, setGrid: setGrid, locateGrid: locateGrid, gridFormatOk: gridFormatOk, renderHelp: renderHelp, loadLicences: loadLicences,
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
