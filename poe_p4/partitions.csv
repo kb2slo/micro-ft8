@@ -5,7 +5,10 @@
 # With otadata erased the bootloader boots ota_0. 4 MB a slot is about four times the image.
 # `storage` is the LittleFS store for station.json and the QSO log's journal, qso.jrn.
 #
-# The table itself is only ever written over USB, and moving `storage` loses what is in it.
+# `storage` runs to the end of the flash. A board flashed with a smaller one has this table written by
+# the firmware, which carries it (main/flash_table_update.cpp; docs/architecture/main_board.md (Flash
+# layout)): the one change made over the air. Any other is over USB, and moving `storage` loses what
+# is in it.
 #
 # Name,     Type, SubType,  Offset,   Size,     Flags
 nvs,        data, nvs,      0x9000,   0x6000,
@@ -13,4 +16,4 @@ otadata,    data, ota,      0xf000,   0x2000,
 phy_init,   data, phy,      0x11000,  0x1000,
 ota_0,      app,  ota_0,    0x20000,  0x400000,
 ota_1,      app,  ota_1,    0x420000, 0x400000,
-storage,    data, littlefs, 0x820000, 0x300000,
+storage,    data, littlefs, 0x820000, 0x7E0000,

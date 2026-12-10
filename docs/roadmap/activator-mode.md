@@ -31,11 +31,10 @@ POTA and SOTA from the field: the operator at a park or on a summit, others work
 Saved areas of POTA parks and SOTA summits, each record carrying reference, program, trimmed name, lat/lon, grid and summit points, about 60 bytes.
 
 * **Layout:** a directory of its own on the main board's `storage` partition, beside the daily logs: one file per saved area, and an index of name, bounding box, date saved and count. The browser reaches it through the sidekick, over Port A: reads by the file messages the log uses (`FILE_LIST`, `FILE_READ`), saving and deleting by messages the protocol does not have yet, behind the pairing token. Port A may change after 1.0 ([release-1-0.md](release-1-0.md), **Decided**), so nothing is reserved for it now.
-* **Budget:** `storage` is 3 MB with about 12 KB used, and 4.9 MB of the main board's flash is unallocated (read 2026-11-12, [n75z](release-1-0.md#n75z)). The store is capped so it never crowds the log (proposed 256 KB, about 4,000 references); the saved-areas list shows usage and refuses past the cap, saying why.
+* **Budget:** `storage` is 7,875 KB, the rest of the main board's flash ([main_board.md](../architecture/main_board.md), **Flash layout**), with about 12 KB used (read 2026-11-12). The store is capped so it never crowds the log (proposed 256 KB, about 4,000 references); the saved-areas list shows usage and refuses past the cap, saying why.
 * **Filled by the map's existing fetches.** The map (`map_ui.js`) already loads POTA parks per country (`api.pota.app/program/parks/{prefix}`) and SOTA summits per association region while online. **Save this area** filters what is loaded to the view and writes it. The live path and the store share one record format and one parser, so a stored area and a live fetch draw identically; offline, the store is the map's POTA/SOTA source.
 * **Freshness:** each area shows its age; saving it again replaces it.
 * **To confirm in code first:** what a full `storage` does to the log writer, and that a store file is never listed as a day's log.
-* **If the cap pinches:** `storage` grows into the main board's unallocated flash only by a table change, which [n75z](release-1-0.md#n75z) settles before 1.0.
 * **Port A is slow for this:** a read holds every other request to the main board while it waits, as a log read does ([sidekick.md](../architecture/sidekick.md), **Tasks and cores**), so an area is read once and the browser's cache carries the map and the nearby list.
 * **The browser caches** in IndexedDB, keyed by area and version, for speed only; it is never the only copy.
 
@@ -101,6 +100,6 @@ Prior art read for this design (read, not copied): Ham2K PoLo (offline park and 
 
 ## Why not
 
-* **Full reference databases on the device.** POTA's `all_parks_ext.csv` is 9.4 MB and SOTA's `summitslist.csv` 25.2 MB (2026-09-26), against 3 MB of main-board storage; an activator needs only the references near where they are going.
+* **Full reference databases on the device.** POTA's `all_parks_ext.csv` is 9.4 MB and SOTA's `summitslist.csv` 25.2 MB (2026-09-26), against 7.9 MB of main-board storage; an activator needs only the references near where they are going.
 * **The active activation in browser storage only:** evicted by Safari, invisible to a second phone, absent while the phone sleeps. The main board logs the QSO, so it holds the references.
 * **The store on the sidekick:** with the app inside the sidekick's image it would be the only reason for a data partition there ([updates.md](../architecture/updates.md), **Why not**). What is taken on instead: a second hop over Port A, and new messages for data only the browser reads.

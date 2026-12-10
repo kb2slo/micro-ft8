@@ -23,13 +23,14 @@ namespace {
 
 const char* TAG = "qso_log_store";
 
-// Sized to `storage` (3 MB, poe_p4/partitions.csv), so the journal outgrows the flash before the buffer:
-// what the QSOs tab's free-space line counts is the limit (docs/architecture/memory.md). At the 209 to 235
-// bytes a record the station writes (test_apps/qso_store_bench), about 13,000 QSOs; the index has room for
-// more entries than that, deleted ones included.
-constexpr size_t kImageBytes = 3u << 20;
-constexpr size_t kEntries = 16384;
-constexpr size_t kCallSlots = 32768;
+// Sized to `storage` at its largest (7,875 KB, poe_p4/partitions.csv), so the journal outgrows the flash
+// before the buffer: what the QSOs tab's free-space line counts is the limit (docs/architecture/memory.md).
+// At the 209 to 235 bytes a record the station writes (test_apps/qso_store_bench), about 34,000 QSOs; the
+// index has room for more entries than that, deleted ones included. A board whose table still gives
+// `storage` 3 MB runs the same build: its journal's limit is the partition's (image_limit()).
+constexpr size_t kImageBytes = 0x7E0000;
+constexpr size_t kEntries = 40960;
+constexpr size_t kCallSlots = 131072;
 
 // Static in PSRAM, with this file their one owner (docs/architecture/memory.md, Adding a buffer).
 EXT_RAM_BSS_ATTR uint8_t s_image[kImageBytes];
@@ -43,7 +44,14 @@ bool s_ready = false;
 // and deleting them still deletes them.
 constexpr char kConvertedKey[] = "converted";
 
-QsoStoreBuffers buffers() { return QsoStoreBuffers{s_image, kImageBytes, s_entries, kEntries, s_call_slots, kCallSlots}; }
+// The journal's limit: the buffer, or `storage` where the partition is the smaller.
+size_t image_limit()
+{
+    size_t total = 0;
+    return storage_service_info(&total, nullptr) && total < kImageBytes ? total : kImageBytes;
+}
+
+QsoStoreBuffers buffers() { return QsoStoreBuffers{s_image, image_limit(), s_entries, kEntries, s_call_slots, kCallSlots}; }
 
 uint64_t new_store_id()
 {
@@ -96,9 +104,10 @@ void remove_daily_files()
 bool load_journal(size_t size)
 {
     size_t got = 0;
-    if (!storage_file_read_into(kQsoLogJournal, s_image, kImageBytes, &got)) {
+    const size_t limit = image_limit();
+    if (!storage_file_read_into(kQsoLogJournal, s_image, limit, &got)) {
         ESP_LOGE(TAG, "%s: %u bytes, could not be read into its %u-byte buffer", kQsoLogJournal, (unsigned)size,
-                 (unsigned)kImageBytes);
+                 (unsigned)limit);
         return false;
     }
     const QsoStoreLoad load = qso_store_load(&s_store, buffers(), got, append_journal, nullptr);

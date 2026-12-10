@@ -15,6 +15,7 @@
 #include "decode_pipeline.h"
 #include "debug_log.h"
 #include "decode_tx_state.h"
+#include "flash_table_update.h"
 #include "ft8_audio_pipeline.h"
 #include "ft8_block_activity.h"
 #include "hl2_transport.h"
@@ -191,6 +192,9 @@ static void decode_audio_task(void * /*arg*/) {
 
 extern "C" void app_main(void) {
     ESP_LOGI(TAG, MICROFT8_APP_NAME " PoE-P4 (Phase 3: porta/companion) booted");
+
+    // Before storage mounts and before another task can write flash (flash_table_update.cpp).
+    flash_table_update_at_boot();
 
     const esp_err_t storage_err = storage_service_init();
     if (storage_err != ESP_OK) {

@@ -22,6 +22,7 @@
 #include "station_channel.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "flash_table_update.h"
 #include "hl2_rx_frontend.h"
 #include "hl2_transport.h"
 #include "porta.h"
@@ -727,6 +728,10 @@ void porta_host_stop_for_restart(void) {
         ESP_LOGW(TAG, "could not switch the radio off for the restart: %s", esp_err_to_name(off));
     }
 }
+
+// The partition table on flash waits for this image to be kept: the next start writes it
+// (flash_table_update.cpp).
+bool porta_host_restart_once_kept(void) { return flash_table_update_waiting(); }
 
 // Sweep events go to the phone as they happen. Runs on the main loop's task (swr_sweep_tick).
 static void sweep_event_to_porta(const swr_sweep_event_t *event, void * /*user*/) {
