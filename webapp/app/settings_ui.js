@@ -14,45 +14,25 @@
 var SettingsUi = (function () {
 
 // ---- Settings (the fourth tab) ----
-function openSettings() { ToolsUi.closePskrList(); showView('settings'); }
+function openSettings() { showView('settings'); }
 
-// Settings is a menu and one page per group (webapp.md, Settings): one of them shows at a time.
-// A page opened from the menu comes in from the right; the menu comes back from the left. Focus
-// goes to the page's title, and on the way back to the row that opened it, so a keyboard or
-// VoiceOver is not left on a control that is gone.
+// Settings is a menu and one page per group (webapp.md, Settings): one of them shows at a time
+// (showMenuPage(), page.js, which Tools shares).
 var setPage = 'root';
 var setBackTo = ''; // 'operate' while the Station page was opened from Operate
 function showSetPage(name, backTo) {
-  var from = setPage;
+  var from = setPage, view = document.getElementById('view-settings');
   setBackTo = name === 'station' && backTo === 'operate' ? 'operate' : '';
   document.querySelector('#setp-station .setback').textContent = setBackTo ? '\u2039 Operate' : '\u2039 Settings';
-  if (!document.querySelector('#view-settings .setpage[data-page="' + name + '"]')) name = 'root';
+  if (!view.querySelector('.setpage[data-page="' + name + '"]')) name = 'root';
   setPage = name;
-  document.querySelectorAll('#view-settings .setpage').forEach(function (p) {
-    p.hidden = p.getAttribute('data-page') !== name;
-  });
-  var root = document.getElementById('setRoot');
-  root.classList.toggle('back', name === 'root' && from !== 'root');
   renderSettingsMenu();
-  if (name === from) return;
-  var page = document.getElementById('setp-' + name);
-  // Back to the page that holds the row it came from (the menu, or Help & about for Licences).
-  var back = name === 'root' ? root : page.getAttribute('data-page') === parentPage(from) ? page : null;
-  if (back) {
-    var row = back.querySelector('.navrow[data-page="' + from + '"]');
-    if (row) { row.focus({ preventScroll: true }); return; }
-    if (name === 'root') return;
-  }
+  if (!showMenuPage(view, name, from)) return;
   if (name === 'licences') SettingsUi.loadLicences();
   if (name === 'about') SettingsUi.loadHelpSettings();
-  page.querySelector('.setbody').scrollTop = 0;
-  page.querySelector('h2').focus({ preventScroll: true });
 }
 // A page under another names it (data-parent), and its Back returns there.
-function parentPage(name) {
-  var p = document.getElementById('setp-' + name);
-  return (p && p.getAttribute('data-parent')) || 'root';
-}
+function parentPage(name) { return menuPageParent(document.getElementById('view-settings'), name); }
 
 // What each menu row says under its name, and its tone: what the page holds now, or what it
 // wants. Pure, so webapp/tests/test_settings_menu.js runs it. s: call, grid, cq (the CQ's prefix, or 'Free text'), radio (its name), bands
@@ -117,15 +97,7 @@ function renderSettingsMenu() {
     units: distUnit, theme: themePref,
     version: FwUpdates.versionText(cfg.sk_fw_version)
   });
-  Object.keys(m).forEach(function (page) {
-    var rowEl = document.querySelector('#setRoot .navrow[data-page="' + page + '"]');
-    if (!rowEl) return;
-    var cls = 'navrow' + (m[page].tone ? ' t-' + m[page].tone : '');
-    if (rowEl.className !== cls) rowEl.className = cls;
-    var text = rowEl.querySelector('.navtext'), glyph = rowEl.querySelector('.glyph');
-    if (text.textContent !== m[page].text) text.textContent = m[page].text;
-    if (glyph.textContent !== m[page].glyph) glyph.textContent = m[page].glyph;
-  });
+  drawMenuRows(document.getElementById('setRoot'), m);
   // Help & about: the phone's internet, as the update check found it. The links need it, the versions do not.
   document.getElementById('helpOffline').hidden = !UpdatesUi.fwManifestErr();
   var ps = document.getElementById('pairState');
@@ -136,7 +108,7 @@ function renderSettingsMenu() {
 // ---- Settings › Station, from Operate ----
 // The CQ row's gear and text and the radio drawer's Station > open Settings on its Station page
 // (webapp.md, Settings › Station). Its Back then reads Operate and returns there.
-function openStationPage() { ToolsUi.closePskrList(); showView('settings'); showSetPage('station', 'operate'); }
+function openStationPage() { showView('settings'); showSetPage('station', 'operate'); }
 
 // The activation's references in a sheet over Operate, from the links beside CQ POTA and CQ SOTA in the CQ row's
 // chooser (webapp.md, The CQ row): Settings › Station's own list and Add (renderActRefs(), addActRef()), so

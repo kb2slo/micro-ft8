@@ -155,7 +155,6 @@ var mapLoading = false;
 function openMap(opts) {
   mapOpenWith = opts || null;
   CallInfo.hide();
-  ToolsUi.closePskrList();
   showView('map');
 }
 function mapShown() {
@@ -189,10 +188,51 @@ function mapPskWanted() { return !!window.MapUi && window.MapUi.pskWanted(); }
 function mapPskChanged() { if (window.MapUi) window.MapUi.pskChanged(); }
 // The station's grid changed (config_ui.js): the map draws from it.
 function mapRedraw() { if (window.MapUi) window.MapUi.render(); }
-// A tab tapped while it shows: Settings goes back to its menu, and QSOs scrolls its list to the top, since
-// it loads as it scrolls and runs long (webapp.md, QSOs), smoothly unless the phone asks for less motion.
+// A menu and its pages inside one tab (webapp.md, Settings; Tools): one .setpage of the tab shows at a
+// time, the menu being data-page=root. A page opened from the menu comes in from the right; the menu comes
+// back from the left. Focus goes to the page's title, and on the way back to the row that opened it, so a
+// keyboard or VoiceOver is not left on a control that is gone. True when a page was newly opened.
+function menuPageParent(view, name) {
+  var p = view.querySelector('.setpage[data-page="' + name + '"]');
+  return (p && p.getAttribute('data-parent')) || 'root';
+}
+function showMenuPage(view, name, from) {
+  var root = view.querySelector('.setpage[data-page=root]');
+  view.querySelectorAll('.setpage').forEach(function (p) {
+    p.hidden = p.getAttribute('data-page') !== name;
+  });
+  root.classList.toggle('back', name === 'root' && from !== 'root');
+  if (name === from) return false;
+  var page = view.querySelector('.setpage[data-page="' + name + '"]');
+  // Back to the page that holds the row it came from (the menu, or a page with pages under it).
+  var back = name === 'root' ? root : name === menuPageParent(view, from) ? page : null;
+  if (back) {
+    var row = back.querySelector('.navrow[data-page="' + from + '"]');
+    if (row) { row.focus({ preventScroll: true }); return false; }
+    if (name === 'root') return false;
+  }
+  page.querySelector('.setbody').scrollTop = 0;
+  page.querySelector('h2').focus({ preventScroll: true });
+  return true;
+}
+// Draws a menu's rows from its model, {page: {text, tone, glyph}}: the line under each name, and its tone.
+function drawMenuRows(root, m) {
+  Object.keys(m).forEach(function (page) {
+    var rowEl = root.querySelector('.navrow[data-page="' + page + '"]');
+    if (!rowEl) return;
+    var cls = 'navrow' + (m[page].tone ? ' t-' + m[page].tone : '');
+    if (rowEl.className !== cls) rowEl.className = cls;
+    var text = rowEl.querySelector('.navtext'), glyph = rowEl.querySelector('.glyph');
+    if (text.textContent !== m[page].text) text.textContent = m[page].text;
+    if (glyph.textContent !== m[page].glyph) glyph.textContent = m[page].glyph;
+  });
+}
+
+// A tab tapped while it shows: Settings and Tools go back to their menus, and QSOs scrolls its list to the top,
+// since it loads as it scrolls and runs long (webapp.md, QSOs), smoothly unless the phone asks for less motion.
 function tabTap(name) {
   if (name === 'settings' && currentView === 'settings') SettingsUi.showSetPage('root');
+  if (name === 'tools' && currentView === 'tools') ToolsUi.showToolsPage('root');
   if (name === 'log' && currentView === 'log') {
     var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     document.getElementById('view-log').scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });

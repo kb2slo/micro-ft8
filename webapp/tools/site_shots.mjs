@@ -436,6 +436,7 @@ async function tour(args) {
   await tapOn('#callInfoClose'); await sleep(900);
   // The map with who heard us on it: two fingers in, a drag, then the QSOs alone and a tap on one.
   await tapOn('#tabbar button[data-view="tools"]'); await sleep(1600);
+  await tapOn('#toolsRoot .navrow[data-page="hears"]'); await sleep(1600);
   await tapOn('#pskrMapLink'); await sleep(4200);
   const box = await p.locator('#mapCanvas').boundingBox();
   const mx = box.x + box.width * 0.6, my = box.y + box.height * 0.42;
@@ -482,7 +483,8 @@ async function tour(args) {
   await tapOn('#dvSortSheet [data-key="far"]'); await sleep(3500);
   // An SWR sweep as it runs, played faster, ending on its plot.
   if (args.sweep) {
-    await tapOn('#tabbar button[data-view="tools"]'); await sleep(1600);
+    await tapOn('#tabbar button[data-view="tools"]'); await sleep(900);
+    await tapOn('#tabbar button[data-view="tools"]'); await sleep(1600);   // tapped again: back to the menu
     await p.locator('#toolsSwrLink').scrollIntoViewIfNeeded();
     await tapOn('#toolsSwrLink'); await p.waitForLoadState('domcontentloaded'); await sleep(5000);
     await tapOn('#run'); await sleep(2500);

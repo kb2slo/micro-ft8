@@ -204,7 +204,7 @@ Settings that are the station's, not one viewer's, are kept on the main board, i
 
 ### Settings
 
-A menu and nine pages, with **Licences** a page under **Help & about**, one shown at a time inside the tab (`showSetPage()`), so the slot bar and the tab bar stay (operator, 2026-11-11: grouped and nested, in Operate's style, with no change to what any control does). The tab itself does not scroll: the menu and each page scroll their own body. The menu, the pages' navigation and every page's code are `settings_ui.js` (`SettingsUi`; **Build**, The script by area).
+A menu and nine pages, with **Licences** a page under **Help & about**, one shown at a time inside the tab (`showSetPage()`; `showMenuPage()` and `drawMenuRows()`, `page.js`, which Tools' menu shares), so the slot bar and the tab bar stay (operator, 2026-11-11: grouped and nested, in Operate's style, with no change to what any control does). The tab itself does not scroll: the menu and each page scroll their own body. The menu, the pages' navigation and every page's code are `settings_ui.js` (`SettingsUi`; **Build**, The script by area).
 
 * **The menu** (`#setRoot`) has a row per page, under three headings:
 
@@ -358,27 +358,35 @@ Borrowed deliberately: FT8CN's lesson that the operator must see **which slot a 
 
 ## Tools
 
-What the operator consults *instead of* looking at the radio. **The test for a Tools card: if it expands an existing row, it is not a Tools card** — a worked-before flag, a DXCC name or a QRZ bio stays on its row. Cards are questions the operator asks, not vendors we integrate.
+What the operator consults *instead of* looking at the radio. **The test for a tool: if it expands an existing row, it is not a tool** — a worked-before flag, a DXCC name or a QRZ bio stays on its row. Tools are questions the operator asks, not vendors we integrate.
 
-**Every card declares a tier and degrades visibly:**
+**A menu of pages, as Settings is** (**Settings**, above; `tools_ui.js`, `ToolsUi`; **Build**, The script by area): the same rows, pages, header, slide and focus, from the same code (`showMenuPage()`, `drawMenuRows()`, `page.js`) and styles. The menu (`#toolsRoot`) has three rows with no headings, **Who hears me**, **Space weather** and **SWR sweep**; the first two open pages with **‹ Tools** (`showToolsPage()`), and SWR sweep's row is a link to `swr.html`, **not yet built: row [ks5m](../ROADMAP.md#ks5m)** makes it a page. The Tools tab, tapped while on Tools, returns to the menu; leaving the tab and coming back keeps the page; a page is not a history entry.
+
+* **A row's line says what its page holds now** (`toolsMenuModel()`, pure and host-tested by `webapp/tests/test_tools_menu.js`), drawn when Tools or the menu shows, when the feed or NOAA says something new, and once a second while the tab is up:
+  - Who hears me: "14 stations · last hour", the page's own summary count; with none, "Listening · none in the last hour" or "Connecting…"; "Can’t reach PSKReporter" when it cannot, over any count, since the count can no longer grow; "Set your call in Settings" with no call.
+  - Space weather: "SFI 148 · K 2.3 · 6m ago", the age that of the older of the two, from NOAA's own times; "Loading…" until the first replies are in, then "Can’t reach NOAA" if none came.
+  - SWR sweep: "Tune an antenna · keys the radio", or "Sweep running" while the station says one runs (`swr_sweep` in the config reply).
+* **Only a running sweep turns a row amber** (maintainer, 2026-12-10): amber is for what wants the operator now, and having no internet is ordinary on a summit, so an unreachable source says so in the row's quiet line.
+
+**Every page declares a tier and degrades visibly** (the line at its top: "Online", then its source's state):
 
 * **Offline-derived** — computed from data the app already has; works on a summit with cellular off.
 * **Online-optional** — offline-derived, enriched when reachable; complete without the enrichment.
 * **Online-required** — meaningless without the internet, and says so when it cannot reach its source.
 
-**A card never shows a stale value as a current one.** A four-hour-old K-index shown as now is worse than an empty card, because the operator makes a band decision on it: stale data carries its age or is not shown.
+**A page or a menu row never shows a stale value as a current one.** A four-hour-old K-index shown as now is worse than an empty page, because the operator makes a band decision on it: stale data carries its age or is not shown.
 
-**The Tools tab's cards are `tools_ui.js`** (`ToolsUi`; **Build**, The script by area). Space weather is read the first time Tools is shown, then every 15 minutes. `webapp/tests/browser/test_tools.js` holds the wiring: the card from NOAA's replies (canned there), Who hears me's card and list, and the list closing when Settings opens.
+Space weather is read the first time Tools is shown, for the menu's line, then every 15 minutes. `webapp/tests/browser/test_tools.js` holds the wiring: the menu and its lines, each page and back, space weather from NOAA's replies (canned there), Who hears me's summary and list, and the tab's return to the menu.
 
 **Sources** are called directly when they send CORS, and a Worker route is added only when they do not ([system.md](system.md), **Third-party services**). Payload size is part of the choice: a phone on cellular must not pay for a large file to show one number.
 
 * **Space weather** (`tools_ui.js`): NOAA SWPC's small current-value endpoints (10.7 cm flux, X-ray flare class, solar wind speed and Bz/Bt, the R/S/G scales) and the planetary K-index, whose `a_running` supplies the A-index. Not hamqsl.com: no CORS and no JSON, and its per-band verdict is an undocumented formula (row [B80](../ROADMAP.md#B80) replaces this card with it, through a Worker). Not NOAA's aurora file (922 KB) or sunspot history (no small endpoint).
 * **POTA and SOTA** (the map's layers, `map_ui.js`): `api.pota.app` activator spots and `api-db2.sota.org.uk/api/spots/{n}/all/all`, both CORS-open. SOTA's API terms restrict AI-authored clients without prior approval; the operator chose to build against it anyway (2026-09-21).
-* **Not in Tools:** self-spotting to POTA/SOTA — an authenticated outward write is a different risk class from a read-only card.
+* **Not in Tools:** self-spotting to POTA/SOTA — an authenticated outward write is a different risk class from a read-only page.
 
 ### Who hears me
 
-Stations that reported hearing our call, from PSKReporter's live MQTT feed. Online-required. **The map is the main view** (operator, 2026-10-08): a PSKReporter layer on the Map tab (**The map**, below). Tools has a card with a status, a count, **Open list** and **Show on map** (`#map?layer=psk`, which opens the tab with the layer on). Filling the gaps below is **not yet built: row [I37](../ROADMAP.md#I37)**.
+Stations that reported hearing our call, from PSKReporter's live MQTT feed. Online-required. **The map is the main view** (operator, 2026-10-08): a PSKReporter layer on the Map tab (**The map**, below). Tools has a page (**Tools**, above) with a status, the summary, **Show on map** (`#map?layer=psk`, which opens the tab with the layer on) and the list. Filling the gaps below is **not yet built: row [I37](../ROADMAP.md#I37)**.
 
 * **Three files.**
   - `pskr_core.js` holds the logic: packets, spots, gaps. Host-tested by `webapp/tests/test_pskr_core.js`.
@@ -394,7 +402,7 @@ Stations that reported hearing our call, from PSKReporter's live MQTT feed. Onli
   - A refused or dropped connection backs off from 15 s to 5 minutes.
 * **When it listens:**
   - For 15 minutes after any transmission the page saw (a TX HUD event on the air), whichever tab shows.
-  - While Tools or the list is on screen, or while the Map tab shows with its layer on (`MapUi.pskWanted()`).
+  - While Tools is on screen, its menu or a page, or while the Map tab shows with its layer on (`MapUi.pskWanted()`).
   - Why 15 minutes: a transmission's spots reached the feed up to 561 s after it (median 92 s; 2026-10-07, 20 m FT8). A transmission drew a median of 1 spot (75th percentile 3, 90th 5, 99th 15, most 77; 642 transmissions).
 * **The feed keeps no history.** It publishes at QoS 0, so even a persistent session holds nothing for a client that is away (measured 2026-10-07). A spot that arrives while no page is listening is lost.
 * **One stored copy, both pages.** `localStorage` key `microft8_pskr_v1` holds one call's newest 5,000 spots for 24 hours, plus the listening and transmitting ranges.
@@ -402,8 +410,8 @@ Stations that reported hearing our call, from PSKReporter's live MQTT feed. Onli
   - Two tabs open at once each take the other's new spots when it saves (the `storage` event).
   - A different call in Settings starts fresh. A per-phone convenience, never the record.
 * **Gaps are shown, not hidden.** Where a spot of ours could have arrived (a transmission through 15 minutes after it) and no page was subscribed for a minute or more, an italic **Not listening 14:10–14:25z** row sits in the list. A quiet stretch never reads as nobody hearing us.
-* **The summary** (the Tools card and the list) covers the last hour: how many distinct stations, the bands they heard us on, and the farthest of them with its distance. The farthest call is tappable.
-* **The list** is a full-screen sub-page over Tools (`#pskrList`, the callsign card's slide-up, full-screen). Its rows are built only while it is open.
+* **The summary** (at the top of the page; its count is the menu row's line) covers the last hour: how many distinct stations, the bands they heard us on, and the farthest of them with its distance. The farthest call is tappable.
+* **The list** is the rest of the page, under the summary, its band and sort chips staying at the top as it scrolls. Its rows are built only while the page shows.
   - **One row per receiver and band:** its newest report (SNR, age) and how many it sent (×3). One row per report would let a single far station fill the top of a distance sort. The row names the modes it heard us in beside the band, newest first, "20m FT4+FT8", from each report's mode (`md`), so an FT4 transmission's spots read apart from FT8's; its SNR and age are the newest report's, the first mode named.
   - **Filter by band** (chips for the bands in the stored spots, and All).
   - **Sort by Time** (newest first), **Distance** (farthest first) or **dB** (loudest first). A row with no grid or no SNR sorts last. The field sorted by is shown in bold.
@@ -435,7 +443,7 @@ The **Map** tab (`#view-map` in `app.html`, drawn by `map_ui.js`, `MapUi`): a ma
 
 * **The app is one page, and nothing used while operating is a page of its own** (maintainer, 2026-12-07). The map was `map.html`, a page reached from Tools: two taps down, and coming back loaded the app again, its decodes and queue read afresh. As a tab it is one tap away and Operate is as it was left: the page never unloads, so its polls, its decodes and its queue go on behind the map, and the slot bar stays above it. SWR sweep is the last page this rule moves, **not yet built: row [ks5m](../ROADMAP.md#ks5m)**.
 * **Its code loads when the tab is first opened.** `map_ui.js` is an area file (**Build**, The script by area) that no `<script>` tag names: `mapShown()` (`page.js`) adds its tag the first time the tab shows, then calls `MapUi.init()` once (the handlers, the minute's timer, the basemap's five files) and `MapUi.shown()` each time the tab shows. The tab's markup and styles are `app.html`'s. So a session that never opens the map fetches neither the file (9 KB as shipped) nor the basemap, and the app's first load is no heavier for it. If the file cannot be fetched the note says so, and tapping the tab again tries again.
-* **What opens it:** the tab, and three links, each a hash the page's route reads (`applyHashRoute()`, `app.html`) and then removes, so the same link tapped again opens it again. `#map?grid=EM10`, every grid link (`gridLink()`, `callinfo.js`; a decode row's place), frames that square at about 55% of the view, a 4-character and a 6-character square alike. `#map?layer=psk`, Tools' **Show on map**, turns the PSKReporter layer on. `#map` with `?lat=&lon=` is the locate button's return from `geo.html` (**A non-secure origin**): the map centres on the phone, and Settings' `handleGeoReturn()` asks whether the station's grid should follow, as for **Set from GPS**. `openMap()` (`page.js`) closes the callsign card and Who hears me's list first, since a link on either is what opened it.
+* **What opens it:** the tab, and three links, each a hash the page's route reads (`applyHashRoute()`, `app.html`) and then removes, so the same link tapped again opens it again. `#map?grid=EM10`, every grid link (`gridLink()`, `callinfo.js`; a decode row's place), frames that square at about 55% of the view, a 4-character and a 6-character square alike. `#map?layer=psk`, Tools' **Show on map**, turns the PSKReporter layer on. `#map` with `?lat=&lon=` is the locate button's return from `geo.html` (**A non-secure origin**): the map centres on the phone, and Settings' `handleGeoReturn()` asks whether the station's grid should follow, as for **Set from GPS**. `openMap()` (`page.js`) closes the callsign card first, since a link on it may be what opened the map.
 * **It draws only while it is the tab showing** (`renderLogMap()`), and is redrawn each time it shows: the station's grid, unit and theme may have changed on another tab. Its centre, zoom and layers last as long as the page; the time window is kept on the phone.
 * **The QSOs layer reads the log only as far back as the time filter shows** (`loadQsoLocations()`, `qsoReadWanted()`), by page through `LogUi.readLogPages()`, newest first, stopping at the first row older than the filter's edge. The filter starts on **7 days** (`MAP_TIME_WINDOW_DEFAULT_MS`) and **All time** is a choice: each page is a request to the main board that every other reader of the station waits behind ([sidekick.md](sidekick.md), **Tasks and cores**), and the layer once read the whole log at its first showing, 171 requests for a log of 1,707 QSOs, during which the QSOs tab's own reads ran past their 10 s and the station answered slowly (2026-12-08). Each showing reads the QSOs logged since the last, down to one it holds, then carries on back from the oldest row read while the filter reaches past it, as does choosing a longer window; it never starts from the top again. Pages are 100 ms apart, and a long read draws every fourth. A read the station does not answer keeps what it has, the note saying how far it got ("QSOs: 120 read, then no reply from the station"), and the next showing carries on from there. In a browser, against a stand-in log of 600 QSOs, by `webapp/tests/browser/test_map_log_read.js`. A station's pin opens the callsign card every tab opens (`showCallInfo()`); a park or summit with nobody on it opens a lighter popup.
 * `webapp/tests/browser/test_map_tab.js` holds the tab: nothing of the map fetched before it opens, Operate as it was on return with no reload, each link, and the tab bar at 320 px.

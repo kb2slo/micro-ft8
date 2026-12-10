@@ -99,6 +99,7 @@ run(async (st) => {
 
   // ---- Show on map ----
   await A.click('#tabbar button[data-view=tools]');
+  await A.click('#toolsRoot .navrow[data-page=hears]');
   await A.click('#pskrMapLink');
   check('Show on map opens the tab with the PSKReporter layer on', await until(() => A.evaluate(() => currentView === 'map'
     && MapUi.layers().psk && document.getElementById('layerPsk').classList.contains('on')), 5000));
