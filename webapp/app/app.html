@@ -153,7 +153,6 @@ button:disabled{opacity:.45}
 @keyframes bootpulse{0%,100%{opacity:1}50%{opacity:.35}}
 @media (prefers-reduced-motion: reduce){#bootSplash .wordmark{animation:none}}
 #bootSlow{display:flex;flex-direction:column;align-items:center;gap:.75rem;color:GrayText}
-.standalone #pskrListHead{padding-top:calc(.75rem + env(safe-area-inset-top) + var(--standalone-top))}
 .wordmark{font-family:'micro-FT8 Wordmark','Inter',system-ui,sans-serif;font-size:1.3rem;line-height:1.2;letter-spacing:-.02em;white-space:nowrap;color:CanvasText;margin:0}
 .wordmark .wm-m{font-weight:500}
 .wordmark .wm-f{font-weight:800;color:var(--accent)}
@@ -178,16 +177,6 @@ button:disabled{opacity:.45}
 .row>*{flex:1}
 .row button{margin-top:.5rem}
 [hidden]{display:none!important}
-
-/* ---- Who hears me's list ---- */
-/* Bottom-sheet motion language, same as #callInfoModal, but full-screen: a
-   destination you navigate to and back from, not a transient popover. */
-#pskrList{position:fixed;inset:0;z-index:12;background:Canvas;color:CanvasText;display:flex;flex-direction:column;transform:translateY(100%);transition:transform .25s ease}
-#pskrList.open{transform:translateY(0)}
-#pskrListHead{flex:none;display:flex;align-items:center;gap:.5rem;padding:calc(.75rem + env(safe-area-inset-top)) 1rem .75rem;border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
-#pskrListHead h2{flex:1;font-size:1.05rem;margin:0}
-#pskrListBack{border:0;background:transparent;color:var(--accent);font-size:.95rem;padding:.3rem .2rem .3rem 0}
-#pskrListBody{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:env(safe-area-inset-bottom)}
 
 /* Full-screen blocker while a factory-reset restart is awaited (waitForSetupPage()): the sidekick
    is going away, so nothing behind it can work. No close control; it ends in a redirect. */
@@ -628,12 +617,9 @@ button.dlink{border:0;background:transparent;padding:0;font:inherit;cursor:point
 #opDecodeOlder .dslot{content-visibility:auto;contain-intrinsic-size:auto 160px}
 
 /* ---- tools ---- */
-/* One card per tier (docs/architecture/webapp.md (Tools)): band conditions is offline-
-   derived with no live/stale state to report; space weather is online, so
-   it gets its own #...Note element for "loading…"/"unreachable" -- never a
-   blank card and never a stale value with nothing marking it stale. */
+/* A menu and a page per tool, as Settings is (docs/architecture/webapp.md (Tools)). Each online page has its
+   own #...Note for "connecting…"/"unreachable": never a blank page, never a stale value with nothing marking it. */
 .toolsnote{font-weight:400;text-transform:none;letter-spacing:normal;font-size:.7rem;color:GrayText}
-#toolsEmptyNote{padding:.5rem 1rem;font-size:.8rem;color:GrayText}
 .swrow{padding:.5rem 1rem;border-top:1px solid color-mix(in srgb, GrayText 15%, transparent);display:flex;justify-content:space-between;font-size:.85rem}
 .swrow .v{font-family:ui-monospace,monospace;font-weight:700}
 .pskrow{padding:.45rem 1rem;border-top:1px solid color-mix(in srgb, GrayText 15%, transparent);display:grid;grid-template-columns:1fr auto;column-gap:.75rem;font-size:.85rem}
@@ -643,7 +629,6 @@ button.dlink{border:0;background:transparent;padding:0;font:inherit;cursor:point
 .pskrow.pskgap{font-style:italic;color:GrayText}
 .pskrsum{padding:.1rem 1rem .5rem;font-size:.75rem;color:GrayText}
 .pskrlinks{display:flex;gap:1.25rem;padding:0 1rem .6rem;font-size:.9rem}
-#pskrListBody .pskrsum{padding-top:.6rem}
 #pskrListTools{position:sticky;top:0;z-index:1;background:Canvas;padding:.35rem 1rem .5rem;display:flex;flex-direction:column;gap:.4rem;border-bottom:1px solid color-mix(in srgb, GrayText 25%, transparent)}
 .pskchips{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem}
 .pskchiplabel{width:2.6rem;font-size:.7rem;color:GrayText;text-transform:uppercase;letter-spacing:.04em}
@@ -677,7 +662,7 @@ button.dlink{border:0;background:transparent;padding:0;font:inherit;cursor:point
 /* The menu and its pages (webapp.md, Settings). The tab does not scroll: each page
    scrolls its own body, so a page's header (Back, its title) never leaves
    and the menu keeps its place while a page is open. */
-#viewTrack>#view-settings{display:flex;flex-direction:column;overflow:hidden}
+#viewTrack>#view-settings,#viewTrack>#view-tools{display:flex;flex-direction:column;overflow:hidden}
 .setpage{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 .setbody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-bottom:1.25rem}
 /* A page comes in from the right and the menu from the left, a quarter of the width, at the
@@ -957,24 +942,62 @@ function bootDone() {
   </section>
 
   <!-- ================= TOOLS ================= -->
-  <!-- What the operator consults *instead of* the radio (docs/architecture/webapp.md (Tools)):
-       who hears the station, space weather and the SWR sweep.
-       Every card names its own tier and degrades visibly --
-       never a stale value rendered as a current one. -->
+  <!-- What the operator consults *instead of* the radio (docs/architecture/webapp.md (Tools)): a menu, as
+       Settings is, of who hears the station, space weather and the SWR sweep. Each row's line says what its
+       page holds now (toolsMenuModel()); a page names its tier and degrades visibly, never a stale value
+       rendered as a current one. SWR sweep is still a page of its own. -->
   <section id=view-tools>
-    <div class=hd>Who hears me &middot; online <span id=pskrNote class=toolsnote></span></div>
-    <div id=pskrSummary class=pskrsum></div>
-    <div class=pskrlinks>
-      <button id=pskrOpenList class=dlink type=button>Open list &rarr;</button>
-      <a id=pskrMapLink class=dlink href="#map?layer=psk">Show on map &rarr;</a>
+    <div id=toolsRoot class=setpage data-page=root>
+      <div class=setbody>
+        <button type=button class=navrow data-page=hears>
+          <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><path d="M8 8a5.5 5.5 0 000 8M16 8a5.5 5.5 0 010 8M5 5a10 10 0 000 14M19 5a10 10 0 010 14"/></svg></span>
+          <span class=navlines><span class=navmain>Who hears me</span><span class=navsub><span class=glyph aria-hidden=true></span><span class=navtext>Stations that report hearing you</span></span></span>
+          <span class=navchev aria-hidden=true>&rsaquo;</span>
+        </button>
+        <button type=button class=navrow data-page=wx>
+          <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></span>
+          <span class=navlines><span class=navmain>Space weather</span><span class=navsub><span class=glyph aria-hidden=true></span><span class=navtext>Solar flux, K-index and NOAA's scales</span></span></span>
+          <span class=navchev aria-hidden=true>&rsaquo;</span>
+        </button>
+        <a id=toolsSwrLink class=navrow data-page=swr href=swr.html>
+          <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><path d="M3 5v14h18"/><path d="M6 8c2 0 3 8 6 8s4-8 7-9"/></svg></span>
+          <span class=navlines><span class=navmain>SWR sweep</span><span class=navsub><span class=glyph aria-hidden=true></span><span class=navtext>Tune an antenna &middot; keys the radio</span></span></span>
+          <span class=navchev aria-hidden=true>&rsaquo;</span>
+        </a>
+      </div>
     </div>
 
-    <div class="hd sep">Space weather &middot; online <span id=spaceWxNote class=toolsnote></span></div>
-    <div id=spaceWxRow></div>
+    <!-- ---- Who hears me (webapp.md, Who hears me): the summary, Show on map and the list. Its rows are
+         built only while the page shows. ---- -->
+    <div id=toolsp-hears class="setpage sub" data-page=hears hidden>
+      <div class=sethead><button type=button class=setback>&lsaquo; Tools</button><h2 tabindex=-1>Who hears me</h2><span></span></div>
+      <div class=setbody>
+        <div class=hd>Online <span id=pskrNote class=toolsnote></span></div>
+        <div id=pskrSummary class=pskrsum></div>
+        <div class=pskrlinks>
+          <a id=pskrMapLink class=dlink href="#map?layer=psk">Show on map &rarr;</a>
+        </div>
+        <div id=pskrListTools>
+          <div id=pskrBandChips class=pskchips></div>
+          <div id=pskrSort class=pskchips role=group aria-label="Sort by">
+            <span class=pskchiplabel>Sort</span>
+            <button type=button class=pskchip data-sort=time>Time</button>
+            <button type=button class=pskchip data-sort=distance>Distance</button>
+            <button type=button class=pskchip data-sort=snr>dB</button>
+          </div>
+        </div>
+        <div id=pskrListRows></div>
+      </div>
+    </div>
 
-    <div class="hd sep">SWR sweep</div>
-    <a id=toolsSwrLink class=dlink href=swr.html>Open SWR sweep &rarr;</a>
-    <div class=toolsnote>Transmits a short carrier at each point, to tune an antenna.</div>
+    <!-- ---- Space weather (webapp.md, Tools) ---- -->
+    <div id=toolsp-wx class="setpage sub" data-page=wx hidden>
+      <div class=sethead><button type=button class=setback>&lsaquo; Tools</button><h2 tabindex=-1>Space weather</h2><span></span></div>
+      <div class=setbody>
+        <div class=hd>Online <span id=spaceWxNote class=toolsnote>loading&hellip;</span></div>
+        <div id=spaceWxRow></div>
+      </div>
+    </div>
   </section>
 
   <!-- ================= SETTINGS ================= -->
@@ -1826,29 +1849,6 @@ function bootDone() {
   </div>
 </div>
 
-<!-- Who hears me's list (docs/architecture/webapp.md, Who hears me), opened from its Tools card. Same overlay
-     mechanics as the callsign card's; its rows are built only while it is open. -->
-<div id=pskrList>
-  <div id=pskrListHead>
-    <button id=pskrListBack type=button aria-label=Back>&larr;</button>
-    <h2>Who hears me</h2>
-    <span id=pskrListNote class=toolsnote></span>
-  </div>
-  <div id=pskrListBody>
-    <div id=pskrListSummary class=pskrsum></div>
-    <div id=pskrListTools>
-      <div id=pskrBandChips class=pskchips></div>
-      <div id=pskrSort class=pskchips role=group aria-label="Sort by">
-        <span class=pskchiplabel>Sort</span>
-        <button type=button class=pskchip data-sort=time>Time</button>
-        <button type=button class=pskchip data-sort=distance>Distance</button>
-        <button type=button class=pskchip data-sort=snr>dB</button>
-      </div>
-    </div>
-    <div id=pskrListRows></div>
-  </div>
-</div>
-
 <script src=/pairing.js></script>
 <script src=bands.js></script>
 <script src=radio_settings.js></script>
@@ -1936,7 +1936,7 @@ opDecodesInit();
 // after the decodes' history line, where this script held them.
 
 // ===================== Tools =====================
-// tools_ui.js (ToolsUi): the Tools tab's cards, space weather and Who hears me, and Who hears me's list. Its
+// tools_ui.js (ToolsUi): the Tools tab's menu and its pages, Who hears me and space weather. Its
 // handlers are wired and the feed started here, where this script held them.
 ToolsUi.init();
 
@@ -2114,11 +2114,6 @@ renderActLine();
 // re-rendering their ages every second while the operator is looking at
 // Operate or Tools instead.
 function refreshVisibleAgo() {
-  if (ToolsUi.pskrListOpen()) {
-    document.querySelectorAll('#pskrListRows .toolsnote[data-ts]').forEach(function (el) {
-      el.textContent = fmtAgo(parseInt(el.getAttribute('data-ts'), 10));
-    });
-  }
   VIEW_CONTAINERS[currentView].querySelectorAll('.ago[data-ts], .toolsnote[data-ts]')
     .forEach(function (el) {
       el.textContent = fmtAgo(parseInt(el.getAttribute('data-ts'), 10));

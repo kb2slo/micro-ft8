@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// Tools' menu (docs/architecture/webapp.md, Tools): runs tools_ui.js's own toolsMenuModel(), which says
+// what each row reads under its name and when it turns amber: only for a running sweep, since having no
+// internet is ordinary on a summit. Also holds app.html's markup to the model: every page has a row and a
+// Back, and SWR sweep's row is a link to its own page.
+'use strict';
+const vm = require('vm');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
+// tools_ui.js loaded whole: loading it only defines, so it needs no page.
+const ctx = {};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'tools_ui.js'), 'utf8'), ctx);
+const model = (over) => ctx.ToolsUi.toolsMenuModel(Object.assign({
+  call: 'KB2SLO', hearsStatus: 'listening', stations: 14, wxLoaded: true, sfi: 148.4, kp: 2, wxAgo: '6m ago', sweep: false,
+}, over || {}));
+const row = (r) => [r.text, r.tone, r.glyph];
+
+// Everything reachable, nothing running: every row quiet.
+const m = model();
+assert.deepStrictEqual(row(m.hears), ['14 stations · last hour', '', '']);
+assert.deepStrictEqual(row(m.wx), ['SFI 148 · K 2.0 · 6m ago', '', '']);
+assert.deepStrictEqual(row(m.swr), ['Tune an antenna · keys the radio', '', '']);
+
+// Who hears me: the count, or why there is none. A source that cannot be reached says so over a count that
+// can no longer grow, and is never amber.
+assert.strictEqual(model({ stations: 1 }).hears.text, '1 station · last hour');
+assert.strictEqual(model({ stations: 0 }).hears.text, 'Listening · none in the last hour');
+assert.strictEqual(model({ stations: 0, hearsStatus: 'connecting' }).hears.text, 'Connecting…');
+assert.strictEqual(model({ stations: 3, hearsStatus: 'connecting' }).hears.text, '3 stations · last hour', 'the stored copy counts while it connects');
+for (const st of ['offline', 'unreachable']) assert.deepStrictEqual(row(model({ hearsStatus: st }).hears), ['Can’t reach PSKReporter', '', ''], st);
+assert.deepStrictEqual(row(model({ hearsStatus: 'refused' }).hears), ['PSKReporter refused the connection', '', '']);
+assert.deepStrictEqual(row(model({ call: '' }).hears), ['Set your call in Settings', '', '']);
+assert.strictEqual(model({ call: undefined }).hears.text, 'Stations that report hearing you', 'no config read yet says nothing of the call');
+
+// Space weather: what NOAA gave, with its age; a value never shows without one.
+assert.strictEqual(model({ kp: null }).wx.text, 'SFI 148 · 6m ago');
+assert.strictEqual(model({ sfi: null, kp: 2.33 }).wx.text, 'K 2.3 · 6m ago');
+assert.deepStrictEqual(row(model({ sfi: null, kp: null, wxAgo: '' }).wx), ['Can’t reach NOAA', '', '']);
+assert.strictEqual(model({ sfi: null, kp: null, wxAgo: '', wxLoaded: false }).wx.text, 'Loading…');
+
+// SWR sweep: the one row that wants the operator, while a carrier is going out.
+assert.deepStrictEqual(row(model({ sweep: true }).swr), ['Sweep running', 'amber', '!']);
+
+// The markup: a row for every page and a page for every row but SWR sweep's, which is a link to swr.html;
+// each page with a Back and a title.
+const section = src.slice(src.indexOf('<section id=view-tools>'), src.indexOf('<section id=view-settings>'));
+const rows = [...section.matchAll(/class=navrow data-page=(\w+)/g)].map((x) => x[1]);
+const pages = [...section.matchAll(/class="setpage sub" data-page=(\w+)/g)].map((x) => x[1]);
+assert.deepStrictEqual(rows, ['hears', 'wx', 'swr']);
+assert.deepStrictEqual(pages, ['hears', 'wx']);
+assert(/<a id=toolsSwrLink class=navrow data-page=swr href=swr\.html>/.test(section), 'SWR sweep opens its own page');
+pages.forEach((p) => assert(section.includes('id=toolsp-' + p + ' '), 'page id for ' + p));
+assert.strictEqual((section.match(/class=setback>&lsaquo; Tools</g) || []).length, pages.length);
+assert.strictEqual((section.match(/<h2 tabindex=-1>/g) || []).length, pages.length);
+assert.deepStrictEqual(Object.keys(m).sort(), rows.slice().sort(), 'the model and the menu name the same rows');
+
+console.log('test_tools_menu: ok');

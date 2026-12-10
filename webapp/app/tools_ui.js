@@ -1,5 +1,5 @@
-// docs/architecture/webapp.md (Tools): what the operator consults *instead of* the radio. Three
-// cards, each declaring its own tier (docs/architecture/webapp.md, Tools). No new protocol verbs, no
+// docs/architecture/webapp.md (Tools): what the operator consults *instead of* the radio. A menu, as
+// Settings is, and a page per tool, each declaring its own tier. No new protocol verbs, no
 // new HTTP routes -- everything below is either already-held state
 // or a direct fetch to the public internet.
 //
@@ -12,6 +12,59 @@
 var ToolsUi = (function () {
 
 var toolsLoadedOnce = false;
+
+// ---- the menu and its pages ----
+// One of them shows at a time, as in Settings (showMenuPage(), page.js). SWR sweep's row is a link to its own
+// page, not a page here.
+var toolsPage = 'root';
+function showToolsPage(name) {
+  var from = toolsPage, view = document.getElementById('view-tools');
+  if (!view.querySelector('.setpage[data-page="' + name + '"]')) name = 'root';
+  toolsPage = name;
+  if (from === 'hears' && name !== 'hears') document.getElementById('pskrListRows').innerHTML = '';
+  showMenuPage(view, name, from);
+  renderToolsMenu();
+  if (name === 'hears') PskrLive.tick(); // draws the rows now that the page shows
+}
+
+// What each menu row says under its name, and its tone. Pure, so webapp/tests/test_tools_menu.js runs it.
+// s: call (the station's; undefined before the first config reply), hearsStatus (PskrLive.status()), stations
+// (distinct stations reporting us in the last hour), wxLoaded (NOAA was asked and the replies are in), sfi, kp,
+// wxAgo (the age of the older of the two, in words), sweep (an SWR sweep is running).
+// Amber is for what wants the operator now: only a running sweep. No internet is ordinary on a summit, so an
+// unreachable source says so quietly.
+function toolsMenuModel(s) {
+  var m = {};
+  var row = function (text, tone, glyph) { return { text: text, tone: tone || '', glyph: glyph || '' }; };
+  var cant = s.hearsStatus === 'offline' || s.hearsStatus === 'unreachable';
+  if (!s.call) m.hears = row(s.call === undefined ? 'Stations that report hearing you' : 'Set your call in Settings');
+  else if (cant) m.hears = row('Can\u2019t reach PSKReporter');
+  else if (s.hearsStatus === 'refused') m.hears = row('PSKReporter refused the connection');
+  else if (s.stations) m.hears = row(s.stations + (s.stations === 1 ? ' station' : ' stations') + ' \u00b7 last hour');
+  else m.hears = row(s.hearsStatus === 'listening' ? 'Listening \u00b7 none in the last hour' : 'Connecting\u2026');
+  var wx = [];
+  if (s.sfi != null) wx.push('SFI ' + Math.round(s.sfi));
+  if (s.kp != null) wx.push('K ' + Number(s.kp).toFixed(1));
+  if (wx.length) m.wx = row(wx.concat(s.wxAgo ? [s.wxAgo] : []).join(' \u00b7 '));
+  else m.wx = row(s.wxLoaded ? 'Can\u2019t reach NOAA' : 'Loading\u2026');
+  m.swr = s.sweep ? row('Sweep running', 'amber', '!') : row('Tune an antenna \u00b7 keys the radio');
+  return m;
+}
+// Drawn when Tools or its menu shows, when the feed or NOAA says something new, and once a second while the
+// tab is up, since the ages and the sweep change without telling it.
+function renderToolsMenu() {
+  var state = PskrLive.state(), now = Date.now();
+  var times = [spaceWx.sfi != null ? parseUtcIso(spaceWx.sfiTime) : NaN, spaceWx.kp != null ? parseUtcIso(spaceWx.kpTime) : NaN]
+    .filter(function (t) { return !isNaN(t); });
+  drawMenuRows(document.getElementById('toolsRoot'), toolsMenuModel({
+    call: lastCfg.call,
+    hearsStatus: PskrLive.status(),
+    stations: state ? PskrCore.hourFacts(state, now, pskrDistKm).stations : 0,
+    wxLoaded: wxLoaded, sfi: spaceWx.sfi, kp: spaceWx.kp,
+    wxAgo: times.length ? fmtAgo(Math.min.apply(null, times)) : '',
+    sweep: yn(lastCfg.swr_sweep) === 'yes'
+  }));
+}
 
 // ---- online-optional: space weather ----
 // NOAA SWPC only -- hamqsl.com deliberately not used (no CORS header, no
@@ -55,6 +108,7 @@ var NOAA_WIND_SPEED_URL = 'https://services.swpc.noaa.gov/products/summary/solar
 var NOAA_WIND_MAG_URL = 'https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json';
 var NOAA_SCALES_URL = 'https://services.swpc.noaa.gov/products/noaa-scales.json';
 var SPACE_WX_REFRESH_MS = 15 * 60 * 1000;
+var wxLoaded = false; // NOAA has been asked once and its replies, or their absence, are in
 var spaceWx = {
   kp: null, kpTime: null, aIndex: null, sfi: null, sfiTime: null,
   xrayClass: null, xrayTime: null, windSpeed: null, windSpeedTime: null,
@@ -108,7 +162,9 @@ async function fetchSpaceWx() {
       spaceWx.scaleTime = cur.DateStamp + 'T' + cur.TimeStamp;
     }
   } catch (e) { /* leave last-known value, if any, in place */ }
+  wxLoaded = true;
   renderSpaceWx();
+  renderToolsMenu();
 }
 function swRow(label, value, ts) {
   var tsMs = parseUtcIso(ts);
@@ -154,21 +210,11 @@ function renderSpaceWx() {
 
 // ---- online-required: who hears me (PSKReporter) ----
 // docs/architecture/webapp.md (Who hears me). pskr_live.js listens and pskr_core.js holds the logic; this file
-// names the call, listens while Tools or the list is on screen or the map's layer wants it (page.js,
-// mapPskWanted()), and draws the card and the list.
-// The list's rows are built only while it is open.
+// names the call, listens while Tools is on screen or the map's layer wants it (page.js, mapPskWanted()), and
+// draws the menu's line and the page. The list's rows are built only while the page shows.
 var PSKR_ROWS = 200;
 var PSKR_NOTE = { connecting: 'connecting…', listening: 'listening', offline: 'offline',
                   unreachable: 'can’t reach PSKReporter', refused: 'PSKReporter refused the connection' };
-function pskrListOpen() { return document.getElementById('pskrList').classList.contains('open'); }
-function openPskrList() {
-  document.getElementById('pskrList').classList.add('open');
-  PskrLive.tick(); // draws the rows now that the list is open
-}
-function closePskrList() {
-  document.getElementById('pskrList').classList.remove('open');
-  document.getElementById('pskrListRows').innerHTML = '';
-}
 
 // The list's band and sort, kept on the phone like the map's time window.
 var PSKR_VIEW_KEY = 'microft8_pskr_list_v1';
@@ -237,19 +283,14 @@ function pskrBindCalls(el) {
   });
 }
 function renderPskr() {
+  if (currentView !== 'tools') return;
+  renderToolsMenu();
+  if (toolsPage !== 'hears') return;
   var state = PskrLive.state(), status = PskrLive.status(), now = Date.now();
-  var note = PSKR_NOTE[status] || '', summary = pskrSummaryHtml(state, status, now);
-  if (currentView === 'tools') {
-    document.getElementById('pskrNote').textContent = note;
-    var cardSum = document.getElementById('pskrSummary');
-    cardSum.innerHTML = summary;
-    pskrBindCalls(cardSum);
-  }
-  if (!pskrListOpen()) return;
-  document.getElementById('pskrListNote').textContent = note;
-  var listSum = document.getElementById('pskrListSummary');
-  listSum.innerHTML = summary;
-  pskrBindCalls(listSum);
+  document.getElementById('pskrNote').textContent = PSKR_NOTE[status] || '';
+  var sum = document.getElementById('pskrSummary');
+  sum.innerHTML = pskrSummaryHtml(state, status, now);
+  pskrBindCalls(sum);
   var bands = state ? PskrCore.bandsIn(state) : [];
   if (pskrView.band && bands.indexOf(pskrView.band) === -1) pskrView.band = ''; // that band's reports aged out
   document.getElementById('pskrBandChips').innerHTML = '<span class=pskchiplabel>Band</span>' +
@@ -264,18 +305,26 @@ function renderPskr() {
   pskrBindCalls(list);
 }
 
-// Each time Tools is shown (app.html, showView()): the first time, space weather is read, then every 15 min.
+// Each time Tools is shown (page.js, showView()): the first time, space weather is read, then every 15 min.
 function toolsShown() {
   if (!toolsLoadedOnce) {
     toolsLoadedOnce = true;
     fetchSpaceWx();
     setInterval(fetchSpaceWx, SPACE_WX_REFRESH_MS);
   }
+  renderToolsMenu();
 }
 
 function init() {
-  document.getElementById('pskrOpenList').onclick = openPskrList;
-  document.getElementById('pskrListBack').onclick = closePskrList;
+  var view = document.getElementById('view-tools');
+  view.addEventListener('click', function (ev) {
+    var row = ev.target.closest('button.navrow[data-page]');
+    if (row) showToolsPage(row.getAttribute('data-page'));
+  });
+  view.querySelectorAll('.setback').forEach(function (b) {
+    b.onclick = function () { showToolsPage('root'); };
+  });
+  setInterval(function () { if (currentView === 'tools') renderToolsMenu(); }, 1000);
   document.getElementById('pskrListTools').onclick = function (ev) {
     var b = ev.target.closest('button');
     if (!b) return;
@@ -287,7 +336,7 @@ function init() {
   };
   PskrLive.start({
     call: function () { return lastCfg.call; },
-    want: function () { return currentView === 'tools' || pskrListOpen() || mapPskWanted(); },
+    want: function () { return currentView === 'tools' || mapPskWanted(); },
     // A new spot can mark a decode already listed (heardMarkText()), and is a diamond on the map's layer.
     changed: function (what) {
       renderPskr(what);
@@ -298,7 +347,7 @@ function init() {
 }
 
 return {
-  toolsShown: toolsShown, pskrListOpen: pskrListOpen, closePskrList: closePskrList,
-  init: init
+  toolsShown: toolsShown, showToolsPage: showToolsPage, toolsMenuModel: toolsMenuModel,
+  renderToolsMenu: renderToolsMenu, init: init
 };
 })();
