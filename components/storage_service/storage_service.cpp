@@ -225,6 +225,9 @@ esp_err_t storage_service_init() {
     conf.base_path = kBasePath;
     conf.partition_label = kPartitionLabel;
     conf.format_if_mount_failed = true;
+    // A partition table that gave `storage` more of the flash (docs/architecture/main_board.md, Flash
+    // layout): the file system takes the room at the next mount, and one already that size is left alone.
+    conf.grow_on_mount = true;
     conf.dont_mount = false;
     esp_err_t err = esp_vfs_littlefs_register(&conf);
     if (err != ESP_OK) {

@@ -35,6 +35,9 @@ void porta_host_tx_cancel(void);
 void porta_host_update_hold(bool on);
 // Before any restart this component starts: stop transmitting, and let nothing key the radio from here on.
 void porta_host_stop_for_restart(void);
+// Whether the board wants one more restart once its image is kept and the sidekick has been told so: asked
+// after each answer that says kept (the main board's partition table; main_board.md, Flash layout).
+bool porta_host_restart_once_kept(void);
 // Snapshot the station's settings as key=value lines into out (NUL-terminated). Returns bytes
 // written excluding NUL, or 0 on failure. Used for CONFIG_GET all / one.
 // mask_secrets: the station's secrets (the QRZ key) as an open read shows them. Set for the all-keys
@@ -276,6 +279,7 @@ const esp_partition_t* s_fw_slot = nullptr;
 esp_ota_handle_t s_fw_ota = 0;
 uint32_t s_fw_restart_at_ms = 0;  // 0: no restart due
 bool s_fw_trial = false;          // this image was installed over Port A and is not kept yet
+bool s_fw_keep_failed = false;    // it could not be marked kept: a restart now would roll it back
 porta_fw_hold_t s_fw_hold = {};   // transmit held off while an update runs (porta_fw_rx.h)
 
 // What a change in the hold asks of the board.
@@ -357,6 +361,19 @@ void fw_send_reply(uint8_t type, porta_fw_reply_t r) {
   drain_out();
 }
 
+// Whether this image is on trial, read from the bootloader's record once. Before the first answer to the
+// sidekick as well as before the first tick: its question whether the image is kept can arrive first, and
+// an answer given before this was read said kept of an image still on trial (bench, 2026-12-09).
+void fw_trial_read() {
+  static bool s_checked = false;
+  if (s_checked) return;
+  s_checked = true;
+  esp_ota_img_states_t state;
+  s_fw_trial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+               state == ESP_OTA_IMG_PENDING_VERIFY;
+  if (s_fw_trial) ESP_LOGW(kTag, "FW: this image is on trial until the sidekick is heard");
+}
+
 void handle_fw(const porta_frame_t& f) {
   porta_fw_begin_t begin;
   uint32_t offset = 0;
@@ -381,9 +398,19 @@ void handle_fw(const porta_frame_t& f) {
     const bool idle_abort = abort && !s_fw.active && !porta_fw_rx_committed(&s_fw);
     porta_fw_reply_t r = porta_fw_rx_end(&s_fw, abort);
     // An abort with nothing to abort is the sidekick asking whether this image has been kept.
+    fw_trial_read();
     if (idle_abort && r.status == PORTA_FW_OK && s_fw_trial) r.status = PORTA_FW_TRIAL;
     if (!idle_abort) ESP_LOGI(kTag, "FW: end%s: status %u", abort ? " (abort)" : "", r.status);
     fw_send_reply(PORTA_MSG_FW_END, r);
+    // The sidekick now knows the image held, so a restart no longer reads as a failed update.
+    if (idle_abort && r.status == PORTA_FW_OK && !s_fw_keep_failed && s_fw_restart_at_ms == 0 &&
+        porta_host_restart_once_kept()) {
+      ESP_LOGW(kTag, "FW: image kept; restarting once more, as the board asks");
+      fw_hold_apply(porta_fw_hold_for_good(&s_fw_hold));
+      porta_host_stop_for_restart();
+      s_fw_restart_at_ms = now_ms() + 500;
+      if (s_fw_restart_at_ms == 0) s_fw_restart_at_ms = 1;
+    }
     if (porta_fw_rx_committed(&s_fw) && s_fw_restart_at_ms == 0) {
       ESP_LOGW(kTag, "FW: image installed; restarting into it");
       // Transmit has been held off since the update began; from here nothing ends the hold. The
@@ -401,14 +428,7 @@ void handle_fw(const porta_frame_t& f) {
 // (porta_fw_confirm_decide()). Once a second is plenty.
 void fw_confirm_tick() {
   bool& s_pending = s_fw_trial;
-  static bool s_checked = false;
-  if (!s_checked) {
-    s_checked = true;
-    esp_ota_img_states_t state;
-    s_pending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
-                state == ESP_OTA_IMG_PENDING_VERIFY;
-    if (s_pending) ESP_LOGW(kTag, "FW: this image is on trial until the sidekick is heard");
-  }
+  fw_trial_read();
   if (!s_pending) return;
   switch (porta_fw_confirm_decide((uint32_t)(esp_timer_get_time() / 1000000), s_sidekick_hello_seen)) {
   case PORTA_FW_CONFIRM_KEEP:
@@ -416,6 +436,7 @@ void fw_confirm_tick() {
     if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
       ESP_LOGI(kTag, "FW: new image kept: the sidekick is linked");
     } else {
+      s_fw_keep_failed = true;
       ESP_LOGE(kTag, "FW: could not mark the image valid; it will roll back on restart");
     }
     break;

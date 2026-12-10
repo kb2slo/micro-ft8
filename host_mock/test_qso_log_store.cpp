@@ -30,7 +30,16 @@ static bool g_storage_up = true;
 static bool g_fail_appends = false;
 static bool g_fail_removes = false;
 
+static size_t g_storage_total = 0;  // the partition's size; 0 when storage does not say
+
 bool storage_service_firmware_available() { return g_storage_up; }
+bool storage_service_info(size_t* total_out, size_t* used_out)
+{
+    if (!g_storage_up || g_storage_total == 0) return false;
+    if (total_out) *total_out = g_storage_total;
+    if (used_out) *used_out = 0;
+    return true;
+}
 bool storage_file_exists(const std::string& name) { return g_storage_up && g_files.count(name) != 0; }
 bool storage_file_remove(const std::string& name)
 {
@@ -144,7 +153,14 @@ static std::string call_of(const std::string& fields)
     return fields.substr(gt + 1, len);
 }
 
-static void reset() { g_files.clear(); g_storage_up = true; g_fail_appends = false; g_fail_removes = false; }
+static void reset()
+{
+    g_files.clear();
+    g_storage_up = true;
+    g_fail_appends = false;
+    g_fail_removes = false;
+    g_storage_total = 0;
+}
 
 // --- tests ------------------------------------------------------------------------------------------------
 static void test_start_empty()
@@ -347,6 +363,46 @@ static void test_unreadable_journal()
           "nothing is answered from it, or written to it");
 }
 
+// Logs QSOs until the store has no room for one more, and says how large the journal then is.
+static size_t fill_journal()
+{
+    const std::string big = "<call:5>K1ABC<qso_date:8>20261125<time_on:6>120000<band:3>20m<mode:3>FT8<comment:900>" +
+                            std::string(900, 'x');
+    QsoStoreStatus status = QsoStoreStatus::OK;
+    while (status == QsoStoreStatus::OK) status = qso_log_store_add(big, nullptr);
+    CHECK(status == QsoStoreStatus::FULL, "the journal fills, and says so");
+    return g_files[kQsoLogJournal].size();
+}
+
+// The journal's limit is `storage`'s size where the partition is smaller than the buffer, and the buffer
+// otherwise: one build runs on a board whose table gives storage 3 MB and on one grown to 7,875 KB
+// (docs/architecture/main_board.md, Flash layout).
+static void test_limit_follows_storage()
+{
+    const size_t small = 0x300000, large = 0x7E0000, entry = 1100;
+    reset();
+    g_storage_total = small;
+    CHECK(qso_log_store_start(), "start on a 3 MB storage");
+    const size_t at_small = fill_journal();
+    CHECK(at_small <= small && at_small > small - entry, "its limit is the partition's 3 MB");
+
+    g_storage_total = large;
+    CHECK(qso_log_store_start(), "the same journal loads once storage has grown");
+    const size_t at_large = fill_journal();
+    CHECK(at_large <= large && at_large > large - entry, "and its limit is the partition's 7,875 KB");
+
+    const std::string kept = g_files[kQsoLogJournal];
+    g_storage_total = small;
+    CHECK(!qso_log_store_start() && g_files[kQsoLogJournal] == kept,
+          "a journal larger than the limit is not loaded, and left as it is");
+
+    g_storage_total = 16u << 20;
+    CHECK(qso_log_store_start(), "start on a storage larger than the buffer");
+    CHECK(fill_journal() == at_large, "the buffer is then the limit: no QSO more");
+    g_storage_total = 0;
+    CHECK(qso_log_store_start() && fill_journal() == at_large, "as it is when storage does not say");
+}
+
 static void test_day_of()
 {
     CHECK(qso_log_day_of("20261125.adi") == 20261125, "a daily name");
@@ -364,6 +420,7 @@ int main()
     test_log_and_restart();
     test_pages_and_deletes();
     test_unreadable_journal();
+    test_limit_follows_storage();
     test_day_of();
     if (g_fails) {
         fprintf(stderr, "%d FAIL(s)\n", g_fails);

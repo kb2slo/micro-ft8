@@ -486,6 +486,22 @@ qso_log_store_clean:
 	rm -f qso_log_store.o test_qso_log_store.o $(QSO_LOG_STORE_TARGET)
 .PHONY: qso_log_store_clean
 
+# The partition table a build carries against the one on flash. Its whole build is this block, `all` and
+# `clean` included.
+FLASH_TABLE_TARGET = host_test_flash_table
+FLASH_TABLE_OBJ = flash_table.o test_flash_table.o
+all: $(FLASH_TABLE_TARGET)
+flash_table.o: ../components/flash_table/flash_table.cpp
+	$(CXX) $(CXXFLAGS) -I../components/flash_table/include -c $< -o $@
+test_flash_table.o: test_flash_table.cpp
+	$(CXX) $(CXXFLAGS) -I../components/flash_table/include -c $< -o $@
+$(FLASH_TABLE_TARGET): $(FLASH_TABLE_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: flash_table_clean
+flash_table_clean:
+	rm -f $(FLASH_TABLE_OBJ) $(FLASH_TABLE_TARGET)
+.PHONY: flash_table_clean
+
 # station.json: the settings file, with flash stood in for in memory. Its whole build is this block,
 # `all` and `clean` included.
 STATION_FILE_TARGET = host_test_station_file
