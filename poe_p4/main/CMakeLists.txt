@@ -30,5 +30,8 @@ idf_component_register(
 # The firmware carries its partition table, to grow `storage` on a board flashed with a smaller one
 # (flash_table_update.cpp): the file the build writes for the flasher.
 idf_build_get_property(build_dir BUILD_DIR)
+# Another directory's rule writes it, so say here that it is generated: a clean build has no such file
+# when CMake looks for it.
+set_source_files_properties("${build_dir}/partition_table/partition-table.bin" PROPERTIES GENERATED TRUE)
 target_add_binary_data(${COMPONENT_LIB} "${build_dir}/partition_table/partition-table.bin" BINARY
                        DEPENDS partition_table_bin)
