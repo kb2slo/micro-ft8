@@ -53,6 +53,10 @@ httpd_handle_t wifi_prov_httpd(void);
 
 bool wifi_prov_is_online(void);
 
+// Once a second, from the main loop: on a weak access point, now and then looks for a stronger one of the
+// same network and moves to it (wifi_move.h). The look blocks for a scan, a few seconds.
+void wifi_prov_weak_link_tick(void);
+
 // SSID currently joined, or "" when offline. Points at static storage.
 const char* wifi_prov_ssid(void);
 

@@ -28,6 +28,7 @@
 #include "porta_proto.h"
 #include "fw_update.h"
 #include "web_page.h"
+#include "wifi_move.h"
 #include "app_serve.h"
 
 static const char *TAG = "wifi_prov";
@@ -1119,6 +1120,12 @@ static bool try_join(const char *ssid, const char *pass)
     wifi_config_t cfg = {0};
     strncpy((char *)cfg.sta.ssid, ssid, sizeof(cfg.sta.ssid));
     strncpy((char *)cfg.sta.password, pass, sizeof(cfg.sta.password));
+    // The strongest access point of that name, not the first one a scan meets, which is the driver's default
+    // (a fast scan): on a mesh of three nodes it joined the one a floor away at -88 dBm with one in the same
+    // room, and nothing moves it afterwards (2026-12-10; docs/architecture/sidekick.md, The access point). A scan of every
+    // channel makes the join two or three seconds longer.
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
@@ -1231,6 +1238,45 @@ void wifi_prov_start(void)
 }
 
 bool wifi_prov_is_online(void) { return s_online; }
+
+// On a weak access point, every WIFI_MOVE_CHECK_S seconds: look for a stronger one of the same network, and
+// leave for it (wifi_move.h; docs/architecture/sidekick.md, The access point). Leaving is a disconnect: the
+// handler above rejoins, and the join takes the strongest (try_join()). Blocks for the scan, a few seconds,
+// so it is the main loop's to call, and only a weak link ever pays it. Not during a firmware update, whose
+// download a move would cut.
+void wifi_prov_weak_link_tick(void)
+{
+    static wifi_move_t      move;
+    static wifi_ap_record_t heard[8];
+    wifi_ap_record_t        ap = {0};
+    const bool joined = !s_ap_active && s_online && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    if (!wifi_move_tick(&move, joined, ap.rssi) || fw_update_busy()) {
+        return;
+    }
+    wifi_scan_config_t scan = {0};
+    scan.ssid = (uint8_t *)s_ssid;
+    uint16_t n = sizeof(heard) / sizeof(heard[0]);
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK || esp_wifi_scan_get_ap_records(&n, heard) != ESP_OK) {
+        return;
+    }
+    const wifi_ap_record_t *best = NULL;
+    for (uint16_t i = 0; i < n; ++i) {
+        if (memcmp(heard[i].bssid, ap.bssid, sizeof(ap.bssid)) != 0 && (!best || heard[i].rssi > best->rssi)) {
+            best = &heard[i];
+        }
+    }
+    if (!best || !wifi_move_better(ap.rssi, best->rssi)) {
+        ESP_LOGI(TAG, "Weak link (%d dBm) and nothing stronger of '%s' heard", (int)ap.rssi, s_ssid);
+        return;
+    }
+    char line[PORTA_EVENT_TEXT_MAX + 1];
+    snprintf(line, sizeof(line), "SK wifi move: %d dBm here, %02x:%02x:%02x:%02x:%02x:%02x at %d", (int)ap.rssi,
+             best->bssid[0], best->bssid[1], best->bssid[2], best->bssid[3], best->bssid[4], best->bssid[5],
+             (int)best->rssi);
+    host_link_log(line);
+    ESP_LOGW(TAG, "%s", line);
+    esp_wifi_disconnect();
+}
 
 httpd_handle_t wifi_prov_httpd(void) { return s_httpd; }
 const char *wifi_prov_ssid(void) { return s_ssid; }
