@@ -8,7 +8,11 @@ its replies did not leave. The line carries what the
 sidekick says of itself when it can be read (uptime, signal, channel, access point, heap, TCP slots), so a weak
 link and a stuck driver can be told apart, and a restart shows as its frame count starting over. Each minute
 also pings a control, the default gateway unless --control names one, so a bad minute on this machine's own
-link reads apart from one on the sidekick's: a minute counts as wedged only when the control answered.
+link reads apart from one on the sidekick's: a minute counts as wedged only when the control answered. The
+control shows this machine's path to the router and nothing of the sidekick's band: from a machine on 5 or
+6 GHz or on a cable it stays clean while 2.4 GHz is weak or busy, so read sk_rssi beside it. The fault holds for
+minutes on end and a marginal link drops single ones, so the summary gives the longest run of wedged samples
+beside their count.
 
     python3 tools/sidekick_soak.py [--host http://micro-ft8.local] [--hours 48] [--out soak.csv] [--control ADDR]
 
@@ -111,6 +115,7 @@ def main():
     say(f"watching {args.host} ({addr}) for {args.hours:g} h, every {args.every:g} s, into {args.out}; control {control}")
     end = time.time() + args.hours * 3600
     n = wedged_n = restarts = 0
+    run = longest = 0
     in_wedge = False
     last_frames = None
     hour_n = hour_wedged = 0
@@ -132,6 +137,8 @@ def main():
             f.flush()
             n += 1; hour_n += 1
             wedged_n += wedged; hour_wedged += wedged
+            run = run + 1 if wedged else 0
+            longest = max(longest, run)
             frames = int(cfg["sk_frames_ok"]) if str(cfg.get("sk_frames_ok", "")).isdigit() else None
             if frames is not None and last_frames is not None and frames < last_frames:
                 restarts += 1
@@ -150,7 +157,7 @@ def main():
             time.sleep(max(0, args.every - (time.time() - t0)))
     except KeyboardInterrupt:
         pass
-    say(f"done: {n} samples, {wedged_n} wedged, {restarts} restart(s) seen")
+    say(f"done: {n} samples, {wedged_n} wedged, longest run {longest}, {restarts} restart(s) seen")
 
 
 if __name__ == "__main__":
