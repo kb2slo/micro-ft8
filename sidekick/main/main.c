@@ -242,6 +242,7 @@ void app_main(void)
         }
         button_check_hold();
         net_health_sample();
+        wifi_prov_weak_link_tick();
         http_worker_watch(wifi_prov_httpd());
         heap_low_check();
         if (heartbeat % 5 == 0) {

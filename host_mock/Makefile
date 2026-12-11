@@ -59,6 +59,7 @@ WEB_PAGE_TARGET = host_test_web_page
 EVENT_STATE_TARGET = host_test_event_state
 FW_POLICY_TARGET = host_test_fw_policy
 AP_NAME_TARGET = host_test_ap_name
+WIFI_MOVE_TARGET = host_test_wifi_move
 APP_PACK_TARGET = host_test_app_pack
 APP_PUSH_TARGET = host_test_app_push
 PORTA_FW_RX_TARGET = host_test_porta_fw_rx
@@ -100,7 +101,7 @@ IQ_FRONTEND_TARGET = host_test_iq_frontend
 all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARGET) \
      $(DECODE_SORT_TARGET) $(QSO_BROWSE_TARGET) \
      $(PORTA_PROTO_TARGET) $(PAIRING_TOKEN_TARGET) \
-     $(WEB_PAGE_TARGET) $(EVENT_STATE_TARGET) $(FW_POLICY_TARGET) $(AP_NAME_TARGET) $(APP_PACK_TARGET) $(APP_PUSH_TARGET) $(PORTA_FW_RX_TARGET) \
+     $(WEB_PAGE_TARGET) $(EVENT_STATE_TARGET) $(FW_POLICY_TARGET) $(AP_NAME_TARGET) $(WIFI_MOVE_TARGET) $(APP_PACK_TARGET) $(APP_PUSH_TARGET) $(PORTA_FW_RX_TARGET) \
      $(RECENT_QSO_TARGET) $(QUEUE_HEAD_TARGET) $(CHANNEL_ENTRIES_TARGET) $(ROGERS_ONCE_TARGET) $(DIAL_HISTORY_TARGET) $(ADIF_LOGGER_TARGET) \
      $(CAT_REPLY_PARSER_TARGET) $(AMP_BAND_PRIME_TARGET) $(SWR_SWEEP_TARGET) $(SWR_TRIP_TARGET) $(TX_WATCHDOG_TARGET) $(TX_READY_TARGET) $(TX_OFFSET_TARGET) $(QMX_IQ_LINK_TARGET) $(QMX_MENU_READ_TARGET) $(QMX_MENU_WRITE_TARGET) $(QMX_IQ_CHANNEL_TARGET) \
      $(SLOT_DEFICIT_TARGET) $(SAMPLE_RING_TARGET) $(BLOCK_ACTIVITY_TARGET) $(TX_SLOT_TARGET) $(CORE_BUSY_TARGET) \
@@ -426,6 +427,12 @@ test_ap_name.o: test_ap_name.cpp
 $(AP_NAME_TARGET): $(AP_NAME_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
+WIFI_MOVE_OBJ = test_wifi_move.o
+test_wifi_move.o: test_wifi_move.cpp ../sidekick/main/wifi_move.h
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(WIFI_MOVE_TARGET): $(WIFI_MOVE_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
 # The pack reader, against a pack the builder wrote: app_pack_sample.bin is made here by the web
 # build's own packer, so the test reads what the other side of the format produces.
 PYTHON ?= python3
@@ -597,6 +604,7 @@ clean:
 	      $(EVENT_STATE_OBJ) $(EVENT_STATE_TARGET) \
 	      $(FW_POLICY_OBJ) $(FW_POLICY_TARGET) \
 	      $(AP_NAME_OBJ) $(AP_NAME_TARGET) \
+	      $(WIFI_MOVE_OBJ) $(WIFI_MOVE_TARGET) \
 	      $(APP_PACK_OBJ) $(APP_PACK_TARGET) app_pack_sample.bin \
 	      $(APP_PUSH_OBJ) $(APP_PUSH_TARGET) \
 	      $(PORTA_FW_RX_OBJ) $(PORTA_FW_RX_TARGET) \
