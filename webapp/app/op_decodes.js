@@ -729,7 +729,7 @@ function decodeEntriesHtml(entries, ctx, leadingDivider) {
         if (badge) flags += '<span class="wflag wflag-act">' + esc(badge) + '</span>';
       }
       // A station in our queue: an accent bar, its call in bold, and what this says about it on the
-      // second line in place of the place. A message to us already stands out and gets none of it.
+      // second line, before the place. A message to us already stands out and gets none of it.
       var inv = queueInvolvementAt(d.x, qcalls, myCall, slot.ts);
       if (inv && inv.kind === 'you') inv = null;
       var st = replyState[d.id];
@@ -747,8 +747,9 @@ function decodeEntriesHtml(entries, ctx, leadingDivider) {
         '<div class=dmeta><span>DT ' + fmtDt(d.dt) + '</span>' +
           // The place, not the grid (operator request 2026-10-26): the grid is on the station's card,
           // and the place still opens the map at that grid.
-          '<span>' + (inv ? '<span class=qtag>' + esc(involvementLabel(inv)) + '</span>'
-            : theirGrid && shortLoc ? '<a class=gridlink href="#map?grid=' + encodeURIComponent(theirGrid) + '">' +
+          // Beside a queue phrase the place comes second, so it is the place that a narrow row cuts short.
+          '<span>' + (inv ? '<span class=qtag>' + esc(involvementLabel(inv)) + '</span>' : '') +
+            (theirGrid && shortLoc ? '<a class=gridlink href="#map?grid=' + encodeURIComponent(theirGrid) + '">' +
             esc(shortLoc) + '</a>' : '') + '</span><span>' + esc(dist) + '</span></div>' +
         '<span class=dchev aria-hidden=true>' + (tap ? '›' : '') + '</span>' +
         '</div>' + replyFailHtml(d.id);
