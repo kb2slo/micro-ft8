@@ -96,6 +96,25 @@ const char *wifi_prov_ip_str(void);        // station IP, or the AP gateway IP
 const char *wifi_prov_uptime_str(void);    // "3h 12m", same shape as app.html's fmtAgo
 const char *wifi_prov_fw_version(void);    // exact git SHA + dirty flag (PROJECT_VER)
 
+// The station link as the WiFi driver holds it now: the access point's signal, its channel and which
+// access point it is. Nothing else says whether a slow sidekick has a weak link or a stuck driver
+// (docs/architecture/sidekick.md, Tasks and cores). False, and `out` all zero, while not joined to a
+// network: in AP mode, or between a loss and the rejoin.
+typedef struct {
+    int8_t  rssi;     // dBm
+    uint8_t channel;  // primary channel
+    uint8_t bssid[6];
+} wifi_prov_link_t;
+bool wifi_prov_link(wifi_prov_link_t *out);
+// The same as text, for the alive line and /api/config: "-69", "11" and "aa:bb:cc:dd:ee:ff", each
+// empty while not joined. Into the caller's storage: the main loop and a worker both ask.
+typedef struct {
+    char rssi[8];
+    char channel[8];
+    char bssid[18];
+} wifi_prov_link_strs_t;
+void wifi_prov_link_strs(wifi_prov_link_strs_t *out);
+
 // Hostname the sidekick answers to over mDNS, in both AP and station mode:
 // http://micro-ft8.local/ . Without it the operator has to read an IP off a
 // serial console -- which is precisely the console the finished product will

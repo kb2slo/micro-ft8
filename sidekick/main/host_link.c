@@ -522,6 +522,8 @@ static size_t sidekick_facts_json(char *out, size_t cap)
     snprintf(num[14], sizeof(num[14]), "%" PRIu32, http_worker_stack_free(HTTP_WORKER_SENDERS));
     snprintf(num[15], sizeof(num[15]), "%" PRIu32, http_worker_send_cuts());
     snprintf(num[16], sizeof(num[16]), "%" PRIu32, http_worker_queue_peak(HTTP_WORKER_FILES));
+    wifi_prov_link_strs_t wifi;
+    wifi_prov_link_strs(&wifi);
     const struct {
         const char *key;
         const char *value;
@@ -546,6 +548,10 @@ static size_t sidekick_facts_json(char *out, size_t cap)
         { "sk_wifi_mode", wifi_prov_ap_active() ? "ap" : "station" },
         { "sk_network_name", wifi_prov_network_name() },
         { "sk_ip", wifi_prov_ip_str() },
+        // The station link: signal in dBm, channel, and which access point; each empty while not joined.
+        { "sk_rssi", wifi.rssi },
+        { "sk_channel", wifi.channel },
+        { "sk_bssid", wifi.bssid },
         { "sk_uptime", wifi_prov_uptime_str() },
         { "sk_fw_version", wifi_prov_fw_version() },
         // The app this sidekick serves: its own version, the app being part of its image, or the

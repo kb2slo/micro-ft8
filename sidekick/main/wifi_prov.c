@@ -1321,6 +1321,31 @@ const char *wifi_prov_uptime_str(void)
     return buf;
 }
 
+bool wifi_prov_link(wifi_prov_link_t *out)
+{
+    wifi_ap_record_t ap = {0};
+    memset(out, 0, sizeof(*out));
+    if (s_ap_active || !s_online || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
+        return false;
+    }
+    out->rssi = ap.rssi;
+    out->channel = ap.primary;
+    memcpy(out->bssid, ap.bssid, sizeof(out->bssid));
+    return true;
+}
+
+void wifi_prov_link_strs(wifi_prov_link_strs_t *out)
+{
+    wifi_prov_link_t link;
+    memset(out, 0, sizeof(*out));
+    if (wifi_prov_link(&link)) {
+        snprintf(out->rssi, sizeof(out->rssi), "%d", (int)link.rssi);
+        snprintf(out->channel, sizeof(out->channel), "%u", (unsigned)link.channel);
+        snprintf(out->bssid, sizeof(out->bssid), "%02x:%02x:%02x:%02x:%02x:%02x", link.bssid[0], link.bssid[1],
+                 link.bssid[2], link.bssid[3], link.bssid[4], link.bssid[5]);
+    }
+}
+
 const char *wifi_prov_fw_version(void)
 {
     const esp_app_desc_t *desc = esp_app_get_description();

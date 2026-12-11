@@ -252,10 +252,14 @@ void app_main(void)
             char net[128];
             host_link_health(health, sizeof(health));
             net_health_str(net, sizeof(net));
+            wifi_prov_link_strs_t wifi;
+            wifi_prov_link_strs(&wifi);
             ESP_LOGI(TAG,
-                     "alive: %" PRIu32 " wifi=%s %s %s held=%" PRIu32 " wq=%" PRIu32 " wstack=%" PRIu32
-                     " sq=%" PRIu32 " sstack=%" PRIu32 " cuts=%" PRIu32,
-                     heartbeat / 5, wifi_prov_is_online() ? "up" : (wifi_prov_ap_active() ? "ap" : "down"), health,
+                     "alive: %" PRIu32 " wifi=%s rssi=%s ch=%s ap=%s %s %s held=%" PRIu32 " wq=%" PRIu32
+                     " wstack=%" PRIu32 " sq=%" PRIu32 " sstack=%" PRIu32 " cuts=%" PRIu32,
+                     heartbeat / 5, wifi_prov_is_online() ? "up" : (wifi_prov_ap_active() ? "ap" : "down"),
+                     wifi.rssi[0] ? wifi.rssi : "-", wifi.channel[0] ? wifi.channel : "-",
+                     wifi.bssid[0] ? wifi.bssid : "-", health,
                      net, http_worker_held_peak_ms(), http_worker_queue_peak(HTTP_WORKER_MAIN_BOARD),
                      http_worker_stack_free(HTTP_WORKER_MAIN_BOARD), http_worker_queue_peak(HTTP_WORKER_SENDERS),
                      http_worker_stack_free(HTTP_WORKER_SENDERS), http_worker_send_cuts());
