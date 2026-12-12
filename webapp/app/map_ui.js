@@ -1674,15 +1674,19 @@ function initGestures() {
     }
   }, { passive: false });
 
+  // A tap cancels the mouse events the browser would make up from it: they land where the finger was, and once the
+  // tap has opened a station's card, a backdrop over the whole page, that is the backdrop, which closed the card in
+  // the same tap (bench, 2026-12-12). Not passive, so that it can.
   canvas.addEventListener('touchend', function (e) {
     e.stopPropagation();
     if (dragging && e.changedTouches.length === 1 &&
         netMoved(e.changedTouches[0].clientX, e.changedTouches[0].clientY) < DRAG_CLAIM_PX) {
+      e.preventDefault();
       handleLogMapTap(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
     }
     dragging = false;
     pinchStartDist = 0;
-  }, { passive: true });
+  }, { passive: false });
 
   var mouseDown = false;
   canvas.addEventListener('mousedown', function (e) {

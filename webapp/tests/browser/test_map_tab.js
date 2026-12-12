@@ -144,6 +144,61 @@ run(async (st) => {
     check('a decode with a grid link names a call', false);
   }
 
+  // ---- a finger's tap on a station's dot opens its card, and it stays open ----
+  // A touch's tap opens the card, a backdrop over the whole page; the mouse events a phone makes up after the touch
+  // then landed on that backdrop and closed it again at once (bench, 2026-12-12), unless the tap cancels them.
+  const T = await st.browser('T', { context: { hasTouch: true, isMobile: true },
+    route: (ctx) => ctx.routeWebSocket(/mqtt\.pskreporter\.info/, () => {}) });
+  await T.setViewportSize({ width: 390, height: 844 });
+  await T.click('#tabbar button[data-view=map]');
+  await until(() => T.evaluate(() => !!window.MapUi && MapUi.drawn() && MapUi.qsoLoadState() === 'done'), 20000);
+  // The simulator's log puts no QSO on the map; a decoded station's dot opens the same card.
+  await T.click('#layerDecodes');
+  await until(() => T.evaluate(() => MapUi.pins().some((q) => q.source === 'Decode')), 20000);
+  const qsoGrid = await T.evaluate(() => (MapUi.pins().find((q) => q.source === 'Decode') || {}).grid);
+  await T.evaluate((g) => { location.hash = '#map?grid=' + g; }, qsoGrid);
+  await until(() => T.evaluate(() => MapUi.view().zoom >= 4), 5000);
+  // Drag the dot up near the top, above where the card will rise: the made-up click lands where the finger was, so
+  // over the card itself it hit the card and did no harm, and above it the backdrop, which closed the card.
+  const dotAt = () => T.evaluate(() => {
+    const r = document.getElementById('mapCanvas').getBoundingClientRect();
+    const q = MapUi.pins().filter((p) => p.source === 'Decode' && p.x > 10 && p.y > 10 && p.x < r.width - 10 && p.y < r.height - 10)
+      .sort((a, b) => Math.hypot(a.x - r.width / 2, a.y - r.height / 2) - Math.hypot(b.x - r.width / 2, b.y - r.height / 2))[0];
+    return q && { x: r.left + q.x, y: r.top + q.y, call: q.call, top: r.top };
+  });
+  let dot = await dotAt();
+  if (dot) {
+    // the first height below the map's own controls where the canvas itself is under the finger
+    const clear = await T.evaluate((x) => {
+      const c = document.getElementById('mapCanvas'), r = c.getBoundingClientRect();
+      for (let y = r.top + 10; y < r.top + r.height / 2; y += 5) if (document.elementFromPoint(x, y) === c && document.elementFromPoint(x, y + 30) === c) return y + 30;
+      return r.top + r.height / 3;
+    }, dot.x);
+    await T.mouse.move(dot.x, dot.y); await T.mouse.down();
+    await T.mouse.move(dot.x, clear, { steps: 8 }); await T.mouse.up();
+    dot = await dotAt();
+  }
+  if (dot) {
+    await T.touchscreen.tap(dot.x, dot.y);
+    await T.waitForTimeout(500);
+    check('a finger\'s tap on a station\'s dot opens its card, and it stays open',
+      await T.evaluate(() => !document.getElementById('callInfoModal').hidden), dot.call);
+  } else {
+    check('a station\'s dot in view to tap', false, qsoGrid);
+  }
+
+  // ---- the return from the location page: a load of app.html at #map, with where the phone is ----
+  // The hash route runs while the page is still parsing, before callinfo.js has put its card in: opening the
+  // map must not need the card (a load like this threw, and the page's script stopped there: bench, 2026-12-12).
+  const errorsBefore = st.errors.length;
+  await A.goto(st.origin + '/app/app.html?lat=40.7&lon=-74.0#map');
+  check('a load at #map opens the Map tab', await until(() => A.evaluate(() => typeof currentView !== 'undefined'
+    && currentView === 'map' && !!window.MapUi && MapUi.drawn()), 15000));
+  check('with no page error', st.errors.length === errorsBefore, st.errors.slice(errorsBefore));
+  check('centred on where the phone is', await until(() => A.evaluate(() => {
+    const v = MapUi.view(); return Math.abs(v.lat - 40.7) < 1 && Math.abs(v.lon + 74.0) < 1;
+  }), 5000), await A.evaluate(() => window.MapUi && MapUi.view()));
+
   // ---- no page of its own ----
   check('map.html is gone', (await fetch(st.origin + '/app/map.html')).status === 404);
   check('Tools no longer links to a map page', await A.evaluate(() => !document.getElementById('toolsMapLink')
