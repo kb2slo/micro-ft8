@@ -402,6 +402,12 @@ bool host_link_host_hello(uint8_t *proto_out, char *version_out, uint32_t *age_m
     return seen;
 }
 
+bool host_link_linked(void)
+{
+    uint32_t age = 0;
+    return host_link_host_hello(NULL, NULL, &age) && age < HOST_LINK_HELLO_FRESH_MS;
+}
+
 void host_link_health(char *out, size_t cap)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -973,6 +979,13 @@ static esp_err_t wait_reply(httpd_req_t *req, uint8_t verb, bool message)
         tries = 120;
     }
     const bool config_get = message && verb == PORTA_MSG_CONFIG_GET;
+    // A main board that has stopped saying HELLO (its cable out, switched off, restarting) will not answer:
+    // say so at once rather than hold this worker, and every request queued behind it, for the whole wait.
+    // On the bench (2026-12-12) each config read took 4 s for as long as the cable was out. One look still
+    // takes a reply already here.
+    if (!host_link_linked()) {
+        tries = 1;
+    }
 
     // CONFIG_GET is a pure read -- resending it duplicates nothing, unlike an
     // ACTION verb (TUNE, QUEUE_REPLY, ...) where a duplicate could double up
@@ -983,7 +996,7 @@ static esp_err_t wait_reply(httpd_req_t *req, uint8_t verb, bool message)
     // failure, or the main board's outbound queue dropping it under load -- exactly
     // what the link-health counters below exist to measure) then costs one
     // extra round-trip instead of the whole timeout.
-    const int retry_at = tries / 2;
+    const int retry_at = tries > 1 ? tries / 2 : -1;
     const uint32_t wait_t0 = now_ms();
     struct reply_view got = {0};
     for (int i = 0; i < tries && !got.ready; ++i) {
