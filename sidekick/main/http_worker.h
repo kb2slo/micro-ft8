@@ -6,6 +6,7 @@
 // so a client slow to take its reply holds one sender and not every client. Also each reply's send deadline,
 // and the check that says when the server's task itself was held, and by what.
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -27,6 +28,12 @@ typedef enum {
     HTTP_WORKER_FILES,
     HTTP_WORKER_COUNT,
 } http_worker_id_t;
+
+// The connections each web server holds (its max_open_sockets, wifi_prov.c). Default 7 (4 usable once
+// esp_http_server reserves 3) is too tight for a phone browser, which opens several loading one page; raised
+// alongside CONFIG_LWIP_MAX_SOCKETS (sdkconfig.defaults) with headroom left in that shared pool for mDNS and
+// DHCP. Picked without an on-device heap reading (TEST_PLAN.md, Unverified).
+#define HTTP_OPEN_SOCKETS 10
 
 // The senders in the pool, and how many of them files may hold at once.
 #define HTTP_SENDERS 3
@@ -82,3 +89,13 @@ void http_worker_send_begin(int sockfd);
 void http_worker_send_end(int sockfd);
 // Replies cut at their deadline since boot.
 uint32_t http_worker_send_cuts(void);
+
+// The room check: every HTTP_ROOM_TICK_MS while the server holds all HTTP_OPEN_SOCKETS connections, it closes
+// the one quiet longest, if one has been quiet for HTTP_ROOM_IDLE_MS (http_room.h), so a new connection waiting
+// to be accepted gets its place. In place of esp_http_server's own purge (lru_purge_enable), which closed
+// connections a page was still loading on. Ready once http_worker_start() has run, unless its timer could not
+// be created: then the server keeps its own purge (lru_purge_enable = !http_worker_room_ready()), as a full server
+// with neither would take no new connection until a browser closed one. Start it once the server is.
+#define HTTP_ROOM_TICK_MS 200
+bool http_worker_room_ready(void);
+void http_worker_room_start(httpd_handle_t server);

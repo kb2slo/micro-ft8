@@ -572,6 +572,22 @@ asset_tag_clean:
 	rm -f $(ASSET_TAG_OBJ) $(ASSET_TAG_TARGET)
 .PHONY: asset_tag_clean
 
+# Which connection the sidekick's web server closes to make room. Its whole build is this block, `all` and
+# `clean` included.
+HTTP_ROOM_TARGET = host_test_http_room
+HTTP_ROOM_OBJ = http_room.o test_http_room.o
+all: $(HTTP_ROOM_TARGET)
+http_room.o: ../sidekick/main/http_room.c
+	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
+test_http_room.o: test_http_room.cpp
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(HTTP_ROOM_TARGET): $(HTTP_ROOM_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: http_room_clean
+http_room_clean:
+	rm -f $(HTTP_ROOM_OBJ) $(HTTP_ROOM_TARGET)
+.PHONY: http_room_clean
+
 # The heard ring. Its whole build is this block, `all` and `clean` included.
 HEARD_RING_TARGET = host_test_heard_ring
 HEARD_RING_OBJ = heard_ring.o test_heard_ring.o

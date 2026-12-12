@@ -19,13 +19,20 @@
 #include "lwip/sockets.h"
 
 #include "host_link.h"
+#include "http_room.h"
 #include "http_worker.h"
 
 static const char *TAG = "http_worker";
 
-// One async request at most per open socket, and the server holds 10 (max_open_sockets, wifi_prov.c), so a
+// The room check's timer, created with the workers (http_worker_start()) so a server that cannot have it keeps
+// esp_http_server's own purge (http_worker_room_ready()), and the server it checks, set when it starts.
+static esp_timer_handle_t      s_room_timer;
+static volatile httpd_handle_t s_room_server;
+static void room_create(void);
+
+// One async request at most per open socket, and the server holds HTTP_OPEN_SOCKETS (http_worker.h), so a
 // queue this deep is never full; if it were, the request is answered busy (http_worker_submit()).
-#define WORKER_QUEUE_LEN 10
+#define WORKER_QUEUE_LEN HTTP_OPEN_SOCKETS
 // The server task's own stack (wifi_prov.c), since the same handlers run here. The alive line reports what
 // each leaves unused (http_worker_stack_free()), which is what a smaller figure would be chosen from.
 #define WORKER_STACK 8192
@@ -181,6 +188,9 @@ static void worker_task(void *arg)
 
 void http_worker_start(void)
 {
+    if (!s_room_timer) {
+        room_create();
+    }
     for (int i = 0; i < HTTP_WORKER_COUNT; ++i) {
         worker_t *wk = &s_workers[i];
         if (wk->queue || wk->ntasks == 0) {
@@ -375,10 +385,13 @@ uint32_t http_worker_held_peak_ms(void)
 // Each reply's send deadline (HTTP_SEND_DEADLINE_MS). Per socket, indexed from LWIP_SOCKET_OFFSET: `armed` is set
 // by the dispatcher on the server's task before the request is answered, and `started_us` by the send itself
 // on whichever task answers it. One request is answered on a socket at a time (the server leaves a socket
-// alone while its async copy is out), so no lock.
+// alone while its async copy is out), so no lock. `armed` also marks the socket busy for the room check
+// (http_worker_room_start()), and `last_ms`, when it last received, sent or opened, is how quiet it is: 32 bits,
+// so a task reading it never sees half a write.
 typedef struct {
-    volatile bool    armed;
-    volatile int64_t started_us;
+    volatile bool     armed;
+    volatile int64_t  started_us;
+    volatile uint32_t last_ms;
 } send_clock_t;
 
 static send_clock_t      s_send[CONFIG_LWIP_MAX_SOCKETS];
@@ -388,6 +401,18 @@ static send_clock_t *send_clock(int fd)
 {
     const int i = fd - LWIP_SOCKET_OFFSET;
     return (i >= 0 && i < CONFIG_LWIP_MAX_SOCKETS) ? &s_send[i] : NULL;
+}
+
+static uint32_t now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static void stamp(send_clock_t *c)
+{
+    if (c) {
+        c->last_ms = now_ms();
+    }
 }
 
 static void set_send_timeout(int fd, int64_t ms)
@@ -424,6 +449,23 @@ static int deadline_send(httpd_handle_t hd, int fd, const char *buf, size_t len,
         set_send_timeout(fd, left_ms);
     }
     const int ret = send(fd, buf, len, flags);
+    stamp(c);
+    if (ret < 0) {
+        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? HTTPD_SOCK_ERR_TIMEOUT
+                                                                            : HTTPD_SOCK_ERR_FAIL;
+    }
+    return ret;
+}
+
+// esp_http_server's own receive (httpd_default_recv()), noting when the socket last received, for the room check.
+static int stamped_recv(httpd_handle_t hd, int fd, char *buf, size_t len, int flags)
+{
+    (void)hd;
+    if (!buf) {
+        return HTTPD_SOCK_ERR_INVALID;
+    }
+    const int ret = recv(fd, buf, len, flags);
+    stamp(send_clock(fd));
     if (ret < 0) {
         return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? HTTPD_SOCK_ERR_TIMEOUT
                                                                             : HTTPD_SOCK_ERR_FAIL;
@@ -438,8 +480,10 @@ esp_err_t http_worker_session_open(httpd_handle_t hd, int sockfd)
         c->armed = false;
         c->started_us = 0;
     }
-    // A connection without it only loses the deadline; it is still served.
+    stamp(c);
+    // A connection without them only loses the deadline, or counts as quiet since it opened; it is still served.
     httpd_sess_set_send_override(hd, sockfd, deadline_send);
+    httpd_sess_set_recv_override(hd, sockfd, stamped_recv);
     return ESP_OK;
 }
 
@@ -450,6 +494,7 @@ void http_worker_send_begin(int sockfd)
         c->started_us = 0;
         c->armed = true;
     }
+    stamp(c);
 }
 
 void http_worker_send_end(int sockfd)
@@ -463,9 +508,73 @@ void http_worker_send_end(int sockfd)
         c->armed = false;
         c->started_us = 0;
     }
+    stamp(c);
 }
 
 uint32_t http_worker_send_cuts(void)
 {
     return s_send_cuts;
 }
+
+// On the server's task, so the list it reads cannot change under it: with every place taken, the connection
+// quiet longest is closed (http_room.h). The close is queued, so it lands on the next pass, before the
+// server looks for a new connection again.
+static void make_room(void *arg)
+{
+    httpd_handle_t hd = (httpd_handle_t)arg;
+    size_t n = HTTP_OPEN_SOCKETS;
+    int fds[HTTP_OPEN_SOCKETS];
+    if (httpd_get_client_list(hd, &n, fds) != ESP_OK || n < HTTP_OPEN_SOCKETS) {
+        return;
+    }
+    http_room_conn_t conns[HTTP_OPEN_SOCKETS];
+    for (size_t i = 0; i < n; ++i) {
+        const send_clock_t *c = send_clock(fds[i]);
+        // A socket outside the table has no clock: never closed for room.
+        conns[i].busy = !c || c->armed;
+        conns[i].last_ms = c ? c->last_ms : 0;
+    }
+    bool found = false;
+    const size_t i = http_room_pick(conns, n, now_ms(), HTTP_ROOM_IDLE_MS, &found);
+    if (found) {
+        httpd_sess_trigger_close(hd, fds[i]);
+    }
+}
+
+static void room_tick(void *arg)
+{
+    (void)arg;
+    httpd_handle_t hd = s_room_server;
+    if (hd) {
+        // A full queue drops this tick's check; the next one makes it.
+        (void)httpd_queue_work(hd, make_room, hd);
+    }
+}
+
+static void room_create(void)
+{
+    const esp_timer_create_args_t args = { .callback = room_tick, .name = "http_room" };
+    if (esp_timer_create(&args, &s_room_timer) != ESP_OK) {
+        s_room_timer = NULL;
+        ESP_LOGE(TAG, "room check not created: the server keeps its own purge");
+    }
+}
+
+bool http_worker_room_ready(void)
+{
+    return s_room_timer != NULL;
+}
+
+void http_worker_room_start(httpd_handle_t server)
+{
+    if (!s_room_timer) {
+        return;
+    }
+    s_room_server = server;
+    if (esp_timer_start_periodic(s_room_timer, HTTP_ROOM_TICK_MS * 1000) != ESP_OK) {
+        // Not reachable once created; were it, a full server would take a new connection only when a browser
+        // closes one of its own.
+        ESP_LOGE(TAG, "room check not started");
+    }
+}
+
