@@ -114,7 +114,7 @@ async function start(opts) {
   // no internet, and paired false, slowConfig and route are not for it.
   async function browser(name, bopts) {
     bopts = bopts || {};
-    const ctx = await b.newContext();
+    const ctx = await b.newContext(bopts.context || {});  // bopts.context: Playwright's context options, e.g. hasTouch
     const relayCalls = [];
     if (bopts.cache) {
       await ctx.addInitScript(() => {

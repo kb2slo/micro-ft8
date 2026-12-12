@@ -37,6 +37,9 @@ run(async (st) => {
   const note = () => A.textContent('#mapNote');
 
   // ---- the first opening: the 7 days the filter starts on ----
+  // Before the map's code has come, too: the filter shows while it loads, seconds on a station's link.
+  check('the time filter reads 7 days before the map\'s code loads',
+    (await A.evaluate(() => !window.MapUi)) && (await A.inputValue('#mapTimeSelect')) === '604800000', await A.inputValue('#mapTimeSelect'));
   await A.click('#tabbar button[data-view=map]');
   await until(() => A.evaluate(() => !!window.MapUi && MapUi.drawn()), 15000);
   check('the time filter starts on 7 days', (await A.inputValue('#mapTimeSelect')) === '604800000', await A.inputValue('#mapTimeSelect'));

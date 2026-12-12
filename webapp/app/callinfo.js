@@ -795,7 +795,9 @@ function inject() {
   document.getElementById('callInfoClose').onclick = hide;
   document.getElementById('callInfoBackdrop').onclick = hide;
 }
-function hide() { document.getElementById('callInfoModal').hidden = true; }
+// Nothing to hide before inject() has put the card in: app.html's hash route opens the map while the page is still
+// parsing (the return from the location page), and a throw there stopped the rest of its script.
+function hide() { var m = document.getElementById('callInfoModal'); if (m) m.hidden = true; }
 
 // ---- card assembly ----
 // opts (all optional -- a section is simply omitted when the host page
