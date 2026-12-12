@@ -793,14 +793,10 @@ static esp_err_t log_not_found(httpd_req_t *req, httpd_err_code_t err)
 static void httpd_start_provisioning(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.lru_purge_enable = true;
-    // Default is 7 (4 usable client sockets after esp_http_server reserves 3)
-    // -- too tight for a phone browser, which opens several connections
-    // loading one page (doc + favicon + speculative preconnect). Raised
-    // alongside CONFIG_LWIP_MAX_SOCKETS (sdkconfig.defaults) with headroom
-    // left in that shared pool for mDNS/DHCP. Picked without an on-device
-    // heap reading -- TEST_PLAN.md Unverified.
-    cfg.max_open_sockets = 10;
+    // A full server closes only a connection that has gone quiet (http_worker_room_start()); its own purge only
+    // when that check could not be had.
+    cfg.lru_purge_enable = !http_worker_room_ready();
+    cfg.max_open_sockets = HTTP_OPEN_SOCKETS;
     // Match the compile-time pairing slot table (pairing_http_cap.h).
     cfg.max_uri_handlers = PAIRING_HTTP_MAX_ROUTES_AP;
     // Crashed with a stack overflow in the field 2026-09-20 without this, when
@@ -814,6 +810,7 @@ static void httpd_start_provisioning(void)
         ESP_LOGE(TAG, "httpd_start failed");
         return;
     }
+    http_worker_room_start(s_httpd);
     static const httpd_uri_t form = {
         .uri = "/", .method = HTTP_GET, .handler = get_form,
     };
@@ -976,11 +973,10 @@ static esp_err_t post_ap_mode(httpd_req_t *req)
 static void httpd_start_status(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.lru_purge_enable = true;
-    // See the matching comment in httpd_start_provisioning(): default 7
-    // (4 usable) is too tight for a real browser session. TEST_PLAN.md
-    // Unverified -- no on-device heap reading behind this number yet.
-    cfg.max_open_sockets = 10;
+    // A full server closes only a connection that has gone quiet (http_worker_room_start()); its own purge only
+    // when that check could not be had.
+    cfg.lru_purge_enable = !http_worker_room_ready();
+    cfg.max_open_sockets = HTTP_OPEN_SOCKETS;
     // Capacity tracks pairing_http_cap.h (station sum). The handlers need
     // headroom above the IDF default 4 KB stack: the bundle API's, since
     // deleted, blew it (manifest + mbedtls + VFS). Not measured without them,
@@ -994,6 +990,7 @@ static void httpd_start_status(void)
         ESP_LOGE(TAG, "httpd_start failed");
         return;
     }
+    http_worker_room_start(s_httpd);
     static const httpd_uri_t root = {
         .uri = "/", .method = HTTP_GET, .handler = get_root_redirect,
     };

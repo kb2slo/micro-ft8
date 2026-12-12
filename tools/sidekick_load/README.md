@@ -19,6 +19,18 @@ One run, per build:
 same image gave 46,664 and 23,344 bytes, a wider spread than any difference between builds. The load is far
 heavier than an operator's (nine page loads a minute), so a low under 40 KB here is not a station's.
 
+## A cold load beside open pages
+
+`cold_load.js` opens the app as a new phone does, with nothing cached, while other paired pages have it open:
+two pages, each reloaded and left polling for 8 s before every cold load, then the cold load, counted failed
+when any of its requests fails or the page throws. Run it with no other client on the station:
+
+* `TOKEN_FILE=webapp/tools/.sidekick_token node tools/sidekick_load/cold_load.js <sidekick> 20 2`
+
+The bar is none failed ([sidekick.md](../../docs/architecture/sidekick.md), **Tasks and cores**, a full server
+closes only a quiet connection). On 2026-12-12 (sidekick `3c358f7`, from a laptop on the same WiFi) 10 of 10
+failed: each lost one to four scripts to `ERR_CONNECTION_RESET` and the page never started.
+
 ## A slow client
 
 `slow_client.py` takes its reply slowly, as a phone in WiFi power save does: a small receive buffer, a
