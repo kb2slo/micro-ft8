@@ -58,6 +58,8 @@ bool host_link_factory_reset(bool logs, char *why, size_t why_len);
 bool host_link_host_hello(uint8_t *proto_out, char *version_out, uint32_t *age_ms_out);
 // A main board is linked while its HELLO, sent every 5 s, is no older than this: three missed.
 #define HOST_LINK_HELLO_FRESH_MS 16000u
+// A main board is there: its last HELLO no older than HOST_LINK_HELLO_FRESH_MS.
+bool host_link_linked(void);
 
 // Tells the main board an update is running (true: it stops transmitting, ends its queue and keys
 // nothing) or is over (false). Sent and not waited on: "on" is said again while an update runs,

@@ -100,12 +100,6 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-static bool host_linked(void)
-{
-    uint32_t age = 0;
-    return host_link_host_hello(NULL, NULL, &age) && age < HOST_LINK_HELLO_FRESH_MS;
-}
-
 static void set_got(uint32_t got)
 {
     lock();
@@ -621,7 +615,7 @@ static esp_err_t get_status(httpd_req_t *req)
     if (!fw_version_ok(host_version)) {
         host_version[0] = '\0';
     }
-    const bool linked = host_linked();
+    const bool linked = host_link_linked();
     char       plan[FW_PLAN_MAX * 96] = "";
     char       body[896];
     lock();
@@ -675,7 +669,7 @@ static esp_err_t post_start(httpd_req_t *req)
     const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
 
     lock();
-    const bool      linked = host_linked();
+    const bool      linked = host_link_linked();
     const fw_gate_t gate = {
         .online = wifi_prov_is_online(),
         .busy = state_busy(s_st.state),
