@@ -118,7 +118,8 @@ void gw_probe_tick(void)
 {
     const bool station = !wifi_prov_ap_active();
     const bool online = wifi_prov_is_online();
-    if (station && online && s_ticks % PROBE_EVERY_S == 0) {
+    const bool probed = station && online && s_ticks % PROBE_EVERY_S == 0;
+    if (probed) {
         struct tcpip_api_call_data call;
         tcpip_api_call(send_on_lwip, &call);
     }
@@ -134,19 +135,26 @@ void gw_probe_tick(void)
         .station = station,
         .online = online,
         .busy = fw_update_busy() || fw_update_on_trial(),
+        .probed = probed,
         .replied = replied,
+        .uptime_s = (uint32_t)(esp_timer_get_time() / 1000000),
     };
     char line[64];
     switch (net_watch_step(&s_watch, &in)) {
     case NET_WATCH_REJOIN:
         s_rejoins++;
-        snprintf(line, sizeof(line), "SK gateway quiet %d s: rejoining", NET_WATCH_REJOIN_S);
+        if (gw_probe_quiet_s() >= NET_WATCH_REJOIN_S) {
+            snprintf(line, sizeof(line), "SK gateway quiet %d s: rejoining", NET_WATCH_REJOIN_S);
+        } else {
+            snprintf(line, sizeof(line), "SK gateway answers %d or fewer of %d: rejoining", NET_WATCH_FEW,
+                     NET_WATCH_WINDOW);
+        }
         ESP_LOGW(TAG, "%s", line);
         host_link_log(line);
         wifi_prov_rejoin();
         break;
     case NET_WATCH_RESTART:
-        ESP_LOGE(TAG, "gateway quiet %d s after the rejoin: restarting", NET_WATCH_RESTART_S);
+        ESP_LOGE(TAG, "gateway still not answering after the rejoin: restarting");
         s_mark = MARK_MAGIC;
         s_restarts++;
         esp_restart();
