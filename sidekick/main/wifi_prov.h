@@ -115,6 +115,12 @@ typedef struct {
 } wifi_prov_link_strs_t;
 void wifi_prov_link_strs(wifi_prov_link_strs_t *out);
 
+// The joined network's gateway, as a network-order IPv4 address. False while not joined or with none.
+bool wifi_prov_gateway(uint32_t *out);
+// Leaves the access point; the join's own handler then joins again, as after any loss. For the watch that
+// finds nothing the sidekick sends is leaving (gw_probe.c). Nothing while not joined.
+void wifi_prov_rejoin(void);
+
 // Hostname the sidekick answers to over mDNS, in both AP and station mode:
 // http://micro-ft8.local/ . Without it the operator has to read an IP off a
 // serial console -- which is precisely the console the finished product will

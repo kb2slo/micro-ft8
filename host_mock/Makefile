@@ -604,6 +604,22 @@ mem_relief_clean:
 	rm -f $(MEM_RELIEF_OBJ) $(MEM_RELIEF_TARGET)
 .PHONY: mem_relief_clean
 
+# When the sidekick decides nothing it sends is leaving. Its whole build is this block, `all` and `clean`
+# included.
+NET_WATCH_TARGET = host_test_net_watch
+NET_WATCH_OBJ = net_watch.o test_net_watch.o
+all: $(NET_WATCH_TARGET)
+net_watch.o: ../sidekick/main/net_watch.c
+	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
+test_net_watch.o: test_net_watch.cpp
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(NET_WATCH_TARGET): $(NET_WATCH_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: net_watch_clean
+net_watch_clean:
+	rm -f $(NET_WATCH_OBJ) $(NET_WATCH_TARGET)
+.PHONY: net_watch_clean
+
 # The heard ring. Its whole build is this block, `all` and `clean` included.
 HEARD_RING_TARGET = host_test_heard_ring
 HEARD_RING_OBJ = heard_ring.o test_heard_ring.o
