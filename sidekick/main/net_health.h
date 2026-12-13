@@ -32,5 +32,13 @@ net_tcp_t net_health_last(void);
 uint32_t  net_health_held_peak(void);
 uint32_t  net_health_backlog_peak(void);
 
+// From the main loop, while allocations are failing (mem_watch.h): on lwIP's thread, resets every connection
+// mem_relief_sheds() names (mem_relief.h): closed, no socket holding it, bytes still unsent or unacknowledged,
+// and already retransmitting. Returns how many. lwIP itself takes closing connections back, oldest first, but
+// only when its slots run out (tcp_alloc()), not its memory.
+uint32_t net_health_shed(void);
+// Connections reset that way since boot.
+uint32_t net_health_shed_total(void);
+
 // `tcp=<used>/<max> held=.. syn=.. est=.. cw=.. fin=.. tw=.. bk=<n>/<of> peak=<held>/<backlog>`, for the alive line.
 void net_health_str(char *out, size_t cap);

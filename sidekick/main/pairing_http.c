@@ -216,10 +216,11 @@ static esp_err_t dispatch(httpd_req_t *req)
     // Anything run here holds every other request and every new connection while it runs: log a slow one,
     // and count it toward what the held check (http_worker_watch()) reports.
     const esp_err_t err = route->handler(req);
-    http_worker_send_end(fd);
+    const bool cut = http_worker_send_end(fd);
     http_worker_note_slow(req, t0);
     http_worker_note_inline(req, (esp_timer_get_time() - t0) / 1000);
-    return err;
+    // A reply cut at its deadline closes its connection, as a handler that fails does, whatever this one returned.
+    return cut ? ESP_FAIL : err;
 }
 
 static esp_err_t route_register(httpd_handle_t server, const httpd_uri_t *uri, pairing_policy_t policy,

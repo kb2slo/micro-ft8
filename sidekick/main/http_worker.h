@@ -39,7 +39,7 @@ typedef enum {
 #define HTTP_SENDERS 3
 #define HTTP_FILE_SENDERS 2
 
-// How long one reply may take to send, from its first byte, before its connection is closed: without it a
+// How long one reply may take to send, from its first byte, before its connection is reset: without it a
 // client that keeps taking a few bytes holds its task for as long as it likes: the server sends again after
 // every partial send, so the socket's own send timeout ends a reply only when nothing moves at all
 // (tools/sidekick_load/README.md, A slow client).
@@ -84,9 +84,11 @@ int http_worker_sender_index(void);
 // The web server's open_fn: gives each new connection the send that keeps HTTP_SEND_DEADLINE_MS.
 esp_err_t http_worker_session_open(httpd_handle_t hd, int sockfd);
 // A request on `sockfd` begins (its deadline counts from its first byte sent) or ends (the socket's own send
-// timeout is put back). The dispatcher calls begin; whoever answers the request calls end.
+// timeout is put back). The dispatcher calls begin; whoever answers the request calls end, and when end
+// returns true the reply was cut at its deadline and the caller has the connection closed: the client holds
+// part of a reply, and the close resets the connection, so lwIP drops the rest at once.
 void http_worker_send_begin(int sockfd);
-void http_worker_send_end(int sockfd);
+bool http_worker_send_end(int sockfd);
 // Replies cut at their deadline since boot.
 uint32_t http_worker_send_cuts(void);
 
