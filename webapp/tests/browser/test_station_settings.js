@@ -118,14 +118,21 @@ run(async (st) => {
     body: '<app_qrzlog_logid:0><qrzcom_qso_upload_status:0>' });
   await C.evaluate(() => { showView('log'); return ConfigUi.loadConfig().catch(() => {}); });
   await until(() => C.evaluate(() => QrzUi.qrz.phase === 'idle'), 10000);
+  // The tap is made in the page, in the same turn as the read: a paired browser that sends the QSO a moment
+  // later takes the row back to Up to date, which is not a button, and a tap from here then waited on a row
+  // that would never take one (CI, 2026-12-13, twice).
   const asksToPair = await until(async () => {
     await unmark();
-    await C.evaluate(() => { QrzUi.qrz.result = null; return QrzUi.qrzRun(false, true); });
-    return (await C.textContent('#qrzRowText')) === 'Pair this browser to reach QRZ';
+    return C.evaluate(async () => {
+      QrzUi.qrz.result = null;
+      await QrzUi.qrzRun(false, true);
+      if (document.getElementById('qrzRowText').textContent !== 'Pair this browser to reach QRZ') return false;
+      document.getElementById('qrzRow').click();
+      return true;
+    });
   }, 15000);
   check('C\'s row asks to pair', asksToPair, await C.textContent('#qrzRowText'));
   check('C made no relay call', C.relayCalls.length === 0, C.relayCalls);
-  await C.click('#qrzRow');
   check('a tap on it opens Pairing', await until(() => C.isVisible('#setp-pairing'), 2000));
 
   // B changes the key: sending by itself goes off again, and A follows and reads the new one whole.
