@@ -45,6 +45,9 @@ static void room_create(void);
 // The server's own send timeout (HTTPD_DEFAULT_CONFIG()'s send_wait_timeout, which wifi_prov.c keeps), put back
 // on a socket after a request whose deadline shortened it.
 #define SERVER_SEND_WAIT_MS 5000
+// A send that timed out this close to its reply's deadline has used it up: lwIP's wait is in ticks, so it can
+// run out a few milliseconds short of what was asked.
+#define SEND_DEADLINE_SLACK_MS 100
 
 typedef struct {
     httpd_req_t   *req;
@@ -134,8 +137,13 @@ static void answer_busy(httpd_req_t *copy)
     httpd_resp_set_status(copy, "503 Service Unavailable");
     httpd_resp_set_type(copy, "application/json");
     httpd_resp_sendstr(copy, "{\"ok\":false,\"why\":\"sidekick busy\"}");
-    http_worker_send_end(httpd_req_to_sockfd(copy));
+    httpd_handle_t hd = copy->handle;
+    const int fd = httpd_req_to_sockfd(copy);
+    const bool cut = http_worker_send_end(fd);
     httpd_req_async_handler_complete(copy);
+    if (cut) {
+        httpd_sess_trigger_close(hd, fd);
+    }
 }
 
 // A file has been sent: the next one waiting takes its place in the senders' queue, or there is one fewer.
@@ -162,12 +170,13 @@ static void run(work_t *w)
     http_worker_note_slow(w->req, w->t0_us);
     // Read before completing, which frees the request. A handler that fails has the server close the
     // connection when it runs on the server's task; here that is ours to ask for, after the socket is
-    // handed back, so the close cannot land on a session slot the server has reused.
+    // handed back, so the close cannot land on a session slot the server has reused. A reply cut at its
+    // deadline closes too, whatever its handler returned: the client has part of a reply.
     httpd_handle_t hd = w->req->handle;
     const int fd = httpd_req_to_sockfd(w->req);
-    http_worker_send_end(fd);
+    const bool cut = http_worker_send_end(fd);
     httpd_req_async_handler_complete(w->req);
-    if (err != ESP_OK) {
+    if (err != ESP_OK || cut) {
         httpd_sess_trigger_close(hd, fd);
     }
     if (w->file) {
@@ -244,7 +253,10 @@ esp_err_t http_worker_submit(http_worker_id_t id, httpd_req_t *req, http_worker_
         httpd_resp_set_status(req, "503 Service Unavailable");
         httpd_resp_set_type(req, "application/json");
         httpd_resp_sendstr(req, "{\"ok\":false,\"why\":\"sidekick busy\"}");
-        http_worker_send_end(httpd_req_to_sockfd(req));
+        const int fd = httpd_req_to_sockfd(req);
+        if (http_worker_send_end(fd)) {
+            httpd_sess_trigger_close(req->handle, fd);  // cut at its deadline: queued, so it lands after this request
+        }
         return ESP_OK;
     }
     work_t w = { .req = copy, .fn = fn, .t0_us = t0_us, .file = file && s_files_lock && s_files_wait };
@@ -387,9 +399,11 @@ uint32_t http_worker_held_peak_ms(void)
 // on whichever task answers it. One request is answered on a socket at a time (the server leaves a socket
 // alone while its async copy is out), so no lock. `armed` also marks the socket busy for the room check
 // (http_worker_room_start()), and `last_ms`, when it last received, sent or opened, is how quiet it is: 32 bits,
-// so a task reading it never sees half a write.
+// so a task reading it never sees half a write. `cut` is set when the reply passes its deadline and stays
+// until the request ends: nothing more of that reply is sent, and its connection is closed.
 typedef struct {
     volatile bool     armed;
+    volatile bool     cut;
     volatile int64_t  started_us;
     volatile uint32_t last_ms;
 } send_clock_t;
@@ -421,10 +435,29 @@ static void set_send_timeout(int fd, int64_t ms)
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
 
+// A reply has passed its deadline: counted and logged, once. Its client has not taken it in all that time,
+// and a plain close would keep what lwIP still holds for it through every retransmission, for minutes when
+// the client is gone, with the socket long closed (mem_relief.h). SO_LINGER at zero makes the close a reset,
+// which frees those bytes with the connection. It also keeps the close itself from
+// waiting on the server's task when there is no memory for a FIN (lwip_netconn_do_close_internal()). If the
+// option cannot be set, for want of memory, the close is the plain one.
+static void cut_reply(int fd, send_clock_t *c)
+{
+    c->cut = true;
+    s_send_cuts++;
+    const struct linger reset = { .l_onoff = 1, .l_linger = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+    char line[64];
+    snprintf(line, sizeof(line), "SK send cut at %d ms", HTTP_SEND_DEADLINE_MS);
+    host_link_log(line);
+}
+
 // esp_http_server's own send (httpd_default_send()), but no single send may run past the request's deadline:
 // the socket's timeout is cut to what is left before each one, and once nothing is left the send fails, which
 // ends the reply and closes the connection. lwIP returns what it wrote when the timeout passes, so a client
-// that takes a little at a time is cut within a send of its deadline.
+// that takes a little at a time is cut within a send of its deadline. Every later send of a cut reply fails at
+// once: a handler that sends in chunks and does not look at each result would otherwise wait the socket's
+// timeout again for every chunk left, 80 s for an events reply (2026-12-10 and 2026-12-12).
 static int deadline_send(httpd_handle_t hd, int fd, const char *buf, size_t len, int flags)
 {
     (void)hd;
@@ -432,27 +465,34 @@ static int deadline_send(httpd_handle_t hd, int fd, const char *buf, size_t len,
         return HTTPD_SOCK_ERR_INVALID;
     }
     send_clock_t *c = send_clock(fd);
-    if (c && c->armed) {
+    if (c && c->cut) {
+        return HTTPD_SOCK_ERR_FAIL;
+    }
+    const bool timed = c && c->armed;
+    if (timed) {
         const int64_t now = esp_timer_get_time();
         if (!c->started_us) {
             c->started_us = now;
         }
         const int64_t left_ms = HTTP_SEND_DEADLINE_MS - (now - c->started_us) / 1000;
         if (left_ms <= 0) {
-            c->armed = false;  // one line a reply
-            s_send_cuts++;
-            char line[64];
-            snprintf(line, sizeof(line), "SK send cut at %d ms", HTTP_SEND_DEADLINE_MS);
-            host_link_log(line);
+            cut_reply(fd, c);
             return HTTPD_SOCK_ERR_FAIL;
         }
         set_send_timeout(fd, left_ms);
     }
     const int ret = send(fd, buf, len, flags);
+    const int err = errno;  // before anything below can change it
     stamp(c);
     if (ret < 0) {
-        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? HTTPD_SOCK_ERR_TIMEOUT
-                                                                            : HTTPD_SOCK_ERR_FAIL;
+        const bool timed_out = err == EAGAIN || err == EWOULDBLOCK;
+        const int64_t spent_ms = timed ? (esp_timer_get_time() - c->started_us) / 1000 : 0;
+        if (timed && timed_out && spent_ms + SEND_DEADLINE_SLACK_MS >= HTTP_SEND_DEADLINE_MS) {
+            // The wait that just ran out was the last of the deadline, and the handler may not send again.
+            cut_reply(fd, c);
+            return HTTPD_SOCK_ERR_FAIL;
+        }
+        return (timed_out || err == EINTR) ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
     }
     return ret;
 }
@@ -478,6 +518,7 @@ esp_err_t http_worker_session_open(httpd_handle_t hd, int sockfd)
     send_clock_t *c = send_clock(sockfd);
     if (c) {
         c->armed = false;
+        c->cut = false;
         c->started_us = 0;
     }
     stamp(c);
@@ -492,23 +533,27 @@ void http_worker_send_begin(int sockfd)
     send_clock_t *c = send_clock(sockfd);
     if (c) {
         c->started_us = 0;
+        c->cut = false;
         c->armed = true;
     }
     stamp(c);
 }
 
-void http_worker_send_end(int sockfd)
+bool http_worker_send_end(int sockfd)
 {
     send_clock_t *c = send_clock(sockfd);
     if (c && c->started_us) {
         // The next request on this connection starts from the server's own send timeout, not what was left.
         set_send_timeout(sockfd, SERVER_SEND_WAIT_MS);
     }
+    const bool cut = c && c->cut;
     if (c) {
         c->armed = false;
+        c->cut = false;
         c->started_us = 0;
     }
     stamp(c);
+    return cut;
 }
 
 uint32_t http_worker_send_cuts(void)

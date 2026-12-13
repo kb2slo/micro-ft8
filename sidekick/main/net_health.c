@@ -12,6 +12,7 @@
 #include "lwip/tcpip.h"
 
 #include "host_link.h"
+#include "mem_relief.h"
 #include "net_health.h"
 #include "porta_proto.h"
 
@@ -88,6 +89,53 @@ void net_health_sample(void)
         host_link_log(line);
     }
     s_full_logged = full;
+}
+
+typedef struct {
+    struct tcpip_api_call_data call;  // first: lwIP hands back this pointer
+    uint32_t shed;
+} shed_call_t;
+
+static uint32_t s_shed_total;
+
+static err_t shed_on_lwip(struct tcpip_api_call_data *call)
+{
+    shed_call_t *s = (shed_call_t *)call;
+    struct tcp_pcb *next;
+    for (struct tcp_pcb *p = tcp_active_pcbs; p; p = next) {
+        next = p->next;  // tcp_abort() frees p
+        const mem_relief_conn_t c = {
+            .closing = p->state == FIN_WAIT_1 || p->state == FIN_WAIT_2 || p->state == CLOSING || p->state == LAST_ACK,
+            // A socket closing its connection clears the argument lwIP hands its callbacks
+            // (lwip_netconn_do_close_internal()): none left means no socket holds it.
+            .owned = p->callback_arg != NULL,
+            .has_data = p->unsent != NULL || p->unacked != NULL,
+            .retries = p->nrtx,
+        };
+        if (mem_relief_sheds(&c)) {
+            // With a reset, so a client still there learns its reply is not coming. The reset is a segment
+            // itself, and is simply not sent if there is no memory for it.
+            tcp_abort(p);
+            s->shed++;
+        }
+    }
+    return ERR_OK;
+}
+
+uint32_t net_health_shed(void)
+{
+    shed_call_t s;
+    memset(&s, 0, sizeof(s));
+    if (tcpip_api_call(shed_on_lwip, &s.call) != ERR_OK) {
+        return 0;
+    }
+    s_shed_total += s.shed;
+    return s.shed;
+}
+
+uint32_t net_health_shed_total(void)
+{
+    return s_shed_total;
 }
 
 net_tcp_t net_health_last(void)

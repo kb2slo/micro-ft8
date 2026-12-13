@@ -15,6 +15,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "http_worker.h"
+#include "mem_watch.h"
 #include "url_query.h"
 #include "net_health.h"
 #include "pairing_http.h"
@@ -413,10 +414,13 @@ void host_link_health(char *out, size_t cap)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const uint32_t seq = s_next_seq;
     xSemaphoreGive(s_lock);
-    snprintf(out, cap, "heap=%u min=%u big=%u seq=%" PRIu32 " gaps=%" PRIu32 " rx_ok=%" PRIu32 " crc=%" PRIu32,
+    snprintf(out, cap,
+             "heap=%u min=%u big=%u dma=%u/%u seq=%" PRIu32 " gaps=%" PRIu32 " rx_ok=%" PRIu32 " crc=%" PRIu32,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), seq, s_ring_gap_events,
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA), seq, s_ring_gap_events,
              s_rx_dec.frames_ok, s_rx_dec.crc_errors);
 }
 
@@ -496,6 +500,11 @@ static void config_json_stop_locked(void)
 //   sk_ring_gaps / sk_config_retries  the browser-facing side of this file
 //   sk_heap_free / sk_heap_min / sk_heap_largest  internal heap now, its lowest since boot, and the
 //                                 largest free block, in bytes: what the ring and the sockets can afford
+//   sk_heap_dma_free / sk_heap_dma_largest  the part of it a DMA buffer can come from, and its largest
+//                                 block: the internal heap includes 8 KB of RTC memory that is not
+//   sk_alloc_fails / sk_alloc_fail_size / sk_alloc_fail_caps  allocations that failed since boot, and the
+//                                 last one's bytes and MALLOC_CAP_* bits in hex (mem_watch.h)
+//   sk_tcp_shed                   closed connections reset to get their memory back (net_health.h)
 static size_t sidekick_facts_json(char *out, size_t cap)
 {
     // The main board's build and protocol, from its HELLO: empty and 0 until one arrives (a main
@@ -507,7 +516,7 @@ static size_t sidekick_facts_json(char *out, size_t cap)
     const bool linked = host_link_host_hello(&proto, host_version, &hello_age) && hello_age < HOST_LINK_HELLO_FRESH_MS;
     snprintf(host_proto, sizeof(host_proto), "%u", (unsigned)proto);
     snprintf(sk_proto, sizeof(sk_proto), "%u", (unsigned)PORTA_PROTO_VERSION);
-    char num[17][12];
+    char num[23][12];
     snprintf(num[0], sizeof(num[0]), "%" PRIu32, s_rx_dec.crc_errors);
     snprintf(num[1], sizeof(num[1]), "%" PRIu32, s_rx_dec.frames_ok);
     snprintf(num[2], sizeof(num[2]), "%" PRIu32, s_ring_gap_events);
@@ -528,6 +537,12 @@ static size_t sidekick_facts_json(char *out, size_t cap)
     snprintf(num[14], sizeof(num[14]), "%" PRIu32, http_worker_stack_free(HTTP_WORKER_SENDERS));
     snprintf(num[15], sizeof(num[15]), "%" PRIu32, http_worker_send_cuts());
     snprintf(num[16], sizeof(num[16]), "%" PRIu32, http_worker_queue_peak(HTTP_WORKER_FILES));
+    snprintf(num[17], sizeof(num[17]), "%u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
+    snprintf(num[18], sizeof(num[18]), "%u", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    snprintf(num[19], sizeof(num[19]), "%" PRIu32, mem_watch_fails());
+    snprintf(num[20], sizeof(num[20]), "%" PRIu32, mem_watch_fail_size());
+    snprintf(num[21], sizeof(num[21]), "%" PRIx32, mem_watch_fail_caps());
+    snprintf(num[22], sizeof(num[22]), "%" PRIu32, net_health_shed_total());
     wifi_prov_link_strs_t wifi;
     wifi_prov_link_strs(&wifi);
     const struct {
@@ -541,6 +556,12 @@ static size_t sidekick_facts_json(char *out, size_t cap)
         { "sk_heap_free", num[4] },
         { "sk_heap_min", num[5] },
         { "sk_heap_largest", num[6] },
+        { "sk_heap_dma_free", num[17] },
+        { "sk_heap_dma_largest", num[18] },
+        { "sk_alloc_fails", num[19] },
+        { "sk_alloc_fail_size", num[20] },
+        { "sk_alloc_fail_caps", num[21] },
+        { "sk_tcp_shed", num[22] },
         { "sk_tcp_used", num[7] },
         { "sk_tcp_held", num[11] },
         { "sk_tcp_held_peak", num[8] },
@@ -597,7 +618,7 @@ static esp_err_t send_config_reply(httpd_req_t *req, const char *why)
 {
     // Static: config replies are served by the main-board worker (http_worker.h),
     // one at a time, and its stack is better spent elsewhere.
-    static char facts[1024];
+    static char facts[1280];
     static char esc[PORTA_EVENT_TEXT_MAX * 6 + 1];
     static char head[sizeof(esc) + 32];
     static char body[CONFIG_JSON_MAX];

@@ -16,6 +16,7 @@
 #include "fw_update.h"
 #include "host_link.h"
 #include "http_worker.h"
+#include "mem_watch.h"
 #include "net_health.h"
 #include "pairing_http.h"
 #include "tx_stall.h"
@@ -210,6 +211,8 @@ static void heap_low_check(void)
 void app_main(void)
 {
     ESP_LOGI(TAG, MICROFT8_APP_NAME " sidekick booting (IDF %s)", esp_get_idf_version());
+    // First, so an allocation that fails while anything below starts is counted.
+    mem_watch_start();
 
     // Beacon first, WiFi second. The PORTA companion link is what the main board
     // depends on; a sidekick that cannot reach WiFi is degraded, not broken,
@@ -247,24 +250,27 @@ void app_main(void)
         http_worker_watch(wifi_prov_httpd());
         heap_low_check();
         tx_stall_tick();
+        mem_watch_tick();
         if (heartbeat % 5 == 0) {
             // With the link's and the network's health: on the console, out of band, so a stalled web server
             // still shows (docs/architecture/sidekick.md, Tasks and cores).
-            char health[128];
+            char health[160];
             char net[128];
+            char mem[64];
             host_link_health(health, sizeof(health));
             net_health_str(net, sizeof(net));
+            mem_watch_str(mem, sizeof(mem));
             wifi_prov_link_strs_t wifi;
             wifi_prov_link_strs(&wifi);
             ESP_LOGI(TAG,
                      "alive: %" PRIu32 " wifi=%s rssi=%s ch=%s ap=%s %s %s held=%" PRIu32 " wq=%" PRIu32
-                     " wstack=%" PRIu32 " sq=%" PRIu32 " sstack=%" PRIu32 " cuts=%" PRIu32,
+                     " wstack=%" PRIu32 " sq=%" PRIu32 " sstack=%" PRIu32 " cuts=%" PRIu32 " %s",
                      heartbeat / 5, wifi_prov_is_online() ? "up" : (wifi_prov_ap_active() ? "ap" : "down"),
                      wifi.rssi[0] ? wifi.rssi : "-", wifi.channel[0] ? wifi.channel : "-",
                      wifi.bssid[0] ? wifi.bssid : "-", health,
                      net, http_worker_held_peak_ms(), http_worker_queue_peak(HTTP_WORKER_MAIN_BOARD),
                      http_worker_stack_free(HTTP_WORKER_MAIN_BOARD), http_worker_queue_peak(HTTP_WORKER_SENDERS),
-                     http_worker_stack_free(HTTP_WORKER_SENDERS), http_worker_send_cuts());
+                     http_worker_stack_free(HTTP_WORKER_SENDERS), http_worker_send_cuts(), mem);
         }
         ++heartbeat;
         vTaskDelay(pdMS_TO_TICKS(LOOP_TICK_MS));

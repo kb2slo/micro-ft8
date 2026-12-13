@@ -588,6 +588,22 @@ http_room_clean:
 	rm -f $(HTTP_ROOM_OBJ) $(HTTP_ROOM_TARGET)
 .PHONY: http_room_clean
 
+# Which connections the sidekick resets when an allocation fails. Its whole build is this block, `all` and
+# `clean` included.
+MEM_RELIEF_TARGET = host_test_mem_relief
+MEM_RELIEF_OBJ = mem_relief.o test_mem_relief.o
+all: $(MEM_RELIEF_TARGET)
+mem_relief.o: ../sidekick/main/mem_relief.c
+	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
+test_mem_relief.o: test_mem_relief.cpp
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(MEM_RELIEF_TARGET): $(MEM_RELIEF_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: mem_relief_clean
+mem_relief_clean:
+	rm -f $(MEM_RELIEF_OBJ) $(MEM_RELIEF_TARGET)
+.PHONY: mem_relief_clean
+
 # The heard ring. Its whole build is this block, `all` and `clean` included.
 HEARD_RING_TARGET = host_test_heard_ring
 HEARD_RING_OBJ = heard_ring.o test_heard_ring.o
