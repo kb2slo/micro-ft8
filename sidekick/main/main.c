@@ -18,6 +18,7 @@
 #include "http_worker.h"
 #include "net_health.h"
 #include "pairing_http.h"
+#include "tx_stall.h"
 #include "app_name.h"
 #include "porta_proto.h"
 #include "wifi_prov.h"
@@ -245,6 +246,7 @@ void app_main(void)
         wifi_prov_weak_link_tick();
         http_worker_watch(wifi_prov_httpd());
         heap_low_check();
+        tx_stall_tick();
         if (heartbeat % 5 == 0) {
             // With the link's and the network's health: on the console, out of band, so a stalled web server
             // still shows (docs/architecture/sidekick.md, Tasks and cores).

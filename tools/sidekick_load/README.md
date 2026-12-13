@@ -45,6 +45,69 @@ slow client all six of its reads timed out at 10 s, and the sidekick logged `SK 
 and `SK httpd held over 30 s`. The slow client took 22,328 of the file's 53,055 bytes in 61 s: as long as it
 takes something, nothing ends its send, and `httpd` serves no one else.
 
+## Clients that never take their reply
+
+`hold_client.py` asks and reads nothing: N connections at a time, each with a small receive buffer, held open
+for HOLD seconds past the sidekick's 20 s send deadline. It shows what the sidekick does with a reply it had
+to cut: each line ends `reset` (the sidekick dropped the connection and its bytes), `closed`, or `open` (the
+sidekick still holds bytes for it). Run it beside the probe and the heap reader, with no other client on the
+station:
+
+* `python3 tools/sidekick_load/hold_client.py <sidekick> 180 12 /app.html 60`
+* `python3 tools/sidekick_load/probe.py <sidekick> 300 0.5 probe.log log.txt`
+* `python3 tools/sidekick_load/heap.py <sidekick> 5 heap.jsonl`
+
+Read `heap.jsonl` for the lowest `sk_heap_free` and how long after the hold ends it is back at rest, the
+probe for reads lost, and `log.txt` for `SK send cut` and `SK heap low`. The probe and the heap reader run two
+minutes past the hold, to see the recovery.
+
+It does not run the sidekick out of memory, and is not a test of that: the server's ten connections and its two
+file senders bound what clients can make it hold, and running out took a transmit stall, below. On 2026-12-12
+(sidekick `7afe963`, from a computer on the same network, the command above) the lowest free heap was 28,656
+bytes from 81.6 KB at rest, the TCP slots read 16 in use with 15 held, and 14 replies were cut. The probe got no
+answer for about 30 s of every minute while the connections were held, and its reads and the heap were back
+within 5 s of the hold's end. Of each round's twelve connections one read `reset` and eleven `open`: a minute
+on, the sidekick had still not let go of a reply it cut at 20 s.
+
+## A transmit stall on demand
+
+`tx_stall.py` asks the sidekick to drop everything it sends for a number of seconds (1 to 300), which is the
+fault of 2026-12-10 and 2026-12-12 as lwIP sees it ([sidekick.md](../../docs/architecture/sidekick.md),
+**Tasks and cores**, a transmit stall can be asked for). It needs the pairing token, as
+`webapp/tools/install_app.py` does, and the web app loses the station for that long: say so to whoever is
+operating. Start the probe and the heap reader first, as above, then:
+
+* `python3 tools/sidekick_load/tx_stall.py <sidekick> 120 200`
+
+The last number is a frame size: only frames longer than that are dropped, so handshakes and acknowledgements
+still leave, connections go on opening, and each keeps a reply it cannot send. That is the one that piles
+connections up. Without it every frame is dropped, no new connection can open, and little is held.
+
+* `python3 tools/sidekick_load/tx_stall.py <sidekick> 60 1514 1024`
+
+A fourth number also holds the heap down: for the stall's length the memory transmit buffers come from is
+taken until that many bytes of it are free. With 1514 before it no frame is dropped, so what is left is the
+shortage alone: a frame leaves only if the WiFi driver can find a buffer for it. The console reads
+`SK heap held: <n> B taken, <n> B left`, and at the end `SK tx stall ended, <n> dropped, <n> B given back`.
+
+Nothing can be read during a stall. Record the sidekick's console through it
+(`python3 tools/p4_console.py <its port> console.jsonl`): its `alive` line every 5 s has the heap and the
+connections by state. Afterwards `log.txt` has `SK tx stall ended, <n> frames dropped`, and the probe shows how
+long after that its reads came back.
+
+On 2026-12-12 (sidekick `b79029f` with this, two paired pages open in Chrome, the probe at 0.2 s, 120 s each):
+
+| Stall | Free heap during it | TCP slots | Closed and holding (`fin`) | Replies cut | Back at rest |
+|---|---|---|---|---|---|
+| every frame | 42 KB, from 69 KB | 16 of 16, 8 open | 1 to 3 | 2 | n/a: see below |
+| over 200 B | 27 to 35 KB, median 31 | 16 of 16 | median 7, most 9 | 10 | 72 KB in 22 s, 79 KB in 87 s |
+| over 200 B, again | 25 to 30 KB, median 28 | 16 of 16 | median 7, most 10 | 10 | 69 KB in 10 s, 78 KB in 35 s |
+
+The probe's reads came back within 2 s of each stall's end. Neither kind ran the heap out or outlasted its
+stall: lwIP's 16 connections bound what a stall alone can hold. 78 s after the first stall ended, with none
+asked for, the sidekick logged nothing for 6 s, then took a burst of the pages' and the probe's requests at
+once and its lowest free heap fell to 4,660 bytes for a moment (`SK heap low 4660 free 55836`).
+
 ## Overnight
 
 `overnight.sh` is a practical worst case for hours: two app pages left open and reloaded every 5 minutes,
