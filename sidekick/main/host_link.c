@@ -17,6 +17,7 @@
 #include "http_worker.h"
 #include "mem_watch.h"
 #include "url_query.h"
+#include "gw_probe.h"
 #include "net_health.h"
 #include "pairing_http.h"
 #include "pairing_http_cap.h"
@@ -516,7 +517,7 @@ static size_t sidekick_facts_json(char *out, size_t cap)
     const bool linked = host_link_host_hello(&proto, host_version, &hello_age) && hello_age < HOST_LINK_HELLO_FRESH_MS;
     snprintf(host_proto, sizeof(host_proto), "%u", (unsigned)proto);
     snprintf(sk_proto, sizeof(sk_proto), "%u", (unsigned)PORTA_PROTO_VERSION);
-    char num[23][12];
+    char num[26][12];
     snprintf(num[0], sizeof(num[0]), "%" PRIu32, s_rx_dec.crc_errors);
     snprintf(num[1], sizeof(num[1]), "%" PRIu32, s_rx_dec.frames_ok);
     snprintf(num[2], sizeof(num[2]), "%" PRIu32, s_ring_gap_events);
@@ -543,6 +544,9 @@ static size_t sidekick_facts_json(char *out, size_t cap)
     snprintf(num[20], sizeof(num[20]), "%" PRIu32, mem_watch_fail_size());
     snprintf(num[21], sizeof(num[21]), "%" PRIx32, mem_watch_fail_caps());
     snprintf(num[22], sizeof(num[22]), "%" PRIu32, net_health_shed_total());
+    snprintf(num[23], sizeof(num[23]), "%" PRId32, gw_probe_quiet_s());
+    snprintf(num[24], sizeof(num[24]), "%" PRIu32, gw_probe_rejoins());
+    snprintf(num[25], sizeof(num[25]), "%" PRIu32, gw_probe_restarts());
     wifi_prov_link_strs_t wifi;
     wifi_prov_link_strs(&wifi);
     const struct {
@@ -572,6 +576,9 @@ static size_t sidekick_facts_json(char *out, size_t cap)
         { "sk_send_stack_free", num[14] },
         { "sk_send_cuts", num[15] },
         { "sk_files_wait_peak", num[16] },
+        { "sk_gw_quiet_s", num[23] },
+        { "sk_net_rejoins", num[24] },
+        { "sk_net_restarts", num[25] },
         { "sk_wifi_mode", wifi_prov_ap_active() ? "ap" : "station" },
         { "sk_network_name", wifi_prov_network_name() },
         { "sk_ip", wifi_prov_ip_str() },

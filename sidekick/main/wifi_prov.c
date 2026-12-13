@@ -1239,6 +1239,23 @@ void wifi_prov_start(void)
 
 bool wifi_prov_is_online(void) { return s_online; }
 
+bool wifi_prov_gateway(uint32_t *out)
+{
+    esp_netif_ip_info_t ip;
+    if (!s_online || !s_netif_sta || esp_netif_get_ip_info(s_netif_sta, &ip) != ESP_OK || ip.gw.addr == 0) {
+        return false;
+    }
+    *out = ip.gw.addr;
+    return true;
+}
+
+void wifi_prov_rejoin(void)
+{
+    if (s_online) {
+        esp_wifi_disconnect();
+    }
+}
+
 // On a weak access point, every WIFI_MOVE_CHECK_S seconds: look for a stronger one of the same network, and
 // leave for it (wifi_move.h; docs/architecture/sidekick.md, The access point). Leaving is a disconnect: the
 // handler above rejoins, and the join takes the strongest (try_join()). Blocks for the scan, a few seconds,
