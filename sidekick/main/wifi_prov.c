@@ -27,6 +27,7 @@
 #include "app_name.h"
 #include "porta_proto.h"
 #include "fw_update.h"
+#include "tx_stall.h"
 #include "web_page.h"
 #include "wifi_move.h"
 #include "app_serve.h"
@@ -862,6 +863,7 @@ static void httpd_start_provisioning(void)
     // policy (pairing_http.h).
     host_link_register_uris(s_httpd);
     fw_update_register(s_httpd);
+    tx_stall_register(s_httpd);
     // Same error handler and static route station mode uses -- a missing
     // file 404s plainly, same in both modes now. B74 follow-up, 2026-09-21:
     // no more captive-portal redirect-on-miss here (removed with the rest of
@@ -1037,6 +1039,7 @@ static void httpd_start_status(void)
     // hide that at a call site instead of removing it.
     host_link_register_uris(s_httpd);
     fw_update_register(s_httpd);
+    tx_stall_register(s_httpd);
     // Static GET /* last so exact /api/... routes win.
     app_serve_register(s_httpd);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, log_not_found);
