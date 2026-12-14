@@ -345,8 +345,10 @@ async function fetchCallHeard(call, before) {
 }
 // Fills the card's heard section for `call` once the station answers: the label, a line and a trend per band and
 // mode, then a page of decodes and Show more while there are more. Touches the card only while it is still open
-// on the same call.
-function fillCallHeard(call) {
+// on the same call. `onGrid(grid)` is called once, with the first locator the rows show the call sending: the
+// station heard it though this browser may not have (asleep, or opened since), so the card must not say no grid
+// was seen above a list that shows one.
+function fillCallHeard(call, onGrid) {
   var shown = 0, cursor = 0, lastBand = null;
   function stillOpen() {
     var modal = document.getElementById('callInfoModal');
@@ -392,6 +394,8 @@ function fillCallHeard(call) {
       });
       shown += rows.length;
       if (rows.length) cursor = rows[rows.length - 1].s;
+      var sent = onGrid ? heardGrid(call, rows) : '';
+      if (sent) { learnGrid(call, sent); onGrid(sent); onGrid = null; }
       var old = document.getElementById('ciHeardMore');
       if (old) old.remove();
       if (rows.length && (j.more || j.cut) && shown < total) {
@@ -446,6 +450,37 @@ function learnGrid(call, grid) {
     cache[call] = { grid: grid.toUpperCase(), ts: Date.now() };
     localStorage.setItem('microft8_callsign_grids_v1', JSON.stringify(cache));
   } catch (e) { /* localStorage unavailable -- cache just stays cold */ }
+}
+
+// Many pairs in one write: the decode history is hundreds of rows at a wake, and a write each would parse and
+// store the whole cache that many times. `pairs` is oldest first, so the newest sighting of a call wins.
+function learnGrids(pairs) {
+  var good = (pairs || []).filter(function (p) { return p && p[0] && p[1] && gridToLatLon(p[1]); });
+  if (!good.length) return;
+  try {
+    var raw = localStorage.getItem('microft8_callsign_grids_v1');
+    var cache = raw ? (JSON.parse(raw) || {}) : {};
+    var now = Date.now();
+    good.forEach(function (p) { cache[p[0]] = { grid: p[1].toUpperCase(), ts: now }; });
+    localStorage.setItem('microft8_callsign_grids_v1', JSON.stringify(cache));
+  } catch (e) { /* localStorage unavailable -- cache just stays cold */ }
+}
+// The locator `call` sent in a message: its last word, when the word before it is the call ("CQ K1ABC FN42",
+// "CQ POTA K1ABC FN42", "W9XYZ K1ABC FN42"). '' for a report, RR73, or a message another station sent.
+function gridSentBy(call, text) {
+  var t = String(text || '').trim().toUpperCase().split(/\s+/).map(function (w) { return w.replace(/^<|>$/g, ''); });
+  if (t.length < 2) return '';
+  var last = t[t.length - 1];
+  if (last === 'RR73' || !/^[A-R]{2}[0-9]{2}$/.test(last)) return '';
+  return t[t.length - 2] === String(call || '').toUpperCase() ? last : '';
+}
+// The newest locator `call` sent among heard rows (newest first), '' for none.
+function heardGrid(call, rows) {
+  for (var i = 0; i < (rows || []).length; i++) {
+    var g = gridSentBy(call, rows[i].x);
+    if (g) return g;
+  }
+  return '';
 }
 
 // ---- CQ POTA / CQ SOTA heard here (operator-requested 2026-11-09) ----
@@ -808,6 +843,30 @@ function hide() { var m = document.getElementById('callInfoModal'); if (m) m.hid
 //   heardUs(call)     -> [{band, snr, t, count, grid}]: PSKReporter reports of this station hearing us
 //                        (PskrCore.heardBy(), docs/architecture/webapp.md, Who hears me); the section shows only
 //                        when there are some
+function gridRowHtml(grid, myGrid) {
+  var distBearing = (grid && myGrid) ? (function () {
+    var a = gridToLatLon(myGrid), b = gridToLatLon(grid);
+    if (!a || !b) return '';
+    var gc = greatCircle(a, b);
+    return fmtKmBearing(gc.km, gc.bearing);
+  })() : '';
+  return '<div class=ci-label>Grid square</div>' +
+    (grid
+      ? gridLink(grid) + (distBearing ? ' · ' + esc(distBearing) : '') +
+        ' <span style="color:GrayText;font-size:.75rem">(cached)</span>'
+      : 'No grid heard from this station yet');
+}
+// The country row for `grid`, filled when the lookup answers and the card is still open on `call`.
+function fillCountry(call, grid) {
+  locateGrid(grid).then(function (text) {
+    var modal = document.getElementById('callInfoModal');
+    var nameEl = document.getElementById('callInfoCallName');
+    var section = document.getElementById('ciCountry');
+    if (!section || modal.hidden || nameEl.textContent !== call) return;
+    section.innerHTML = '<div class=ci-label>Country / DXCC</div>' +
+      (text ? esc(text) : 'No country match for this grid square -- check QRZ below.');
+  });
+}
 async function show(call, opts) {
   if (!call) return;
   call = call.toUpperCase();
@@ -820,21 +879,9 @@ async function show(call, opts) {
     var reported = heardUs.filter(function (h) { return h.grid; })[0];
     if (reported) { learnGrid(call, reported.grid); grid = cachedGrid(call); }
   }
-  var distBearing = (grid && opts.myGrid) ? (function () {
-    var a = gridToLatLon(opts.myGrid), b = gridToLatLon(grid);
-    if (!a || !b) return '';
-    var gc = greatCircle(a, b);
-    return fmtKmBearing(gc.km, gc.bearing);
-  })() : '';
-
   document.getElementById('callInfoCallName').textContent = call;
   var body = '';
-  body += '<div class=ci-row><div class=ci-label>Grid square</div>' +
-    (grid
-      ? gridLink(grid) + (distBearing ? ' · ' + esc(distBearing) : '') +
-        ' <span style="color:GrayText;font-size:.75rem">(cached)</span>'
-      : 'Not seen sending a grid yet this session') +
-    '</div>';
+  body += '<div class=ci-row id=ciGrid>' + gridRowHtml(grid, opts.myGrid) + '</div>';
 
   if (opts.qsoLog) {
     body += '<div class=ci-row id=ciQsos><div class=ci-label>QSOs in log</div>' +
@@ -875,20 +922,16 @@ async function show(call, opts) {
   document.getElementById('callInfoQrz').href = qrzUrl(call);
   document.getElementById('callInfoModal').hidden = false;
   if (opts.qsoLog) fillCallQsos(call);
-  if (opts.heardLog) fillCallHeard(call);
-
-  if (grid) {
-    locateGrid(grid).then(function (text) {
-      var modal = document.getElementById('callInfoModal');
-      var nameEl = document.getElementById('callInfoCallName');
-      var section = document.getElementById('ciCountry');
-      // Still open, and still the same callsign -- same guard as the
-      // POTA/SOTA fill-in below, for the same reason.
-      if (!section || modal.hidden || nameEl.textContent !== call) return;
-      section.innerHTML = '<div class=ci-label>Country / DXCC</div>' +
-        (text ? esc(text) : 'No country match for this grid square -- check QRZ below.');
+  if (opts.heardLog) {
+    fillCallHeard(call, grid ? null : function (heard) {
+      var row = document.getElementById('ciGrid'), country = document.getElementById('ciCountry');
+      if (row) row.innerHTML = gridRowHtml(heard, opts.myGrid);
+      if (country) country.innerHTML = '<div class=ci-label>Country / DXCC</div><span style="color:GrayText">checking…</span>';
+      fillCountry(call, heard);
     });
   }
+
+  if (grid) fillCountry(call, grid);
 
   loadActiveSpots().then(function (rows) {
     var modal = document.getElementById('callInfoModal');
@@ -952,5 +995,5 @@ loadGeoData();
 window.CallInfo = { logSummaryText: logSummaryText, heardGroupText: heardGroupText, heardRowText: heardRowText,
   heardRowParts: heardRowParts, heardRowAge: heardRowAge,
   heardLabelText: heardLabelText, heardSparkSvg: heardSparkSvg, callSummaryText: callSummaryText, callQsoText: callQsoText,
-                    setDistUnit: setDistUnit, learnCq: learnCq, heardCqFor: heardCqFor, loadActiveSpots: loadActiveSpots, activeSpotFor: activeSpotFor, show: show, hide: hide, learnGrid: learnGrid, cachedGrid: cachedGrid, shortLocation: shortLocation, countryCode: countryCode, gridLink: gridLink, qrzUrl: qrzUrl };
+                    setDistUnit: setDistUnit, learnCq: learnCq, heardCqFor: heardCqFor, loadActiveSpots: loadActiveSpots, activeSpotFor: activeSpotFor, show: show, hide: hide, learnGrid: learnGrid, learnGrids: learnGrids, gridSentBy: gridSentBy, heardGrid: heardGrid, cachedGrid: cachedGrid, shortLocation: shortLocation, countryCode: countryCode, gridLink: gridLink, qrzUrl: qrzUrl };
 })();

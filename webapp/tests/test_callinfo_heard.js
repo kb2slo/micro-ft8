@@ -30,6 +30,22 @@ assert.strictEqual(C.heardGroupText(Object.assign({}, g, { first: 0, last: 0 }))
 assert.strictEqual(C.heardGroupText(Object.assign({}, g, { band: '' })),
   'FT8 ×40 · 14:02–16:41z · -7 dB now, median -12, best -3', 'a dial on no band: the mode alone');
 
+// The locator a call sent, for the card's grid when this browser never saw it arrive (bench, 2026-12-14: the card
+// read "not seen sending a grid" above a heard list with CQ K0TFW EN35 in it).
+assert.strictEqual(C.gridSentBy('K0TFW', 'CQ K0TFW EN35'), 'EN35');
+assert.strictEqual(C.gridSentBy('K0TFW', 'CQ POTA K0TFW EN35'), 'EN35', 'a CQ with a modifier');
+assert.strictEqual(C.gridSentBy('K0TFW', 'V31DL K0TFW EN35'), 'EN35', 'a reply with its grid');
+assert.strictEqual(C.gridSentBy('k0tfw', 'V31DL <K0TFW> EN35'), 'EN35', 'a hashed call, any case');
+assert.strictEqual(C.gridSentBy('V31DL', 'V31DL K0TFW EN35'), '', 'the grid is its sender\'s, not the station called');
+assert.strictEqual(C.gridSentBy('K0TFW', 'KB2SLO K0TFW -08'), '', 'a report');
+assert.strictEqual(C.gridSentBy('K0TFW', 'KB2SLO K0TFW RR73'), '', 'RR73 is shaped like a grid and is not one');
+assert.strictEqual(C.gridSentBy('K0TFW', 'CQ K0TFW'), '', 'a CQ with no grid');
+assert.strictEqual(C.gridSentBy('K0TFW', ''), '');
+assert.strictEqual(C.heardGrid('K0TFW', [{ x: 'KB2SLO K0TFW -08' }, { x: 'V31DL K0TFW -06' }, { x: 'CQ K0TFW EN35' },
+  { x: 'CQ K0TFW EN34' }]), 'EN35', 'the newest row that carries one');
+assert.strictEqual(C.heardGrid('K0TFW', [{ x: 'KB2SLO K0TFW -08' }]), '', 'none in these rows');
+assert.strictEqual(C.heardGrid('K0TFW', []), '');
+
 // A decode.
 const slot = Math.floor(t1641 / 15);
 assert.strictEqual(C.heardRowText({ s: 9, x: 'CQ K1ABC FN42', snr: -7, hz: 1500, si: slot, sl: 150, fq: 14074000 }),

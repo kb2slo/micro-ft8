@@ -377,6 +377,7 @@ async function loadOlderDecodes() {
       }
       if (!j || !j.ok || gen !== liveGen) return;
       var pageRows = j.decodes || [];
+      learnHistoryGrids(pageRows);
       if (j.since) olderSince = j.since;
       if (pageRows.length) olderBefore = pageRows[pageRows.length - 1].s;
       var last = !pageRows.length || !(j.more || j.cut) || j.lost;
@@ -491,6 +492,7 @@ async function fillDecodeHistory() {
       before = last.s;
       if (last.si && (last.si + 1) * (last.sl || 150) * 100 <= fromTs) break;
     }
+    learnHistoryGrids(rows);
     // The history goes on from the last row read, with every row read so far yet to sort: olderFromRows() keeps
     // only what is older than the live list, as it would had it read these pages itself.
     if (rows.length && !olderStarted() && !olderBefore) {

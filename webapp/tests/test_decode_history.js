@@ -46,6 +46,8 @@ function sandbox() {
     renderOlderMore() {},
     saveStateCache() { box.saves++; },
     decodeColorClass() { return ''; },
+    learned: [],
+    learnHistoryGrids(rows) { box.learned.push(rows.length); },
   };
   box.fetch = async (url) => {
     box.urls.push(url);
@@ -104,6 +106,7 @@ function heldSlot(box, si, n) {
     box.pages = [{ ok: true, decodes: ring.slice(0, 12), more: 1 }, { ok: true, decodes: ring.slice(12, 24), more: 0 }];
     await box.fillDecodeHistory();
     assert.deepStrictEqual(Array.from(box.urls), ['/api/heard?take=24', '/api/heard?take=24&before=13'], 'paged from the last row');
+    assert.deepStrictEqual(Array.from(box.learned), [24], 'every row read is offered to the callsign-grid cache, once');
     const sis = Array.from(box.decodeSlots, (sl) => sl.ts / 15000 - 1);
     assert.deepStrictEqual(sis, [111, 110, 109, 108, 107, 106, 105, 104], 'the two minutes before the newest, newest first');
     assert.strictEqual(box.decodeSlots[0][0].id > 0, true, 'the snapshot\'s slots kept as they were');

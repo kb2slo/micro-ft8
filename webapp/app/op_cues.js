@@ -250,14 +250,29 @@ function extractAllCallsigns(text) {
   return out;
 }
 
-function learnCallsignGrid(text) {
-  if (!text) return;
+// [call, grid] when a message carries its sender's grid, else null.
+function callsignGridOf(text) {
+  if (!text) return null;
   var tokens = text.trim().toUpperCase().split(/\s+/);
   var last = tokens[tokens.length - 1].replace(/^<|>$/g, '');
-  if (!GRID_TOKEN_RE.test(last) || NON_CALL_WORDS[last]) return;
+  if (!GRID_TOKEN_RE.test(last) || NON_CALL_WORDS[last]) return null;
   var call = extractSenderCall(text);
-  if (!call) return;
-  CallInfo.learnGrid(call, last); // validates the grid itself
+  return call ? [call, last] : null;
+}
+function learnCallsignGrid(text) {
+  var pair = callsignGridOf(text);
+  if (pair) CallInfo.learnGrid(pair[0], pair[1]); // validates the grid itself
+}
+// The same for the heard ring's rows (newest first), in one write: what the station decoded while this page was
+// asleep or not open teaches the cache as a live decode does, or a row with no grid of its own has no distance
+// and no place until its sender is heard again.
+function learnHistoryGrids(rows) {
+  var pairs = [];
+  for (var i = (rows || []).length - 1; i >= 0; i--) {
+    var pair = rows[i].tx ? null : callsignGridOf(rows[i].x);
+    if (pair) pairs.push(pair);
+  }
+  CallInfo.learnGrids(pairs);
 }
 
 // What ran as app.html's script loaded, run from there at the same place.
