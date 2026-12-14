@@ -35,6 +35,22 @@ run(async (st) => {
     return r.children.length === 3 && / Hz · /.test(r.title) && /^\d{2}:\d{2}:\d{2}z · /.test(r.title);
   }));
 
+  // The grid row above it: this page never saw the partner's grid arrive, and the station did.
+  const sent = await A.evaluate(async (c) => {
+    const j = await (await fetch('/api/heard?take=10&call=' + c)).json();
+    return CallInfo.heardGrid(c, j.decodes);
+  }, PARTNER);
+  check('the partner sent its grid among the newest ten heard', /^[A-R]{2}\d{2}$/.test(sent), sent);
+  await A.evaluate(() => CallInfo.hide());
+  await A.evaluate(() => localStorage.removeItem('microft8_callsign_grids_v1'));
+  await A.evaluate((c) => showCallInfo(c), PARTNER);
+  const gridRow = await until(async () => (await A.textContent('#ciGrid')).includes(sent), 10000);
+  check('the card takes the grid from what the station heard', gridRow, await A.textContent('#ciGrid'));
+  check('and keeps it for the decode rows', (await A.evaluate((c) => CallInfo.cachedGrid(c), PARTNER)) === sent);
+  check('the country row follows it', await until(async () => !/No grid square cached/.test(await A.textContent('#ciCountry')), 10000),
+    await A.textContent('#ciCountry'));
+  await until(async () => /Heard \(\d+\)/.test(await A.textContent('#ciHeard')), 10000);
+
   const total = await heard();
   const rows = async () => A.evaluate(() => document.querySelectorAll('#ciHeardRows .ci-hrow').length);
   if (total > 10) {
