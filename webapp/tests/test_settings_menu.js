@@ -84,7 +84,7 @@ assert.strictEqual(model({}).about.text, 'Get help, versions and licences');
 const section = src.slice(src.indexOf('<section id=view-settings>'), src.indexOf("<!-- Operate's pinned bottom"));
 const rows = [...section.matchAll(/class=navrow data-page=(\w+)/g)].map((x) => x[1]);
 const pages = [...section.matchAll(/class="setpage sub" data-page=(\w+)/g)].map((x) => x[1]);
-assert.deepStrictEqual(rows, ['station', 'radio', 'amp', 'network', 'pairing', 'update', 'device', 'diag', 'about', 'licences']);
+assert.deepStrictEqual(rows, ['station', 'radio', 'amp', 'network', 'pairing', 'update', 'device', 'diag', 'about', 'notes', 'licences']);
 assert.deepStrictEqual(pages, rows);
 pages.forEach((p) => assert(section.includes('id=setp-' + p + ' '), 'page id for ' + p));
 assert.strictEqual((section.match(/class=setback/g) || []).length, pages.length);

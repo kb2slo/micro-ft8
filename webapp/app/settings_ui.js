@@ -29,6 +29,7 @@ function showSetPage(name, backTo) {
   renderSettingsMenu();
   if (!showMenuPage(view, name, from)) return;
   if (name === 'licences') SettingsUi.loadLicences();
+  if (name === 'notes') UpdatesUi.loadNotes();
   if (name === 'about') SettingsUi.loadHelpSettings();
 }
 // A page under another names it (data-parent), and its Back returns there.

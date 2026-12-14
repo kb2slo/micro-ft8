@@ -270,7 +270,30 @@ eq(versions(U.plan(withNotes('0.3.0', 1400), at('0.3.0'), linked).notes), []);
 pl = U.plan(withNotes('0.3.0', 1400), dev1330, linked, true);
 eq(U.reviewText(pl).slice(0, 3), ['This station moves to the Stable channel, 0.3.0.', 'What 0.3.0 changes:', 'New: FT4 CQ.']);
 
-// ---- the progress screen's steps ----
+// ---- every release's note, for Settings › Software update › Release notes ----
+// All of them, newest first, the one the main board runs marked, whatever is offered.
+eq(plain(U.allNotes(withNotes('0.3.0', 1400), at('0.2.0'))).map((n) => [n.version, n.here]),
+  [['0.3.0', false], ['0.2.0', true], ['0.1.0', false]]);
+// A station on dev or a bench build reads them all, none marked.
+eq(plain(U.allNotes(withNotes('0.3.0', 1400), dev1330)).map((n) => [n.version, n.here]),
+  [['0.3.0', false], ['0.2.0', false], ['0.1.0', false]]);
+eq(versions(U.allNotes(withNotes('0.3.0', 1400), { main: '7e61488', sidekick: '7e61488' })), ['0.3.0', '0.2.0', '0.1.0']);
+// Sorted by number, not as the manifest lists them or as text: 0.10.0 is after 0.9.0.
+eq(versions(U.allNotes(Object.assign(stable('0.10.0', 1500), { notes: [{ version: '0.9.0', new: ['a'] }, { version: '0.10.0', new: ['b'] }] }), at('0.9.0'))),
+  ['0.10.0', '0.9.0']);
+// The dev manifest, a manifest with no notes, and none read: nothing.
+eq(U.allNotes(manifest(OTA, P4OTA), at('0.1.0')), []);
+eq(U.allNotes(stable('0.3.0', 1400), at('0.1.0')), []);
+eq(U.allNotes(null, at('0.1.0')), []);
+// A malformed entry is skipped, a stray line dropped.
+eq(plain(U.allNotes(Object.assign(stable('0.3.0', 1400), { notes: [{ version: 'x' }, null, { version: '0.3.0', new: ['a', 7, ''] }] }), at('0.3.0'))),
+  [{ version: '0.3.0', date: '', here: true, new: ['a'], changed: [], removed: [] }]);
+// The day a release was cut, as the manifest gives it, in words; none for a note that has no day or a bad one.
+eq(plain(U.allNotes(Object.assign(stable('0.3.0', 1400), { notes: [{ version: '0.3.0', date: '20261206', new: ['a'] },
+  { version: '0.2.0', date: '2026-11-16', new: ['b'] }, { version: '0.1.0', new: ['c'] }] }), at('0.3.0'))).map((n) => n.date),
+  ['6 Dec 2026', '', '']);
+eq([U.dayText('20260131'), U.dayText('20261301'), U.dayText('20260100'), U.dayText(20260131), U.dayText('')], ['31 Jan 2026', '', '', '', '']);
+
 const PLAN = [{ board: 'main', version: 'd18f9b2', size: 871968 }, { board: 'sidekick', version: 'd18f9b2', size: 1005232 }];
 const pst = (o) => Object.assign({ state: 'idle', board: 'main', step: 0, plan: PLAN, got: 0, size: 871968, why: '', at: '' }, o);
 const marks = (status, reachable) => U.stepRows(status, reachable !== false).map((r) => r.at[0]).join('');

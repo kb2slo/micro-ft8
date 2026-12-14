@@ -221,10 +221,13 @@ nothing.
   `tools/make_manifest.py` refuses to write its manifest, which fails the tag's job before anything is
   published (`parse_note()`, host-tested by `tools/test_make_manifest.py` and `tools/test_cut_release.py`).
 * **Carried in the stable manifest,** as `notes`: this release's and every earlier one's, newest first,
-  each `{version, new, changed, removed}`. All of them, while there are few: a cap would need a rule for a
+  each `{version, date, new, changed, removed}`. `date` is the day the release was cut, `YYYYMMDD` in UTC as
+  the manifest's own is: the build's for the release being cut, its tag's commit's for an earlier one
+  (`release_day()`), left out when the tag is not in the clone. All of them, while there are few: a cap would need a rule for a
   station older than the oldest carried. Revisit when the manifest grows. The dev manifest carries none.
-* **Shown in the review before an update** ([webapp.md](architecture/webapp.md), **Settings › Software
-  update**), and opening the GitHub release's text (`docs/releases/<number>.md` and then what each file is,
+* **Shown in the review before an update, and all of them at any time** on the app's **Release notes**
+  page and the site's `release-notes.html`, both read from that manifest ([webapp.md](architecture/webapp.md),
+  **Settings › Software update**), and opening the GitHub release's text (`docs/releases/<number>.md` and then what each file is,
   written by the tag's job).
 * `v0.1.0` has no note: it was cut before this, and nothing goes back to add one.
 
