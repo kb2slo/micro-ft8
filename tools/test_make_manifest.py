@@ -49,7 +49,9 @@ class ManifestTest(unittest.TestCase):
         return path
 
     def build(self, assets, otas, commit=COMMIT, version=VERSION, count=None):
-        return mm.build(commit, version, "20261110", assets, otas, 14, STAMP, count, self.notes)
+        # The days earlier releases were cut, in place of this clone's tags.
+        return mm.build(commit, version, "20261110", assets, otas, 14, STAMP, count, self.notes,
+                        {"0.1.0": "20261001"}.get)
 
     def test_full_manifest(self):
         p4_ota = app_image(VERSION, "poe_p4", 5000)
@@ -149,12 +151,17 @@ class ManifestTest(unittest.TestCase):
         self.note("0.10.0", "# 0.10.0\n## Changed\n- Later than this release, so not carried.\n")
         m = self.build({}, {}, version="0.2.0+c6374c9", count=1400)
         self.assertEqual(m["notes"], [
-            {"version": "0.2.0", "new": ["FT4 CQ."], "changed": [], "removed": ["Field Day."]},
-            {"version": "0.1.0", "new": ["The first beta."], "changed": [], "removed": []},
+            {"version": "0.2.0", "date": "20261110", "new": ["FT4 CQ."], "changed": [], "removed": ["Field Day."]},
+            {"version": "0.1.0", "date": "20261001", "new": ["The first beta."], "changed": [], "removed": []},
         ])
+        # Each carries the day it was released: this one's is the build's own, an earlier one's its tag's,
+        # and an earlier release whose tag is not found goes without.
         # Ordered as numbers, not as text: 0.10.0 is after 0.2.0.
         m = self.build({}, {}, version="0.10.0+c6374c9", count=1500)
         self.assertEqual([n["version"] for n in m["notes"]], ["0.10.0", "0.2.0", "0.1.0"])
+        self.assertEqual([n.get("date") for n in m["notes"]], ["20261110", None, "20261001"])
+        # Read from the release's tag in this clone, which a release never tagged does not have.
+        self.assertIsNone(mm.release_day("0.0.0"))
         # A dev manifest carries none.
         self.assertNotIn("notes", self.build({}, {}))
 

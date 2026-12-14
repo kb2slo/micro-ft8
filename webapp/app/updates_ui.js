@@ -56,6 +56,51 @@ async function checkFwUpdates() {
   renderFwUpdates();
 }
 
+// Release notes (webapp.md, Settings › Software update): every release's, newest first, from the
+// stable manifest as last read, and read now when it has not been. One row a release, opened in
+// place, all closed at first, its row saying the day it was released. Drawn each time the page opens, so a release cut since shows.
+async function loadNotes() {
+  var list = document.getElementById('relList'), msg = document.getElementById('relMsg');
+  if (!fwManifests.stable) {
+    msg.textContent = 'Loading\u2026';
+    await readPublished();
+  }
+  var notes = FwUpdates.allNotes(fwManifests.stable, fwRunning);
+  list.textContent = '';
+  msg.textContent = notes.length ? '' :
+    fwManifestErr ? 'Release notes cannot be read from here: this phone has no internet on this network.' :
+    'No release notes are published yet.';
+  notes.forEach(function (n) {
+    var det = document.createElement('details');
+    det.className = 'licitem relitem';
+    var sum = document.createElement('summary');
+    var b = document.createElement('b');
+    b.textContent = n.version;
+    sum.appendChild(b);
+    var under = [n.date, n.here ? 'This station runs it' : ''].filter(function (x) { return x; }).join(' \u00b7 ');
+    if (under) {
+      var sub = document.createElement('span');
+      sub.textContent = under;
+      sum.appendChild(sub);
+    }
+    det.appendChild(sum);
+    [['New', n.new], ['Changed', n.changed], ['Removed', n.removed]].forEach(function (k) {
+      if (!k[1].length) return;
+      var h = document.createElement('h3');
+      h.textContent = k[0];
+      var ul = document.createElement('ul');
+      k[1].forEach(function (l) {
+        var li = document.createElement('li');
+        li.textContent = l;
+        ul.appendChild(li);
+      });
+      det.appendChild(h);
+      det.appendChild(ul);
+    });
+    list.appendChild(det);
+  });
+}
+
 // The plan to `target`, a channel: the station's own (an update), or the other (a switch).
 function fwPlan(target) {
   var cfg = lastCfg || {};
@@ -391,6 +436,7 @@ function init() {
 }
 
 return {
+  loadNotes: loadNotes,
   fwManifests: fwManifests, fwManifestErr: function () { return fwManifestErr; },
   fwSheetMode: function () { return fwSheetMode; },
   fwMine: function () { return fwMine; }, fwPolling: function () { return fwPolling; },

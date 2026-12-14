@@ -711,6 +711,9 @@ a.navrow{text-decoration:none}
 .licitem summary::-webkit-details-marker{display:none}
 .licitem summary b{display:block;font-size:.95rem}
 .licitem summary span{display:block;font-size:.75rem;color:GrayText}
+.relitem h3{margin:.2rem 1rem .1rem;font-size:.7rem;font-weight:400;color:GrayText;text-transform:uppercase;letter-spacing:.04em}
+.relitem ul{margin:0 1rem .7rem;padding-left:1.1rem;font-size:.85rem;line-height:1.4}
+.relitem li{margin-bottom:.3rem}
 .licitem pre{margin:0 1rem .7rem;padding:.6rem;font:inherit;font-size:.75rem;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;background:color-mix(in srgb, GrayText 8%, Canvas);border-radius:.3rem}
 .navrow.t-amber{background:color-mix(in srgb, var(--warn) 12%, Canvas);box-shadow:inset 3px 0 0 var(--warn)}
 .navrow.t-amber .navico,.navrow.t-amber .navsub,.navrow.t-amber .navchev{color:var(--warn);border-color:var(--warn)}
@@ -1379,6 +1382,12 @@ function bootDone() {
           <button id=updSwitch type=button hidden></button>
         </div>
 
+        <div class="hd sep">Releases</div>
+        <button type=button class=navrow data-page=notes>
+          <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 15.5h7M9 19h4"/></svg></span>
+          <span class=navlines><span class=navmain>Release notes</span><span class=navsub>What each release changed</span></span>
+          <span class=navchev aria-hidden=true>&rsaquo;</span>
+        </button>
       </div>
     </div>
 
@@ -1525,6 +1534,17 @@ function bootDone() {
           <span class=navlines><span class=navmain>Licences</span><span class=navsub>The code both boards carry, and its terms</span></span>
           <span class=navchev aria-hidden=true>&rsaquo;</span>
         </button>
+      </div>
+    </div>
+
+    <!-- ---- Release notes, under Software update: every release's note, from the stable manifest
+         (UpdatesUi.loadNotes()), one row a release, opened in place. Here, after Help & about, so the pages stand in their rows' order
+         (webapp/tests/test_settings_menu.js). ---- -->
+    <div id=setp-notes class="setpage sub" data-page=notes data-parent=update hidden>
+      <div class=sethead><button type=button class=setback>&lsaquo; Software update</button><h2 tabindex=-1>Release notes</h2><span></span></div>
+      <div class=setbody>
+        <div id=relList></div>
+        <p id=relMsg class=setnote></p>
       </div>
     </div>
 

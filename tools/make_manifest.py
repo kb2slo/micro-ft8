@@ -14,7 +14,8 @@ the channel; the fixed names end in it (microft8-poe-p4-dev.bin,
 microft8-poe-p4-stable.bin). A stable manifest also records its commit's
 build number, counted here, which orders the two channels' builds, and the
 release notes (docs/releases/<x.y.z>.md) of this release and every one
-before it, newest first, which the web app shows before an update. A stable
+before it, newest first, each with the day it was released, which the web
+app shows before an update and lists under Release notes. A stable
 manifest is refused when its own release has no note.
 
 Each asset's SHA-256 is computed here, from the file that is uploaded. An
@@ -38,6 +39,7 @@ import json
 import os
 import re
 import struct
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -180,18 +182,41 @@ def _semver(label):
     return tuple(int(x) for x in SEMVER.fullmatch(label).groups())
 
 
-def release_notes(label, notes_dir=NOTES_DIR):
-    """This release's note and every earlier release's there is one for, newest first."""
-    mine = load_note(label, notes_dir)
-    out = [mine]
+def release_day(label):
+    """The day release `label` was cut, YYYYMMDD in UTC: its tag's commit's date, as a manifest's own
+    `date` is its commit's. None when this clone has no such tag."""
+    try:
+        r = subprocess.run(
+            ["git", "-C", ROOT, "show", "-s", "--format=%cd", "--date=format-local:%Y%m%d", f"v{label}^{{commit}}"],
+            capture_output=True, text=True, env=dict(os.environ, TZ="UTC"), check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    day = r.stdout.strip()
+    return day if re.fullmatch(r"\d{8}", day) else None
+
+
+def _dated(note, day):
+    """The note with `date` after its version, when the day is known."""
+    if not day:
+        return note
+    return {"version": note["version"], "date": day, **{k: v for k, v in note.items() if k != "version"}}
+
+
+def release_notes(label, notes_dir=NOTES_DIR, day=None, day_of=release_day):
+    """This release's note and every earlier release's there is one for, newest first.
+
+    Each carries `date`, the day it was released: `day` for this one, which is being cut and has no
+    tag in a clone yet, and its tag's for an earlier one (`day_of`). An earlier release whose tag
+    is not found goes without, which no reader needs."""
+    out = [_dated(load_note(label, notes_dir), day)]
     for name in os.listdir(notes_dir) if os.path.isdir(notes_dir) else []:
         other = name[:-3] if name.endswith(".md") else ""
         if SEMVER.fullmatch(other) and _semver(other) < _semver(label):
-            out.append(load_note(other, notes_dir))
+            out.append(_dated(load_note(other, notes_dir), day_of(other)))
     return sorted(out, key=lambda n: _semver(n["version"]), reverse=True)
 
 
-def build(commit, version, date, assets, otas, proto, generated_at, count=None, notes_dir=NOTES_DIR):
+def build(commit, version, date, assets, otas, proto, generated_at, count=None, notes_dir=NOTES_DIR, day_of=release_day):
     """The manifest as a dict. `assets` and `otas` map a kind to a file path.
 
     `count` is the number of commits up to and including `commit`: a stable manifest's build
@@ -228,7 +253,7 @@ def build(commit, version, date, assets, otas, proto, generated_at, count=None, 
         "date": date, "generated_at": generated_at, "assets": out,
     }
     if channel == "stable":
-        manifest["notes"] = release_notes(info["label"], notes_dir)
+        manifest["notes"] = release_notes(info["label"], notes_dir, date, day_of)
     return manifest
 
 

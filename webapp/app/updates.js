@@ -132,6 +132,44 @@ var FwUpdates = (function () {
     return out.map(function (n) { return { version: n.version, new: n.new, changed: n.changed, removed: n.removed }; });
   }
 
+  // One release's note as the lines an operator reads: "New: …", "Changed: …", "Removed: …".
+  function noteLines(n) {
+    var out = [];
+    [['New', n.new], ['Changed', n.changed], ['Removed', n.removed]].forEach(function (k) {
+      (k[1] || []).forEach(function (l) { out.push(k[0] + ': ' + l); });
+    });
+    return out;
+  }
+
+  // A manifest's day, 'YYYYMMDD' in UTC, as an operator reads it: '6 Dec 2026'. '' for anything else,
+  // a note from before the manifest carried days included. The months are spelled here so the text
+  // is the same in every browser.
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dayText(d) {
+    var m = /^(\d{4})(\d\d)(\d\d)$/.exec(typeof d === 'string' ? d : '');
+    if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31) return '';
+    return +m[3] + ' ' + MONTHS[+m[2] - 1] + ' ' + m[1];
+  }
+
+  // Every release's note a stable manifest carries, newest first, for Settings › Software update ›
+  // Release notes: an operator reads any of them at any time, not only the ones an update is about
+  // to bring. `date` is the day it was released, as text, or ''. `here` marks the release the main board runs, when it runs one. A station on dev or a
+  // bench build reads them all the same, with none marked.
+  function allNotes(manifest, running) {
+    if (!manifest || manifest.channel !== 'stable' || !Array.isArray(manifest.notes)) return [];
+    var was = parseVersion(running && running.main);
+    var on = was && was.channel === 'stable' ? was.label : '';
+    var lines = function (v) { return Array.isArray(v) ? v.filter(function (l) { return typeof l === 'string' && l; }) : []; };
+    var out = [];
+    manifest.notes.forEach(function (n) {
+      var v = n && parseVersion(n.version + '+0000000');
+      if (!v) return;
+      out.push({ version: v.label, num: v.num, date: dayText(n.date), here: v.label === on, new: lines(n.new), changed: lines(n.changed), removed: lines(n.removed) });
+    });
+    out.sort(function (a, b) { return laterBuild({ channel: 'stable', num: a.num }, { channel: 'stable', num: b.num }) ? -1 : 1; });
+    return out.map(function (n) { return { version: n.version, date: n.date, here: n.here, new: n.new, changed: n.changed, removed: n.removed }; });
+  }
+
   // One image's lines in POST /api/fw/start's body (sidekick/main/fw_policy.h, fw_request_parse()).
   function startBody(offer) {
     return 'board=' + offer.board + '\nurl=' + offer.url + '\nsize=' + offer.size +
@@ -227,9 +265,7 @@ var FwUpdates = (function () {
     }
     (p.notes || []).forEach(function (n) {
       out.push('What ' + n.version + ' changes:');
-      [['New', n.new], ['Changed', n.changed], ['Removed', n.removed]].forEach(function (k) {
-        k[1].forEach(function (l) { out.push(k[0] + ': ' + l); });
-      });
+      noteLines(n).forEach(function (l) { out.push(l); });
     });
     out.push('Takes ' + p.time + '. Nothing transmits until the update is done.');
     if (updatesMain(p)) {
@@ -391,6 +427,8 @@ var FwUpdates = (function () {
     unavailableText: function (why) { return UNAVAILABLE_TEXT[why] || ''; },
     reviewText: reviewText,
     notesFor: notesFor,
+    allNotes: allNotes,
+    dayText: dayText,
     offerNote: offerNote,
     updatesMain: updatesMain,
     stepRows: stepRows,
