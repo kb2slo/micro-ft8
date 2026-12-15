@@ -94,6 +94,7 @@ HEARD_GRID_TARGET = host_test_heard_grid
 DECODE_FIELDS_TARGET = host_test_decode_fields
 RTC_CORE_TARGET = host_test_rtc_core
 HL2_PROTO_TARGET = host_test_hl2_proto
+HL2_TX_TARGET = host_test_hl2_tx
 RADIO_CONTROL_TARGET = host_test_radio_control
 HL2_FRONTEND_TARGET = host_test_hl2_frontend
 IQ_FRONTEND_TARGET = host_test_iq_frontend
@@ -107,7 +108,7 @@ all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARG
      $(SLOT_DEFICIT_TARGET) $(SAMPLE_RING_TARGET) $(BLOCK_ACTIVITY_TARGET) $(TX_SLOT_TARGET) $(CORE_BUSY_TARGET) \
      $(DECODE_RETRY_TARGET) $(DECODE_BUDGET_TARGET) $(DECODE_SYNC_TARGET) $(DECODE_SNR_TARGET) \
      $(PORTA_OUT_QUEUE_TARGET) $(HEARD_GRID_TARGET) $(DECODE_FIELDS_TARGET) $(RTC_CORE_TARGET) \
-     $(HL2_PROTO_TARGET) $(RADIO_CONTROL_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
+     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(RADIO_CONTROL_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
      $(SIM_TARGET)
 
 $(TARGET): $(OBJ) porta_event_json.o heard_grid.o
@@ -219,6 +220,17 @@ hl2_proto.o: ../components/hl2_proto/hl2_proto.cpp
 test_hl2_proto.o: test_hl2_proto.cpp
 	$(CXX) $(CXXFLAGS) -I../components/hl2_proto/include -c $< -o $@
 $(HL2_PROTO_TARGET): $(HL2_PROTO_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+HL2_TX_INC = -I../components/hl2_tx/include -I../components/hl2_proto/include -I../components/gfsk_tx/include
+HL2_TX_OBJ = hl2_tx.o gfsk_tx.o hl2_proto.o test_hl2_tx.o
+hl2_tx.o: ../components/hl2_tx/hl2_tx.cpp
+	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -c $< -o $@
+gfsk_tx.o: ../components/gfsk_tx/gfsk_tx.cpp
+	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -c $< -o $@
+test_hl2_tx.o: test_hl2_tx.cpp
+	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -c $< -o $@
+$(HL2_TX_TARGET): $(HL2_TX_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 RADIO_CONTROL_OBJ = radio_control.o test_radio_control.o
@@ -678,6 +690,7 @@ clean:
 	      $(DECODE_FIELDS_OBJ) $(DECODE_FIELDS_TARGET) \
 	      $(RTC_CORE_OBJ) $(RTC_CORE_TARGET) \
 	      $(HL2_PROTO_OBJ) $(HL2_PROTO_TARGET) \
+	      $(HL2_TX_OBJ) $(HL2_TX_TARGET) \
 	      $(RADIO_CONTROL_OBJ) $(RADIO_CONTROL_TARGET) \
 	      $(IQ_FRONTEND_OBJ) $(IQ_FRONTEND_TARGET) \
 	      $(HL2_FRONTEND_OBJ) $(HL2_FRONTEND_TARGET)

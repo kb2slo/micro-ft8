@@ -1,0 +1,154 @@
+#pragma once
+
+// ============================================================================
+// hl2_tx.h — one transmission on an HL2, packet by packet, and everything that may end it early
+// (docs/architecture/hl2.md, Transmit and Safety).
+//
+// The HL2 is keyed by the samples themselves: each packet that carries samples with MOX set keeps it transmitting,
+// and it unkeys by itself a few milliseconds after they stop. So a transmission is a run of keyed packets: silence
+// while the T/R relay settles, the waveform (components/gfsk_tx), a tail of zeros. This file decides, once for every
+// downstream packet, whether that packet is keyed and what it carries, and ends the run early for a standing-wave
+// ratio that stays high, a hot board, a writer that fell behind, a FIFO that ran dry or a stream that stopped.
+//
+// Pure policy: no sockets, no clock of its own, no ESP-IDF, nothing allocated. The caller gives it the time and the
+// HL2's telemetry and sends what it is handed. One caller at a time: the board's glue holds a lock around every call
+// (poe_p4/main/hl2_transport.cpp). Host-tested against a model of the HL2's transmit FIFO (host_test_hl2_tx).
+// ============================================================================
+
+#include <cstdint>
+
+#include "gfsk_tx.h"
+#include "hl2_proto.h"
+
+// ---- The numbers. Each is a choice, none is measured on this unit yet: docs/architecture/hl2.md, Safety. ---------
+
+// How much the HL2 gathers before it plays, which is also how long RF follows the samples: under the FIFO's 85 ms,
+// over any stall this task has shown. And how long it stays keyed once the samples stop.
+constexpr int kHl2TxLatencyMs = 40;
+constexpr int kHl2TxHangMs = 12;
+// Keyed silence sent ahead of the first tone, on top of the latency: the T/R relay and the PA's bias have both
+// by the time the first tone plays.
+constexpr int kHl2TxLeadInMs = 20;
+// Zeros after the last tone sample: the HL2 holds the last sample it was given while it waits out the hang.
+constexpr int kHl2TxTailSamples = HL2_TX_SAMPLES_PER_PACKET;
+// A cancel, or a fault found while the stream is whole, ramps the carrier down over this long: no click.
+constexpr int kHl2TxStopRampMs = 5;
+// Keyed packets further apart than this end the transmission: by then the FIFO is nearly empty, and filling the
+// hole would hold the radio keyed by a writer that is not keeping up.
+constexpr int kHl2TxGapMs = 30;
+// The FIFO's recovery flag is believed only this long after keying: a status word is up to two reads old.
+constexpr int kHl2TxFifoGraceMs = 30;
+// A sequence gap upstream is made up with this many extra packets at most, so the FIFO keeps its depth.
+constexpr int kHl2TxMaxCatchUpPackets = 16;
+// The standing-wave latch: this ratio or worse, with at least this much forward power, for this long.
+constexpr float kHl2TxSwrLimit = 3.0f;
+constexpr float kHl2TxSwrMinForwardWatts = 0.05f;
+constexpr int kHl2TxSwrTripMs = 100;
+// No transmission starts, and one under way stops, above this: under the 55 C at which the gateware cuts the
+// transmitter off without telling anyone.
+constexpr float kHl2TxMaxTemperatureC = 50.0f;
+// The HL2's up-converter takes Q the other way round from I = cos, Q = sin (hl2.md, Facts), as its receiver sends it.
+constexpr bool kHl2TxNegateQ = true;
+
+// Why a transmission did not start, or ended before its last tone.
+enum class Hl2TxFault : uint8_t {
+    None,
+    Busy,         // one is already under way
+    Signal,       // the waveform was refused: no symbols, or a tone outside the sampled band
+    SwrLatched,   // the latch is set: nothing transmits until hl2_tx_clear_swr_latch()
+    Swr,          // this transmission set it
+    Temperature,  // the board is over kHl2TxMaxTemperatureC, or has not said how warm it is
+    Inhibited,    // the HL2's TX-inhibit input is asserted
+    Gap,          // keyed packets came more than kHl2TxGapMs apart
+    FifoDry,      // the HL2 reported its transmit FIFO ran empty, or overflowed, while keyed
+    Stream,       // the stream stopped
+};
+
+const char* hl2_tx_fault_name(Hl2TxFault fault);
+
+enum class Hl2TxState : uint8_t {
+    Idle,
+    Armed,  // begun, not yet keyed: the first tone is still more than the latency and lead-in away
+    Keyed,  // every packet carries samples
+};
+
+struct Hl2TxRequest {
+    const uint8_t* symbols;       // tones 0..7
+    int n_symbols;
+    float base_hz;                // tone 0, from the transmit NCO
+    uint32_t samples_per_symbol;  // at 48 kHz
+    float bt;                     // kGfskTxBtFt8 or kGfskTxBtFt4
+    int64_t first_tone_us;        // when the first symbol starts on the air, on the caller's clock
+};
+
+// What one transmission did, for the log: kept until the next begins.
+struct Hl2TxReport {
+    Hl2TxFault fault;         // None: no fault ended it
+    bool stopped;             // hl2_tx_stop() ended it before its last tone
+    uint32_t keyed_packets;
+    uint32_t tone_samples;    // waveform samples handed over
+    int32_t start_late_us;    // the first tone against first_tone_us; 0 or more
+    uint32_t max_gap_us;      // the longest wait between two keyed packets
+    uint16_t fifo_min;        // samples waiting in the HL2's FIFO, once it was playing
+    uint16_t fifo_max;
+    uint16_t forward_code;    // the larger power reading at its peak, and the other one then
+    uint16_t reverse_code;
+    float max_temperature_c;
+};
+
+struct Hl2Tx {
+    Hl2TxState state;
+    bool swr_latched;
+    bool stopping;             // ramping down, or already tailing off, by request or fault
+    float amplitude;           // of full scale, 0..1
+    int64_t first_tone_us;
+    int64_t keyed_at_us;
+    int64_t last_packet_us;
+    int64_t swr_over_since_us; // 0: not over the limit
+    uint32_t lead_samples;     // silence still to send before the first tone
+    uint32_t tail_samples;     // zeros still to send after the last
+    Hl2TxReport report;
+    GfskTx waveform;
+    float frames[2 * HL2_TX_SAMPLES_PER_PACKET];  // one packet of the waveform on its way to 16 bits
+};
+
+// Idle, the latch clear, at an output of `amplitude` of full scale (clamped to 0..1).
+void hl2_tx_init(Hl2Tx* tx, float amplitude);
+
+// Arms a transmission. None when armed; otherwise why not, and nothing is armed. The telemetry must already hold a
+// temperature: an HL2 that has not said how warm it is does not transmit.
+Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemetry& telemetry, int64_t now_us);
+
+// Once for every downstream packet, in order. True: the packet is keyed and iq holds its
+// HL2_TX_SAMPLES_PER_PACKET samples (I then Q). False: it is not, and iq is untouched.
+bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq);
+
+// Ends the transmission early: an armed one never keys; a keyed one ramps down, tails off and unkeys within a
+// few packets. Nothing if none is under way. Not a fault: the report says stopped.
+void hl2_tx_stop(Hl2Tx* tx);
+
+// The stream stopped (the link, the HL2, another radio chosen): no more packets will be sent. Idle at once.
+void hl2_tx_stream_lost(Hl2Tx* tx);
+
+// The operator's reset of the standing-wave latch.
+void hl2_tx_clear_swr_latch(Hl2Tx* tx);
+
+// Forward power and the standing-wave ratio at this transmission's peak, or the last one's. False before any
+// forward reading reached kHl2TxSwrMinForwardWatts.
+bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr);
+
+// ---- The registers a station that transmits keeps writing ----------------------------------------------------------
+
+struct Hl2TxRegisters {
+    Hl2Register config;  // rate, receivers, the N2ADR byte
+    Hl2Register lna;
+    Hl2Register rx_nco;
+    Hl2Register tx_nco;
+    Hl2Register drive;   // hl2_tx_drive_register()
+    Hl2Register buffer;  // hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs)
+};
+
+// The two registers downstream packet `sequence` carries: config, LNA, drive and buffer in turn, beside the
+// receive and transmit NCOs in turn, so each is written again at least every fourth packet (10 ms) and one
+// lost packet costs nothing.
+void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second);

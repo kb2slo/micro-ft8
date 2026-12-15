@@ -48,6 +48,30 @@ This doc holds the rest: the codec's contract, the link, how receive is set up a
 * **A stream, not a buffer.** An FT8 transmission is 606,720 samples at 48 kHz and the HL2 takes 126 a packet, so `gfsk_tx_read()` makes the next few on each call, in single precision (the P4's FPU has no doubles), from a 32-bit phase and two small tables. `gfsk_tx_stop()` ramps a transmission down early, for a cancel, since a carrier cut at full amplitude clicks.
 * **Held to three things** by `test_gfsk_tx` in `tests/tx_e2e`: ft8_lib's own synthesiser (`demo/gen_ft8.c` from the pinned fork, compiled into the test) sample by sample, within the 5e-3 its float phase allows, where FT8 shaped with FT4's pulse is out by more than 1; the definition evaluated in double precision at 48 kHz, amplitude within 2e-5 (the sine table: any error there is a spur) and phase within a milliradian (the per-sample step rounded to 2^-32 of a turn, a drift of microhertz); and our own decoder, which reads the message back from the 48 kHz stream in both modes.
 
+## The transmit session
+
+`components/hl2_tx` is one transmission on an HL2, decided packet by packet, and everything that may end it early. Pure policy, host-tested by `host_test_hl2_tx` against a model of the HL2's transmit FIFO as the gateware runs it (**Facts**). **Nothing in the firmware calls it: not yet built: row [abkw](../roadmap/hl2-support.md#abkw).**
+
+* **A transmission is a run of keyed packets.** The HL2 is keyed by the samples themselves (**The codec**), so the session is asked once for every downstream packet whether that packet is keyed and what it carries: silence, the waveform (**The transmit waveform**) at the station's amplitude with Q negated, then zeros. When it stops handing out samples the HL2 unkeys by itself; there is no unkey command to forget.
+* **The first tone plays at the moment asked for, to the sample.** The HL2 gathers samples for the buffer latency before it plays them, so a sample is on the air that long after it is sent: the session keys 60 ms before the first tone, 40 ms of latency (`kHl2TxLatencyMs`, written to register 0x17 with a 12 ms PTT hang, `kHl2TxHangMs`) and 20 ms of keyed silence (`kHl2TxLeadInMs`) in which the T/R relay and the PA's bias settle, and sizes the silence so the first tone sample lands on time. Begun with less notice than that, it keys at once, the tones start as soon as the latency allows, and its report says how late.
+* **It ends on zeros.** The HL2 holds the last sample it was given through the PTT hang, so the waveform ramps to nothing and a packet of keyed zeros follows it.
+
+**What ends a transmission early,** each host-tested:
+
+| Cause | When | What happens |
+|---|---|---|
+| The standing-wave latch | The ratio at or over 3.0 (`kHl2TxSwrLimit`) for 100 ms on end (`kHl2TxSwrTripMs`), read only with 0.05 W or more of forward power (`kHl2TxSwrMinForwardWatts`); forward is the larger of the two power words | The carrier ramps down over 5 ms and tails off; RF is off a quarter of a second into the tones. **Latched:** nothing transmits until `hl2_tx_clear_swr_latch()` |
+| Temperature | Over 50 °C (`kHl2TxMaxTemperatureC`) at begin, at the moment of keying, or while keyed; an HL2 that has reported no temperature does not transmit. Under the 55 °C at which the gateware cuts the transmitter off without saying so | Refused, or ramped down as above. Not latched |
+| The TX-inhibit input | Asserted, at the same three moments | The same |
+| A writer that fell behind | Two keyed packets more than 30 ms apart (`kHl2TxGapMs`): by then the HL2's FIFO is nearly empty | No further keyed packet, ever: the gap is not filled, so the HL2's own hang unkeys it within its latency and hang of the last sample |
+| A dry FIFO | The HL2's recovery flag set while keyed, from 30 ms after keying (the flag reads set whenever nothing is being sent, and a status word is up to two reads old) | The same |
+| The stream stopping | `hl2_tx_stream_lost()` | Idle at once |
+| A stop | `hl2_tx_stop()`: a cancel | An armed transmission never keys; a keyed one ramps down and tails off. Not a fault |
+
+* **A stall shorter than the FIFO costs nothing:** the packets that queued behind a 20 ms stall, sent at once, refill it, and no sample is held (host-tested). A sequence gap upstream is meant to be made up the same way, with that many extra packets, so the FIFO keeps its depth.
+* **The registers of a station that transmits** go out in turn, two a packet (`hl2_tx_register_pair()`): config, LNA, drive and buffer beside the receive and transmit NCOs, each written again at least every fourth packet.
+* **Every number above is a choice, and none is measured on this unit.**
+
 ## Gateware
 
 The standard `hl2b5up_main`, **74.2** (`883a338`): four receivers and a transmitter. 74.3 changes only DHCP and address handling and exists only as a testing release in the repository (`74p3`, `f0247d4`), not on the Releases page. The receive-only variants (`cicrx` 10 receivers, `6rx` 6, `4000` 5) cannot transmit. The radio drawer shows the version the HL2 answered discovery with, so a report names it: `hl2_gw` in the config snapshot (`hl2_transport_gateware()`, `porta_host.cpp`), as **Gateware**, marked untested when it is not 74.2 (`hl2GatewareRow()`, `webapp/tests/test_hl2_gateware.js`).
