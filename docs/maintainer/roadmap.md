@@ -138,7 +138,7 @@ If the maintainer asks to add an idea or “add to the backlog”:
 
 - Once per maintainer session ([README.md](README.md), **Session start**), run `tools/roadmap_rows.sh health`. If the budget reads **OVER**, tell the maintainer once, with the numbers, that grooming comes before feature work. The maintainer may defer — that is allowed drift, chosen explicitly; say so and move on.
 - `health --at <sha>` gives any past state, so trends need no stored data.
-- Owed field checks are part of the budget (standing row `swsu`). After a bench session, drop the Pending rows that passed — no archive, git is the record.
+- Owed field checks are part of the budget (standing row `swsu`). After a bench session, drop the Pending steps that passed, and a row with none left — no archive, git is the record.
 - While grooming, run `tools/roadmap_rows.sh` and apply **Row size** above — name each row it flags and let the maintainer decide; do not trim or extract unprompted.
 - The groom commit's subject is `ROADMAP: groom YYYY-MM-DD` (the script finds the last groom by it). Its body carries the `health` output before and after, lineage (splits, merges, drops, declines), the model that made the recommendations, and how many recommendations the maintainer overrode.
 - Each grooming retro asks whether each metric still tracks something worth caring about. A metric no retro uses gets deleted. Never game one — declining a good idea to improve flow is not health.

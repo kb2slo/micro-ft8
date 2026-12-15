@@ -21,7 +21,7 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 2. **What an update must keep:** [n75z](#n75z).
 3. **A queued station brought to the top from its row:** [m7kp](smart-queue.md#m7kp).
 4. **Why a reconnected QMX leaves its first queries unanswered:** [zybt](../ROADMAP.md#zybt)'s capture, and a fix decided from it.
-5. **Field checks:** no [TEST_PLAN.md](../TEST_PLAN.md) Pending row on a path 1.0 claims (row [swsu](../ROADMAP.md#swsu)). Sorted 2026-12-07, these gate: on a phone along the setup path, a factory reset keeping the app, the sidekick's own network's name, password and button reset, the AP's eight clients, `micro-ft8.local` in both WiFi modes, the Saved page's **Open the app**, the browser keeping the app's scripts, Settings as a menu, and Main board not connected; the sidekick under load, its two rows; a QMX+ logging as QMX+. Not gating, and still owed: the HL2's two rows, the PROG console, the landing page's capture tool, the sidekick's batching measurement, and the activation cues' step at a real activation.
+5. **Field checks:** no row in [TEST_PLAN.md](../TEST_PLAN.md) **Pending** above its **Owed, and not before 1.0** heading (row [swsu](../ROADMAP.md#swsu)). That heading is the sort: a check gates 1.0 or does not by which side of it its row is on, and moving one is the maintainer's.
 6. **The walk-through and the cut:** [dfd7](#dfd7), [pn83](#pn83).
 
 **Wanted, not gating:** [qauk](../ROADMAP.md#qauk), [kkap](../ROADMAP.md#kkap), [ks5m](../ROADMAP.md#ks5m).
