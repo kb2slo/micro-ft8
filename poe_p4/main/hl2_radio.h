@@ -27,10 +27,11 @@ void hl2_radio_start(void);
 
 // ---- For the HL2's task (hl2_transport.cpp), and only where transmit is built --------------------------------
 
-// The drive and buffer registers, and the transmit NCO: on the dial of the transmission begun
+// The drive, buffer and keyed-gain registers, and the transmit NCO: on the dial of the transmission begun
 // last (a stopped one is still ramping down there), or the station's before any. False when one cannot be made (a
 // dial above the HL2's range): the packet is then receive's alone, with no transmit register in it.
-bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer);
+bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer,
+                         Hl2Register* tx_lna);
 
 // Once for every downstream packet, with the telemetry as it stands. True: the packet is keyed, and iq holds its
 // HL2_TX_SAMPLES_PER_PACKET samples.

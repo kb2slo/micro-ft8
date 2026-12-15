@@ -58,6 +58,9 @@ constexpr int kHl2TxPowerSettleMs = 50;
 // played (bench, 2026-12-15, gateware 74.2), so no reading taken then is believed by itself.
 constexpr float kHl2TxMaxTemperatureC = 50.0f;
 constexpr int kHl2TxTemperatureTripMs = 100;
+// The receiver's gain while keyed: its least. It hears its own transmitter, and Quisk's default is the same
+// (hermes_TxLNA_dB, quisk_conf_defaults.py), as is what the gateware's own CW keyer takes (ad9866.v:150).
+constexpr int kHl2TxReceiveGainDb = -12;
 // Output is set by the samples alone: the drive register stays at its top step and a level is the samples'
 // amplitude under full scale, found from the HL2's own forward reading (Hl2TxLevels, below; hl2.md, Transmit).
 constexpr int kHl2TxDriveStep = HL2_TX_DRIVE_STEPS - 1;
@@ -113,6 +116,7 @@ struct Hl2TxReport {
     float current_code;       // the mean of the PA current word (hl2_pa_current_a())
     float max_temperature_c;  // taken once the HL2 is playing, a latency after keying
     uint16_t hot_packets;     // keyed packets whose temperature read over the limit, tripped or not
+    uint16_t clipped_packets; // keyed packets, once the HL2 was playing, whose status said the ADC clipped
 };
 
 struct Hl2Tx {
@@ -222,9 +226,10 @@ struct Hl2TxRegisters {
     Hl2Register tx_nco;
     Hl2Register drive;   // hl2_tx_drive_register()
     Hl2Register buffer;  // hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs)
+    Hl2Register tx_lna;  // hl2_tx_lna_register(kHl2TxReceiveGainDb)
 };
 
-// The two registers downstream packet `sequence` carries: config, LNA, drive and buffer in turn, beside the
-// receive and transmit NCOs in turn, so each is written again at least every fourth packet (10 ms) and one
-// lost packet costs nothing.
+// The two registers downstream packet `sequence` carries: config, LNA, drive, buffer and the keyed gain in turn,
+// beside the receive and transmit NCOs in turn, so each is written again at least every fifth packet (13 ms)
+// and one lost packet costs nothing.
 void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second);

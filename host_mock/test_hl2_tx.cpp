@@ -81,6 +81,7 @@ struct FakeHl2 {
     float gamma = 0.0f;                // reflected volts over forward volts
     float temperature_c = 35.0f;
     bool inhibit = false;
+    bool clipping = false;             // the ADC's overload flag
     bool swap_power_words = false;     // a unit whose sense transformer is wired the other way
     uint16_t forward_word = 0;         // not 0: what the forward word reads, whatever is being played
     float full_scale_watts = 5.0f;     // what this unit puts out for full-scale samples, on this band
@@ -167,6 +168,7 @@ struct FakeHl2 {
         t.tx_fifo_recovery = reported_empty;
         t.tx_fifo_count = static_cast<uint8_t>(fifo.size() / 32 > 127 ? 127 : fifo.size() / 32);
         t.tx_inhibited = inhibit;
+        t.adc_clipped = clipping;
         t.temperature_code = temperature_code(temperature_c);
         const float volts = state == State::PttTx ? hypotf(last.i, last.q) / 32767.0f : 0.0f;  // of full output
         const float watts = full_scale_watts * (1.0f - droop * (1.0f - volts)) * volts * volts;
@@ -720,8 +722,10 @@ void test_power_report()
            "nothing is read while the carrier comes up: no power for the first 50 ms of the tones");
     b.run(ticks_of_ms(3000));
     b.hl2.forward_word = 4095;  // one bad reading, as this unit gives just after keying
+    b.hl2.clipping = true;      // and the receiver overloaded by its own transmitter for as long
     b.run(ticks_of_ms(10));
     b.hl2.forward_word = 0;
+    b.hl2.clipping = false;
     expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(w - 5.0f) < 0.05f && fabsf(swr - 1.5f) < 0.03f,
            "during the transmission the readout is the mean so far, and 10 ms of a full-scale word hardly moves it");
     b.run_until_idle();
@@ -733,6 +737,7 @@ void test_power_report()
                !r.power_words_swapped,
            "so a whole transmission reports the carrier's own power: 5.0 W at SWR 1.5");
     expect(fabsf(hl2_pa_current_a(r.current_code) - 0.5f * sqrtf(5.0f)) < 0.01f, "and the current the PA drew for it, 1.12 A");
+    expect(r.clipped_packets >= 3 && r.clipped_packets <= 5, "and counts the packets in which the ADC said it clipped: 10 ms of them");
 
     Bench cut;  // stopped by the operator: the ramp down is not in the mean either
     hl2_tx_begin(&cut.tx, ft8_at(ticks_of_ms(500)), cut.hl2.telemetry(), 0);
@@ -804,21 +809,23 @@ void test_registers()
     Hl2TxRegisters r{};
     expect(hl2_config_register(Hl2RxRate::Rate48k, 1, &r.config, 0x04) && hl2_lna_register(20, &r.lna) &&
                hl2_nco_register(0, 7074000, &r.rx_nco) && hl2_tx_nco_register(7074000, &r.tx_nco) &&
-               hl2_tx_drive_register(0, &r.drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, &r.buffer),
-           "the registers of a station that transmits, the buffer at this file's latency and hang");
+               hl2_tx_drive_register(0, &r.drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, &r.buffer) &&
+               hl2_tx_lna_register(kHl2TxReceiveGainDb, &r.tx_lna) && r.tx_lna.value == 0xC000,
+           "the registers of a station that transmits: the buffer at this file's latency and hang, the keyed gain at its least");
     unsigned seen = 0;
     bool encodes = true;
     int16_t iq[2 * kPacket] = {};
     uint8_t pkt[HL2_PACKET_LEN];
-    for (uint32_t seq = 0; seq < 8; ++seq) {
+    for (uint32_t seq = 100; seq < 105; ++seq) {
         Hl2Register first{}, second{};
         hl2_tx_register_pair(r, seq, &first, &second);
-        seen |= 1u << (first.address == 0x00 ? 0 : first.address == 0x0a ? 1 : first.address == 0x09 ? 2 : first.address == 0x17 ? 3 : 7);
+        seen |= 1u << (first.address == 0x00 ? 0 : first.address == 0x0a ? 1 : first.address == 0x09 ? 2 : first.address == 0x17 ? 3 :
+                       first.address == 0x0e ? 6 : 7);
         seen |= 1u << (second.address == 0x02 ? 4 : second.address == 0x01 ? 5 : 7);
         encodes = encodes && hl2_encode_tx_packet(seq, first, second, iq, pkt, sizeof pkt) == HL2_PACKET_LEN &&
                   hl2_encode_tx_packet(seq, first, second, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN;
     }
-    expect(seen == 0x3F, "every four packets carry config, LNA, drive, buffer and both NCOs, and nothing else");
+    expect(seen == 0x7F, "any five packets carry config, LNA, drive, buffer, the keyed gain and both NCOs, and nothing else");
     expect(encodes, "and each pair encodes, keyed or not");
 }
 

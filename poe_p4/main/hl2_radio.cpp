@@ -83,22 +83,25 @@ void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read
     // The means over the steady carrier (hl2_tx.h). Under the least forward power the ratio is not read: SWR 0.0.
     const float watts = hl2_power_watts(r.forward_code);
     const float swr = watts >= kHl2TxSwrMinForwardWatts ? hl2_swr(r.forward_code, r.reverse_code) : 0.0f;
-    static char line[384];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
-    char hot[48] = "";
+    static char line[420];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
+    char hot[48] = "", clipped[40] = "";
     if (r.hot_packets) {
         snprintf(hot, sizeof hot, " (%u packets read over %.0f C)", (unsigned)r.hot_packets, (double)kHl2TxMaxTemperatureC);
+    }
+    if (r.clipped_packets) {
+        snprintf(clipped, sizeof clipped, ", ADC clipped in %u packets", (unsigned)r.clipped_packets);
     }
     const double drive_db = amplitude > 0.0f ? 20.0 * log10((double)amplitude) : 0.0;
     snprintf(line, sizeof line,
              "HL2 tx %s, set to %d mW at %.1f dB: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
-             "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s%s",
+             "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s%s%s",
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
              s_tx_milliwatts.load(), drive_db,
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
              (unsigned)r.fifo_max, (double)r.forward_code, (double)r.reverse_code,
              r.power_words_swapped ? " (words swapped)" : "", (double)watts, (double)swr,
-             (double)hl2_pa_current_a(r.current_code), (double)r.max_temperature_c, hot,
+             (double)hl2_pa_current_a(r.current_code), (double)r.max_temperature_c, hot, clipped,
              level_read == Hl2TxLevelRead::ReadsLow ? ", power reads low: drive held" : "");
     ESP_LOGI(TAG, "%s", line);
     if (r.fault != Hl2TxFault::None || r.start_late_us >= 1000 || level_read == Hl2TxLevelRead::ReadsLow) {
@@ -274,7 +277,8 @@ void hl2_radio_start(void)
     debug_log_line(line);
 }
 
-bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer)
+bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer,
+                         Hl2Register* tx_lna)
 {
     // The transmission's dial was checked when it began (op_begin_tx()); the station's may be one the HL2 cannot
     // transmit on, and a register left unmade would go out as a write of zeros to register 0. The station's is
@@ -285,7 +289,8 @@ bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Regis
     }
     const uint32_t tx_dial_hz = s_tx_dial_hz.load();
     return hl2_tx_nco_register(tx_dial_hz ? tx_dial_hz : station_dial_hz, tx_nco) &&
-           hl2_tx_drive_register(kHl2TxDriveStep, drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, buffer);
+           hl2_tx_drive_register(kHl2TxDriveStep, drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, buffer) &&
+           hl2_tx_lna_register(kHl2TxReceiveGainDb, tx_lna);
 }
 
 bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq)

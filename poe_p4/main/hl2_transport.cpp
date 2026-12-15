@@ -63,8 +63,9 @@ constexpr int kLnaStepDb = 3;
 constexpr int64_t kLnaCheckUs = 1000 * 1000;
 // While keyed, and this long after, RF may still be up: the HL2 plays what it was sent for its buffer's latency,
 // ramps, and holds PTT for the hang (hl2_tx.h: 40 ms and 12 ms), and a relay takes a few more to let go. The
-// receiver hears our own transmitter, so a clipped ADC then is no reason to take gain off, which never comes
-// back within a stream; and a dial change waits, so no filter relay moves under RF.
+// receiver hears our own transmitter, at its least gain while the HL2 is keyed (hl2_tx.h, kHl2TxReceiveGainDb),
+// so a clipped ADC then is no reason to take gain off receive's own setting, which never comes back within a
+// stream; and a dial change waits, so no filter relay moves under RF.
 constexpr int64_t kTxRfHoldUs = 200 * 1000;
 constexpr EventBits_t kLinkUp = BIT0;
 constexpr EventBits_t kActive = BIT1;  // the HL2 is the radio feeding channel 0
@@ -490,7 +491,7 @@ static void stream(int sock, const sockaddr_in& hl2)
         registers.config = config;
         registers.lna = lna;
         registers.rx_nco = nco;
-        if (!hl2_radio_registers(dial, &registers.tx_nco, &registers.drive, &registers.buffer)) {
+        if (!hl2_radio_registers(dial, &registers.tx_nco, &registers.drive, &registers.buffer, &registers.tx_lna)) {
             // No transmit NCO for this dial (one above the HL2's range): receive goes on, and the radio is not
             // ready to key until the dial is one it can reach.
             hl2_radio_stream(false);

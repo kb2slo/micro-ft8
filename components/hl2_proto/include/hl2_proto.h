@@ -123,6 +123,11 @@ bool hl2_tx_drive_register(int step, Hl2Register* out);
 // HL2_TX_HANG_NEVER, which would leave the radio keyed when our samples stop.
 bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out);
 
+// Register 0x0e: the receiver's gain while the HL2 transmits, -12..+48 dB, with its enable [15] and direct mode
+// [14] (ad9866.v:137-148). Without it the gain stays where receive has it, into a receiver that hears its own
+// transmitter. False outside that range.
+bool hl2_tx_lna_register(int gain_db, Hl2Register* out);
+
 // The N2ADR low-pass bit (as in hl2_n2adr_receive_filters()) for a transmission occupying low_hz..high_hz, or 0
 // when no one filter covers it: every low-pass is built for the bands it is named for, so a signal below them
 // leaves its second harmonic inside the passband and one above them is cut off. 160 m 1.8-2.0 MHz, 80 m 3.5-4.0,
@@ -136,7 +141,7 @@ uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz);
 // takes a frame's samples when its MOX is set, and stays keyed only while samples arrive (dsopenhpsdr1.v:351-370,
 // radio.v:1030-1047), so a packet of zeros with MOX set is how a transmission is led in and tailed off.
 // Returns the length, or 0 if cap is too small or a register is neither a receive register nor one made by the
-// three functions above (register 0x09 with any other bit, register 0x17 with a hang of 31, register 0x39).
+// four functions above (register 0x09 with any other bit, register 0x17 with a hang of 31, register 0x39).
 size_t hl2_encode_tx_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
                             const int16_t* iq, uint8_t* out, size_t cap);
 

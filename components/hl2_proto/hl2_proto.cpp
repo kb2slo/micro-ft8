@@ -30,6 +30,10 @@ constexpr uint8_t kRegLna = 0x0a;
 constexpr uint8_t kRegTxNco = 0x01;
 constexpr uint8_t kRegDrive = 0x09;
 constexpr uint8_t kRegTxBuffer = 0x17;
+constexpr uint8_t kRegTxLna = 0x0e;
+// Register 0x0e as hl2_tx_lna_register() makes it: the gain's code in [13:8] under its enable and direct mode.
+constexpr uint32_t kTxLnaOn = (1u << 15) | (1u << 14);
+constexpr uint32_t kTxLnaCodeMost = 60;  // +48 dB
 // The N2ADR E3 board's power detector as its designer measured it: ADC code, watts (hl2_power_watts()).
 struct PowerPoint {
     float code;
@@ -96,6 +100,9 @@ bool is_transmit_register(const Hl2Register& r)
             const uint32_t hang = (r.value >> 8) & 0x1Fu;
             return (r.value & ~0x1F7Fu) == 0 && latency >= 1 && hang >= 1 && hang != HL2_TX_HANG_NEVER;
         }
+        case kRegTxLna:
+            return (r.value & ~(kTxLnaOn | (0x3Fu << 8))) == 0 && (r.value & kTxLnaOn) == kTxLnaOn &&
+                   ((r.value >> 8) & 0x3Fu) <= kTxLnaCodeMost;
         default:
             return is_receive_register(r);
     }
@@ -297,6 +304,16 @@ bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out)
     }
     out->address = kRegTxBuffer;
     out->value = (static_cast<uint32_t>(hang_ms) << 8) | static_cast<uint32_t>(latency_ms);
+    return true;
+}
+
+bool hl2_tx_lna_register(int gain_db, Hl2Register* out)
+{
+    if (gain_db < -12 || gain_db > 48) {
+        return false;
+    }
+    out->address = kRegTxLna;
+    out->value = kTxLnaOn | (static_cast<uint32_t>(gain_db + 12) << 8);
     return true;
 }
 

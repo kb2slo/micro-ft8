@@ -99,6 +99,10 @@ void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
     if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs && (t.seen & 0x02)) {
         r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));
     }
+    if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs && (t.seen & 0x01) && t.adc_clipped &&
+        r.clipped_packets < UINT16_MAX) {
+        ++r.clipped_packets;
+    }
     // Power and PA current are means over the steady carrier: the tones are playing and have been for the settle
     // time, and more are still being handed over, so what plays now is not yet the ramp down or the tail.
     const int64_t steady_from_us = tx->first_tone_us + r.start_late_us + kHl2TxPowerSettleMs * kUsPerMs;
@@ -382,7 +386,7 @@ Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, 
 
 void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second)
 {
-    switch (sequence & 3u) {
+    switch (sequence % 5u) {
         case 0:
             *first = registers.config;
             break;
@@ -392,8 +396,11 @@ void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl
         case 2:
             *first = registers.drive;
             break;
-        default:
+        case 3:
             *first = registers.buffer;
+            break;
+        default:
+            *first = registers.tx_lna;
             break;
     }
     *second = (sequence & 1u) ? registers.tx_nco : registers.rx_nco;
