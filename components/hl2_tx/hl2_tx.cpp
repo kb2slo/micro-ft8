@@ -26,7 +26,7 @@ void forward_reverse(const Hl2Telemetry& t, uint16_t* forward, uint16_t* reverse
 // Why the HL2 may not transmit at all just now, from what it reports of itself.
 Hl2TxFault radio_refuses(const Hl2Telemetry& t)
 {
-    // A code of 0 is a sensor not yet read, not an HL2 at -50 C.
+    // A code of 0 is an HL2 that has never given a reading (hl2_apply_status() keeps the last), not one at -50 C.
     if (!(t.seen & 0x02) || t.temperature_code == 0 || hl2_temperature_c(t.temperature_code) > kHl2TxMaxTemperatureC) {
         return Hl2TxFault::Temperature;
     }

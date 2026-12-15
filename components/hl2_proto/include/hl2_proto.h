@@ -161,7 +161,7 @@ struct Hl2Telemetry {
                                // (fifos.v:95-116)
     uint8_t tx_fifo_count;     // address 0, C3[6:0]: samples waiting, in units of 32 (hl2_tx_fifo_samples())
     uint8_t gateware_major;    // address 0, C4
-    uint16_t temperature_code; // address 1
+    uint16_t temperature_code; // address 1: the last reading that was not 0; 0 until there is one
     uint16_t forward_code;
     uint16_t reverse_code;     // address 2
     uint16_t bias_code;

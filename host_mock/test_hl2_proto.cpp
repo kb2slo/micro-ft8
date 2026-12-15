@@ -353,6 +353,10 @@ static void test_rx_packet()
     hl2_apply_status(s2, &t);
     expect(t.temperature_code == 0x3CF && t.forward_code == 10 && t.reverse_code == 12 && t.bias_code == 0,
            "addresses 1 and 2: temperature, forward, reverse, bias");
+    Hl2Status unread{false, false, 1, {0x00, 0x00, 0x00, 0x1C}};  // as the HL2 sends just after it is keyed
+    hl2_apply_status(unread, &t);
+    expect(t.temperature_code == 0x3CF && t.forward_code == 28,
+           "a temperature word of 0 is no reading: the last one stands, and the power beside it is still taken");
     Hl2Status cmd{true, true, 0x3A, {0xFF, 0xFF, 0xFF, 0xFF}};
     hl2_apply_status(cmd, &t);
     expect(t.ptt && t.reverse_code == 12, "a command response changes only PTT");

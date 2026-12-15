@@ -386,10 +386,16 @@ void hl2_apply_status(const Hl2Status& s, Hl2Telemetry* t)
             t->tx_fifo_count = s.data[2] & 0x7F;
             t->gateware_major = s.data[3];
             break;
-        case 1:
-            t->temperature_code = be16(s.data) & 0x0FFF;
+        case 1: {
+            // A temperature word of 0 is no reading, and the last one stands: the HL2 sends one in the first
+            // packets after it is keyed (bench, 2026-12-15, gateware 74.2), and 0 would read as -50 C.
+            const uint16_t temperature = be16(s.data) & 0x0FFF;
+            if (temperature != 0) {
+                t->temperature_code = temperature;
+            }
             t->forward_code = be16(s.data + 2) & 0x0FFF;
             break;
+        }
         case 2:
             t->reverse_code = be16(s.data) & 0x0FFF;
             t->bias_code = be16(s.data + 2) & 0x0FFF;
