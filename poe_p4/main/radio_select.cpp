@@ -13,6 +13,7 @@
 #include "radio_control.h"
 #include "station.h"
 
+#include "hl2_radio.h"
 #include "hl2_transport.h"
 #include "porta_host.h"
 #include "qmx_transport.h"
@@ -31,9 +32,12 @@ void radio_select_apply(int station_radio)
     tx_scheduler_cancel();
     if (station_radio == kStationRadioHl2) {
         s_qmx_active = false;
-        // The HL2 has no backend yet (receive only), so nothing can be keyed or retuned, a QMX still on the Host
-        // port included.
-        radio_control_set_backend(RADIO_CONTROL_NONE);
+        // Without transmit built in (hl2_radio.h), which is every release, the HL2 has no backend: nothing can be
+        // keyed or retuned, a QMX still on the Host port included.
+        if (kHl2TransmitBuilt) {
+            hl2_radio_start();
+        }
+        radio_control_set_backend(kHl2TransmitBuilt ? RADIO_CONTROL_HL2 : RADIO_CONTROL_NONE);
         hl2_transport_set_dial(static_cast<uint32_t>(porta_p4_station_freq_hz()));
         s_hl2_active = true;
         if (!hl2_transport_set_active(true)) {

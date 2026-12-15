@@ -1,8 +1,10 @@
-// The HL2 over the P4's Ethernet port, receive only (hl2_transport.h; docs/roadmap/hl2-support.md, Decided and Backend; row mg9c).
+// The HL2 over the P4's Ethernet port (hl2_transport.h; docs/architecture/hl2.md).
 //
 // Board-only: the EMAC, the IP101 PHY, lwIP and one UDP socket. Everything sent and parsed goes through
-// components/hl2_proto, and every data packet through hl2_encode_control_packet(), which cannot encode MOX or any
-// transmit register, so nothing here can key the radio.
+// components/hl2_proto. In a build without CONFIG_HL2_TRANSMIT, which is every release, every data packet goes
+// through hl2_encode_control_packet(), which cannot encode MOX or any transmit register, so nothing here can key
+// the radio. With it, each packet is hl2_encode_tx_packet()'s, keyed when the transmit session says so
+// (hl2_radio.h, components/hl2_tx): not yet proven on a radio.
 //
 // Addresses (docs/roadmap/hl2-support.md, Decided): ours is static link-local, derived from our MAC as the HL2 derives its own,
 // so the segment needs no DHCP server and no conflict probe. Finding the HL2 never assumes 169.254/16 beyond the
@@ -38,7 +40,9 @@
 #include "iq_frontend.h"
 #include "rtc_core.h"
 
+#include "hl2_radio.h"
 #include "hl2_transport.h"
+#include "hl2_tx.h"
 #include "porta_host.h"
 
 static const char* TAG = "HL2";
@@ -57,6 +61,9 @@ constexpr int kLnaStartDb = 20;
 constexpr int kLnaFloorDb = -12;
 constexpr int kLnaStepDb = 3;
 constexpr int64_t kLnaCheckUs = 1000 * 1000;
+// While keyed, and this long after, the receiver hears our own transmitter: a clipped ADC then is no reason to
+// take gain off, which never comes back within a stream.
+constexpr int64_t kTxClipHoldUs = 200 * 1000;
 constexpr EventBits_t kLinkUp = BIT0;
 constexpr EventBits_t kActive = BIT1;  // the HL2 is the radio feeding channel 0
 
@@ -120,6 +127,7 @@ static bool arp_call(uint32_t addr, bool clear)
 static EXT_RAM_BSS_ATTR uint8_t s_rx[HL2_PACKET_LEN + 16];
 static EXT_RAM_BSS_ATTR uint8_t s_tx[HL2_PACKET_LEN];
 static EXT_RAM_BSS_ATTR int32_t s_iq[2 * 2 * 63];
+static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a keyed packet's samples
 
 // ---- Samples to decode -----------------------------------------------------------------------------------------
 //
@@ -367,6 +375,13 @@ static void stream(int sock, const sockaddr_in& hl2)
     Hl2SequenceTracker seq{};
     Hl2Telemetry tel{};
     uint32_t packets = 0, clipped = 0;
+    // Transmit, where it is built: each packet is then the session's to key (hl2_radio.h).
+    bool keyed = false;
+    int64_t last_keyed_us = -kTxClipHoldUs;
+    bool tx_broken = false;  // a packet the codec refused: this stream sends receive's packets from then on
+    if (kHl2TransmitBuilt) {
+        hl2_radio_stream(true);
+    }
     xStreamBufferReset(s_ring);  // nothing of an earlier stream; the reader is not running yet
     s_ring_drops.store(0);
     s_stream_gen.fetch_add(1);
@@ -425,9 +440,10 @@ static void stream(int sock, const sockaddr_in& hl2)
             ESP_LOGI(TAG, "NCO %lu Hz, N2ADR filters 0x%02x for %lu Hz", (unsigned long)nco.value,
                      (unsigned)((config.value >> 17) & 0x7F), (unsigned long)want);
         }
+        const bool hears_itself = last_rx - last_keyed_us < kTxClipHoldUs;
         for (const Hl2Status& s : pkt.status) {
             hl2_apply_status(s, &tel);
-            if (!s.command_response && s.address == 0) {
+            if (!s.command_response && s.address == 0 && !hears_itself) {
                 ++window_status0;
                 if (tel.adc_clipped) {
                     ++clipped;
@@ -449,13 +465,61 @@ static void stream(int sock, const sockaddr_in& hl2)
             window_status0 = window_clipped = 0;
             next_lna_check = last_rx + kLnaCheckUs;
         }
-        // Each packet carries the NCO and, in turn, the config (filters) and the LNA.
-        if (hl2_encode_control_packet(tx_seq, (tx_seq & 1) ? lna : config, nco, s_tx, sizeof s_tx)) {
-            send_to(sock, hl2, s_tx, sizeof s_tx);
+        // Receive's packet: the NCO and, in turn, the config (filters) and the LNA. No MOX, no transmit register.
+        const auto send_receive_packet = [&] {
+            if (hl2_encode_control_packet(tx_seq, (tx_seq & 1) ? lna : config, nco, s_tx, sizeof s_tx)) {
+                send_to(sock, hl2, s_tx, sizeof s_tx);
+            }
+            ++tx_seq;
+        };
+        if (!kHl2TransmitBuilt || tx_broken) {
+            send_receive_packet();
+            continue;
         }
-        ++tx_seq;
+        // One packet down for each the HL2 sent up, the ones that never arrived included while keyed: its
+        // transmit FIFO empties at the rate its receiver fills packets, so that keeps the FIFO's depth.
+        Hl2TxRegisters registers{};
+        registers.config = config;
+        registers.lna = lna;
+        registers.rx_nco = nco;
+        if (!hl2_radio_registers(dial, &registers.tx_nco, &registers.drive, &registers.buffer)) {
+            // No transmit NCO for this dial (one above the HL2's range): receive goes on, and the radio is not
+            // ready to key until the dial is one it can reach.
+            hl2_radio_stream(false);
+            keyed = false;
+            send_receive_packet();
+            continue;
+        }
+        const uint32_t most = static_cast<uint32_t>(kHl2TxMaxCatchUpPackets);
+        const uint32_t made_up = !keyed ? 0 : missing < most ? missing : most;
+        for (uint32_t i = 0; i <= made_up && (i == 0 || keyed); ++i) {  // one that ended needs no making up
+            const int64_t send_us = esp_timer_get_time();
+            keyed = hl2_radio_packet(send_us, tel, s_tx_iq);
+            if (keyed) {
+                last_keyed_us = send_us;
+            }
+            Hl2Register first{}, second{};
+            hl2_tx_register_pair(registers, tx_seq, &first, &second);
+            if (hl2_encode_tx_packet(tx_seq, first, second, keyed ? s_tx_iq : nullptr, s_tx, sizeof s_tx)) {
+                send_to(sock, hl2, s_tx, sizeof s_tx);
+                ++tx_seq;
+                continue;
+            }
+            // A register the codec refuses, which the ones made above never are: nothing more is keyed on this
+            // stream, and a transmission under way ends here.
+            tx_broken = true;
+            keyed = false;
+            hl2_radio_stream(false);
+            ESP_LOGE(TAG, "a downstream packet did not encode (registers 0x%02x, 0x%02x): no transmit on this stream",
+                     first.address, second.address);
+            debug_log_line("HL2 downstream packet did not encode: no transmit on this stream");
+            send_receive_packet();
+        }
     }
 
+    if (kHl2TransmitBuilt) {
+        hl2_radio_stream(false);  // a transmission under way ends here: no more packets
+    }
     s_streaming = false;  // the pipeline's run ends on its next should_stop
     uint8_t stop[HL2_START_STOP_LEN];
     hl2_encode_stop(stop, sizeof stop);
@@ -593,6 +657,11 @@ const char* hl2_transport_state_name(void)
 bool hl2_transport_overloaded(void)
 {
     return esp_timer_get_time() < s_overload_until_us.load();
+}
+
+uint32_t hl2_transport_dial(void)
+{
+    return s_dial_hz.load();
 }
 
 void hl2_transport_set_dial(uint32_t hz)

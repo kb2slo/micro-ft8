@@ -411,6 +411,7 @@ void test_swr_latch()
     hl2_tx_begin(&swapped.tx, ft8_at(ticks_of_ms(500)), swapped.hl2.telemetry(), 0);
     swapped.run_until_idle();
     expect(swapped.tx.swr_latched, "a unit with the two power words the other way round trips the same");
+    expect(swapped.tx.report.power_words_swapped, "and its report says which word read as forward");
 
     Bench quiet(0.05f);  // 12.5 mW: under the 50 mW the ratio is believed from
     quiet.hl2.gamma = 0.9f;

@@ -163,6 +163,17 @@ assert.strictEqual(bar('ready', tx({ nk: true, reason: 'SWR protection' })).stat
   'a slot skipped for SWR protection is the stopped state');
 assert.strictEqual(bar('ready', null, { swrTrips: 2 }).state, 'trip2', 'stopped stays said until the next transmission');
 assert.strictEqual(bar('ready', null, { swrTrips: 1 }).state, 'ready', 'one trip is over when its slot is');
+// A radio with a latch of its own (an HL2) stops the station at its first trip: never "tries next slot".
+s = bar('ready', tx({ aborted: true, reason: 'SWR protection: latched' }), { swrTrips: 2, swrLatched: true });
+assert.strictEqual(s.state, 'trip2');
+assert.strictEqual(s.main, 'Stopped: high SWR');
+assert.strictEqual(s.sub, 'CQ ended · queue cleared · check the antenna');
+assert.strictEqual(bar('ready', tx({ aborted: true, reason: 'SWR protection: latched' })).main, 'Stopped: high SWR',
+  'from the reason alone, before the count is in');
+assert.strictEqual(bar('ready', tx({ nk: true, reason: 'SWR protection: latched' })).main, 'Stopped: high SWR',
+  'a slot skipped while latched');
+assert.strictEqual(bar('ready', null, { swrTrips: 2, swrLatched: true }).main, 'Stopped: high SWR', 'and after its slot');
+assert.strictEqual(bar('ready', null, { swrTrips: 2 }).main, 'Stopped: SWR tripped twice', "a QMX's two trips keep their words");
 // Tune ended by the main board on high SWR: said as itself, with the reading, and not counted as a trip.
 s = bar('ready', tx({ aborted: true, reason: 'Tune: SWR 9.98 over 3.0', x: 'TUNE' }));
 assert.strictEqual(s.state, 'tuneswr');
@@ -195,6 +206,12 @@ feed(on, on, off);
 assert.strictEqual(t.count, 0, 'a clean transmission resets the count');
 feed(on, trip, off, { active: true, nk: true, reason: 'SWR protection' }, off);
 assert.strictEqual(t.count, 1, 'a skipped slot is not a transmission');
+feed(on, on, off);
+const latch = { active: true, aborted: true, reason: 'SWR protection: latched' };
+feed(on, latch, latch, off);
+assert(t.count === 2 && t.latched === true, "a radio's own latch stops the station at one trip");
+feed(on, on, off);
+assert(t.count === 0 && t.latched === false, 'and a clean transmission clears it');
 
 // A stop the main board made mid-slot stays said after its slot, until the bar is tapped or the next
 // transmission starts (noteHeldStop()); radioBarState() says a held stop under a link or pairing problem.

@@ -270,8 +270,12 @@ static const char *sync_vfo(const char *reason) {
         return "no band frequency";
     }
     if (radio_select_hl2_feeds_decode()) {
-        // The HL2 has no CAT: its receiver's NCO follows the dial (hl2_transport.h). Receive only, so no
-        // transmission can be under way to wait for.
+        // The HL2 has no CAT: its receiver's NCO follows the dial (hl2_transport.h). Never under a transmission,
+        // as for a QMX below: the dial picks the low-pass filter the transmitter is playing through.
+        if (decode_tx_state_get_tx_active()) {
+            ESP_LOGW(TAG, "VFO sync skipped (%s): TX active", reason ? reason : "");
+            return "TX active";
+        }
         hl2_transport_set_dial((uint32_t)freq_hz);
         return nullptr;
     }
@@ -1106,6 +1110,9 @@ const char *porta_host_tune(bool on) {
     }
     if (on && !radio_control_ready()) {
         return "CAT not ready";
+    }
+    if (on && !radio_control_get_capabilities()->can_md8_tune) {
+        return "This radio has no Tune";  // an HL2: s_tune must not be set for a carrier that never keys
     }
     if (on) {
         tx_scheduler_swr_operator_start(true);

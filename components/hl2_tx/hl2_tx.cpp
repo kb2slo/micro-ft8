@@ -80,6 +80,7 @@ void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
     if (forward > r.forward_code) {
         r.forward_code = forward;
         r.reverse_code = reverse;
+        r.power_words_swapped = t.reverse_code > t.forward_code;
     }
     if (t.seen & 0x02) {
         r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));

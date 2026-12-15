@@ -1,0 +1,322 @@
+// The HL2 as a radio the station transmits with (hl2_radio.h; docs/architecture/hl2.md, Transmit and Safety).
+//
+// Board glue, and thin: what a transmission is and what ends it is components/hl2_tx, host-tested; the wire
+// format is components/hl2_proto. Here is the lock between the two tasks that touch the session (the main loop,
+// which begins and stops transmissions through radio_control, and the HL2's task, which asks it for each
+// packet), the radio_control table, and the log line a transmission leaves.
+//
+// NOT PROVEN ON A RADIO. Everything this file reaches has only run on a host, against a model of the HL2. It is
+// compiled into every image and called in none unless CONFIG_HL2_TRANSMIT is set (poe_p4/main/Kconfig.projbuild).
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "sdkconfig.h"
+
+#include "debug_log.h"
+#include "hl2_tx.h"
+#include "radio_control_backend.h"
+
+#include "hl2_radio.h"
+#include "hl2_transport.h"
+
+static const char* TAG = "HL2TX";
+
+#ifdef CONFIG_HL2_TRANSMIT
+constexpr int kDriveStep = CONFIG_HL2_TX_DRIVE_STEP;
+constexpr int kLevelPercent = CONFIG_HL2_TX_LEVEL_PERCENT;
+#else
+constexpr int kDriveStep = 0;
+constexpr int kLevelPercent = 0;
+#endif
+constexpr float kAmplitude = kLevelPercent / 100.0f;
+// From being handed a transmission to its first tone: the HL2's buffer latency and the keyed lead-in before the
+// tone (hl2_tx.h), and a main-loop pass and a packet or two for the session to be asked in.
+constexpr int kWaveformStartMs = kHl2TxLatencyMs + kHl2TxLeadInMs + 20;
+constexpr int kTonesWide = 8;  // FT8's eight tones; FT4's four are taken as wide, which only refuses sooner
+
+static SemaphoreHandle_t s_lock;
+static Hl2Tx s_tx;                    // under s_lock
+static Hl2Telemetry s_telemetry;      // under s_lock: as the HL2's task last saw it
+static bool s_begun;                  // under s_lock: a transmission was begun and not yet ended by end_tx()
+static const char* s_refusal;         // under s_lock: why the last begin was refused
+static std::atomic<bool> s_ready{false};
+static std::atomic<uint32_t> s_tx_dial_hz{0};  // the dial of the transmission begun last; 0 before any
+
+namespace {
+
+struct Lock {
+    Lock() { xSemaphoreTake(s_lock, portMAX_DELAY); }
+    ~Lock() { xSemaphoreGive(s_lock); }
+};
+
+// A fault in the TX HUD's words: at most 24 characters (PORTA_TX_HUD_REASON_MAX).
+const char* hud_reason(Hl2TxFault fault)
+{
+    switch (fault) {
+        case Hl2TxFault::None:
+            return nullptr;
+        case Hl2TxFault::Busy:
+            return "HL2 still transmitting";
+        case Hl2TxFault::Signal:
+            return "signal out of range";
+        case Hl2TxFault::SwrLatched:
+        case Hl2TxFault::Swr:
+            return "SWR protection: latched";  // the page words a latch's stop apart from a QMX's trip
+        case Hl2TxFault::Temperature:
+            return "HL2 too hot";
+        case Hl2TxFault::Inhibited:
+            return "TX inhibit input on";
+        case Hl2TxFault::Gap:
+            return "samples fell behind";
+        case Hl2TxFault::FifoDry:
+            return "TX buffer ran dry";
+        case Hl2TxFault::Stream:
+            return "HL2 stream lost";
+    }
+    return "HL2 fault";
+}
+
+void log_report(const Hl2TxReport& r)
+{
+    float watts = 0.0f, swr = 0.0f;
+    const float forward_watts = hl2_power_watts(r.forward_code);
+    if (forward_watts >= kHl2TxSwrMinForwardWatts) {
+        watts = forward_watts;
+        swr = hl2_swr(r.forward_code, r.reverse_code);
+    }
+    static char line[256];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
+    snprintf(line, sizeof line,
+             "HL2 tx %s: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
+             "fwd %u rev %u%s (%.2f W, SWR %.1f), %.1f C",
+             r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
+             (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
+             (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
+             (unsigned)r.fifo_max, (unsigned)r.forward_code, (unsigned)r.reverse_code,
+             r.power_words_swapped ? " (words swapped)" : "", (double)watts, (double)swr,
+             (double)r.max_temperature_c);
+    ESP_LOGI(TAG, "%s", line);
+    if (r.fault != Hl2TxFault::None || r.start_late_us >= 1000) {
+        debug_log_line(line);
+    }
+}
+
+// ---- The radio_control table: all main loop -------------------------------------------------------------------
+
+bool op_ready(void)
+{
+    return s_ready.load();
+}
+
+esp_err_t op_begin_tx(int tx_dial_hz, int /*tx_base_hz*/, int rx_dial_hz)
+{
+    Lock lock;
+    s_refusal = nullptr;
+    if (!s_ready.load()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    // The receive filter in line is the one chosen for the transport's dial; a transmission planned against
+    // another dial would be checked against the wrong filter.
+    Hl2Register nco{};
+    if (tx_dial_hz <= 0 || static_cast<uint32_t>(rx_dial_hz) != hl2_transport_dial() ||
+        !hl2_tx_nco_register(static_cast<uint32_t>(tx_dial_hz), &nco)) {
+        s_refusal = "HL2 off the dial";
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_tx_dial_hz.store(static_cast<uint32_t>(tx_dial_hz));  // only ever one the transmit NCO can take
+    return ESP_OK;
+}
+
+esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol_count, float tone_spacing_hz,
+                            uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms)
+{
+    if (symbol_count == 0) {
+        return ESP_OK;  // armed so late that no tone is left to send
+    }
+    Lock lock;
+    s_refusal = nullptr;
+    // Where the signal sits, in whole hertz and rounded outwards (a float cannot hold a 28 MHz frequency to 1 Hz).
+    const int64_t tx_dial_hz = s_tx_dial_hz.load();
+    const int64_t low_hz = tx_dial_hz + static_cast<int64_t>(floorf(base_hz));
+    const int64_t high_hz = tx_dial_hz + static_cast<int64_t>(ceilf(base_hz + kTonesWide * tone_spacing_hz));
+    // The low-pass built for there has to be the one already in line for receive: nothing here moves a relay
+    // (docs/architecture/hl2.md, The codec).
+    const uint8_t filter =
+        tx_dial_hz == 0 || low_hz <= 0 || high_hz > UINT32_MAX
+            ? 0
+            : hl2_n2adr_transmit_filter(static_cast<uint32_t>(low_hz), static_cast<uint32_t>(high_hz));
+    if (filter == 0 || (hl2_n2adr_receive_filters(hl2_transport_dial()) & filter) == 0) {
+        s_refusal = "no TX filter here";
+        ESP_LOGW(TAG, "refused: %lld to %lld Hz is not under the low-pass in line", (long long)low_hz, (long long)high_hz);
+        return ESP_ERR_INVALID_ARG;
+    }
+    Hl2TxRequest request{};
+    request.symbols = symbols;
+    request.n_symbols = static_cast<int>(symbol_count);
+    request.base_hz = base_hz;
+    request.samples_per_symbol = samples_per_symbol;
+    request.bt = gaussian_bt;
+    const int64_t now_us = esp_timer_get_time();
+    request.first_tone_us = now_us + static_cast<int64_t>(start_in_ms) * 1000;
+    const Hl2TxFault fault = hl2_tx_begin(&s_tx, request, s_telemetry, now_us);
+    if (fault != Hl2TxFault::None) {
+        s_refusal = hud_reason(fault);
+        ESP_LOGW(TAG, "refused: %s", hl2_tx_fault_name(fault));
+        return ESP_FAIL;
+    }
+    s_begun = true;
+    return ESP_OK;
+}
+
+// The waveform ends by itself, on zeros: there is no carrier to take off before PTT. Answering OK gives the
+// scheduler its tail before end_tx(), in which the last samples sent are still being played.
+esp_err_t op_key_up(void)
+{
+    return ESP_OK;
+}
+
+esp_err_t op_end_tx(void)
+{
+    Lock lock;
+    hl2_tx_stop(&s_tx);
+    s_begun = false;
+    // The transmit NCO stays where it is: a stopped transmission is still ramping down on it.
+    return ESP_OK;
+}
+
+bool op_get_tx_power_swr(float* power_w, float* swr)
+{
+    Lock lock;
+    return hl2_tx_power_swr(&s_tx, power_w, swr);
+}
+
+bool op_tx_status(radio_tx_status_t* out)
+{
+    Lock lock;
+    const Hl2TxFault fault = s_begun ? s_tx.report.fault : Hl2TxFault::None;
+    out->stopped = fault != Hl2TxFault::None;
+    out->latched = s_tx.swr_latched;
+    out->reason = out->stopped ? hud_reason(fault) : s_tx.swr_latched ? hud_reason(Hl2TxFault::SwrLatched) : nullptr;
+    out->refusal = s_refusal;
+    return true;
+}
+
+void op_clear_tx_latch(void)
+{
+    Lock lock;
+    if (s_tx.swr_latched) {
+        ESP_LOGW(TAG, "SWR latch cleared by the operator");
+        debug_log_line("HL2 SWR latch cleared by the operator");
+    }
+    hl2_tx_clear_swr_latch(&s_tx);
+}
+
+const radio_control_capabilities_t k_capabilities = {
+    .has_wattmeter = true,
+    .has_swr = true,
+    .can_set_time = false,
+    .audio_is_uac = false,
+    .can_md8_tune = false,
+    .can_ps0 = false,
+    .can_sr = false,
+    .waveform_start_ms = kWaveformStartMs,
+};
+
+// No Tune, no sweep, no CAT state: docs/roadmap/hl2-support.md, Parity.
+const radio_control_ops_t k_ops = [] {
+    radio_control_ops_t ops = {};
+    ops.name = "hl2";
+    ops.capabilities = &k_capabilities;
+    ops.ready = op_ready;
+    ops.begin_tx = op_begin_tx;
+    ops.end_tx = op_end_tx;
+    ops.key_up = op_key_up;
+    ops.get_tx_power_swr = op_get_tx_power_swr;
+    ops.begin_cpfsk_tx = op_begin_cpfsk_tx;
+    ops.tx_status = op_tx_status;
+    ops.clear_tx_latch = op_clear_tx_latch;
+    return ops;
+}();
+
+}  // namespace
+
+void hl2_radio_start(void)
+{
+    if (!kHl2TransmitBuilt || s_lock) {
+        return;
+    }
+    s_lock = xSemaphoreCreateMutex();
+    if (!s_lock) {
+        ESP_LOGE(TAG, "no lock: the HL2 will not transmit");
+        return;
+    }
+    hl2_tx_init(&s_tx, kAmplitude);
+    radio_control_set_hl2_ops(&k_ops);
+    char line[96];
+    snprintf(line, sizeof line, "HL2 transmit is built in: drive step %d, level %d%%", kDriveStep, kLevelPercent);
+    ESP_LOGW(TAG, "%s", line);
+    debug_log_line(line);
+}
+
+bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer)
+{
+    // The transmission's dial was checked when it began (op_begin_tx()); the station's may be one the HL2 cannot
+    // reach, and a register left unmade would go out as a write of zeros to register 0.
+    const uint32_t tx_dial_hz = s_tx_dial_hz.load();
+    return hl2_tx_nco_register(tx_dial_hz ? tx_dial_hz : station_dial_hz, tx_nco) &&
+           hl2_tx_drive_register(kDriveStep, drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, buffer);
+}
+
+bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq)
+{
+    if (!s_lock) {
+        return false;
+    }
+    bool keyed = false, ended = false;
+    Hl2TxReport report{};
+    {
+        Lock lock;
+        s_telemetry = telemetry;
+        const Hl2TxState before = s_tx.state;
+        keyed = hl2_tx_packet(&s_tx, now_us, telemetry, iq);
+        ended = before != Hl2TxState::Idle && s_tx.state == Hl2TxState::Idle;  // sent whole, or ended by a fault
+        if (ended) {
+            report = s_tx.report;
+        }
+    }
+    if (!s_ready.load() && (telemetry.seen & 0x02)) {
+        s_ready.store(true);
+    }
+    if (ended) {
+        log_report(report);
+    }
+    return keyed;
+}
+
+void hl2_radio_stream(bool up)
+{
+    if (!s_lock) {
+        return;
+    }
+    bool ended = false;
+    Hl2TxReport report{};
+    {
+        Lock lock;
+        s_ready.store(false);  // up: until this stream has reported a temperature (hl2_radio_packet())
+        s_telemetry = Hl2Telemetry{};
+        if (!up && s_tx.state != Hl2TxState::Idle) {
+            hl2_tx_stream_lost(&s_tx);
+            ended = true;
+            report = s_tx.report;
+        }
+    }
+    if (ended) {
+        ESP_LOGW(TAG, "HL2 stream stopped under a transmission");
+        log_report(report);
+    }
+}

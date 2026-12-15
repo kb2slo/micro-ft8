@@ -93,6 +93,7 @@ struct Hl2TxReport {
     uint16_t fifo_max;
     uint16_t forward_code;    // the larger power reading at its peak, and the other one then
     uint16_t reverse_code;
+    bool power_words_swapped; // at that peak the larger was the word the protocol names reverse
     float max_temperature_c;
 };
 

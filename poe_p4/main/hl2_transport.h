@@ -3,7 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
-// The HL2 over the P4's Ethernet port, receive only (row mg9c, docs/roadmap/hl2-support.md; hl2_transport.cpp).
+// The HL2 over the P4's Ethernet port (docs/architecture/hl2.md; hl2_transport.cpp). Receive, and in a build with
+// CONFIG_HL2_TRANSMIT the packets of a transmission (hl2_radio.h).
 
 // Active: finds the HL2 by discovery, streams one receiver at 48 kHz on the station's dial, and logs the stream's
 // health every 15 s; its I/Q feeds decode (hl2_audio_*, below). The first activation brings up the EMAC and IP101 with a
@@ -16,6 +17,9 @@ bool hl2_transport_set_active(bool active);
 // The station's dial, in hertz: the receiver's NCO follows it, retuning a live stream, and the dial history notes
 // it so each decode carries it. Main loop only (porta_host.cpp's sync_vfo, radio_select.cpp).
 void hl2_transport_set_dial(uint32_t hz);
+
+// The dial the receiver and its N2ADR filter are set for: hl2_transport_set_dial()'s last. Any task.
+uint32_t hl2_transport_dial(void);
 
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.
 // Ready while a stream is arriving; read and the front ends run on the pipeline's ingest task.
