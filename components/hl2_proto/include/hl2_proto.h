@@ -189,14 +189,22 @@ void hl2_apply_status(const Hl2Status& status, Hl2Telemetry* telemetry);
 // Samples waiting in the transmit FIFO, of the 4,096 it holds (85 ms): the count is its top seven bits.
 int hl2_tx_fifo_samples(const Hl2Telemetry& telemetry);
 
-// Watts from a forward or reverse power code: the detector reads volts, so power goes as the code squared, through
-// the one point Quisk's table for the N2ADR board gives, code 3,383 at 5.0 W (docs/architecture/hl2.md, Facts).
-// Not calibrated on this unit: good for a ratio, and for telling milliwatts from watts.
-float hl2_power_watts(uint16_t code);
+// Watts from a forward or reverse power code, by the N2ADR board's own calibration: the ten points its designer
+// measured on the E3 board, from 2.6 mW to 5.0 W, as Quisk publishes them (quisk_conf_defaults.py, HL2FilterE3),
+// with volts taken as linear between two of them. The detector is a diode: a square law through the top point
+// reads a quarter low at 0.1 W. Over the top point, code 3,383, Quisk has no measurement either and takes power
+// as the code squared, as this does. Not checked against a wattmeter on this unit. The code may be
+// a mean of readings.
+float hl2_power_watts(float code);
 
-// The standing-wave ratio from the two power codes, whichever way round the sense transformer is wired: the larger
-// is taken as forward. 1.0 for no reverse reading; capped at 99.9, which is also the answer for no forward one.
-float hl2_swr(uint16_t code_a, uint16_t code_b);
+// The standing-wave ratio from the two power codes, whichever way round the sense transformer is wired: each is
+// taken to watts, the larger is forward, and the reflection coefficient is sqrt(P_rev / P_fwd). 1.0 for no
+// reverse reading; capped at 99.9, which is also the answer for no forward one.
+float hl2_swr(float code_a, float code_b);
+
+// Amps the PA draws, from the bias code: 3.26 V across the 12-bit range, a sense amplifier of 50 on 0.04 ohms, and
+// the 1000 / 1270 divider ahead of the ADC (docs/architecture/hl2.md, Facts).
+float hl2_pa_current_a(float code);
 
 // ---- Sequence gaps (docs/roadmap/hl2-support.md, Receive) ----------------------------------------------------------------------------
 

@@ -96,17 +96,22 @@ void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
     Hl2TxReport& r = tx->report;
     // Power and temperature from when the HL2 is playing: before that there is no RF to read, and what the
     // words hold just after keying is not a reading (hl2_tx.h).
-    if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs) {
-        uint16_t forward, reverse;
-        forward_reverse(t, &forward, &reverse);
-        if (forward > r.forward_code) {
-            r.forward_code = forward;
-            r.reverse_code = reverse;
-            r.power_words_swapped = t.reverse_code > t.forward_code;
-        }
-        if (t.seen & 0x02) {
-            r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));
-        }
+    if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs && (t.seen & 0x02)) {
+        r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));
+    }
+    // Power and PA current are means over the steady carrier: the tones are playing and have been for the settle
+    // time, and more are still being handed over, so what plays now is not yet the ramp down or the tail.
+    const int64_t steady_from_us = tx->first_tone_us + r.start_late_us + kHl2TxPowerSettleMs * kUsPerMs;
+    if (!tx->stopping && now_us >= steady_from_us && gfsk_tx_remaining(&tx->waveform) > 0 && (t.seen & 0x06) == 0x06) {
+        tx->forward_sum += t.forward_code;
+        tx->reverse_sum += t.reverse_code;
+        tx->current_sum += t.bias_code;
+        const float n = static_cast<float>(++r.power_readings);
+        const float named_forward = tx->forward_sum / n, named_reverse = tx->reverse_sum / n;
+        r.power_words_swapped = named_reverse > named_forward;
+        r.forward_code = r.power_words_swapped ? named_reverse : named_forward;
+        r.reverse_code = r.power_words_swapped ? named_forward : named_reverse;
+        r.current_code = tx->current_sum / n;
     }
     // The FIFO's depth once it is playing: for the first latency it is only filling.
     if ((t.seen & 0x01) && now_us - tx->keyed_at_us >= (kHl2TxLatencyMs + kHl2TxFifoGraceMs) * kUsPerMs) {
@@ -210,6 +215,7 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->last_packet_us = now_us;
     tx->swr_over_since_us = 0;
     tx->hot_since_us = 0;
+    tx->forward_sum = tx->reverse_sum = tx->current_sum = 0;
     tx->lead_samples = 0;
     tx->tail_samples = kHl2TxTailSamples;
     tx->stopping = false;
@@ -319,7 +325,7 @@ void hl2_tx_clear_swr_latch(Hl2Tx* tx)
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
 {
     const float forward_watts = hl2_power_watts(tx->report.forward_code);
-    if (forward_watts < kHl2TxSwrMinForwardWatts) {
+    if (tx->report.power_readings == 0 || forward_watts < kHl2TxSwrMinForwardWatts) {
         return false;
     }
     *watts = forward_watts;

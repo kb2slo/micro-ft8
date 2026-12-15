@@ -48,6 +48,10 @@ constexpr int kHl2TxMaxCatchUpPackets = 16;
 constexpr float kHl2TxSwrLimit = 3.0f;
 constexpr float kHl2TxSwrMinForwardWatts = 0.05f;
 constexpr int kHl2TxSwrTripMs = 100;
+// What a transmission reports of its power is the mean over its steady carrier: from this long after the first
+// tone plays until the last tone sample is handed over. Quisk's SWR is from a mean of readings too, begun afresh at
+// key-down (hermes/quisk_hardware.py, HeartBeat()). Under the latch's 100 ms, so a trip still leaves a reading.
+constexpr int kHl2TxPowerSettleMs = 50;
 // No transmission starts, and one under way stops, above this: under the 55 C at which the gateware cuts the
 // transmitter off without telling anyone. While keyed it has to read over for this long on end: in the first
 // packets after it is keyed this unit's temperature and power words have read 0, 250 C and 5 W with nothing yet
@@ -103,10 +107,12 @@ struct Hl2TxReport {
     uint32_t max_gap_us;      // the longest wait between two keyed packets
     uint16_t fifo_min;        // samples waiting in the HL2's FIFO, once it was playing
     uint16_t fifo_max;
-    uint16_t forward_code;    // the larger power reading at its peak, and the other one then
-    uint16_t reverse_code;
-    bool power_words_swapped; // at that peak the larger was the word the protocol names reverse
-    float max_temperature_c;  // power and temperature are taken once the HL2 is playing, a latency after keying
+    uint32_t power_readings;  // packets in the steady carrier (kHl2TxPowerSettleMs), whose readings these are:
+    float forward_code;       // the mean of the larger power word, and of the other
+    float reverse_code;
+    bool power_words_swapped; // the larger was the word the protocol names reverse
+    float current_code;       // the mean of the PA current word (hl2_pa_current_a())
+    float max_temperature_c;  // taken once the HL2 is playing, a latency after keying
     uint16_t hot_packets;     // keyed packets whose temperature read over the limit, tripped or not
 };
 
@@ -120,6 +126,9 @@ struct Hl2Tx {
     int64_t last_packet_us;
     int64_t swr_over_since_us; // 0: not over the limit
     int64_t hot_since_us;      // 0: not over the temperature limit
+    uint32_t forward_sum;      // the power and current words over the steady carrier, as the protocol names them
+    uint32_t reverse_sum;
+    uint32_t current_sum;
     uint32_t lead_samples;     // silence still to send before the first tone
     uint32_t tail_samples;     // zeros still to send after the last
     Hl2TxReport report;
@@ -132,7 +141,7 @@ void hl2_tx_init(Hl2Tx* tx);
 
 // The samples' amplitude, of full scale, for an output of `milliwatts`: power taken to go as its square, through
 // kHl2TxFullMilliwatts at full scale. 0 for none or less, 1 for full output or more. Nominal: the one unit
-// measured read 0.07 W asked for 0.1 and 0.55 W asked for 0.5 (hl2.md, Transmit).
+// measured read 0.096 W asked for 0.1, 0.59 W asked for 0.5 and 7.2 W asked for 5 (hl2.md, Transmit).
 float hl2_tx_amplitude(int milliwatts);
 
 // Arms a transmission. None when armed; otherwise why not, and nothing is armed. The telemetry must already hold a
@@ -155,8 +164,9 @@ void hl2_tx_stream_lost(Hl2Tx* tx);
 // The operator's reset of the standing-wave latch.
 void hl2_tx_clear_swr_latch(Hl2Tx* tx);
 
-// Forward power and the standing-wave ratio at this transmission's peak, or the last one's. False before any
-// forward reading reached kHl2TxSwrMinForwardWatts.
+// Forward power and the standing-wave ratio as this transmission has read them so far, or as the last one did:
+// the mean over its steady carrier. False before any reading, or with a forward one under
+// kHl2TxSwrMinForwardWatts.
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr);
 
 // ---- The registers a station that transmits keeps writing ----------------------------------------------------------

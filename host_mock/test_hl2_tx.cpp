@@ -45,6 +45,21 @@ struct Sample {
     int16_t i, q;
 };
 
+// The power code the N2ADR's detector reads for these watts: hl2_power_watts() the other way round.
+uint16_t power_code(float watts)
+{
+    int lo = 0, hi = 4095;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (hl2_power_watts(static_cast<float>(mid)) < watts) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return static_cast<uint16_t>(lo > 0 && watts - hl2_power_watts(lo - 1.0f) < hl2_power_watts(static_cast<float>(lo)) - watts ? lo - 1 : lo);
+}
+
 // The HL2's transmit side. Time is in sample ticks.
 struct FakeHl2 {
     enum class State { NotTx, PreTx, PttTx };
@@ -68,6 +83,8 @@ struct FakeHl2 {
     bool inhibit = false;
     bool swap_power_words = false;     // a unit whose sense transformer is wired the other way
     uint16_t forward_word = 0;         // not 0: what the forward word reads, whatever is being played
+    float full_scale_watts = 5.0f;     // what this unit puts out for full-scale samples, on this band
+    float amps_per_root_watt = 0.5f;   // PA current, as a class-AB amplifier draws it: with output volts
 
     bool on() const { return state != State::NotTx; }
 
@@ -150,8 +167,10 @@ struct FakeHl2 {
         t.tx_inhibited = inhibit;
         t.temperature_code = temperature_code(temperature_c);
         const float volts = state == State::PttTx ? hypotf(last.i, last.q) / 32767.0f : 0.0f;  // of full output
-        const uint16_t forward = static_cast<uint16_t>(lroundf(3383.0f * volts));
-        const uint16_t reverse = static_cast<uint16_t>(lroundf(3383.0f * volts * gamma));
+        const float watts = full_scale_watts * volts * volts;
+        const uint16_t forward = power_code(watts);
+        const uint16_t reverse = power_code(watts * gamma * gamma);
+        t.bias_code = static_cast<uint16_t>(lroundf(amps_per_root_watt * sqrtf(watts) / hl2_pa_current_a(1.0f)));
         t.forward_code = forward_word ? forward_word : swap_power_words ? reverse : forward;
         t.reverse_code = swap_power_words ? forward : reverse;
         return t;
@@ -419,7 +438,7 @@ void test_swr_latch()
            "the carrier ramps down over 5 ms and ends on zeros");
     float watts = 0.0f, swr = 0.0f;
     expect(hl2_tx_power_swr(&b.tx, &watts, &swr) && fabsf(watts - 5.0f) < 0.05f && fabsf(swr - 4.0f) < 0.05f,
-           "the readout is its peak: 5.0 W forward at SWR 4.0");
+           "the readout is what it read before the trip: 5.0 W forward at SWR 4.0");
 
     const int64_t now = b.hl2.now;
     expect(hl2_tx_begin(&b.tx, ft8_at(now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(now)) == Hl2TxFault::SwrLatched,
@@ -445,12 +464,22 @@ void test_swr_latch()
     Bench quiet;  // 12 mW: under the 50 mW the ratio is believed from
     quiet.hl2.gamma = 0.9f;
     Hl2TxRequest low = ft8_at(ticks_of_ms(500));
-    low.amplitude = hl2_tx_amplitude(12);
+    low.amplitude = sqrtf(0.012f / 5.0f);
     hl2_tx_begin(&quiet.tx, low, quiet.hl2.telemetry(), 0);
     quiet.run_until_idle();
     float w = 0.0f, s = 0.0f;
     expect(!quiet.tx.swr_latched && quiet.tx.report.fault == Hl2TxFault::None && !hl2_tx_power_swr(&quiet.tx, &w, &s),
            "below the least forward power the ratio is not read: no trip, and no readout");
+
+    Bench half;  // half a watt into SWR 3.2: the detector's two codes are 0.48 apart there, which alone reads 2.8
+    half.hl2.gamma = 0.52f;
+    Hl2TxRequest half_watt = ft8_at(ticks_of_ms(500));
+    half_watt.amplitude = sqrtf(0.5f / 5.0f);
+    hl2_tx_begin(&half.tx, half_watt, half.hl2.telemetry(), 0);
+    half.run_until_idle();
+    expect(half.tx.swr_latched && half.tx.report.fault == Hl2TxFault::Swr && hl2_tx_power_swr(&half.tx, &w, &s) &&
+               fabsf(w - 0.5f) < 0.02f && fabsf(s - 3.17f) < 0.08f,
+           "SWR 3.2 trips at half a watt as it does at five: the ratio is of the two powers, not the two codes");
 
     Bench spike;
     hl2_tx_begin(&spike.tx, ft8_at(ticks_of_ms(500)), spike.hl2.telemetry(), 0);
@@ -566,6 +595,41 @@ void test_levels()
     }
 }
 
+// What a transmission reports of its power is the mean over its steady carrier (hl2_tx.h, kHl2TxPowerSettleMs).
+void test_power_report()
+{
+    Bench b;
+    b.hl2.gamma = 0.2f;
+    hl2_tx_begin(&b.tx, ft8_at(ticks_of_ms(500)), b.hl2.telemetry(), 0);
+    b.run(ticks_of_ms(500 + kHl2TxPowerSettleMs - 10));
+    float w = 0.0f, swr = 0.0f;
+    expect(b.tx.report.power_readings == 0 && !hl2_tx_power_swr(&b.tx, &w, &swr),
+           "nothing is read while the carrier comes up: no power for the first 50 ms of the tones");
+    b.run(ticks_of_ms(3000));
+    b.hl2.forward_word = 4095;  // one bad reading, as this unit gives just after keying
+    b.run(ticks_of_ms(10));
+    b.hl2.forward_word = 0;
+    expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(w - 5.0f) < 0.05f && fabsf(swr - 1.5f) < 0.03f,
+           "during the transmission the readout is the mean so far, and 10 ms of a full-scale word hardly moves it");
+    b.run_until_idle();
+    const Hl2TxReport& r = b.tx.report;
+    const uint32_t steady = static_cast<uint32_t>((79 * 7680 - ticks_of_ms(kHl2TxLatencyMs + kHl2TxPowerSettleMs)) / kPacket);
+    expect(r.fault == Hl2TxFault::None && r.power_readings > steady - 8 && r.power_readings < steady + 8,
+           "it is taken until the last tone is handed over: none of the tail or of the unkeyed radio after it");
+    expect(fabsf(hl2_power_watts(r.forward_code) - 5.0f) < 0.05f && fabsf(hl2_swr(r.forward_code, r.reverse_code) - 1.5f) < 0.03f &&
+               !r.power_words_swapped,
+           "so a whole transmission reports the carrier's own power: 5.0 W at SWR 1.5");
+    expect(fabsf(hl2_pa_current_a(r.current_code) - 0.5f * sqrtf(5.0f)) < 0.01f, "and the current the PA drew for it, 1.12 A");
+
+    Bench cut;  // stopped by the operator: the ramp down is not in the mean either
+    hl2_tx_begin(&cut.tx, ft8_at(ticks_of_ms(500)), cut.hl2.telemetry(), 0);
+    cut.run(ticks_of_ms(2000));
+    hl2_tx_stop(&cut.tx);
+    cut.run_until_idle();
+    expect(cut.tx.report.power_readings > 500 && fabsf(hl2_power_watts(cut.tx.report.forward_code) - 5.0f) < 0.05f,
+           "one stopped early reports what it read up to the stop");
+}
+
 void test_stop()
 {
     Bench armed;
@@ -656,6 +720,7 @@ int main()
     test_swr_latch();
     test_radio_refuses();
     test_levels();
+    test_power_report();
     test_stop();
     test_registers();
     if (g_fails) {

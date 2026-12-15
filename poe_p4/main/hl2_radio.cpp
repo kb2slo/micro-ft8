@@ -78,12 +78,9 @@ const char* hud_reason(Hl2TxFault fault)
 
 void log_report(const Hl2TxReport& r)
 {
-    float watts = 0.0f, swr = 0.0f;
-    const float forward_watts = hl2_power_watts(r.forward_code);
-    if (forward_watts >= kHl2TxSwrMinForwardWatts) {
-        watts = forward_watts;
-        swr = hl2_swr(r.forward_code, r.reverse_code);
-    }
+    // The means over the steady carrier (hl2_tx.h). Under the least forward power the ratio is not read: SWR 0.0.
+    const float watts = hl2_power_watts(r.forward_code);
+    const float swr = watts >= kHl2TxSwrMinForwardWatts ? hl2_swr(r.forward_code, r.reverse_code) : 0.0f;
     static char line[320];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
     char hot[48] = "";
     if (r.hot_packets) {
@@ -91,14 +88,14 @@ void log_report(const Hl2TxReport& r)
     }
     snprintf(line, sizeof line,
              "HL2 tx %s, set to %d mW: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
-             "fwd %u rev %u%s (%.2f W, SWR %.1f), %.1f C%s",
+             "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s",
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
              s_tx_milliwatts.load(),
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
-             (unsigned)r.fifo_max, (unsigned)r.forward_code, (unsigned)r.reverse_code,
+             (unsigned)r.fifo_max, (double)r.forward_code, (double)r.reverse_code,
              r.power_words_swapped ? " (words swapped)" : "", (double)watts, (double)swr,
-             (double)r.max_temperature_c, hot);
+             (double)hl2_pa_current_a(r.current_code), (double)r.max_temperature_c, hot);
     ESP_LOGI(TAG, "%s", line);
     if (r.fault != Hl2TxFault::None || r.start_late_us >= 1000) {
         debug_log_line(line);

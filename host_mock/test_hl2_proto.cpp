@@ -308,15 +308,31 @@ static void test_tx_telemetry()
     expect(!t.tx_fifo_recovery && hl2_tx_fifo_samples(t) == 4064 && t.tx_inhibited,
            "the count's most is 4,064; C1[1] clear is the TX inhibit input");
 
-    expect(fabsf(hl2_power_watts(3383) - 5.0f) < 1e-4f, "code 3,383 is the table's 5.0 W");
-    expect(fabsf(hl2_power_watts(1692) - 1.2507f) < 1e-3f && hl2_power_watts(0) == 0.0f,
-           "half the code is a quarter of the power; no code, none");
+    // The N2ADR E3 board's own calibration (hl2_proto.h): its points, volts linear between them.
+    expect(fabsf(hl2_power_watts(3382.79f) - 4.97913f) < 1e-4f && fabsf(hl2_power_watts(1196.59f) - 0.66548f) < 1e-5f &&
+               fabsf(hl2_power_watts(25.87f) - 0.00255f) < 1e-6f,
+           "a table point reads its own watts: code 3,383 is 4.98 W, code 1,197 is 0.665 W");
+    expect(fabsf(hl2_power_watts(400) - 0.0958f) < 0.0005f && fabsf(hl2_power_watts(1121) - 0.589f) < 0.001f,
+           "between points volts are linear: code 400 is 0.096 W, where a square law through the top says 0.070");
+    expect(fabsf(hl2_power_watts(4070) - 7.208f) < 0.002f && fabsf(hl2_power_watts(4095) - 7.296f) < 0.002f,
+           "over the top point power goes as the code squared: code 4,070 is 7.21 W");
+    expect(hl2_power_watts(0) == 0.0f && hl2_power_watts(-3.0f) == 0.0f, "no code, no power");
+    bool rises = true;
+    for (int code = 1; code <= 4095; ++code) {
+        rises = rises && hl2_power_watts(static_cast<float>(code)) > hl2_power_watts(static_cast<float>(code - 1));
+    }
+    expect(rises, "and every code reads more than the one below it");
+
     expect(hl2_swr(3000, 0) == 1.0f, "no reverse reading is 1.0");
-    expect(fabsf(hl2_swr(3000, 1000) - 2.0f) < 1e-4f && fabsf(hl2_swr(1000, 3000) - 2.0f) < 1e-4f,
-           "a third of the forward volts back is 2.0, whichever word is forward");
-    expect(fabsf(hl2_swr(3000, 1500) - 3.0f) < 1e-4f, "half back is 3.0");
+    expect(fabsf(hl2_swr(3382.79f, 1196.59f) - 2.1525f) < 0.001f && fabsf(hl2_swr(1196.59f, 3382.79f) - 2.1525f) < 0.001f,
+           "0.665 W back of 4.98 W is 2.15, whichever word is forward");
+    expect(fabsf(hl2_swr(1121, 518) - 3.0f) < 0.02f,
+           "a quarter of 0.59 W back is 3.0: the codes' own ratio, 0.46, would have said 2.7");
+    expect(fabsf(hl2_swr(400, 200) - 3.80f) < 0.03f, "and at 0.1 W half the code back is 3.8, not 3.0");
     expect(hl2_swr(3000, 3000) == 99.9f && hl2_swr(0, 0) == 99.9f && hl2_swr(4095, 4090) == 99.9f,
            "all of it back, or nothing forward, is the cap, 99.9");
+    expect(fabsf(hl2_pa_current_a(2000) - 1.0108f) < 0.001f && hl2_pa_current_a(0) == 0.0f,
+           "the bias code is PA current: code 2,000 is 1.01 A");
 }
 
 static void test_rx_packet()
