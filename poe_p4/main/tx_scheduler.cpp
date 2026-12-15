@@ -418,7 +418,8 @@ void tx_scheduler_swr_operator_start(bool clear_anyway) {
     if (decode_tx_state_get_tx_active()) {
         return;
     }
-    // A radio with a latch of its own (an HL2's standing-wave latch): the operator's tap is its reset.
+    // A radio with a latch of its own (an HL2's standing-wave latch, or its forward latch): the operator's tap is
+    // its reset.
     radio_control_clear_tx_latch();
     if (!swr_lock_known()) {
         // No lock of the radio's to clear, but our own stop still ends with the operator's tap.
@@ -518,7 +519,7 @@ static void tx_swr_tripped(void) {
 }
 
 // The radio ended this transmission by itself (an HL2: docs/architecture/hl2.md, Safety). As a trip of the QMX's
-// lock, it is not counted and no try is charged. What it latched on (its standing-wave latch) stops the station at
+// lock, it is not counted and no try is charged. What it latched on (its standing-wave latch, its forward latch) stops the station at
 // once, with nothing tried again until the operator starts something; anything else (a hot board, samples that
 // fell behind) re-arms the entry for its next slot, and a second in a row stops the station.
 static void tx_radio_stopped(const radio_tx_status_t &status) {

@@ -50,6 +50,31 @@ assert.strictEqual(bar('lost', null).sub, 'CAT lost · cannot retune');
 assert.strictEqual(bar('found', null).sub, 'QMX found · syncing');
 assert.strictEqual(bar('none', null).main, '20m · —', 'no radio: no frequency to claim');
 
+// An HL2 whose output is under its setting (hl2.md, Transmit): amber where Ready would be, the band kept. Any
+// radio problem outranks it, and on the air it is a word in the sub-line: the slot bar has the power read.
+s = bar('ready', null, { radio: 'HL2', powerLow: 'reads 2.1 W, set 5 W' });
+assert.deepStrictEqual([s.state, s.tone, s.main, s.sub, s.glyph, s.label, s.stop],
+  ['powerlow', 'amber', '20m · 14.074 MHz', 'TX power low · reads 2.1 W, set 5 W', '!', 'Radio ›', '']);
+assert.strictEqual(bar('ready', null, { powerLow: '' }).state, 'ready', 'nothing to say: Ready');
+for (const chip of ['found', 'busy', 'streamlost', 'nodecode', 'none']) {
+  assert.strictEqual(bar(chip, null, { powerLow: 'reads 2.1 W, set 5 W' }).state, chip, chip + ' outranks low power');
+}
+assert.strictEqual(bar('ready', null, { powerLow: 'reads 2.1 W, set 5 W', unpaired: true }).state, 'unpaired');
+assert.strictEqual(bar('ready', null, { powerLow: 'reads 2.1 W, set 5 W', swrTrips: 2 }).state, 'trip2');
+assert.strictEqual(bar('ready', tx(), { powerLow: 'reads 2.1 W, set 5 W' }).sub, 'Sending K9ABC KB2SLO R-09 · 1500 Hz · power low');
+assert.strictEqual(bar('ready', tx(), { powerLow: 'reads 2.1 W, set 5 W' }).stop, 'Stop TX');
+
+// An HL2 that stopped because it read no forward power (hl2.md, Safety): TX aborted with the radio's reason, and
+// not counted as an SWR trip, which it is not.
+s = bar('ready', tx({ aborted: true, reason: 'no forward power read' }), { radio: 'HL2' });
+assert.deepStrictEqual([s.state, s.tone, s.main, s.sub], ['aborted', 'red', 'TX aborted', 'no forward power read']);
+{
+  const track = { count: 0, cur: null, latched: false };
+  sb.noteTxHud(track, tx({ aborted: true, reason: 'no forward power read' }));
+  sb.noteTxHud(track, tx({ active: false }));
+  assert.deepStrictEqual([track.count, track.latched], [0, false]);
+}
+
 // 1. On the air outranks everything, with power and SWR large and Stop its own target.
 s = bar('ready', tx());
 assert.strictEqual(s.state, 'tx');

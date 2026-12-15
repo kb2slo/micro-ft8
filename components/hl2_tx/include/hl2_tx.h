@@ -52,6 +52,12 @@ constexpr int kHl2TxSwrTripMs = 100;
 // tone plays until the last tone sample is handed over. Quisk's SWR is from a mean of readings too, begun afresh at
 // key-down (hermes/quisk_hardware.py, HeartBeat()). Under the latch's 100 ms, so a trip still leaves a reading.
 constexpr int kHl2TxPowerSettleMs = 50;
+// The forward latch: at a level of this or more, a steady carrier whose first readings, this many (half a second),
+// average under what the standing-wave latch needs to read anything. The meter is blind or nothing is going out,
+// and either way nothing would catch a bad antenna. Under this level a weak band's first transmission, which
+// starts low (Hl2TxLevels, below), may fairly read that little, and the bench level always does.
+constexpr int kHl2TxForwardFromMilliwatts = 500;
+constexpr uint32_t kHl2TxNoForwardReadings = 190;
 // No transmission starts, and one under way stops, above this: under the 55 C at which the gateware cuts the
 // transmitter off without telling anyone. While keyed it has to read over for this long on end: in the first
 // packets after it is keyed this unit's temperature and power words have read 0, 250 C and 5 W with nothing yet
@@ -72,8 +78,9 @@ enum class Hl2TxFault : uint8_t {
     None,
     Busy,         // one is already under way
     Signal,       // the waveform was refused: no symbols, a tone outside the sampled band, or no level
-    SwrLatched,   // the latch is set: nothing transmits until hl2_tx_clear_swr_latch()
+    SwrLatched,   // the latch is set: nothing transmits until hl2_tx_clear_latches()
     Swr,          // this transmission set it
+    NoForward,    // the forward latch: set by this transmission, or still set when one was begun
     Temperature,  // over kHl2TxMaxTemperatureC (while keyed, for kHl2TxTemperatureTripMs), or no temperature yet
     Inhibited,    // the HL2's TX-inhibit input is asserted
     Gap,          // keyed packets came more than kHl2TxGapMs apart, or it would have keyed over kHl2TxMaxLateMs late
@@ -97,6 +104,7 @@ struct Hl2TxRequest {
     float bt;                     // kGfskTxBtFt8 or kGfskTxBtFt4
     int64_t first_tone_us;        // when the first symbol starts on the air, on the caller's clock
     float amplitude;              // of full scale, over 0 and at most 1: hl2_tx_level_amplitude()
+    int milliwatts;               // the level it is for: the forward latch is kept from kHl2TxForwardFromMilliwatts
 };
 
 // What one transmission did, for the log: kept until the next begins.
@@ -122,6 +130,8 @@ struct Hl2TxReport {
 struct Hl2Tx {
     Hl2TxState state;
     bool swr_latched;
+    bool forward_latched;      // the forward latch: as swr_latched, nothing transmits until hl2_tx_clear_latches()
+    bool needs_forward;        // this transmission's level is one the forward latch is kept for
     bool stopping;             // ramping down, or already tailing off, by request or fault
     float amplitude;           // this transmission's, of full scale
     int64_t first_tone_us;
@@ -139,7 +149,7 @@ struct Hl2Tx {
     float frames[2 * HL2_TX_SAMPLES_PER_PACKET];  // one packet of the waveform on its way to 16 bits
 };
 
-// Idle, the latch clear.
+// Idle, both latches clear.
 void hl2_tx_init(Hl2Tx* tx);
 
 // Arms a transmission. None when armed; otherwise why not, and nothing is armed. The telemetry must already hold a
@@ -159,8 +169,8 @@ void hl2_tx_stop(Hl2Tx* tx);
 // The stream stopped (the link, the HL2, another radio chosen): no more packets will be sent. Idle at once.
 void hl2_tx_stream_lost(Hl2Tx* tx);
 
-// The operator's reset of the standing-wave latch.
-void hl2_tx_clear_swr_latch(Hl2Tx* tx);
+// The operator's reset of the standing-wave latch and the forward latch.
+void hl2_tx_clear_latches(Hl2Tx* tx);
 
 // Forward power and the standing-wave ratio as this transmission has read them so far, or as the last one did:
 // the mean over its steady carrier. False before any reading, or with a forward one under
@@ -195,6 +205,12 @@ struct Hl2TxLevels {
     };
     Kept kept[kHl2TxBands][kHl2TxLevelsKept];
     uint8_t next[kHl2TxBands];     // where a level not yet kept goes
+    // The transmission that last read low (ReadsLow), for the operator: its band, its level and what it read.
+    // One is enough to say, and a figure for every band and level is static RAM the station has not got
+    // (docs/architecture/memory.md). low_milliwatts 0: none.
+    uint8_t low_band;
+    uint16_t low_level;
+    uint16_t low_milliwatts;
 };
 
 // Nothing read: every band and level starts from kHl2TxFullStartMilliwatts.
@@ -216,6 +232,12 @@ enum class Hl2TxLevelRead : uint8_t {
 
 // What the transmission just ended, sent at `amplitude` for `milliwatts` on `band`, teaches the next.
 Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, float amplitude, const Hl2TxReport& report);
+
+// What the last transmission to read low (ReadsLow) read, in milliwatts, if it was on `band` at `milliwatts`: the
+// output there is not what was asked for, and the operator is told (docs/architecture/hl2.md, Transmit). 0 once a
+// transmission there has read as it should, and for any other band or level, one that read low before the last
+// that did included: that one says so again at its next transmission.
+int hl2_tx_level_low(const Hl2TxLevels* levels, int band, int milliwatts);
 
 // ---- The registers a station that transmits keeps writing ----------------------------------------------------------
 

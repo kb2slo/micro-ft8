@@ -40,3 +40,9 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
 // The stream started, or stopped, or can carry no transmission just now: one under way ends with it, and the
 // radio is not ready until hl2_radio_packet() is next given a temperature.
 void hl2_radio_stream(bool up);
+
+// What the last transmission read, in milliwatts, when it read low on the band the station is on at the level it
+// holds: full scale would give under kHl2TxFullLeastMilliwatts, so the output is not held to the setting
+// (hl2_tx.h, Hl2TxLevels). 0 when it read as it should, before any transmission there, and in a build that does
+// not transmit.
+int hl2_radio_tx_low_mw(void);

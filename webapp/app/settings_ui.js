@@ -195,6 +195,16 @@ function hl2PowerModel(cfg) {
   });
   return levels.length ? { levels: levels, inForce: inForce || levels[0].mw } : null;
 }
+// The HL2's output is under its setting, for the radio bar (hl2.md, Transmit): "reads 2.1 W, set 5 W" from what
+// the last transmission on this band at this level read (hl2_tx_low_mw, 0 or absent when it read as it should),
+// or '' when there is nothing to say. Under a watt the reading is given to two places: 0.47 W, and 0.00 W for a
+// meter that read nothing.
+function hl2PowerLowText(cfg) {
+  var m = hl2PowerModel(cfg), low = parseInt(cfg.hl2_tx_low_mw, 10) || 0;
+  if (!m || low <= 0) return '';
+  return 'reads ' + (low / 1000).toFixed(low < 1000 ? 2 : 1) + ' W, set ' +
+    (m.inForce < 100 ? m.inForce + ' mW' : (m.inForce / 1000) + ' W');
+}
 // The control, and the radio's name in the Radio menu: "receive only" unless this firmware transmits on one.
 function renderHl2Power(cfg) {
   var m = hl2PowerModel(cfg), sel = document.getElementById('hl2_power_mw');
@@ -1308,7 +1318,7 @@ return {
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
-  radioKeptText: radioKeptText, hl2PowerModel: hl2PowerModel, HL2_POWERS_MW: HL2_POWERS_MW, versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
+  radioKeptText: radioKeptText, hl2PowerModel: hl2PowerModel, hl2PowerLowText: hl2PowerLowText, HL2_POWERS_MW: HL2_POWERS_MW, versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
   settingsFileName: settingsFileName, emailSettings: emailSettings, HELP_MAIL_MAX: HELP_MAIL_MAX, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
   waitForSetupPage: waitForSetupPage, updateNetInfo: updateNetInfo, apDefaultName: function () { return apDefaultName; },

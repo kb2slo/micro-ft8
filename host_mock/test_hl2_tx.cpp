@@ -449,7 +449,7 @@ void test_swr_latch()
            "latched, nothing transmits");
     b.run(ticks_of_ms(1000));
     expect(b.hl2.on_at.size() == 1, "nothing at all");
-    hl2_tx_clear_swr_latch(&b.tx);
+    hl2_tx_clear_latches(&b.tx);
     b.hl2.gamma = 0.2f;  // SWR 1.5
     expect(hl2_tx_begin(&b.tx, ft8_at(b.hl2.now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None,
            "until the operator clears the latch");
@@ -493,6 +493,73 @@ void test_swr_latch()
     spike.hl2.gamma = 0.1f;
     spike.run_until_idle();
     expect(!spike.tx.swr_latched && spike.tx.report.fault == Hl2TxFault::None, "80 ms of high SWR, then normal, does not trip");
+}
+
+// The forward latch (hl2_tx.h, kHl2TxForwardFromMilliwatts): no forward power read at a level that should show some.
+void test_forward_latch()
+{
+    Bench b;
+    b.hl2.full_scale_watts = 0.0f;  // a meter that reads nothing, or an amplifier that puts nothing out
+    const int64_t first_tone = ticks_of_ms(500);
+    Hl2TxRequest r = ft8_at(first_tone);
+    r.milliwatts = 500;
+    r.amplitude = 0.25f;  // as a first transmission at 0.5 W is sent: from 8 W of full scale
+    hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), 0);
+    b.run_until_idle();
+    expect(b.tx.forward_latched && !b.tx.swr_latched && b.tx.report.fault == Hl2TxFault::NoForward,
+           "at 0.5 W, a carrier that reads no forward power sets the forward latch");
+    const int64_t off = b.hl2.off_at.empty() ? 0 : b.hl2.off_at[0];
+    expect(off > first_tone + ticks_of_ms(500) && off < first_tone + ticks_of_ms(750),
+           "and RF is off some 0.6 s into the tones, not 12.6 s");
+    float w = 0.0f, s = 0.0f;
+    expect(!hl2_tx_power_swr(&b.tx, &w, &s), "with no power to show");
+    Hl2TxLevels levels;
+    hl2_tx_levels_init(&levels);
+    expect(hl2_tx_level_note(&levels, 5, 500, r.amplitude, b.tx.report) == Hl2TxLevelRead::NotRead, "nor a reading of the level");
+
+    r.first_tone_us = us_of(b.hl2.now + ticks_of_ms(500));
+    expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::NoForward, "latched, nothing transmits");
+    b.run(ticks_of_ms(1000));
+    expect(b.hl2.on_at.size() == 1, "nothing at all");
+    hl2_tx_clear_latches(&b.tx);
+    b.hl2.full_scale_watts = 7.2f;
+    r.first_tone_us = us_of(b.hl2.now + ticks_of_ms(500));
+    expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "until the operator clears the latch");
+    b.run_until_idle();
+    expect(!b.tx.forward_latched && b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 79u * 7680u,
+           "and with power read the transmission goes out whole");
+
+    // What is not a blind meter: a weak band's low first transmission, and the levels under half a watt.
+    Bench weak;
+    weak.hl2.full_scale_watts = 1.0f;
+    Hl2TxRequest first = ft8_at(ticks_of_ms(500));
+    first.milliwatts = 500;
+    first.amplitude = 0.25f;
+    hl2_tx_begin(&weak.tx, first, weak.hl2.telemetry(), 0);
+    weak.run_until_idle();
+    expect(!weak.tx.forward_latched && weak.tx.report.fault == Hl2TxFault::None && hl2_tx_power_swr(&weak.tx, &w, &s) && w > 0.055f && w < 0.07f,
+           "0.06 W read at the 0.5 W level, a first transmission on a band with 1 W of full scale, does not set it");
+    Bench tenth;
+    tenth.hl2.full_scale_watts = 0.0f;
+    Hl2TxRequest small = ft8_at(ticks_of_ms(500));
+    small.milliwatts = 100;
+    small.amplitude = 0.11f;
+    hl2_tx_begin(&tenth.tx, small, tenth.hl2.telemetry(), 0);
+    tenth.run_until_idle();
+    expect(!tenth.tx.forward_latched && tenth.tx.report.fault == Hl2TxFault::None && tenth.tx.report.tone_samples == 79u * 7680u,
+           "nor is it kept at 0.1 W or the bench level, where a first transmission may fairly read under 0.05 W");
+
+    // A meter that reads, then stops reading, is the standing-wave latch's and the level's business, not this one's.
+    Bench fades;
+    fades.hl2.full_scale_watts = 7.2f;
+    Hl2TxRequest whole = ft8_at(ticks_of_ms(500));
+    whole.milliwatts = 5000;
+    hl2_tx_begin(&fades.tx, whole, fades.hl2.telemetry(), 0);
+    fades.run(ticks_of_ms(3000));
+    fades.hl2.full_scale_watts = 0.0f;
+    fades.run_until_idle();
+    expect(!fades.tx.forward_latched && fades.tx.report.fault == Hl2TxFault::None,
+           "it is the carrier's first half second that is read: one that read well then is not stopped later");
 }
 
 void test_radio_refuses()
@@ -597,6 +664,7 @@ float transmit_at(Bench* b, Hl2TxLevels* levels, int band, int milliwatts, Hl2Tx
 {
     Hl2TxRequest r = ft8_at(b->hl2.now + ticks_of_ms(500));
     r.amplitude = hl2_tx_level_amplitude(levels, band, milliwatts);
+    r.milliwatts = milliwatts;
     if (sent_at) {
         *sent_at = r.amplitude;
     }
@@ -672,6 +740,22 @@ void test_level_hold()
     transmit_at(&dead, &levels, 1, 1000, &read, &sent_at);
     expect(read == Hl2TxLevelRead::ReadsLow && fabsf(sent_at - sqrtf(1.0f / 3.0f)) < 1e-3f,
            "and the amplitude stops where 3 W of full scale would give the level: it is not driven up after the meter");
+    // What it read is kept for the operator, and said of that band at that level and no other.
+    const int low_read = hl2_tx_level_low(&levels, 1, 1000);
+    expect(low_read > 440 && low_read < 490, "what it last read, 0.47 W for the 1 W asked, is kept to tell the operator");
+    expect(hl2_tx_level_low(&levels, 1, 2000) == 0 && hl2_tx_level_low(&levels, 5, 5000) == 0 && hl2_tx_level_low(&levels, 9, 5000) == 0 &&
+               hl2_tx_level_low(&levels, -1, 1000) == 0 && hl2_tx_level_low(&levels, 1, 0) == 0,
+           "nothing is said of a level not yet sent there, of one that reads as it should, of a band at full scale, or of no band or level");
+    transmit_at(&b, &levels, 5, 5000, &read);
+    expect(read == Hl2TxLevelRead::Held && hl2_tx_level_low(&levels, 1, 1000) == low_read, "a good reading on another band leaves it standing");
+    transmit_at(&dead, &levels, 2, 500, &read);
+    expect(read == Hl2TxLevelRead::ReadsLow && hl2_tx_level_low(&levels, 2, 500) > 0 && hl2_tx_level_low(&levels, 1, 1000) == 0,
+           "one is kept, the last: a low reading elsewhere takes its place, and the first says so again when it next transmits");
+    transmit_at(&dead, &levels, 1, 1000, &read);
+    expect(read == Hl2TxLevelRead::ReadsLow && hl2_tx_level_low(&levels, 1, 1000) > 0, "as it does");
+    dead.hl2.full_scale_watts = 7.2f;
+    transmit_at(&dead, &levels, 1, 1000, &read);
+    expect(read == Hl2TxLevelRead::Held && hl2_tx_level_low(&levels, 1, 1000) == 0, "and it is taken back by a transmission there that reads as it should");
 
     // What ended on a fault, or was too short to read, teaches nothing.
     Bench bad;
@@ -683,7 +767,7 @@ void test_level_hold()
     expect(read == Hl2TxLevelRead::NotRead && bad.tx.report.fault == Hl2TxFault::Swr &&
                fabsf(hl2_tx_level_amplitude(&fresh, 5, 2000) - 0.5f) < 1e-6f,
            "a transmission the SWR latch ended is not a reading of the level");
-    hl2_tx_clear_swr_latch(&bad.tx);
+    hl2_tx_clear_latches(&bad.tx);
     bad.hl2.gamma = 0.0f;
     Hl2TxRequest r = ft8_at(bad.hl2.now + ticks_of_ms(500));
     r.amplitude = hl2_tx_level_amplitude(&fresh, 5, 2000);
@@ -838,6 +922,7 @@ int main()
     test_stalled_writer();
     test_fifo_dry();
     test_swr_latch();
+    test_forward_latch();
     test_radio_refuses();
     test_levels();
     test_level_hold();

@@ -64,6 +64,8 @@ const char* hud_reason(Hl2TxFault fault)
         case Hl2TxFault::SwrLatched:
         case Hl2TxFault::Swr:
             return "SWR protection: latched";  // the page words a latch's stop apart from a QMX's trip
+        case Hl2TxFault::NoForward:
+            return "no forward power read";
         case Hl2TxFault::Temperature:
             return "HL2 too hot";
         case Hl2TxFault::Inhibited:
@@ -174,6 +176,7 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
     const int milliwatts = porta_p4_station_hl2_power_mw();
     const int band = hl2_tx_band(static_cast<uint32_t>(low_hz));
     request.amplitude = hl2_tx_level_amplitude(&s_levels, band, milliwatts);
+    request.milliwatts = milliwatts;
     const Hl2TxFault fault = hl2_tx_begin(&s_tx, request, s_telemetry, now_us);
     if (fault != Hl2TxFault::None) {
         s_refusal = hud_reason(fault);
@@ -213,8 +216,11 @@ bool op_tx_status(radio_tx_status_t* out)
     Lock lock;
     const Hl2TxFault fault = s_begun ? s_tx.report.fault : Hl2TxFault::None;
     out->stopped = fault != Hl2TxFault::None;
-    out->latched = s_tx.swr_latched;
-    out->reason = out->stopped ? hud_reason(fault) : s_tx.swr_latched ? hud_reason(Hl2TxFault::SwrLatched) : nullptr;
+    out->latched = s_tx.swr_latched || s_tx.forward_latched;
+    out->reason = out->stopped             ? hud_reason(fault)
+                  : s_tx.swr_latched       ? hud_reason(Hl2TxFault::SwrLatched)
+                  : s_tx.forward_latched   ? hud_reason(Hl2TxFault::NoForward)
+                                           : nullptr;
     out->refusal = s_refusal;
     return true;
 }
@@ -222,11 +228,12 @@ bool op_tx_status(radio_tx_status_t* out)
 void op_clear_tx_latch(void)
 {
     Lock lock;
-    if (s_tx.swr_latched) {
-        ESP_LOGW(TAG, "SWR latch cleared by the operator");
-        debug_log_line("HL2 SWR latch cleared by the operator");
+    if (s_tx.swr_latched || s_tx.forward_latched) {
+        const char* line = s_tx.swr_latched ? "HL2 SWR latch cleared by the operator" : "HL2 forward latch cleared by the operator";
+        ESP_LOGW(TAG, "%s", line);
+        debug_log_line(line);
     }
-    hl2_tx_clear_swr_latch(&s_tx);
+    hl2_tx_clear_latches(&s_tx);
 }
 
 const radio_control_capabilities_t k_capabilities = {
@@ -275,6 +282,19 @@ void hl2_radio_start(void)
     snprintf(line, sizeof line, "HL2 transmit is built in: %d mW at most", kHl2TxMaxMilliwatts);
     ESP_LOGW(TAG, "%s", line);
     debug_log_line(line);
+}
+
+int hl2_radio_tx_low_mw(void)
+{
+    if (!s_lock) {
+        return 0;
+    }
+    // The band the station is on now and the level it holds now: what read low on another band, or at a level
+    // since changed, is not said of this one.
+    const int band = hl2_tx_band(hl2_transport_dial());
+    const int milliwatts = porta_p4_station_hl2_power_mw();
+    Lock lock;
+    return hl2_tx_level_low(&s_levels, band, milliwatts);
 }
 
 bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer,

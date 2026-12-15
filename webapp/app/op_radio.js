@@ -215,7 +215,8 @@ function hl2GatewareRow(cfg) {
 // ourCq (txIsOurCq()), band, freq ("14.074"), radio ("QMX"), swrTrips (tripped transmissions in a
 // row, noteTxHud()), swrLatched (the stop was a radio's own latch, at its first trip), act (" · 3 refs · 0000Z 3h12m" or ''), wantMHz (the drift's reading),
 // linkLost (linkLost()), unpaired (!paired()), noMain (mainBoardAway()), held (noteHeldStop()'s stop, or
-// null)}. A firmware update has no state here: the page following one
+// null), powerLow (an HL2's output is under its setting: SettingsUi.hl2PowerLowText()'s "reads 2.1 W, set 5 W",
+// or '')}. A firmware update has no state here: the page following one
 // shows its progress sheet over every tab, the bar included (webapp.md, Settings › Software update).
 // Returns {state, tone: 'red'|'amber'|'grey'|'quiet', main, sub, glyph, label, stop}; stop is the
 // Stop button's text, '' when there is nothing on the air to stop.
@@ -231,6 +232,7 @@ function radioBarState(chip, hud, ctx) {
     if (hud.hz) bits.push(hud.hz + ' Hz');
     if (hud.batt > -1) bits.push(hud.batt + '%' + (hud.batt <= 20 ? ' battery low' : ' battery'));
     if (chip === 'lost') bits.push('CAT lost');
+    if (ctx.powerLow) bits.push('power low');
     return { state: tuning ? 'tune' : 'tx', tone: 'red', main: where, sub: bits.join(' · '), glyph: '●',
              label: '', stop: tuning ? 'Stop Tune' : (ctx.ourCq ? 'Stop CQ' : 'Stop TX') };
   }
@@ -307,6 +309,12 @@ function radioBarState(chip, hud, ctx) {
   if (problem) {
     return { state: chip, tone: problem.tone, main: chip === 'none' ? (ctx.band || '—') + ' · —' : where,
              sub: problem.sub, glyph: problem.glyph, label: problem.label, stop: '' };
+  }
+  // An HL2 whose last transmission here read under its setting, and is not driven harder after a meter that may
+  // be wrong (hl2.md, Transmit): the station works, so it is said where Ready would be, until one reads right.
+  if (ctx.powerLow) {
+    return { state: 'powerlow', tone: 'amber', main: where, sub: 'TX power low \u00b7 ' + ctx.powerLow, glyph: '!',
+             label: 'Radio \u203a', stop: '' };
   }
   return { state: 'ready', tone: 'quiet', main: where, sub: radio + ' ready' + (ctx.act || ''), glyph: '✓',
            label: 'Band & radio', stop: '' };
@@ -422,7 +430,7 @@ function renderRadioBar() {
     freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
     act: refs.length ? ' · ' + refs.length + (refs.length === 1 ? ' ref' : ' refs') + ' · 0000Z ' + utcDayLeft(Date.now()) : '',
     wantMHz: rs ? fmtHzMHz(rs.hz) : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
-    sweep: yn(cfg.swr_sweep) === 'yes', held: null
+    sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg)
   };
   var live = radioBarState(chip, hud, ctx);
   heldStop = noteHeldStop(heldStop, live, radioBarLive, lastTxHudEventMs > 0);

@@ -858,8 +858,9 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
     // The most this build asks an HL2 for, in a build that transmits on one: Settings offers the power levels up
     // to it, and none without it (docs/architecture/hl2.md, Transmit).
     if (kHl2TransmitBuilt) {
-        char cap[32];
-        snprintf(cap, sizeof(cap), "hl2_tx_max_mw=%d\n", kHl2TxMaxMilliwatts);
+        // And what the last transmission read when it read low, for the radio bar; 0 when it did not.
+        char cap[64];
+        snprintf(cap, sizeof(cap), "hl2_tx_max_mw=%d\nhl2_tx_low_mw=%d\n", kHl2TxMaxMilliwatts, hl2_radio_tx_low_mw());
         text += cap;
     }
 

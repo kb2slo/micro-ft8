@@ -13,7 +13,7 @@ const assert = require('assert');
 const box = { FwUpdates: {}, APP_NAME: 'micro-FT8' };
 vm.createContext(box);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'settings_ui.js'), 'utf8'), box);
-const { hl2PowerModel, HL2_POWERS_MW } = box.SettingsUi;
+const { hl2PowerModel, hl2PowerLowText, HL2_POWERS_MW } = box.SettingsUi;
 
 let failed = 0;
 function check(name, fn) {
@@ -53,6 +53,19 @@ check('a firmware cap: nothing over it is offered, and a setting over it shows a
 
 check('a station that does not say its power shows the bench level', () => {
   assert.strictEqual(hl2PowerModel({ radio: '6', hl2_tx_max_mw: '5000' }).inForce, 2);
+});
+
+check('output under the setting is worded for the radio bar, and only when the main board says so', () => {
+  const hl2 = (o) => Object.assign({ radio: '6', hl2_tx_max_mw: '5000', hl2_power_mw: '5000' }, o);
+  assert.strictEqual(hl2PowerLowText(hl2({ hl2_tx_low_mw: '2100' })), 'reads 2.1 W, set 5 W');
+  assert.strictEqual(hl2PowerLowText(hl2({ hl2_tx_low_mw: '467', hl2_power_mw: '1000' })), 'reads 0.47 W, set 1 W');
+  assert.strictEqual(hl2PowerLowText(hl2({ hl2_tx_low_mw: '1', hl2_power_mw: '500' })), 'reads 0.00 W, set 0.5 W', 'a meter that read nothing');
+  assert.strictEqual(hl2PowerLowText(hl2({ hl2_tx_low_mw: '0' })), '');
+  assert.strictEqual(hl2PowerLowText(hl2({})), '', 'firmware that does not say');
+  assert.strictEqual(hl2PowerLowText({ radio: '2', hl2_tx_max_mw: '5000', hl2_power_mw: '5000', hl2_tx_low_mw: '2100' }), '', 'not an HL2');
+  assert.strictEqual(hl2PowerLowText({ radio: '6', hl2_power_mw: '5000', hl2_tx_low_mw: '2100' }), '', 'an HL2 that does not transmit');
+  // The level named is the one in force, under the cap, as the control shows it.
+  assert.strictEqual(hl2PowerLowText(hl2({ hl2_tx_max_mw: '1000', hl2_tx_low_mw: '300' })), 'reads 0.30 W, set 1 W');
 });
 
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

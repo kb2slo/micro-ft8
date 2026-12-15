@@ -223,7 +223,7 @@ esp_err_t radio_control_begin_cpfsk_tx(float base_hz,
                                        int start_in_ms);
 
 // What the radio itself has done to a transmission, for one that can end a transmission by itself (an HL2: its
-// standing-wave latch, a hot board, samples that fell behind; docs/architecture/hl2.md, Safety).
+// standing-wave latch, its forward latch, a hot board, samples that fell behind; docs/architecture/hl2.md, Safety).
 typedef struct {
     bool stopped;         // it ended the transmission begun last before its last tone
     bool latched;         // it will not transmit again until radio_control_clear_tx_latch()

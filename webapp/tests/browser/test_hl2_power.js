@@ -3,7 +3,9 @@
 // station: there is no control for a QMX, nor for an HL2 on firmware that does not transmit on one, and the Radio
 // menu then says receive only; on firmware that does, the control offers the levels up to that firmware's cap; a
 // pick is written to the station and the other browser shows it; and a level the station refuses (one over the
-// cap, as the main board refuses it: station_hl2_power_refusal()) says why and puts the control back.
+// cap, as the main board refuses it: station_hl2_power_refusal()) says why and puts the control back. And when the
+// station says a transmission read under its setting (hl2_tx_low_mw), the radio bar says so in both browsers,
+// until the station stops saying it.
 // node webapp/tests/test_hl2_power.js holds the model; this holds the wiring.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -71,4 +73,26 @@ run(async (st) => {
   s = await until(async () => { const v = await shown(A); return v.value === '500' ? v : null; }, 5000);
   check('and the control goes back to what the station holds', !!s && s.levels.join(' ') === '2 100 500 1000', await shown(A));
   check('which is unchanged', (await st.station()).hl2_power_mw === '500', (await st.station()).hl2_power_mw);
+
+  // The HL2 streams and can be keyed; its last transmission on this band at this level read 0.21 W.
+  const bar = (p) => p.evaluate(() => ({
+    tone: document.getElementById('opRadioBar').className.split(' ')[0],
+    sub: document.getElementById('rbSubText').textContent,
+  }));
+  const barIs = (p, tone, sub) => until(async () => { const v = await bar(p); return v.tone === tone && sub.test(v.sub); }, 5000);
+  await st.put('hl2=streaming\n');
+  await reload(A);
+  await reload(B);
+  check('an HL2 that reads as it should is ready', await barIs(A, 't-quiet', /ready/), await bar(A));
+  await st.put('hl2_tx_low_mw=210\n');
+  await reload(A);
+  await reload(B);
+  check('output under the setting turns the radio bar amber, with what it read and what was set',
+    await barIs(A, 't-amber', /^TX power low · reads 0\.21 W, set 0\.5 W$/), await bar(A));
+  check('in the other browser too', await barIs(B, 't-amber', /^TX power low · reads 0\.21 W, set 0\.5 W$/), await bar(B));
+  await st.put('hl2_tx_low_mw=0\n');
+  await reload(A);
+  await reload(B);
+  check('and it goes when a transmission reads right', await barIs(A, 't-quiet', /ready/), await bar(A));
+  check('in both', await barIs(B, 't-quiet', /ready/), await bar(B));
 });

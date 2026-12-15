@@ -75,6 +75,15 @@ bool swr_trips(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
     return now_us - tx->swr_over_since_us >= kHl2TxSwrTripMs * kUsPerMs;
 }
 
+// The forward latch: the steady carrier's first kHl2TxNoForwardReadings averaged under what the standing-wave
+// latch reads from (hl2_tx.h). The mean, so a reading or two that dropped out does not trip it; and of those
+// first ones alone, so a carrier that read well then is the standing-wave latch's business from there on.
+bool forward_missing(const Hl2Tx* tx)
+{
+    return tx->needs_forward && tx->report.power_readings == kHl2TxNoForwardReadings &&
+           hl2_power_watts(tx->report.forward_code) < kHl2TxSwrMinForwardWatts;
+}
+
 // Over the temperature limit for kHl2TxTemperatureTripMs on end, while keyed (hl2_tx.h: why not one reading).
 bool temperature_trips(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
 {
@@ -164,6 +173,8 @@ const char* hl2_tx_fault_name(Hl2TxFault fault)
             return "SWR protection is latched";
         case Hl2TxFault::Swr:
             return "high SWR";
+        case Hl2TxFault::NoForward:
+            return "no forward power read";
         case Hl2TxFault::Temperature:
             return "the HL2 is too hot, or has not reported its temperature";
         case Hl2TxFault::Inhibited:
@@ -192,6 +203,9 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     if (tx->swr_latched) {
         return Hl2TxFault::SwrLatched;
     }
+    if (tx->forward_latched) {
+        return Hl2TxFault::NoForward;
+    }
     const Hl2TxFault refused = radio_refuses(telemetry);
     if (refused != Hl2TxFault::None) {
         return refused;
@@ -206,6 +220,7 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->report = Hl2TxReport{};
     tx->report.fifo_min = UINT16_MAX;
     tx->amplitude = request.amplitude;
+    tx->needs_forward = request.milliwatts >= kHl2TxForwardFromMilliwatts;
     tx->first_tone_us = request.first_tone_us;
     tx->keyed_at_us = 0;
     tx->last_packet_us = now_us;
@@ -275,6 +290,9 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
         if (swr_trips(tx, telemetry, now_us)) {
             tx->swr_latched = true;
             wind_down(tx, Hl2TxFault::Swr);
+        } else if (forward_missing(tx)) {
+            tx->forward_latched = true;
+            wind_down(tx, Hl2TxFault::NoForward);
         } else if (temperature_trips(tx, telemetry, now_us)) {
             wind_down(tx, Hl2TxFault::Temperature);
         } else if ((telemetry.seen & 0x01) && telemetry.tx_inhibited) {
@@ -313,9 +331,10 @@ void hl2_tx_stream_lost(Hl2Tx* tx)
     }
 }
 
-void hl2_tx_clear_swr_latch(Hl2Tx* tx)
+void hl2_tx_clear_latches(Hl2Tx* tx)
 {
     tx->swr_latched = false;
+    tx->forward_latched = false;
 }
 
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
@@ -366,7 +385,8 @@ Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, 
         report.fault != Hl2TxFault::None || report.power_readings < kHl2TxLevelMinReadings) {
         return Hl2TxLevelRead::NotRead;
     }
-    const float read = 1000.0f * hl2_power_watts(report.forward_code) / (amplitude * amplitude);
+    const float read_milliwatts = 1000.0f * hl2_power_watts(report.forward_code);
+    const float read = read_milliwatts / (amplitude * amplitude);
     const bool low = read < kHl2TxFullLeastMilliwatts;
     const float full = low ? kHl2TxFullLeastMilliwatts : fminf(read, UINT16_MAX);
     Hl2TxLevels::Kept* at = nullptr;
@@ -381,7 +401,20 @@ Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, 
     }
     at->milliwatts = static_cast<uint16_t>(milliwatts);
     at->full_milliwatts = static_cast<uint16_t>(lrintf(full));
+    if (low) {
+        // At least 1: hl2_tx_level_low() says "it read low" by anything but 0, a reading of nothing included.
+        levels->low_band = static_cast<uint8_t>(band);
+        levels->low_level = static_cast<uint16_t>(milliwatts);
+        levels->low_milliwatts = static_cast<uint16_t>(fmaxf(1.0f, fminf(roundf(read_milliwatts), UINT16_MAX)));
+    } else if (levels->low_band == band && levels->low_level == milliwatts) {
+        levels->low_milliwatts = 0;
+    }
     return low ? Hl2TxLevelRead::ReadsLow : Hl2TxLevelRead::Held;
+}
+
+int hl2_tx_level_low(const Hl2TxLevels* levels, int band, int milliwatts)
+{
+    return levels->low_band == band && levels->low_level == milliwatts ? levels->low_milliwatts : 0;
 }
 
 void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second)
