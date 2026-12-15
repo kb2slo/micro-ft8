@@ -1,0 +1,96 @@
+# Messages for gen_ft8code_golden.py.
+#
+#   <ours>                  sent, and written the same way for WSJT-X
+#   <ours> | <WSJT-X's>     sent; WSJT-X writes it another way (angle brackets round a hashed call)
+#   | <WSJT-X's>            never sent by us (autoseq writes no brackets and no contest exchange):
+#                           received only, so only our unpacking of WSJT-X's bits is tested
+
+# What autoseq sends (docs/architecture/autoseq.md): a CQ and its modifiers, and the five messages of a QSO.
+CQ K1ABC FN42
+CQ DX K1ABC FN42
+CQ POTA K1ABC FN42
+CQ TEST K1ABC FN42
+CQ FD K1ABC FN42
+CQ A K1ABC FN42
+CQ 123 K1ABC FN42
+K1ABC W9XYZ EN37
+W9XYZ K1ABC -11
+K1ABC W9XYZ R-09
+W9XYZ K1ABC +00
+K1ABC W9XYZ R+05
+W9XYZ K1ABC -30
+K1ABC W9XYZ +49
+W9XYZ K1ABC RRR
+K1ABC W9XYZ RR73
+K1ABC W9XYZ 73
+
+# Calls at the edges of the standard form.
+CQ W1AW FN31
+CQ K1A FN42
+CQ 9A1A JN75
+CQ KA1ABC FN42
+CQ 3DA0XYZ KG53
+CQ 3XA1ABC IJ39
+3DA0XYZ K1ABC -11
+CQ K1ABC
+
+# Portable and rover: a /P or /R on a standard call stays a standard message.
+CQ K1ABC/R FN42
+CQ TEST K1ABC/R FN42
+K1ABC/R W9XYZ EN37
+K1ABC/R W9XYZ RR73
+CQ G4ABC/P IO91
+CQ TEST G4ABC/P IO91
+G4ABC/P PA9XYZ JO22
+PA9XYZ G4ABC/P RR73
+G4ABC/P PA9XYZ -11
+PA9XYZ G4ABC/P R-09
+| W9XYZ K1ABC/R R FN42
+
+# A QSO with a compound call, as the WSJT-X User Guide's example has it (Nonstandard Callsigns): W9XYZ
+# works PJ4/K1ABC. First as W9XYZ, the standard call:
+PJ4/K1ABC W9XYZ EN37 | <PJ4/K1ABC> W9XYZ
+PJ4/K1ABC W9XYZ -11 | <PJ4/K1ABC> W9XYZ -11
+PJ4/K1ABC W9XYZ R-09 | <PJ4/K1ABC> W9XYZ R-09
+PJ4/K1ABC W9XYZ RR73 | PJ4/K1ABC <W9XYZ> RR73
+PJ4/K1ABC W9XYZ 73 | PJ4/K1ABC <W9XYZ> 73
+# then as PJ4/K1ABC, the compound one:
+CQ PJ4/K1ABC FN42 | CQ PJ4/K1ABC
+W9XYZ PJ4/K1ABC -11 | W9XYZ <PJ4/K1ABC> -11
+W9XYZ PJ4/K1ABC R-09 | W9XYZ <PJ4/K1ABC> R-09
+W9XYZ PJ4/K1ABC RR73 | <W9XYZ> PJ4/K1ABC RR73
+W9XYZ PJ4/K1ABC 73 | <W9XYZ> PJ4/K1ABC 73
+CQ KH1/KH7Z FN42 | CQ KH1/KH7Z
+
+# The same with a call that is nonstandard with no slash, as a special-event call is.
+CQ YW18FIFA FK60 | CQ YW18FIFA
+YW18FIFA KA1ABC FN42 | <YW18FIFA> KA1ABC
+YW18FIFA KA1ABC R-17 | <YW18FIFA> KA1ABC R-17
+YW18FIFA KA1ABC 73 | YW18FIFA <KA1ABC> 73
+KA1ABC YW18FIFA -11 | KA1ABC <YW18FIFA> -11
+KA1ABC YW18FIFA RR73 | <KA1ABC> YW18FIFA RR73
+
+# Received only: the rest of ft8code's own examples (ft8code -t).
+| <PJ4/K1ABC> W9XYZ
+| PJ4/K1ABC <W9XYZ>
+| <W9XYZ> PJ4/K1ABC RRR
+| <W9XYZ> YW18FIFA
+| YW18FIFA <W9XYZ> RRR
+| K1ABC W9XYZ 6A WI
+| W9XYZ K1ABC R 17B EMA
+| K1ABC W9XYZ 579 WI
+| W9XYZ K1ABC R 589 MA
+| TU; KA0DEF K1ABC R 569 MA
+| KA1ABC G3AAA 529 0013
+| TU; G3AAA K1ABC R 559 MA
+| <PA9XYZ> <G4ABC/P> 570123 IO91NP
+| <G4ABC/P> <PA9XYZ> R 580071 JO22DB
+| K1ABC RR73; W9XYZ <KH1/KH7Z> -08
+| 123456789ABCDEF012
+
+# Free text, to the 13-character limit and past it.
+TNX BOB 73 GL
+73 GL
+ABCDEFGHIJKLM
+ABCDEFGHIJKLMN
+CQ? +-./ 0123

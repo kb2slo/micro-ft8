@@ -114,6 +114,32 @@ else()
     target_link_libraries(test_telemetry_decode PRIVATE ft8_lib m)
 endif()
 
+# Message packing and channel coding against WSJT-X's ft8code and ft4code (ft8code_golden/).
+# The firmware's own hash table, so a hashed call resolves here as it does on the main board.
+add_executable(test_ft8code_golden test_ft8code_golden.cpp
+    ${CMAKE_SOURCE_DIR}/../../components/callsign_hashtable/callsign_hashtable.cpp)
+target_include_directories(test_ft8code_golden PRIVATE ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/../../components/callsign_hashtable/include)
+target_compile_definitions(test_ft8code_golden PRIVATE
+    "GOLDEN_FILE=\"${CMAKE_SOURCE_DIR}/ft8code_golden/ft8code.txt\"")
+if(WIN32)
+    target_link_libraries(test_ft8code_golden PRIVATE ft8_lib)
+else()
+    target_link_libraries(test_ft8code_golden PRIVATE ft8_lib m)
+endif()
+
+# A message as we pack it, as audio for WSJT-X's jt9 (ft8code_golden/ours_wav.cpp). Not a test.
+add_executable(ours_wav ft8code_golden/ours_wav.cpp decode_helper.cpp synth.c
+    ${CMAKE_SOURCE_DIR}/../../components/callsign_hashtable/callsign_hashtable.cpp)
+target_include_directories(ours_wav PRIVATE ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/../../components/callsign_hashtable/include)
+target_compile_options(ours_wav PRIVATE -Wno-format)
+if(WIN32)
+    target_link_libraries(ours_wav PRIVATE ft8_lib)
+else()
+    target_link_libraries(ours_wav PRIVATE ft8_lib m)
+endif()
+
 # TA command format test (firmware header; no ft8_lib)
 add_executable(test_ta_format test_ta_format.cpp)
 target_include_directories(test_ta_format PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/../../components/radio_control/include)
@@ -161,3 +187,4 @@ add_test(NAME l5_cat_sequence    COMMAND test_l5)
 add_test(NAME golden_rx          COMMAND test_golden_rx)
 add_test(NAME telemetry_decode   COMMAND test_telemetry_decode)
 add_test(NAME ta_format          COMMAND test_ta_format)
+add_test(NAME ft8code_golden     COMMAND test_ft8code_golden)
