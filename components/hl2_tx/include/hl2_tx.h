@@ -27,8 +27,10 @@
 constexpr int kHl2TxLatencyMs = 40;
 constexpr int kHl2TxHangMs = 12;
 // Keyed silence sent ahead of the first tone, on top of the latency: the T/R relay and the PA's bias have both
-// by the time the first tone plays.
+// by the time the first tone plays. The least: a request may ask for more, up to the most, which is what an
+// amplifier keyed from the HL2 needs (the operator's minimum TX delay: docs/architecture/hl2.md, Transmit).
 constexpr int kHl2TxLeadInMs = 20;
+constexpr int kHl2TxMaxLeadInMs = 500;
 // Zeros after the last tone sample: the HL2 holds the last sample it was given while it waits out the hang.
 constexpr int kHl2TxTailSamples = HL2_TX_SAMPLES_PER_PACKET;
 // A cancel, or a fault found while the stream is whole, ramps the carrier down over this long: no click.
@@ -105,6 +107,8 @@ struct Hl2TxRequest {
     int64_t first_tone_us;        // when the first symbol starts on the air, on the caller's clock
     float amplitude;              // of full scale, over 0 and at most 1: hl2_tx_level_amplitude()
     int milliwatts;               // the level it is for: the forward latch is kept from kHl2TxForwardFromMilliwatts
+    int lead_in_ms;               // keyed silence ahead of the first tone, on top of the latency; under
+                                  // kHl2TxLeadInMs (0, say) is taken as that, over kHl2TxMaxLeadInMs is refused
 };
 
 // What one transmission did, for the log: kept until the next begins.
@@ -114,6 +118,7 @@ struct Hl2TxReport {
     uint32_t keyed_packets;
     uint32_t tone_samples;    // waveform samples handed over
     int32_t start_late_us;    // the first tone against first_tone_us; 0 or more
+    int32_t key_to_rf_us;     // keyed this long before the first tone plays: the lead-in and the latency
     uint32_t max_gap_us;      // the longest wait between two keyed packets
     uint16_t fifo_min;        // samples waiting in the HL2's FIFO, once it was playing
     uint16_t fifo_max;
@@ -134,6 +139,7 @@ struct Hl2Tx {
     bool needs_forward;        // this transmission's level is one the forward latch is kept for
     bool stopping;             // ramping down, or already tailing off, by request or fault
     float amplitude;           // this transmission's, of full scale
+    int64_t lead_in_us;        // this transmission's keyed silence ahead of the first tone
     int64_t first_tone_us;
     int64_t keyed_at_us;
     int64_t last_packet_us;

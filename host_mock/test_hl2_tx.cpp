@@ -316,6 +316,66 @@ void test_clean_transmission()
            "and FT4 goes out whole too");
 }
 
+// The keyed silence ahead of the first tone is the request's, for an amplifier keyed from the HL2 (hl2_tx.h,
+// kHl2TxLeadInMs): never less than the HL2's own, and the first tone is on time whatever it is.
+void test_lead_in()
+{
+    Bench b;
+    const int64_t first_tone = ticks_of_ms(500);
+    Hl2TxRequest r = ft8_at(first_tone);
+    r.lead_in_ms = 210;  // a minimum TX delay of 250 ms: the latency is the other 40
+    expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), 0) == Hl2TxFault::None, "a transmission with a longer lead-in arms");
+    b.run(ticks_of_ms(240));
+    expect(b.keyed_packets == 0 && !b.hl2.on(), "nothing is keyed until 250 ms before the first tone");
+    b.run_until_idle();
+    const int64_t keyed_at = b.hl2.on_at.empty() ? 0 : b.hl2.on_at[0];
+    expect(keyed_at >= ticks_of_ms(250) && keyed_at < ticks_of_ms(250) + kPacket + 1, "it keys 250 ms before the first tone");
+    const int64_t silence = first_tone - b.hl2.first_played_at;
+    expect(silence >= ticks_of_ms(210) - kPacket - 1 && silence <= ticks_of_ms(210) + 1 && b.tx.report.start_late_us == 0,
+           "plays 210 ms of silence, and the first tone is still on time");
+    expect(b.tx.report.key_to_rf_us > 247000 && b.tx.report.key_to_rf_us <= 250000, "and its report says it keyed 250 ms ahead of RF");
+    const std::vector<Sample> want = expected_waveform(r, 1.0f);
+    bool exact = silence >= 0 && b.hl2.played.size() >= static_cast<size_t>(silence) + want.size();
+    for (size_t k = 0; exact && k < want.size(); ++k) {
+        exact = same(b.hl2.played[static_cast<size_t>(silence) + k], want[k]);
+    }
+    expect(exact && b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 79u * 7680u, "to the sample, and whole");
+
+    Bench least;
+    Hl2TxRequest shorter = ft8_at(first_tone);
+    shorter.lead_in_ms = 5;  // a delay under the HL2's own 60 ms
+    hl2_tx_begin(&least.tx, shorter, least.hl2.telemetry(), 0);
+    least.run_until_idle();
+    const int64_t least_keyed = least.hl2.on_at.empty() ? 0 : least.hl2.on_at[0];
+    expect(least_keyed >= ticks_of_ms(440) && least_keyed < ticks_of_ms(440) + kPacket + 1 &&
+               least.tx.report.key_to_rf_us > 57000 && least.tx.report.key_to_rf_us <= 60000,
+           "asked for less than its own 20 ms, it still keys 60 ms before the first tone");
+
+    Bench most;
+    Hl2TxRequest longer = ft8_at(ticks_of_ms(800));
+    longer.lead_in_ms = kHl2TxMaxLeadInMs;
+    expect(hl2_tx_begin(&most.tx, longer, most.hl2.telemetry(), 0) == Hl2TxFault::None, "half a second of lead-in is taken");
+    most.run_until_idle();
+    expect(most.tx.report.fault == Hl2TxFault::None && most.tx.report.tone_samples == 79u * 7680u, "and goes out whole");
+    longer.lead_in_ms = kHl2TxMaxLeadInMs + 1;
+    longer.first_tone_us = us_of(most.hl2.now + ticks_of_ms(800));
+    expect(hl2_tx_begin(&most.tx, longer, most.hl2.telemetry(), us_of(most.hl2.now)) == Hl2TxFault::Signal, "more is refused, not clamped");
+
+    // Handed over too late for the whole lead-in, it keys at once and the tone is not late for that: the
+    // silence is what is shortened, as far as the HL2's own least.
+    Bench late;
+    late.run(ticks_of_ms(100));
+    Hl2TxRequest tight = ft8_at(late.hl2.now + ticks_of_ms(150));
+    tight.lead_in_ms = 210;
+    const int64_t begun = late.hl2.now;
+    hl2_tx_begin(&late.tx, tight, late.hl2.telemetry(), us_of(late.hl2.now));
+    late.run_until_idle();
+    expect(late.hl2.on_at.size() == 1 && late.hl2.on_at[0] <= begun + 1 && late.tx.report.start_late_us == 0 &&
+               late.tx.report.fault == Hl2TxFault::None,
+           "begun 150 ms ahead with 250 ms asked for, it keys with its first packet and the first tone is on time");
+    expect(late.tx.report.key_to_rf_us > 147000 && late.tx.report.key_to_rf_us <= 150000, "and its report says 150 ms, which is what it got");
+}
+
 void test_begun_late()
 {
     Bench b;
@@ -918,6 +978,7 @@ void test_registers()
 int main()
 {
     test_clean_transmission();
+    test_lead_in();
     test_begun_late();
     test_stalled_writer();
     test_fifo_dry();

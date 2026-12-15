@@ -202,12 +202,13 @@ esp_err_t radio_control_begin_cpfsk_tx(float base_hz,
                                        float tone_spacing_hz,
                                        uint32_t samples_per_symbol,
                                        float gaussian_bt,
-                                       int start_in_ms) {
+                                       int start_in_ms,
+                                       int key_to_rf_ms) {
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->begin_cpfsk_tx) return ESP_ERR_NOT_SUPPORTED;
     if (s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     return ops->begin_cpfsk_tx(base_hz, symbols, symbol_count, tone_spacing_hz,
-                               samples_per_symbol, gaussian_bt, start_in_ms);
+                               samples_per_symbol, gaussian_bt, start_in_ms, key_to_rf_ms);
 }
 
 bool radio_control_tx_status(radio_tx_status_t* out) {

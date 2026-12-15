@@ -147,6 +147,17 @@ static void skip_values() {
     }
     check(earliest, "whole: at every millisecond of the first 4 s, the earliest tone still 80 ms away", label);
     check(tx_first_rf_ms(1234, 50) == 1284, "first RF is the delay after TX;", label);
+    // One rule for how long any radio is keyed ahead of RF: the operator's delay, or the radio's own need.
+    check(tx_key_to_rf_ms(50, 0) == 50 && tx_key_to_rf_ms(0, 0) == 0 && tx_key_to_rf_ms(500, 0) == 500,
+          "a QMX is keyed the operator's delay ahead of RF", label);
+    check(tx_key_to_rf_ms(50, 60) == 60 && tx_key_to_rf_ms(0, 60) == 60, "an HL2 is never keyed less than its own 60 ms ahead", label);
+    check(tx_key_to_rf_ms(61, 60) == 61 && tx_key_to_rf_ms(250, 60) == 250, "and the operator's delay, when it is more, is the HL2's too", label);
+    check(tx_start_to_rf_ms(50, 0, 0) == 50, "a QMX is keyed as it is started: the gap is the delay", label);
+    check(tx_start_to_rf_ms(50, 60, 20) == 80 && tx_start_to_rf_ms(250, 60, 20) == 270,
+          "an HL2 is handed the transmission its 20 ms before it keys", label);
+    check(tx_skip_tones_whole(230, 160, 500, tx_start_to_rf_ms(250, 60, 20)) == 0 &&
+              tx_skip_tones_whole(231, 160, 500, tx_start_to_rf_ms(250, 60, 20)) == 1,
+          "so a 250 ms delay on an HL2 starts whole from up to 230 ms into the slot, and a tone late after", label);
 }
 
 // FT4 beside FT8 on a QMX (tx_timing.h): its base tone, the tone range, and the FT8 slot it deafens.

@@ -204,10 +204,15 @@ void tx_scheduler_cancel(void) {
     }
 }
 
-// What a radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2) needs from that call to its
-// first tone; 0 for a radio keyed tone by tone.
-static int waveform_start_ms(void) {
-    return radio_control_get_capabilities()->waveform_start_ms;
+// A radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2), not keyed tone by tone.
+static bool radio_takes_waveform(void) {
+    return radio_control_get_capabilities()->handover_ms > 0;
+}
+
+// How long the radio is keyed before its first RF: the operator's TX delay, or what the radio needs for itself,
+// whichever is more (tx_timing.h). The same rule for every radio.
+static int tx_key_to_rf(void) {
+    return tx_key_to_rf_ms(porta_p4_station_tx_min_delay_ms(), radio_control_get_capabilities()->key_to_rf_ms);
 }
 
 // What the radio said when it refused to begin, or `otherwise`. While transmit is held the radio is never asked,
@@ -218,15 +223,15 @@ static std::string radio_refusal(const std::string &otherwise) {
     return said ? std::string(status.refusal) : otherwise;
 }
 
-// The least gap from keying to RF: the operator's TX delay for a radio keyed tone by tone (TX; to the first TA).
-// A radio handed the whole waveform keys itself, its own fixed time before the first tone, so the gap is what it
-// needs and the operator's setting does not lengthen it (docs/architecture/hl2.md, Transmit).
+// The least gap from starting a transmission to its RF: keyed that long ahead (tx_key_to_rf()), after however
+// long the radio takes to key once it is handed the transmission. For a QMX that is the operator's TX delay from
+// TX; to the first TA; an HL2 keys itself, and is handed the transmission that much earlier.
 static int tx_min_delay_ms(void) {
-    const int own_ms = waveform_start_ms();
-    if (own_ms > 0) {
-        return own_ms;
+    if (radio_control_tone_lead_ms() <= 0) {
+        return 0;
     }
-    return radio_control_tone_lead_ms() > 0 ? porta_p4_station_tx_min_delay_ms() : 0;
+    const radio_control_capabilities_t *caps = radio_control_get_capabilities();
+    return tx_start_to_rf_ms(porta_p4_station_tx_min_delay_ms(), caps->key_to_rf_ms, caps->handover_ms);
 }
 
 static void tx_send_ta(float tone_hz) {
@@ -352,7 +357,8 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     // keyed tone by tone (a QMX) answers ESP_ERR_NOT_SUPPORTED and tx_tick() sends each.
     const esp_err_t cpfsk = radio_control_begin_cpfsk_tx(
         static_cast<float>(tx_base_hz), n ? s_tx_tones + tone_idx : nullptr, n,
-        proto->tone_spacing, proto->samples_per_symbol, proto->gaussian_bt, (int)(first_tone_ms - rtc_now_ms()));
+        proto->tone_spacing, proto->samples_per_symbol, proto->gaussian_bt, (int)(first_tone_ms - rtc_now_ms()),
+        tx_key_to_rf());
     if (cpfsk != ESP_OK && cpfsk != ESP_ERR_NOT_SUPPORTED) {
         skip_reason = radio_refusal(std::string("CPFSK start failed: ") + esp_err_to_name(cpfsk));
         radio_control_end_tx();
@@ -805,7 +811,7 @@ static void check_slot_boundary(void) {
         const int sym_ms = (int)roundf(proto->symbol_period * 1000.0f);
         // A radio handed the whole waveform cannot start inside a symbol, so a late start is its next whole tone.
         const int skip_tones =
-            waveform_start_ms() > 0
+            radio_takes_waveform()
                 ? tx_skip_tones_whole(slot_ms, sym_ms, radio_control_tone_lead_ms(), tx_min_delay_ms())
                 : tx_skip_tones(slot_ms, sym_ms, radio_control_tone_lead_ms(), tx_min_delay_ms());
         if (skip_tones < proto->total_symbols) {

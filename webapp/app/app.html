@@ -1264,10 +1264,14 @@ function bootDone() {
             </select>
           </label>
         </div>
-        <p class=setnote>On for an external amplifier keyed from the QMX's PTT output. Off, the station does nothing for an amplifier: its settings are kept, and none is in force.</p>
+        <p class=setnote>On for an external amplifier keyed from the radio: a QMX's PTT output, or an HL2's EXTTR output. Off, the station does nothing for an amplifier: its settings are kept, and none is in force.</p>
 
         <div id=ampDetail hidden>
         <div class="hd sep">Keying</div>
+        <!-- An HL2 grounds its EXTTR output whenever it is keyed, with nothing to set (hl2.md, Transmit): the
+             QMX's PTT outputs and their check are shown for a QMX alone (syncAmpDetail()). -->
+        <p class=setnote id=ampHl2Keying hidden>An HL2 keys an amplifier from its EXTTR output, which goes to ground whenever it transmits. There is nothing to set.</p>
+        <div id=ampQmxKeying>
         <div class=setrow>
           <label class=fld><span>Amp keyed by</span>
             <select id=amp_ptt>
@@ -1280,6 +1284,7 @@ function bootDone() {
         <p class=setnote>Which of the QMX's PTT outputs keys your amplifier. A Micro PA100+ keys from TX PTT grounded. The radio's own menu sets this for each band (Band config.); when it connects, the main board reads those settings and they are checked here against your active bands.</p>
         <p class="setnote warn" id=ampPttCheck hidden></p>
         <div class=setbtns id=ampPttSetRow hidden><button id=ampPttSet type=button>Set the radio's PTT outputs</button></div>
+        </div>
 
         <div class="hd sep">Timing</div>
         <div class=setrow>
@@ -1287,9 +1292,11 @@ function bootDone() {
             <input id=tx_min_delay_ms class=num inputmode=numeric data-select=all autocomplete=off>
           </label>
         </div>
-        <p class=setnote>The radio keys, then waits this long before sending RF, so the amp's relay can switch first and the QMX's SWR protection doesn't trip on the switching. 0 to 500 ms; the default is 50, which is also what is used with Amplifier Off. A reply started late waits the full delay and loses the tones that pass in the meantime.</p>
+        <p class=setnote>The radio keys, then waits this long before sending RF, so the amp's relay can switch first and the radio's SWR protection doesn't trip on the switching. 0 to 500 ms; the default is 50, which is also what is used with Amplifier Off. A reply started late waits the full delay and loses the tones that pass in the meantime. An HL2 keys at least 60 ms ahead, whatever this is.</p>
 
         <div class="hd sep">RF-sensing amplifiers</div>
+        <!-- The QMX's own SWR-protection lock, which an HL2 has not: its latch is ours (hl2.md, Safety). -->
+        <div id=ampQmxSwrGuard>
         <div class=setrow>
           <label class=fld><span>Recover from SWR protection trips</span>
             <select id=amp_swr_guard class=onoff>
@@ -1299,6 +1306,7 @@ function bootDone() {
           </label>
         </div>
         <p class=setnote>An amplifier that picks its filter from the RF it senses can trip the QMX's SWR protection on the first transmission on a new band, and the QMX then sends nothing until it is cleared. On: the main board clears the lock and sends that message again in its next slot. A second trip in a row ends your CQ and cancels your QSOs until you call CQ, reply or press Tune. Needs QMX firmware 1_04_004 or later.</p>
+        </div>
         <div class=setrow>
           <label class=fld><span>Prime RF-sensing amp on band change</span>
             <select id=amp_prime_on_band_change class=onoff>

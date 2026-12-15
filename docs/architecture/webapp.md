@@ -213,7 +213,7 @@ A menu and nine pages, with **Licences** a page under **Help & about**, one show
   | --- | --- | --- |
   | Operating | **Station** | **Settings › Station**: identity, how it calls CQ, QSOs, activation references |
   | | **Radio & bands** | Radio, a line naming the radio the bands and amplifier settings are kept for (`radioKeptText()`, from the config reply's `radio_id` and the radio's model; [main_board.md](main_board.md), **The settings file**), Transmit power for an HL2 on firmware that transmits on one (`hl2PowerModel()`, from the config reply's `hl2_tx_max_mw` and `hl2_power_mw`: the levels up to the firmware's cap and the one in force; without that firmware there is no control and the Radio menu reads "Hermes-Lite 2 (receive only)"; [hl2.md](hl2.md), **Transmit**), In the radio (the radio's own settings: Tune power, Max. PA voltage), the active bands |
-  | | **Amplifier** | the **Amplifier** switch and, while it is On, **Settings › Amplifier: the PTT check**, Min TX delay and the two RF-sensing options |
+  | | **Amplifier** | the **Amplifier** switch and, while it is On, **Settings › Amplifier: the PTT check**, Min TX delay and the two RF-sensing options. The PTT check and **Recover from SWR protection trips** are a QMX's and are shown for one alone (`syncAmpDetail()`); an HL2 has a line saying its EXTTR output keys an amplifier with nothing to set ([hl2.md](hl2.md), **Transmit**). Held in a browser by `webapp/tests/browser/test_hl2_power.js` |
   | System | **Network** | the sidekick's mode, network and address, Forget WiFi, the sidekick's own network |
   | | **Pairing** | whether this browser is paired, and the token |
   | | **Software update** | **Settings › Software update** |

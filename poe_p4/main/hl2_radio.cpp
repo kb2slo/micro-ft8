@@ -28,9 +28,11 @@
 
 static const char* TAG = "HL2TX";
 
-// From being handed a transmission to its first tone: the HL2's buffer latency and the keyed lead-in before the
-// tone (hl2_tx.h), and a main-loop pass and a packet or two for the session to be asked in.
-constexpr int kWaveformStartMs = kHl2TxLatencyMs + kHl2TxLeadInMs + 20;
+// Keyed this long before its first RF at the least: the HL2's buffer latency and its own keyed lead-in before
+// the tone (hl2_tx.h). And from being handed a transmission to keying: a main-loop pass and a packet or two for
+// the session to be asked in.
+constexpr int kKeyToRfMs = kHl2TxLatencyMs + kHl2TxLeadInMs;
+constexpr int kHandoverMs = 20;
 constexpr int kTonesWide = 8;  // FT8's eight tones; FT4's four are taken as wide, which only refuses sooner
 
 static SemaphoreHandle_t s_lock;
@@ -95,10 +97,10 @@ void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read
     }
     const double drive_db = amplitude > 0.0f ? 20.0 * log10((double)amplitude) : 0.0;
     snprintf(line, sizeof line,
-             "HL2 tx %s, set to %d mW at %.1f dB: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
+             "HL2 tx %s, set to %d mW at %.1f dB: keyed %ld ms ahead, %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
              "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s%s%s",
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
-             s_tx_milliwatts.load(), drive_db,
+             s_tx_milliwatts.load(), drive_db, (long)((r.key_to_rf_us + 500) / 1000),
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
              (unsigned)r.fifo_max, (double)r.forward_code, (double)r.reverse_code,
@@ -140,7 +142,7 @@ esp_err_t op_begin_tx(int tx_dial_hz, int /*tx_base_hz*/, int rx_dial_hz)
 }
 
 esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol_count, float tone_spacing_hz,
-                            uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms)
+                            uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms, int key_to_rf_ms)
 {
     if (symbol_count == 0) {
         return ESP_OK;  // armed so late that no tone is left to send
@@ -170,6 +172,9 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
     request.bt = gaussian_bt;
     const int64_t now_us = esp_timer_get_time();
     request.first_tone_us = now_us + static_cast<int64_t>(start_in_ms) * 1000;
+    // Keyed (which is when the HL2 grounds its amplifier-keying output) the gap asked for ahead of RF: the
+    // latency is part of it, the rest is keyed silence. The session takes no less than its own least.
+    request.lead_in_ms = key_to_rf_ms - kHl2TxLatencyMs;
     // The station's setting as it stands now, under this build's cap: this transmission's from start to end,
     // whatever the setting is changed to meanwhile. Its amplitude is what the last transmission on this band at
     // this level read it should be (hl2_tx.h, Hl2TxLevels).
@@ -244,7 +249,8 @@ const radio_control_capabilities_t k_capabilities = {
     .can_md8_tune = false,
     .can_ps0 = false,
     .can_sr = false,
-    .waveform_start_ms = kWaveformStartMs,
+    .key_to_rf_ms = kKeyToRfMs,
+    .handover_ms = kHandoverMs,
 };
 
 // No Tune, no sweep, no CAT state: docs/roadmap/hl2-support.md, Parity.

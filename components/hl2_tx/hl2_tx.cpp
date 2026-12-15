@@ -213,6 +213,9 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     if (!(request.amplitude > 0.0f) || request.amplitude > 1.0f) {
         return Hl2TxFault::Signal;  // not clamped: a level the caller did not mean is not sent
     }
+    if (request.lead_in_ms > kHl2TxMaxLeadInMs) {
+        return Hl2TxFault::Signal;  // nor a key held that long ahead of nothing
+    }
     if (!gfsk_tx_begin(&tx->waveform, request.symbols, request.n_symbols, request.base_hz, request.samples_per_symbol,
                        request.bt, kSampleRate)) {
         return Hl2TxFault::Signal;
@@ -220,6 +223,7 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->report = Hl2TxReport{};
     tx->report.fifo_min = UINT16_MAX;
     tx->amplitude = request.amplitude;
+    tx->lead_in_us = (request.lead_in_ms > kHl2TxLeadInMs ? request.lead_in_ms : kHl2TxLeadInMs) * kUsPerMs;
     tx->needs_forward = request.milliwatts >= kHl2TxForwardFromMilliwatts;
     tx->first_tone_us = request.first_tone_us;
     tx->keyed_at_us = 0;
@@ -244,7 +248,7 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
             // silence before it starts the lead-in earlier still. Begun too late for all of that, it keys at once
             // and the tones start as early as they can; later than kHl2TxMaxLateMs, it never keys.
             const int64_t tone_sent_at_us = tx->first_tone_us - kHl2TxLatencyMs * kUsPerMs;
-            if (now_us < tone_sent_at_us - kHl2TxLeadInMs * kUsPerMs) {
+            if (now_us < tone_sent_at_us - tx->lead_in_us) {
                 return false;
             }
             if (now_us > tone_sent_at_us + kHl2TxMaxLateMs * kUsPerMs) {
@@ -259,6 +263,8 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
             }
             tx->lead_samples = samples_in(tone_sent_at_us - now_us);
             tx->report.start_late_us = now_us > tone_sent_at_us ? static_cast<int32_t>(now_us - tone_sent_at_us) : 0;
+            tx->report.key_to_rf_us =
+                static_cast<int32_t>((now_us < tone_sent_at_us ? tone_sent_at_us - now_us : 0) + kHl2TxLatencyMs * kUsPerMs);
             tx->keyed_at_us = now_us;
             tx->last_packet_us = now_us;
             tx->state = Hl2TxState::Keyed;

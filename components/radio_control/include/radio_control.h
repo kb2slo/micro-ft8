@@ -28,9 +28,11 @@ typedef struct {
     bool can_md8_tune;
     bool can_ps0;
     bool can_sr;  // SR; reads the SWR-protection lock (QMX 1_04_004 and later; the firmware may still refuse it)
-    // For a radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2): the least time it needs
-    // from that call to the first tone on the air. 0 for a radio keyed tone by tone (a QMX).
-    int waveform_start_ms;
+    // What the radio needs of a transmission's start, beside the operator's minimum TX delay (tx_timing.h,
+    // tx_start_to_rf_ms()). Both 0 for a radio keyed tone by tone, the moment TX; returns (a QMX).
+    int key_to_rf_ms;  // the least it is keyed ahead of its first RF: its own relay and bias (an HL2: 60 ms)
+    int handover_ms;   // from being handed the whole waveform (radio_control_begin_cpfsk_tx()) to keying; over 0
+                       // only for a radio that takes one (an HL2), which is how the scheduler knows it is one
 } radio_control_capabilities_t;
 
 // What an SWR sweep needs from the radio, one CAT command per call, none of them
@@ -212,7 +214,8 @@ bool radio_control_tx_held(void);
 // Nothing over USB switches it back on. ESP_ERR_NOT_SUPPORTED where the radio has no such command (no can_ps0).
 esp_err_t radio_control_power_off(void);
 // Hands a radio that makes the waveform itself (an HL2) the symbols still to send, after
-// radio_control_begin_tx(): the first of them starts on the air start_in_ms from now, and the rest follow at
+// radio_control_begin_tx(): the first of them starts on the air start_in_ms from now, the radio keyed
+// key_to_rf_ms before that (tx_key_to_rf_ms(): it takes no less than its own least), and the rest follow at
 // the radio's own sample clock. ESP_ERR_NOT_SUPPORTED for a radio keyed tone by tone (a QMX).
 esp_err_t radio_control_begin_cpfsk_tx(float base_hz,
                                        const uint8_t* symbols,
@@ -220,7 +223,8 @@ esp_err_t radio_control_begin_cpfsk_tx(float base_hz,
                                        float tone_spacing_hz,
                                        uint32_t samples_per_symbol,
                                        float gaussian_bt,
-                                       int start_in_ms);
+                                       int start_in_ms,
+                                       int key_to_rf_ms);
 
 // What the radio itself has done to a transmission, for one that can end a transmission by itself (an HL2: its
 // standing-wave latch, its forward latch, a hot board, samples that fell behind; docs/architecture/hl2.md, Safety).
