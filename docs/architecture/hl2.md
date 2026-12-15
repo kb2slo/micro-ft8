@@ -34,6 +34,14 @@ This doc holds the rest: the codec's contract, the link, how receive is set up a
 * **A sequence gap is zero-filled** with that many packets' samples, so a slot's timeline and each block's date hold; **a late or duplicate packet is dropped**, since its place was already written. Blocks are dated by their audio, as for the QMX; the HL2's sample clock is not UTC.
 * **The sample clock tracks UTC closely:** over each 30-minute band of the 2026-11-04 survey, each slot's first packet arrived within −1 to +2 ms of its boundary on a computer's NTP clock, within about 1 ppm (the QMX ran about 150 ppm fast).
 
+## The transmit waveform
+
+`components/gfsk_tx` makes an FT8 or FT4 transmission as complex baseband samples, for a radio that is handed I/Q and not tones. **Nothing in the firmware calls it: not yet built: row [abkw](../roadmap/hl2-support.md#abkw).**
+
+* **The waveform is WSJT-X's:** continuous-phase FSK, tones one symbol rate apart, each step smoothed by a Gaussian pulse (BT 2.0 for FT8, 1.0 for FT4), the first and last symbols carried on by a symbol of themselves, and the first and last eighth of a symbol ramped by a raised cosine. Tone 0 sits at a base frequency given in hertz from the carrier, negative below it; positive frequencies are I = cos, Q = sin.
+* **A stream, not a buffer.** An FT8 transmission is 606,720 samples at 48 kHz and the HL2 takes 126 a packet, so `gfsk_tx_read()` makes the next few on each call, in single precision (the P4's FPU has no doubles), from a 32-bit phase and two small tables. `gfsk_tx_stop()` ramps a transmission down early, for a cancel, since a carrier cut at full amplitude clicks.
+* **Held to three things** by `test_gfsk_tx` in `tests/tx_e2e`: ft8_lib's own synthesiser (`demo/gen_ft8.c` from the pinned fork, compiled into the test) sample by sample, within the 5e-3 its float phase allows, where FT8 shaped with FT4's pulse is out by more than 1; the definition evaluated in double precision at 48 kHz, amplitude within 2e-5 (the sine table: any error there is a spur) and phase within a milliradian (the per-sample step rounded to 2^-32 of a turn, a drift of microhertz); and our own decoder, which reads the message back from the 48 kHz stream in both modes.
+
 ## Gateware
 
 The standard `hl2b5up_main`, **74.2** (`883a338`): four receivers and a transmitter. 74.3 changes only DHCP and address handling and exists only as a testing release in the repository (`74p3`, `f0247d4`), not on the Releases page. The receive-only variants (`cicrx` 10 receivers, `6rx` 6, `4000` 5) cannot transmit. The radio drawer shows the version the HL2 answered discovery with, so a report names it: `hl2_gw` in the config snapshot (`hl2_transport_gateware()`, `porta_host.cpp`), as **Gateware**, marked untested when it is not 74.2 (`hl2GatewareRow()`, `webapp/tests/test_hl2_gateware.js`).

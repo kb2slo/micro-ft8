@@ -140,6 +140,25 @@ else()
     target_link_libraries(ours_wav PRIVATE ft8_lib m)
 endif()
 
+# The GFSK waveform the HL2 is handed (components/gfsk_tx), against ft8_lib's own synthesiser: demo/gen_ft8.c
+# from the pinned fork, its main() renamed so it links as a library.
+add_library(gen_ft8_reference STATIC
+    ${FT8_LIB_DIR}/vendor/demo/gen_ft8.c
+    ${FT8_LIB_DIR}/vendor/common/wave.c)
+target_include_directories(gen_ft8_reference PRIVATE ${FT8_LIB_DIR}/vendor)
+target_compile_definitions(gen_ft8_reference PRIVATE main=gen_ft8_demo_main)
+target_compile_options(gen_ft8_reference PRIVATE -w)
+add_executable(test_gfsk_tx test_gfsk_tx.cpp decode_helper.cpp
+    ${CMAKE_SOURCE_DIR}/../../components/gfsk_tx/gfsk_tx.cpp)
+target_include_directories(test_gfsk_tx PRIVATE ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/../../components/gfsk_tx/include)
+target_compile_options(test_gfsk_tx PRIVATE -Wno-format)
+if(WIN32)
+    target_link_libraries(test_gfsk_tx PRIVATE gen_ft8_reference ft8_lib)
+else()
+    target_link_libraries(test_gfsk_tx PRIVATE gen_ft8_reference ft8_lib m)
+endif()
+
 # TA command format test (firmware header; no ft8_lib)
 add_executable(test_ta_format test_ta_format.cpp)
 target_include_directories(test_ta_format PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/../../components/radio_control/include)
@@ -188,3 +207,4 @@ add_test(NAME golden_rx          COMMAND test_golden_rx)
 add_test(NAME telemetry_decode   COMMAND test_telemetry_decode)
 add_test(NAME ta_format          COMMAND test_ta_format)
 add_test(NAME ft8code_golden     COMMAND test_ft8code_golden)
+add_test(NAME gfsk_tx            COMMAND test_gfsk_tx)
