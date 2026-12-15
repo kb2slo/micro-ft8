@@ -21,6 +21,8 @@
 #include "debug_log.h"
 #include "hl2_tx.h"
 #include "radio_control_backend.h"
+#include "tx_timing.h"
+#include "tx_watchdog.h"
 
 #include "hl2_radio.h"
 #include "hl2_transport.h"
@@ -35,12 +37,23 @@ constexpr int kKeyToRfMs = kHl2TxLatencyMs + kHl2TxLeadInMs;
 constexpr int kHandoverMs = 20;
 constexpr int kTonesWide = 8;  // FT8's eight tones; FT4's four are taken as wide, which only refuses sooner
 
+// A Tune carrier (hl2_tx.h) has to outlast the TX watchdog's cap on Tune, so that it is its caller or the
+// watchdog that ends one and never its own length.
+static_assert(kHl2TxCarrierMs > kTxWatchdogTuneMs, "a Tune carrier must outlast the watchdog's cap on Tune");
+// A carrier's level: the station's Transmit power, and no more than this, which is the least of the station's
+// levels at which the HL2's SWR reading is true (measured: docs/architecture/hl2.md, Transmit, Tune). A carrier
+// is for reading an antenna, adjusting a tuner or letting an amplifier sense its band, and none of those wants
+// the station's whole output held for half a minute. At 0.1 W the reading is 0.07 low at SWR 1.3. Enough, too,
+// for the forward latch to be kept (kHl2TxForwardFromMilliwatts).
+constexpr int kTuneMaxMilliwatts = 500;
+
 static SemaphoreHandle_t s_lock;
 static Hl2Tx s_tx;                    // under s_lock
 static Hl2TxLevels s_levels;          // under s_lock: what each band and level last read, this stream
 static int s_tx_band;                 // under s_lock: the band of the transmission begun last
 static Hl2Telemetry s_telemetry;      // under s_lock: as the HL2's task last saw it
 static bool s_begun;                  // under s_lock: a transmission was begun and not yet ended by end_tx()
+static bool s_carrier;                // under s_lock: the transmission begun last is a Tune carrier
 static const char* s_refusal;         // under s_lock: why the last begin was refused
 static std::atomic<bool> s_ready{false};
 static std::atomic<uint32_t> s_tx_dial_hz{0};  // the dial of the transmission begun last; 0 before any
@@ -82,7 +95,7 @@ const char* hud_reason(Hl2TxFault fault)
     return "HL2 fault";
 }
 
-void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read)
+void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read, bool carrier)
 {
     // The means over the steady carrier (hl2_tx.h). Under the least forward power the ratio is not read: SWR 0.0.
     const float watts = hl2_power_watts(r.forward_code);
@@ -97,9 +110,11 @@ void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read
     }
     const double drive_db = amplitude > 0.0f ? 20.0 * log10((double)amplitude) : 0.0;
     snprintf(line, sizeof line,
-             "HL2 tx %s, set to %d mW at %.1f dB: keyed %ld ms ahead, %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
+             "HL2 %s %s, set to %d mW at %.1f dB: keyed %ld ms ahead, %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
              "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s%s%s",
-             r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
+             carrier ? "tune" : "tx",
+             // A carrier is always ended by its caller: "taken off" is its whole, not a message cut short.
+             r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : !r.stopped ? "whole" : carrier ? "taken off" : "stopped early",
              s_tx_milliwatts.load(), drive_db, (long)((r.key_to_rf_us + 500) / 1000),
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
@@ -120,9 +135,9 @@ bool op_ready(void)
     return s_ready.load();
 }
 
-esp_err_t op_begin_tx(int tx_dial_hz, int /*tx_base_hz*/, int rx_dial_hz)
+// Takes the dial a transmission is to be on. Under s_lock.
+esp_err_t take_tx_dial(int tx_dial_hz, int rx_dial_hz)
 {
-    Lock lock;
     s_refusal = nullptr;
     if (!s_ready.load()) {
         return ESP_ERR_INVALID_STATE;
@@ -141,13 +156,13 @@ esp_err_t op_begin_tx(int tx_dial_hz, int /*tx_base_hz*/, int rx_dial_hz)
     return ESP_OK;
 }
 
-esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol_count, float tone_spacing_hz,
-                            uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms, int key_to_rf_ms)
+// Hands the session a transmission on the dial taken, at `milliwatts`: a message's symbols, or a carrier's. Under
+// s_lock. Whichever it is, it is checked against the low-pass in line, sent at the amplitude that level last read
+// on this band, and guarded by everything in the session (docs/architecture/hl2.md, Safety).
+esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_count, float tone_spacing_hz,
+                         uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms, int key_to_rf_ms,
+                         int milliwatts, bool carrier)
 {
-    if (symbol_count == 0) {
-        return ESP_OK;  // armed so late that no tone is left to send
-    }
-    Lock lock;
     s_refusal = nullptr;
     // Where the signal sits, in whole hertz and rounded outwards (a float cannot hold a 28 MHz frequency to 1 Hz).
     const int64_t tx_dial_hz = s_tx_dial_hz.load();
@@ -175,10 +190,9 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
     // Keyed (which is when the HL2 grounds its amplifier-keying output) the gap asked for ahead of RF: the
     // latency is part of it, the rest is keyed silence. The session takes no less than its own least.
     request.lead_in_ms = key_to_rf_ms - kHl2TxLatencyMs;
-    // The station's setting as it stands now, under this build's cap: this transmission's from start to end,
-    // whatever the setting is changed to meanwhile. Its amplitude is what the last transmission on this band at
-    // this level read it should be (hl2_tx.h, Hl2TxLevels).
-    const int milliwatts = porta_p4_station_hl2_power_mw();
+    // The level as it stands now, under this build's cap: this transmission's from start to end, whatever the
+    // setting is changed to meanwhile. Its amplitude is what the last transmission on this band at this level
+    // read it should be (hl2_tx.h, Hl2TxLevels).
     const int band = hl2_tx_band(static_cast<uint32_t>(low_hz));
     request.amplitude = hl2_tx_level_amplitude(&s_levels, band, milliwatts);
     request.milliwatts = milliwatts;
@@ -189,9 +203,27 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
         return ESP_FAIL;
     }
     s_begun = true;
+    s_carrier = carrier;
     s_tx_band = band;
     s_tx_milliwatts.store(milliwatts);
     return ESP_OK;
+}
+
+esp_err_t op_begin_tx(int tx_dial_hz, int /*tx_base_hz*/, int rx_dial_hz)
+{
+    Lock lock;
+    return take_tx_dial(tx_dial_hz, rx_dial_hz);
+}
+
+esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol_count, float tone_spacing_hz,
+                            uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms, int key_to_rf_ms)
+{
+    if (symbol_count == 0) {
+        return ESP_OK;  // armed so late that no tone is left to send
+    }
+    Lock lock;
+    return begin_waveform(base_hz, symbols, symbol_count, tone_spacing_hz, samples_per_symbol, gaussian_bt, start_in_ms,
+                          key_to_rf_ms, porta_p4_station_hl2_power_mw(), false);
 }
 
 // The waveform ends by itself, on zeros: there is no carrier to take off before PTT. Answering OK gives the
@@ -208,6 +240,29 @@ esp_err_t op_end_tx(void)
     s_begun = false;
     // The transmit NCO stays where it is: a stopped transmission is still ramping down on it.
     return ESP_OK;
+}
+
+// Tune, and the amplifier prime's pulse: a carrier at the dial plus the tone until it is taken off. It is a
+// transmission like any other to the session, so it is keyed as far ahead of its RF as a message is (the
+// operator's minimum TX delay, or the HL2's own, whichever is more: tx_timing.h) and stopped by the same faults,
+// which radio_control_tx_status() then reports.
+esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz)
+{
+    if (!enable) {
+        return op_end_tx();
+    }
+    Lock lock;
+    const esp_err_t err = take_tx_dial(freq_hz, freq_hz);
+    if (err != ESP_OK) {
+        return err;
+    }
+    const int operator_ms = porta_p4_station_tx_min_delay_ms();
+    const int setting = porta_p4_station_hl2_power_mw();
+    return begin_waveform(static_cast<float>(tone_hz), kHl2TxCarrierSymbols, kGfskTxMaxSymbols,
+                          48000.0f / kHl2TxCarrierSamplesPerSymbol, kHl2TxCarrierSamplesPerSymbol, kGfskTxBtFt8,
+                          tune_start_to_rf_ms(operator_ms, kKeyToRfMs, kHandoverMs),
+                          tx_key_to_rf_ms(operator_ms, kKeyToRfMs),
+                          setting < kTuneMaxMilliwatts ? setting : kTuneMaxMilliwatts, true);
 }
 
 bool op_get_tx_power_swr(float* power_w, float* swr)
@@ -253,7 +308,7 @@ const radio_control_capabilities_t k_capabilities = {
     .handover_ms = kHandoverMs,
 };
 
-// No Tune, no sweep, no CAT state: docs/roadmap/hl2-support.md, Parity.
+// No sweep, no CAT state: docs/roadmap/hl2-support.md, Parity.
 const radio_control_ops_t k_ops = [] {
     radio_control_ops_t ops = {};
     ops.name = "hl2";
@@ -262,6 +317,7 @@ const radio_control_ops_t k_ops = [] {
     ops.begin_tx = op_begin_tx;
     ops.end_tx = op_end_tx;
     ops.key_up = op_key_up;
+    ops.set_tune = op_set_tune;
     ops.get_tx_power_swr = op_get_tx_power_swr;
     ops.begin_cpfsk_tx = op_begin_cpfsk_tx;
     ops.tx_status = op_tx_status;
@@ -324,7 +380,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
     if (!s_lock) {
         return false;
     }
-    bool keyed = false, ended = false;
+    bool keyed = false, ended = false, carrier = false;
     Hl2TxReport report{};
     float amplitude = 0.0f;
     Hl2TxLevelRead level_read = Hl2TxLevelRead::NotRead;
@@ -337,6 +393,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
         if (ended) {
             report = s_tx.report;
             amplitude = s_tx.amplitude;
+            carrier = s_carrier;
             level_read = hl2_tx_level_note(&s_levels, s_tx_band, s_tx_milliwatts.load(), amplitude, report);
         }
     }
@@ -344,7 +401,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
         s_ready.store(true);
     }
     if (ended) {
-        log_report(report, amplitude, level_read);
+        log_report(report, amplitude, level_read, carrier);
     }
     return keyed;
 }
@@ -354,7 +411,7 @@ void hl2_radio_stream(bool up)
     if (!s_lock) {
         return;
     }
-    bool ended = false;
+    bool ended = false, carrier = false;
     Hl2TxReport report{};
     float amplitude = 0.0f;
     {
@@ -366,6 +423,7 @@ void hl2_radio_stream(bool up)
             ended = true;
             report = s_tx.report;
             amplitude = s_tx.amplitude;
+            carrier = s_carrier;
         }
         if (up) {
             hl2_tx_levels_init(&s_levels);  // this stream's HL2 may be another unit, or on another supply
@@ -373,6 +431,6 @@ void hl2_radio_stream(bool up)
     }
     if (ended) {
         ESP_LOGW(TAG, "HL2 stream stopped under a transmission");
-        log_report(report, amplitude, Hl2TxLevelRead::NotRead);
+        log_report(report, amplitude, Hl2TxLevelRead::NotRead, carrier);
     }
 }

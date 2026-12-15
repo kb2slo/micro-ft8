@@ -125,6 +125,17 @@ void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
         r.forward_code = r.power_words_swapped ? named_reverse : named_forward;
         r.reverse_code = r.power_words_swapped ? named_forward : named_reverse;
         r.current_code = tx->current_sum / n;
+        tx->recent_forward_sum += t.forward_code;
+        tx->recent_reverse_sum += t.reverse_code;
+        if (++tx->recent_n == kHl2TxRecentReadings) {
+            const float named_f = tx->recent_forward_sum / static_cast<float>(kHl2TxRecentReadings);
+            const float named_r = tx->recent_reverse_sum / static_cast<float>(kHl2TxRecentReadings);
+            tx->recent_forward = fmaxf(named_f, named_r);
+            tx->recent_reverse = fminf(named_f, named_r);
+            tx->recent_read = true;
+            tx->recent_forward_sum = tx->recent_reverse_sum = 0;
+            tx->recent_n = 0;
+        }
     }
     // The FIFO's depth once it is playing: for the first latency it is only filling.
     if ((t.seen & 0x01) && now_us - tx->keyed_at_us >= (kHl2TxLatencyMs + kHl2TxFifoGraceMs) * kUsPerMs) {
@@ -231,6 +242,9 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->swr_over_since_us = 0;
     tx->hot_since_us = 0;
     tx->forward_sum = tx->reverse_sum = tx->current_sum = 0;
+    tx->recent_forward_sum = tx->recent_reverse_sum = 0;
+    tx->recent_n = 0;
+    tx->recent_read = false;
     tx->lead_samples = 0;
     tx->tail_samples = kHl2TxTailSamples;
     tx->stopping = false;
@@ -345,12 +359,14 @@ void hl2_tx_clear_latches(Hl2Tx* tx)
 
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
 {
-    const float forward_watts = hl2_power_watts(tx->report.forward_code);
+    const float forward_code = tx->recent_read ? tx->recent_forward : tx->report.forward_code;
+    const float reverse_code = tx->recent_read ? tx->recent_reverse : tx->report.reverse_code;
+    const float forward_watts = hl2_power_watts(forward_code);
     if (tx->report.power_readings == 0 || forward_watts < kHl2TxSwrMinForwardWatts) {
         return false;
     }
     *watts = forward_watts;
-    *swr = hl2_swr(tx->report.forward_code, tx->report.reverse_code);
+    *swr = hl2_swr(forward_code, reverse_code);
     return true;
 }
 

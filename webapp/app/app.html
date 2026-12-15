@@ -1216,7 +1216,7 @@ function bootDone() {
               <select id=hl2_power_mw></select>
             </label>
           </div>
-          <p class=setnote>The HL2 is held to this by its own power meter, from its next transmission. The first one on a band or at a new level starts low; the next is on it. While it transmits, Operate shows the power the HL2 reads. The bench level is for a dummy load: under about 0.05 W the SWR protection reads nothing.</p>
+          <p class=setnote>The HL2 is held to this by its own power meter, from its next transmission. The first one on a band or at a new level starts low; the next is on it. While it transmits, Operate shows the power the HL2 reads. Tune, and the carrier that primes an amplifier, are sent at this and at no more than 0.5 W; set under 0.5 W, the SWR Tune shows is not accurate. The bench level is for a dummy load: under about 0.05 W the SWR protection reads nothing.</p>
         </div>
 
         <!-- The radio's own settings (RADIO_SETTINGS, renderRadioSettings()): read from the radio when
@@ -1315,7 +1315,7 @@ function bootDone() {
             </select>
           </label>
         </div>
-        <p class=setnote>On: after you select a different band, the QMX sends a 0.5-second carrier at its SWR Tune power so the amplifier can select its filter before the next FT8 transmission. This transmits on every band change; leave it Off unless your amplifier senses its band from RF.</p>
+        <p class=setnote>On: after you select a different band, the radio sends a 0.5-second carrier at its Tune power so the amplifier can select its filter before the next transmission. This transmits on every band change; leave it Off unless your amplifier senses its band from RF.</p>
         </div>
       </div>
     </div>

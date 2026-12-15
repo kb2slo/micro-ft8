@@ -6,7 +6,8 @@
 // cap, as the main board refuses it: station_hl2_power_refusal()) says why and puts the control back. And when the
 // station says a transmission read under its setting (hl2_tx_low_mw), the radio bar says so in both browsers,
 // until the station stops saying it. Settings › Amplifier shows a QMX's PTT outputs and SWR-protection recovery
-// for a QMX alone: an HL2 keys an amplifier with nothing to set, and Min TX delay is both radios'.
+// for a QMX alone: an HL2 keys an amplifier with nothing to set, and Min TX delay is both radios'. And Operate's
+// Tune is offered for an HL2 that can be keyed, on firmware that transmits on one, and for no other HL2.
 // node webapp/tests/test_hl2_power.js holds the model; this holds the wiring.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -89,10 +90,18 @@ run(async (st) => {
     sub: document.getElementById('rbSubText').textContent,
   }));
   const barIs = (p, tone, sub) => until(async () => { const v = await bar(p); return v.tone === tone && sub.test(v.sub); }, 5000);
+  const tuneOffered = (p) => p.evaluate(() => !document.getElementById('opTune').hidden);
   await st.put('hl2=streaming\n');
   await reload(A);
   await reload(B);
   check('an HL2 that reads as it should is ready', await barIs(A, 't-quiet', /ready/), await bar(A));
+  check('and is offered Tune, as a QMX is', await tuneOffered(A) && await tuneOffered(B), [await tuneOffered(A), await tuneOffered(B)]);
+  await st.put('hl2_tx_max_mw=0\n');
+  await reload(A);
+  check('on firmware that does not transmit on an HL2 there is no Tune to offer', !(await tuneOffered(A)), await bar(A));
+  await st.put('hl2_tx_max_mw=1000\n');
+  await reload(A);
+  check('and with it back, Tune is', await until(() => tuneOffered(A), 5000), await bar(A));
   await st.put('hl2_tx_low_mw=210\n');
   await reload(A);
   await reload(B);

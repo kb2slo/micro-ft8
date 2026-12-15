@@ -188,6 +188,8 @@ static void hl2_backend()
                radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 7680, 2.0f, 500, 60) != ESP_OK && g_calls == 0,
            "the HL2 with no table registered is no radio: not ready, nothing keys");
     expect(radio_control_tone_lead_ms() == 0 && !radio_control_tx_status(&status), "it has no tone lead and no status");
+    expect(!radio_control_has_tune() && radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_INVALID_STATE && g_calls == 0,
+           "and no Tune carrier: firmware that does not transmit on an HL2 has none to offer");
     radio_control_end_tx();
     expect(strcmp(radio_control_backend_name(RADIO_CONTROL_HL2), "hl2") == 0, "its name is hl2");
 
@@ -216,6 +218,18 @@ static void hl2_backend()
                radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
            "and its end un-keys it");
 
+    // Tune is the table's to offer: a radio is asked for a carrier only when it has one.
+    expect(!radio_control_has_tune() && radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_INVALID_STATE,
+           "a table with no carrier has no Tune, and is not noted as keyed for one");
+    radio_control_set_tune(false, 0, 0);
+    hl2.set_tune = fake_tune;
+    g_calls = 0;
+    expect(radio_control_has_tune() && radio_control_set_tune(true, 14074000, 1500) == ESP_OK && g_calls == 1 &&
+               radio_control_keyed(nullptr) == RADIO_KEYED_TUNE,
+           "one with a carrier has, by the call every radio's Tune is, and the TX watchdog times it as Tune");
+    expect(radio_control_set_tune(false, 0, 0) == ESP_OK && g_calls == 2 && radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
+           "and takes it off the same way");
+
     g_hl2_status = {true, true, "SWR protection", nullptr};
     expect(radio_control_tx_status(&status) && status.stopped && status.latched &&
                strcmp(status.reason, "SWR protection") == 0,
@@ -227,6 +241,8 @@ static void hl2_backend()
     expect(radio_control_begin_tx(14074000, 1500, 14074000) != ESP_OK &&
                radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 7680, 2.0f, 500, 60) != ESP_OK,
            "an update's hold refuses an HL2's transmission as it does a QMX's");
+    g_calls = 0;
+    expect(radio_control_set_tune(true, 14074000, 1500) != ESP_OK && g_calls == 0, "and its carrier");
     radio_control_hold_tx(false);
 
     radio_control_set_backend(RADIO_CONTROL_QMX);
@@ -234,8 +250,9 @@ static void hl2_backend()
     radio_control_clear_tx_latch();
     expect(!radio_control_tx_status(&status) && g_hl2_latch_clears == 1 && radio_control_tone_lead_ms() == kTxToneLeadMs,
            "a QMX has no such status or latch, and the same 0.5 s");
+    expect(radio_control_has_tune(), "a QMX has its own Tune");
     radio_control_set_backend(RADIO_CONTROL_NONE);
-    expect(radio_control_tone_lead_ms() == 0, "no radio, no lead");
+    expect(radio_control_tone_lead_ms() == 0 && !radio_control_has_tune(), "no radio, no lead and no Tune");
     radio_control_set_backend(RADIO_CONTROL_QMX);
 }
 

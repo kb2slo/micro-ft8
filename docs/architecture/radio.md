@@ -13,6 +13,7 @@ The core (slot loop, TX scheduler, HUD) talks to the radio only through `compone
 ## Rules
 
 * **No `if (QMX)` in the core** — not in `poe_p4/main` or the dispatcher in `radio_control.cpp`. Radio-specific behaviour is an operation or a capability.
+* **Tune is one operation, every radio's that has a carrier** (`radio_control_set_tune()`; `radio_control_has_tune()` says whether the chosen radio's table has it). Operate's Tune and the amplifier prime's pulse (**Prime an RF-sensing amplifier on a band change**) both go through it and through nothing else, on the station's dial (`tune_carrier_on()`, `porta_host.cpp`), so neither knows which radio it keys. A QMX answers with its SWR Tune mode (**QMX SWR Tune over CAT**), an HL2 with a carrier of its own samples ([hl2.md](hl2.md), **Transmit**, Tune). A carrier that does not start is taken off again and Tune is not left showing as on; the reply gives the radio's own reason when it has one (`radio_tx_status_t.refusal`), else "CAT tune failed". A radio that ends a carrier by itself (`radio_control_tx_status()`, an HL2's latches) ends Tune with its reason on the TX HUD (`porta_p4_tx_hud_tick()`), beside the main board's own stop at SWR over 3.0.
 * **QMX-only features go through a capability flag.** The SWR sweep calls `MD8;` only where `can_md8_tune` is set; a CAT power-off (`PS0;`, `radio_control_power_off()`, sent before a restart the board starts itself) only where `can_ps0` is set.
 * **Adding a radio** means filling in a new operations table and capabilities, — no edit to the slot loop. This is the design's test; no second radio family has been added yet to prove it.
 * **Why a table, not `class Radio`:** the variants are a closed set, and a C struct of function pointers is what the rest of this ESP-IDF tree already uses. [STYLE.md](../STYLE.md) (**Structure**) allows inheritance only for closed sets like this one, and the table is the lighter form of it.
@@ -92,9 +93,20 @@ Station `amp` (Settings › Amplifier, **Amplifier** On or Off, off by default) 
 ## Prime an RF-sensing amplifier on a band change
 
 Station `amp_prime_on_band_change` is Settings > Amplifier > **Prime RF-sensing amp on band change**,
-off by default, and in force only while the amplifier switch is on (**The amplifier switch**). After an explicit `band_sel` change has successfully moved the QMX, the P4 sends `MD8;`,
-waits 500 ms, then sends `RX;` and `MD6;`. QMX SWR Tune uses the radio's configured Tune %, so this gives
-an RF-sensing amplifier a low-power carrier on the new band before the next FT8 transmission. It never keys on
+off by default, and in force only while the amplifier switch is on (**The amplifier switch**). After an explicit `band_sel` change has successfully moved the radio, the P4 puts the radio's Tune carrier on
+(`radio_control_set_tune()`, **How it works**), gives it 500 ms of RF and takes it off, so an RF-sensing amplifier
+has a low-power carrier on the new band before the next transmission. The carrier is whatever the radio's Tune is:
+
+* **A QMX:** the operating frequency and mode set again, then `MD8;`; 500 ms later `RX;` and `MD6;`. Its SWR
+  Tune uses the radio's configured Tune %.
+* **An HL2:** its own carrier at the Transmit power setting and no more than 0.5 W ([hl2.md](hl2.md),
+  **Transmit**, Tune), keyed ahead of its RF as a message is, by the Min TX delay or its own 60 ms. The pulse is
+  held that much longer (`tune_start_to_rf_ms()`, `tx_timing.h`; 0 for a QMX, whose Tune mode keys and sequences
+  itself), so the amplifier has its 500 ms of RF either way. **Not run on a radio, and no amplifier has sensed
+  it:** whether 0.5 W, or the under-0.5 W a band's first carrier starts at, is enough for one to pick its band
+  is the bench's ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**).
+
+It never keys on
 its own at boot, at reconnect, on a same-band frequency edit or on a pushed radio state. **A band set while the
 radio was away** (at boot, or changed with CAT down, when the band change cannot move the QMX and so does not
 prime) **is primed before its first transmission instead:** the P4 remembers the band last primed or tried
@@ -104,11 +116,14 @@ transmission was already wanted. Found 2026-11-09: 40 m set during a QMX power c
 40 m transmission tripped the SWR protection at tone 2. A trip's log line names the dial, the band last primed and
 the seconds since the previous transmission, so a trip with no band change behind it can be told apart.
 
-`components/amp_band_prime` owns the bounded state machine. While a request is pending or keyed, normal TX,
-manual Tune, a sweep, another VFO sync and the SWR-lock probe stay out; a TX due then waits and starts late in
-the same slot once the pulse ends. A CAT error still goes through `RX;` and `MD6;`, and a main-loop tick delayed
-by more than a second while keyed aborts the pulse.
-If the loop stops altogether, the QMX's own CAT timeout is the last-resort de-key, as for an SWR sweep.
+`components/amp_band_prime` owns the bounded state machine, and is handed the carrier as two calls, on and off
+(`amp_band_prime_io_t`), so it holds nothing of any radio's (`host_test_amp_band_prime`). While a request is
+pending or keyed, normal TX, manual Tune, a sweep, another VFO sync and the SWR-lock probe stay out; a TX due then
+waits and starts late in the same slot once the pulse ends. A carrier the radio refused is still followed by the
+carrier off, and a main-loop tick delayed by more than a second while keyed aborts the pulse. The pulse is a Tune
+key to the TX watchdog (**The TX watchdog**), which would end one held past Tune's cap.
+If the loop stops altogether, the QMX's own CAT timeout is the last-resort de-key, as for an SWR sweep; an HL2
+unkeys by itself when its samples stop ([hl2.md](hl2.md), **Safety**, 5).
 
 This is an opt-in transmission, not an FT8 message. Bench-verified 2026-10-26 on QMX 1_04_003 at Tune 25%
 with a PA100+: 20→40, 40→10, 10→80 and 80→20 m each selected the amplifier's new filter during the 500 ms
@@ -133,10 +148,10 @@ The P4 reads the radio's SWR-protection lock (**The SWR-protection latch**, belo
 
 Tries bound how many times each message and a CQ go out ([autoseq.md](autoseq.md), **Tries**); the watchdog bounds what they cannot: a key that is never let go, and a QSO that keeps transmitting. The policy is `components/tx_watchdog` (header only, host-tested in `host_mock/test_tx_watchdog.cpp`).
 
-* **A key held past its cap is stopped.** `radio_control` notes what keyed the radio and when (`radio_control_keyed()`): a message from `radio_control_begin_tx()` to `radio_control_end_tx()`, Tune from `radio_control_set_tune(true)` to its stop. The time is esp_timer's, which a clock set from the phone does not move, and it is noted before the radio is told, so a key the radio refused is timed until its caller's stop. `tx_scheduler_tick()` checks it every pass, before anything else. A message's cap is an FT8 slot, 15 s (its tones are 12.64 s; FT4's 5 s); Tune's is 30 s, time for an antenna tuner to match. Our own state is not consulted: the point is to catch a key that state has lost track of.
+* **A key held past its cap is stopped.** `radio_control` notes what keyed the radio and when (`radio_control_keyed()`): a message from `radio_control_begin_tx()` to `radio_control_end_tx()`, Tune, and the amplifier prime's pulse, which is the same carrier, from `radio_control_set_tune(true)` to its stop. The time is esp_timer's, which a clock set from the phone does not move, and it is noted before the radio is told, so a key the radio refused is timed until its caller's stop. `tx_scheduler_tick()` checks it every pass, before anything else. A message's cap is an FT8 slot, 15 s (its tones are 12.64 s; FT4's 5 s); Tune's is 30 s, time for an antenna tuner to match. Our own state is not consulted: the point is to catch a key that state has lost track of.
 * **The stop** is the one stop control, `porta_host_tx_cancel()`: `tx_scheduler_cancel()`, Tune off, an amplifier prime and an SWR sweep. A message held past its cap means nothing would have keyed it down, so the station stops as on a second SWR trip in a row: the CQ ends and every QSO is cancelled (parked). Tune just ends. `radio_control_end_tx()` is sent as well, which also ends the timing, so a radio that went away keyed is not stopped again on every pass. The log says what was keyed and for how long, and the radio bar reads TX aborted · keyed too long for the rest of the slot, through the TX HUD's `aborted` and `reason`, as an SWR trip does.
 * **A QSO makes at most 40 transmissions** (`kTxWatchdogQsoTransmissions`), every step and every reactivation counted (`QsoContext::tx_total`, never started over; `autoseq_tick()`). Tries start over at each step, and a parked QSO revived by a late message gets fresh ones, so a station that keeps missing our RR73 and resending its report was answered without end. At the cap the QSO ends outright, not parked, so nothing from that station revives it. A QSO at the default tries sends at most 17; 40 is 20 minutes of every other slot. A CQ is bounded by its own tries and is not counted.
-* **Not covered:** the SWR sweep and the amplifier prime key through `radio_control_swr_io()`, and each run bounds its own key (**The SWR sweep on the main board**, **Prime an RF-sensing amplifier on a band change**). A radio whose transmit does not go through `radio_control` would have to note its key there to be watched; the HL2's goes through `radio_control_begin_tx()`, so it is.
+* **Not covered:** the SWR sweep keys through `radio_control_swr_io()`, and its run bounds its own key (**The SWR sweep on the main board**). A radio whose transmit does not go through `radio_control` would have to note its key there to be watched; the HL2's goes through `radio_control_begin_tx()`, so it is.
 
 ## QMX SWR Tune over CAT
 
@@ -145,8 +160,8 @@ Measured on a QMX at firmware 1_04_003 with `tools/qmx_swr_probe.py` (2026-09-30
 * **`MD8;` enters SWR Tune and keys the radio by itself** (`KD;`/`TQ;` read `1`; `MD;` then reads `3`). `SW;` returns the SWR in hundredths while keyed, and an empty `SW;` in receive. No `TX;` is needed, and a plain `TX;` does not measure: `KD;` stays `0` and `SW;` returns noisy, meaningless values.
 * **Operate's manual Tune uses SWR Tune on a QMX.** Start syncs the operating frequency and sends `MD8;`;
   Stop sends `RX;` then `MD6;`, so the carrier uses the QMX's configured Tune % and the radio returns to
-  digital mode. The SWR sweep and optional amplifier band-prime pulse above
-  use the same QMX mode through their own bounded state machines. Bench-verified 2026-10-26 on QMX 1_04_003,
+  digital mode. The optional amplifier band-prime pulse above is this same Tune, started and
+  stopped by its own bounded state machine; the SWR sweep uses the same QMX mode through commands of its own. Bench-verified 2026-10-26 on QMX 1_04_003,
   local `cd17cd0-dirty`: 25% produced the reduced Tune carrier and stable SWR, 10% produced lower power, and
   Stop returned to Digi receive with decoding resumed.
 * **`TX;` asserts PTT and emits no RF; the first `TA` does (bench-verified, QMX 1_04_003, Micro PA100+ keyed from the QMX's grounded PTT output).** After `TX;` the PA relay clicks and both radios read ~0 W. RF appears on the first `TA`, `TA0;` keys down, and `RX;` releases PTT. With a gap between `TX;` and the first `TA` the QMX no longer trips SWR protection on the relay's switching transient. Found by test; the CAT manual for 1_04_004 says the same ("The first TA command does key-down"). Its PDF text extracts with macOS PDFKit (`PDFDocument(url:).string`, a few lines of Swift).

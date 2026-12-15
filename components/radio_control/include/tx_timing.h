@@ -60,6 +60,13 @@ inline int tx_start_to_rf_ms(int operator_delay_ms, int radio_key_to_rf_ms, int 
     return tx_key_to_rf_ms(operator_delay_ms, radio_key_to_rf_ms) + radio_handover_ms;
 }
 
+// How long after a Tune carrier is asked for (radio_control_set_tune()) its RF starts. A radio handed the carrier
+// as a waveform (radio_handover_ms over 0: an HL2) keys ahead of it by the same rule as a message. One with a Tune
+// mode of its own (a QMX's MD8;) keys and sequences that itself: nothing here delays it, and 0 is the answer.
+inline int tune_start_to_rf_ms(int operator_delay_ms, int radio_key_to_rf_ms, int radio_handover_ms) {
+    return radio_handover_ms > 0 ? tx_start_to_rf_ms(operator_delay_ms, radio_key_to_rf_ms, radio_handover_ms) : 0;
+}
+
 // ---- A transmission on the FT4 channel beside FT8 (docs/roadmap/several-channels.md, row grqg) ----
 // The QMX transmits at its dial plus the TA tone, and its dial is FT8's, so an FT4 transmission is FT8's dial
 // plus FT4's dial offset plus the audio offset: 7,500 Hz on 20 m, measured on the air (docs/architecture/radio.md,

@@ -17,7 +17,8 @@ typedef struct {
     esp_err_t (*set_tone_hz)(float tone_hz);
     esp_err_t (*end_tx)(void);
     esp_err_t (*key_up)(void);         // stop RF but stay keyed; null = RX; is the only way
-    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz);
+    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz);  // a steady carrier until taken off: Tune,
+                                                                    // and the amplifier prime; null = no Tune
     esp_err_t (*set_time)(int hour, int minute, int second);
     void (*reset_tx_power_swr)(void);
     void (*poll_tx_power_swr)(void);

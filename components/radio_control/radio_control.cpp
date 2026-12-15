@@ -184,6 +184,11 @@ esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz) {
     return ops->set_tune(enable, freq_hz, tone_hz);
 }
 
+bool radio_control_has_tune(void) {
+    const radio_control_ops_t* ops = current_ops();
+    return ops && ops->set_tune;
+}
+
 radio_keyed_t radio_control_keyed(int64_t* since_ms) {
     const radio_keyed_t key = (radio_keyed_t)s_keyed.load();
     if (since_ms && key != RADIO_KEYED_NONE) *since_ms = s_keyed_since_ms.load();
@@ -222,8 +227,8 @@ void radio_control_clear_tx_latch(void) {
     if (ops && ops->clear_tx_latch) ops->clear_tx_latch();
 }
 
-// The sweep and the amplifier prime key through the backend's table directly, and keep its pointer for a whole
-// run, so the hold is checked in the key they are handed, not where the table is asked for.
+// The sweep keys through the backend's table directly, and keeps its pointer for a whole run, so the hold is
+// checked in the key it is handed, not where the table is asked for.
 static esp_err_t swr_key_unless_held(void) {
     if (s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     const radio_control_ops_t* ops = current_ops();

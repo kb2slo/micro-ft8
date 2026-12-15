@@ -191,20 +191,28 @@ esp_err_t radio_control_key_up(void);
 // How long after the slot boundary a radio's first tone is due (tx_timing.h): WSJT-X's 0.5 s, whichever radio
 // is selected; 0 with none.
 int radio_control_tone_lead_ms(void);
+// A steady carrier at freq_hz + tone_hz until it is taken off: Tune, and the amplifier prime's pulse
+// (amp_band_prime.h). Every radio's, by whatever it has: a QMX's SWR Tune mode (MD8;, at its own Tune power, the
+// tone ignored), an HL2's own waveform under everything that guards a message (docs/architecture/hl2.md, Tune).
+// ESP_ERR_INVALID_STATE with no radio or one that has no carrier (radio_control_has_tune()); any other error is
+// the radio's refusal, and radio_control_tx_status() may say why.
 esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz);
+// Whether the selected radio has that carrier at all: false for none, and for an HL2 on firmware that does not
+// transmit on one.
+bool radio_control_has_tune(void);
 // What has the radio keyed, for the TX watchdog (tx_watchdog.h; docs/architecture/radio.md, The TX watchdog):
-// a message from radio_control_begin_tx() to radio_control_end_tx(), Tune from radio_control_set_tune(true) to
-// (false) or an end_tx(). Set before the radio is told, so a key the radio then refused is still timed until the
-// stop its caller sends. The SWR sweep and the amplifier prime key through radio_control_swr_io() and are bounded
-// by their own runs (swr_sweep.h, amp_band_prime.h), so they are not counted here.
+// a message from radio_control_begin_tx() to radio_control_end_tx(), Tune and the amplifier prime from
+// radio_control_set_tune(true) to (false) or an end_tx(). Set before the radio is told, so a key the radio then
+// refused is still timed until the stop its caller sends. The SWR sweep keys through radio_control_swr_io() and
+// is bounded by its own run (swr_sweep.h), so it is not counted here.
 typedef enum { RADIO_KEYED_NONE = 0, RADIO_KEYED_MESSAGE, RADIO_KEYED_TUNE } radio_keyed_t;
 // The key now, and since when (esp_timer's clock, in ms, which no clock set moves) when it is not NONE.
 radio_keyed_t radio_control_keyed(int64_t* since_ms);
 esp_err_t radio_control_set_time(int hour, int minute, int second);
 // Transmit held off, for the length of a firmware update and before any restart the board starts itself
 // (main_board.md, Firmware updates). While held nothing keys the radio: radio_control_begin_tx(),
-// radio_control_begin_cpfsk_tx(), radio_control_set_tune(true) and the key of radio_control_swr_io() (the SWR
-// sweep's and the amplifier prime's) are refused; what un-keys still reaches the radio. A cancel alone holds
+// radio_control_begin_cpfsk_tx(), radio_control_set_tune(true) (Tune's and the amplifier prime's) and the key of
+// radio_control_swr_io() (the SWR sweep's) are refused; what un-keys still reaches the radio. A cancel alone holds
 // transmission off only to the end of its slot, and autoseq re-arms at once.
 void radio_control_hold_tx(bool on);
 bool radio_control_tx_held(void);

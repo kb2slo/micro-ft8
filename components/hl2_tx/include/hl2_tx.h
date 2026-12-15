@@ -54,6 +54,11 @@ constexpr int kHl2TxSwrTripMs = 100;
 // tone plays until the last tone sample is handed over. Quisk's SWR is from a mean of readings too, begun afresh at
 // key-down (hermes/quisk_hardware.py, HeartBeat()). Under the latch's 100 ms, so a trip still leaves a reading.
 constexpr int kHl2TxPowerSettleMs = 50;
+// What is shown of a transmission's power while it lasts is the mean of its last this many readings (a quarter
+// second) once it has them: a Tune carrier is watched while a tuner is adjusted, and the mean over all of a long
+// carrier would lag the antenna by most of its length. What a transmission teaches the next, and the forward
+// latch, are still from the mean over the whole steady carrier (Hl2TxReport).
+constexpr uint32_t kHl2TxRecentReadings = 95;
 // The forward latch: at a level of this or more, a steady carrier whose first readings, this many (half a second),
 // average under what the standing-wave latch needs to read anything. The meter is blind or nothing is going out,
 // and either way nothing would catch a bad antenna. Under this level a weak band's first transmission, which
@@ -74,6 +79,14 @@ constexpr int kHl2TxReceiveGainDb = -12;
 constexpr int kHl2TxDriveStep = HL2_TX_DRIVE_STEPS - 1;
 // The HL2's up-converter takes Q the other way round from I = cos, Q = sin (hl2.md, Facts), as its receiver sends it.
 constexpr bool kHl2TxNegateQ = true;
+
+// A steady carrier (Tune, and an amplifier's prime: docs/architecture/hl2.md, Tune) is a transmission like any
+// other, of one tone throughout: these symbols, each this long, which comes to 31.5 s. That is longer than
+// anything lets a carrier stand (the TX watchdog's cap on Tune), so one is always ended by hl2_tx_stop() or a
+// fault and never by its own length. Its first and last 37.5 ms are the waveform's own ramp, as a message's are.
+inline constexpr uint8_t kHl2TxCarrierSymbols[kGfskTxMaxSymbols] = {};
+constexpr uint32_t kHl2TxCarrierSamplesPerSymbol = 14400;
+constexpr int kHl2TxCarrierMs = kGfskTxMaxSymbols * static_cast<int>(kHl2TxCarrierSamplesPerSymbol / 48);
 
 // Why a transmission did not start, or ended before its last tone.
 enum class Hl2TxFault : uint8_t {
@@ -148,6 +161,12 @@ struct Hl2Tx {
     uint32_t forward_sum;      // the power and current words over the steady carrier, as the protocol names them
     uint32_t reverse_sum;
     uint32_t current_sum;
+    uint32_t recent_forward_sum;  // the readings since the last kHl2TxRecentReadings were averaged
+    uint32_t recent_reverse_sum;
+    uint16_t recent_n;
+    bool recent_read;          // recent_forward and recent_reverse hold a mean: hl2_tx_power_swr() gives them
+    float recent_forward;      // the larger power word's mean over the last whole kHl2TxRecentReadings, and the other's
+    float recent_reverse;
     uint32_t lead_samples;     // silence still to send before the first tone
     uint32_t tail_samples;     // zeros still to send after the last
     Hl2TxReport report;
@@ -178,9 +197,9 @@ void hl2_tx_stream_lost(Hl2Tx* tx);
 // The operator's reset of the standing-wave latch and the forward latch.
 void hl2_tx_clear_latches(Hl2Tx* tx);
 
-// Forward power and the standing-wave ratio as this transmission has read them so far, or as the last one did:
-// the mean over its steady carrier. False before any reading, or with a forward one under
-// kHl2TxSwrMinForwardWatts.
+// Forward power and the standing-wave ratio as this transmission reads them now, or as the last one did at its
+// end: the mean of its steady carrier's last kHl2TxRecentReadings, and before it has that many, of what it has.
+// False before any reading, or with a forward one under kHl2TxSwrMinForwardWatts.
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr);
 
 // ---- Output held to the level asked for (docs/architecture/hl2.md, Transmit) ----------------------------------------

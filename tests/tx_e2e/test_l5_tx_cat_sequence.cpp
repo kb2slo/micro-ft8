@@ -158,6 +158,12 @@ static void skip_values() {
     check(tx_skip_tones_whole(230, 160, 500, tx_start_to_rf_ms(250, 60, 20)) == 0 &&
               tx_skip_tones_whole(231, 160, 500, tx_start_to_rf_ms(250, 60, 20)) == 1,
           "so a 250 ms delay on an HL2 starts whole from up to 230 ms into the slot, and a tone late after", label);
+    // A Tune carrier's RF, and with it how much longer an amplifier's prime is held (amp_band_prime.h).
+    check(tune_start_to_rf_ms(50, 0, 0) == 0 && tune_start_to_rf_ms(500, 0, 0) == 0,
+          "a QMX's Tune mode keys and sequences itself: nothing is added for it", label);
+    check(tune_start_to_rf_ms(50, 60, 20) == 80 && tune_start_to_rf_ms(250, 60, 20) == 270 &&
+              tune_start_to_rf_ms(250, 60, 20) == tx_start_to_rf_ms(250, 60, 20),
+          "an HL2's carrier is keyed ahead of its RF by the rule its messages are", label);
 }
 
 // FT4 beside FT8 on a QMX (tx_timing.h): its base tone, the tone range, and the FT8 slot it deafens.

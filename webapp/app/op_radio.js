@@ -543,9 +543,10 @@ function renderRadioDrawer(cfg, st) {
   // A problem's note and actions come first; Ready keeps Retune VFO with the rest, below.
   document.getElementById('opRadioProblem').hidden = !note && retune.hidden;
   var tune = document.getElementById('opTune');
-  // Not for an HL2: it has no Tune carrier, and no VFO of its own to set again.
+  // An HL2 has a Tune carrier on firmware that transmits on one (hl2_tx_max_mw), and no VFO of its own to set again.
   var hl2 = String(cfg.radio) === '6';
-  tune.hidden = hl2 || (st !== 'ready' && st !== 'drift');
+  var noTune = hl2 && !(parseInt(cfg.hl2_tx_max_mw, 10) > 0);
+  tune.hidden = noTune || (st !== 'ready' && st !== 'drift');
   tune.textContent = 'Tune: ' + (yn(cfg.tune) === 'yes' ? 'On' : 'Off');
   document.getElementById('opRadioRetuneReady').hidden = hl2 || st !== 'ready';
 

@@ -9,13 +9,13 @@ enum class Phase {
     Key,
     Wait,
     Unkey,
-    Digital,
 };
 
 namespace {
 
 struct Prime {
-    const radio_swr_io_t* io;
+    const amp_band_prime_io_t* io;
+    int lead_ms;
     amp_band_prime_event_fn on_event;
     void* user;
     Phase phase;
@@ -26,7 +26,8 @@ struct Prime {
 };
 
 struct Pending {
-    const radio_swr_io_t* io;
+    const amp_band_prime_io_t* io;
+    int lead_ms;
     amp_band_prime_event_fn on_event;
     void* user;
 };
@@ -59,10 +60,10 @@ void begin_abort(amp_band_prime_abort_reason_t reason)
     s.phase = Phase::Unkey;
 }
 
-void note_cat_failure()
+void note_radio_failure()
 {
     s.aborted = true;
-    s.abort_reason = AMP_BAND_PRIME_ABORT_CAT_LOST;
+    s.abort_reason = AMP_BAND_PRIME_ABORT_RADIO;
 }
 
 }  // namespace
@@ -73,9 +74,9 @@ int amp_band_prime_needed(int enabled, int primed_band, int band)
 }
 
 amp_band_prime_start_result_t amp_band_prime_request_start(
-    const radio_swr_io_t* io, amp_band_prime_event_fn on_event, void* user)
+    const amp_band_prime_io_t* io, int lead_ms, amp_band_prime_event_fn on_event, void* user)
 {
-    if (!io || !io->key || !io->unkey || !io->mode_digital) {
+    if (!io || !io->key || !io->unkey) {
         return AMP_BAND_PRIME_START_UNSUPPORTED;
     }
     int expected = 0;
@@ -87,7 +88,7 @@ amp_band_prime_start_result_t amp_band_prime_request_start(
         busy.store(0);
         return AMP_BAND_PRIME_START_BUSY;
     }
-    pending = {io, on_event, user};
+    pending = {io, lead_ms > 0 ? lead_ms : 0, on_event, user};
     cancel_requested.store(0);
     pending_state.store(2);
     return AMP_BAND_PRIME_START_OK;
@@ -117,6 +118,7 @@ void amp_band_prime_tick(int64_t now_ms)
             return;
         }
         s.io = pending.io;
+        s.lead_ms = pending.lead_ms;
         s.on_event = pending.on_event;
         s.user = pending.user;
         s.phase = Phase::Key;
@@ -152,11 +154,11 @@ void amp_band_prime_tick(int64_t now_ms)
             return;
         case Phase::Key:
             if (s.io->key() != ESP_OK) {
-                note_cat_failure();
+                note_radio_failure();
                 s.phase = Phase::Unkey;
                 return;
             }
-            s.next_at = now_ms + AMP_BAND_PRIME_PULSE_MS;
+            s.next_at = now_ms + s.lead_ms + AMP_BAND_PRIME_PULSE_MS;
             s.phase = Phase::Wait;
             return;
         case Phase::Wait:
@@ -167,13 +169,7 @@ void amp_band_prime_tick(int64_t now_ms)
             [[fallthrough]];
         case Phase::Unkey:
             if (s.io->unkey() != ESP_OK) {
-                note_cat_failure();
-            }
-            s.phase = Phase::Digital;
-            return;
-        case Phase::Digital:
-            if (s.io->mode_digital() != ESP_OK) {
-                note_cat_failure();
+                note_radio_failure();
             }
             emit_and_reset();
             return;
