@@ -35,6 +35,13 @@ inline int tx_skip_tones(int slot_ms, int sym_ms, int lead_ms, int min_delay_ms)
 }
 
 // The earliest the first TA may go out, given when TX; returned.
+// The same for a radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2), which cannot start
+// inside a symbol: the first tone whose own time is still min_delay_ms away, sent whole.
+inline int tx_skip_tones_whole(int slot_ms, int sym_ms, int lead_ms, int min_delay_ms) {
+    const int first_rf_ms = slot_ms + min_delay_ms;
+    return first_rf_ms <= lead_ms ? 0 : (first_rf_ms - lead_ms + sym_ms - 1) / sym_ms;
+}
+
 inline int64_t tx_first_rf_ms(int64_t keyed_ms, int min_delay_ms) {
     return keyed_ms + min_delay_ms;
 }

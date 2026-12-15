@@ -93,6 +93,8 @@ static bool s_swr_operator_clear_anyway = false;
 static int64_t s_abort_until_ms = 0;
 static const char *s_abort_reason = nullptr;
 static constexpr const char *kSwrReason = "SWR protection";
+// Why slots are skipped while s_swr_trip.stopped: the QMX's lock, or what an HL2 said ended its transmissions.
+static const char *s_stopped_reason = kSwrReason;
 // The TX HUD reason (PORTA_TX_HUD_REASON_MAX, 24): the radio bar reads "TX aborted · keyed too long".
 static constexpr const char *kWatchdogReason = "keyed too long";
 
@@ -202,9 +204,20 @@ void tx_scheduler_cancel(void) {
     }
 }
 
-// The operator's least TX;-to-RF gap. A radio with no lead (one that takes the symbols itself, through
-// begin_cpfsk_tx) has nothing to hold back.
+// What a radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2) needs from that call to its
+// first tone; 0 for a radio keyed tone by tone.
+static int waveform_start_ms(void) {
+    return radio_control_get_capabilities()->waveform_start_ms;
+}
+
+// The least gap from keying to RF: the operator's TX delay for a radio keyed tone by tone (TX; to the first TA).
+// A radio handed the whole waveform keys itself, its own fixed time before the first tone, so the gap is what it
+// needs and the operator's setting does not lengthen it (docs/architecture/hl2.md, Transmit).
 static int tx_min_delay_ms(void) {
+    const int own_ms = waveform_start_ms();
+    if (own_ms > 0) {
+        return own_ms;
+    }
     return radio_control_tone_lead_ms() > 0 ? porta_p4_station_tx_min_delay_ms() : 0;
 }
 
@@ -245,7 +258,7 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     if (s_swr_trip.stopped) {
         // Two transmissions in a row were stopped by the radio's lock; it stays set until the
         // operator calls CQ, replies or presses Tune (tx_scheduler_swr_operator_start()).
-        skip_reason = kSwrReason;
+        skip_reason = s_stopped_reason;
         return TxStart::Skipped;
     }
     if (!porta_p4_station_call_ok()) {
@@ -313,37 +326,45 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     const int rx_dial_hz = porta_p4_station_freq_hz();
     const esp_err_t err = radio_control_begin_tx(rx_dial_hz + (int)plan.dial_shift_hz, tx_base_hz, rx_dial_hz);
     if (err != ESP_OK) {
+        radio_tx_status_t status = {};
+        const bool said = radio_control_tx_status(&status) && status.refusal;
         radio_control_end_tx();
-        skip_reason = std::string("radio TX begin failed: ") + esp_err_to_name(err);
+        skip_reason = said ? std::string(status.refusal) : std::string("radio TX begin failed: ") + esp_err_to_name(err);
         return TxStart::Skipped;
     }
     const int64_t keyed_ms = rtc_now_ms();  // after TX; returned, so the gap is not cut short
+    const int sym_ms = (int)roundf(proto->symbol_period * 1000.0f);
+    const int lead_ms = radio_control_tone_lead_ms();
+    // The first tone waits the minimum TX delay after TX; however late this TX is armed (tx_timing.h). Later
+    // tones are slot-anchored again.
+    const int64_t slot_start_ms = (now_ms / slot_period) * slot_period;
+    const int64_t first_tone_ms = std::max(tx_tone_time_ms(slot_start_ms, tone_idx, sym_ms, lead_ms),
+                                           tx_first_rf_ms(keyed_ms, tx_min_delay_ms()));
     const int remaining = proto->total_symbols - tone_idx;
     const size_t n = remaining > 0 ? (size_t)remaining : 0;
+    // A radio that makes the waveform itself (an HL2) takes every tone now, with when the first is due; a radio
+    // keyed tone by tone (a QMX) answers ESP_ERR_NOT_SUPPORTED and tx_tick() sends each.
     const esp_err_t cpfsk = radio_control_begin_cpfsk_tx(
         static_cast<float>(tx_base_hz), n ? s_tx_tones + tone_idx : nullptr, n,
-        proto->tone_spacing, proto->samples_per_symbol);
+        proto->tone_spacing, proto->samples_per_symbol, proto->gaussian_bt, (int)(first_tone_ms - rtc_now_ms()));
     if (cpfsk != ESP_OK && cpfsk != ESP_ERR_NOT_SUPPORTED) {
+        radio_tx_status_t status = {};
+        const bool said = radio_control_tx_status(&status) && status.refusal;
         radio_control_end_tx();
-        skip_reason = std::string("CPFSK start failed: ") + esp_err_to_name(cpfsk);
+        skip_reason = said ? std::string(status.refusal) : std::string("CPFSK start failed: ") + esp_err_to_name(cpfsk);
         return TxStart::Skipped;
     }
 
     autoseq_on_tx_starting(s_pending_tx.offset_hz);
 
     s_tx_base_hz = tx_base_hz;
-    s_tx_slot_start_ms = (now_ms / slot_period) * slot_period;
+    s_tx_slot_start_ms = slot_start_ms;
     s_prev_tx_start_ms = s_this_tx_start_ms;
     s_this_tx_start_ms = now_ms;
     s_tx_tone_idx = tone_idx;
     s_tx_proto = proto;
-    const int sym_ms = (int)roundf(proto->symbol_period * 1000.0f);
-    s_tx_lead_ms = radio_control_tone_lead_ms();
-    // The first TA waits the minimum TX delay after TX; however late this TX
-    // is armed (tx_timing.h). Later tones are slot-anchored again.
-    s_tx_next_tone_time =
-        std::max(tx_tone_time_ms(s_tx_slot_start_ms, s_tx_tone_idx, sym_ms, s_tx_lead_ms),
-                 tx_first_rf_ms(keyed_ms, tx_min_delay_ms()));
+    s_tx_lead_ms = lead_ms;
+    s_tx_next_tone_time = first_tone_ms;
     s_tx_last_ta_int = -1;
     s_tx_last_ta_frac = -1;
     s_tx_keyed_down = false;
@@ -393,6 +414,8 @@ void tx_scheduler_swr_operator_start(bool clear_anyway) {
     if (decode_tx_state_get_tx_active()) {
         return;
     }
+    // A radio with a latch of its own (an HL2's standing-wave latch): the operator's tap is its reset.
+    radio_control_clear_tx_latch();
     if (!swr_lock_known()) {
         // No lock of the radio's to clear, but our own stop still ends with the operator's tap.
         swr_trip_operator_start(s_swr_trip);
@@ -471,6 +494,7 @@ static void tx_swr_tripped(void) {
     s_tx_cancel_until_ms = s_tx_slot_start_ms + s_tx_proto->slot_time_ms;
     s_abort_until_ms = s_tx_cancel_until_ms;
     s_abort_reason = kSwrReason;
+    s_stopped_reason = kSwrReason;
 
     if (swr_trip_on_trip(s_swr_trip) == SwrTripAction::Retry) {
         // What the trip happened after, so a trip with no band change behind it can be told apart (radio.md, Prime an
@@ -486,6 +510,38 @@ static void tx_swr_tripped(void) {
     }
     ESP_LOGE(TAG, "TX tripped the radio's SWR protection twice in a row: lock left set, station stopped");
     debug_log_line("TX tripped SWR protection twice in a row: stopped, CQ ended and QSOs cancelled");
+    stop_station();
+}
+
+// The radio ended this transmission by itself (an HL2: docs/architecture/hl2.md, Safety). As a trip of the QMX's
+// lock, it is not counted and no try is charged. What it latched on (its standing-wave latch) stops the station at
+// once, with nothing tried again until the operator starts something; anything else (a hot board, samples that
+// fell behind) re-arms the entry for its next slot, and a second in a row stops the station.
+static void tx_radio_stopped(const radio_tx_status_t &status) {
+    const char *reason = status.reason ? status.reason : "radio stopped TX";
+    heard_note_tx(s_tx_slot_idx, s_tx_proto, kHeardTxStopped);
+    radio_control_end_tx();
+    autoseq_on_tx_cancelled();
+    decode_tx_state_set_tx_active(false);
+    s_pending_tx_valid = false;
+    s_tx_cancel_requested = false;
+    s_tx_keyed_down = false;
+    decode_tx_state_set_was_txing(false);
+    s_tx_cancel_until_ms = s_tx_slot_start_ms + s_tx_proto->slot_time_ms;
+    s_abort_until_ms = s_tx_cancel_until_ms;
+    s_abort_reason = reason;
+    s_stopped_reason = reason;
+
+    if (status.latched) {
+        swr_trip_on_locked_before_tx(s_swr_trip);
+    } else if (swr_trip_on_trip(s_swr_trip) == SwrTripAction::Retry) {
+        ESP_LOGW(TAG, "the radio stopped the transmission at tone %d (%s): entry re-armed", s_tx_tone_idx, reason);
+        debug_log_line("TX slot " + std::to_string((long long)s_tx_slot_idx) + " stopped by the radio (" + reason +
+                       "): not counted");
+        return;
+    }
+    ESP_LOGE(TAG, "the radio stopped the transmission at tone %d (%s): station stopped", s_tx_tone_idx, reason);
+    debug_log_line(std::string("TX stopped by the radio (") + reason + "): stopped, CQ ended and QSOs cancelled");
     stop_station();
 }
 
@@ -639,6 +695,11 @@ static void tx_tick(void) {
         tx_swr_tripped();
         return;
     }
+    radio_tx_status_t status = {};
+    if (radio_control_tx_status(&status) && status.stopped) {
+        tx_radio_stopped(status);
+        return;
+    }
 
     if (now_ms < s_tx_next_tone_time) {
         return;
@@ -736,8 +797,11 @@ static void check_slot_boundary(void) {
                  slot_parity);
 
         const int sym_ms = (int)roundf(proto->symbol_period * 1000.0f);
+        // A radio handed the whole waveform cannot start inside a symbol, so a late start is its next whole tone.
         const int skip_tones =
-            tx_skip_tones(slot_ms, sym_ms, radio_control_tone_lead_ms(), tx_min_delay_ms());
+            waveform_start_ms() > 0
+                ? tx_skip_tones_whole(slot_ms, sym_ms, radio_control_tone_lead_ms(), tx_min_delay_ms())
+                : tx_skip_tones(slot_ms, sym_ms, radio_control_tone_lead_ms(), tx_min_delay_ms());
         if (skip_tones < proto->total_symbols) {
             if (s_pending_tx_valid && !s_pending_tx.text.empty()) {
                 std::string skip_reason;
