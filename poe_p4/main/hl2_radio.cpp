@@ -24,17 +24,10 @@
 
 #include "hl2_radio.h"
 #include "hl2_transport.h"
+#include "porta_host.h"
 
 static const char* TAG = "HL2TX";
 
-#ifdef CONFIG_HL2_TRANSMIT
-constexpr int kDriveStep = CONFIG_HL2_TX_DRIVE_STEP;
-constexpr int kLevelPercent = CONFIG_HL2_TX_LEVEL_PERCENT;
-#else
-constexpr int kDriveStep = 0;
-constexpr int kLevelPercent = 0;
-#endif
-constexpr float kAmplitude = kLevelPercent / 100.0f;
 // From being handed a transmission to its first tone: the HL2's buffer latency and the keyed lead-in before the
 // tone (hl2_tx.h), and a main-loop pass and a packet or two for the session to be asked in.
 constexpr int kWaveformStartMs = kHl2TxLatencyMs + kHl2TxLeadInMs + 20;
@@ -47,6 +40,7 @@ static bool s_begun;                  // under s_lock: a transmission was begun 
 static const char* s_refusal;         // under s_lock: why the last begin was refused
 static std::atomic<bool> s_ready{false};
 static std::atomic<uint32_t> s_tx_dial_hz{0};  // the dial of the transmission begun last; 0 before any
+static std::atomic<int> s_tx_milliwatts{0};    // the output asked of it
 
 namespace {
 
@@ -90,15 +84,16 @@ void log_report(const Hl2TxReport& r)
         watts = forward_watts;
         swr = hl2_swr(r.forward_code, r.reverse_code);
     }
-    static char line[288];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
+    static char line[320];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
     char hot[48] = "";
     if (r.hot_packets) {
         snprintf(hot, sizeof hot, " (%u packets read over %.0f C)", (unsigned)r.hot_packets, (double)kHl2TxMaxTemperatureC);
     }
     snprintf(line, sizeof line,
-             "HL2 tx %s: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
+             "HL2 tx %s, set to %d mW: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
              "fwd %u rev %u%s (%.2f W, SWR %.1f), %.1f C%s",
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
+             s_tx_milliwatts.load(),
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
              (unsigned)r.fifo_max, (unsigned)r.forward_code, (unsigned)r.reverse_code,
@@ -169,6 +164,10 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
     request.bt = gaussian_bt;
     const int64_t now_us = esp_timer_get_time();
     request.first_tone_us = now_us + static_cast<int64_t>(start_in_ms) * 1000;
+    // The station's setting as it stands now, under this build's cap: this transmission's from start to end,
+    // whatever the setting is changed to meanwhile.
+    const int milliwatts = porta_p4_station_hl2_power_mw();
+    request.amplitude = hl2_tx_amplitude(milliwatts);
     const Hl2TxFault fault = hl2_tx_begin(&s_tx, request, s_telemetry, now_us);
     if (fault != Hl2TxFault::None) {
         s_refusal = hud_reason(fault);
@@ -176,6 +175,7 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
         return ESP_FAIL;
     }
     s_begun = true;
+    s_tx_milliwatts.store(milliwatts);
     return ESP_OK;
 }
 
@@ -261,10 +261,10 @@ void hl2_radio_start(void)
         ESP_LOGE(TAG, "no lock: the HL2 will not transmit");
         return;
     }
-    hl2_tx_init(&s_tx, kAmplitude);
+    hl2_tx_init(&s_tx);
     radio_control_set_hl2_ops(&k_ops);
     char line[96];
-    snprintf(line, sizeof line, "HL2 transmit is built in: drive step %d, level %d%%", kDriveStep, kLevelPercent);
+    snprintf(line, sizeof line, "HL2 transmit is built in: %d mW at most", kHl2TxMaxMilliwatts);
     ESP_LOGW(TAG, "%s", line);
     debug_log_line(line);
 }
@@ -280,7 +280,7 @@ bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Regis
     }
     const uint32_t tx_dial_hz = s_tx_dial_hz.load();
     return hl2_tx_nco_register(tx_dial_hz ? tx_dial_hz : station_dial_hz, tx_nco) &&
-           hl2_tx_drive_register(kDriveStep, drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, buffer);
+           hl2_tx_drive_register(kHl2TxDriveStep, drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, buffer);
 }
 
 bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq)

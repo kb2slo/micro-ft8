@@ -54,6 +54,10 @@ constexpr int kHl2TxSwrTripMs = 100;
 // played (bench, 2026-12-15, gateware 74.2), so no reading taken then is believed by itself.
 constexpr float kHl2TxMaxTemperatureC = 50.0f;
 constexpr int kHl2TxTemperatureTripMs = 100;
+// Output is set by the samples alone: the drive register stays at its top step and a level is the samples'
+// amplitude under full scale, which is this much on an N2ADR-filtered HL2 (hl2.md, Transmit).
+constexpr int kHl2TxDriveStep = HL2_TX_DRIVE_STEPS - 1;
+constexpr int kHl2TxFullMilliwatts = 5000;
 // The HL2's up-converter takes Q the other way round from I = cos, Q = sin (hl2.md, Facts), as its receiver sends it.
 constexpr bool kHl2TxNegateQ = true;
 
@@ -61,7 +65,7 @@ constexpr bool kHl2TxNegateQ = true;
 enum class Hl2TxFault : uint8_t {
     None,
     Busy,         // one is already under way
-    Signal,       // the waveform was refused: no symbols, or a tone outside the sampled band
+    Signal,       // the waveform was refused: no symbols, a tone outside the sampled band, or no level
     SwrLatched,   // the latch is set: nothing transmits until hl2_tx_clear_swr_latch()
     Swr,          // this transmission set it
     Temperature,  // over kHl2TxMaxTemperatureC (while keyed, for kHl2TxTemperatureTripMs), or no temperature yet
@@ -86,6 +90,7 @@ struct Hl2TxRequest {
     uint32_t samples_per_symbol;  // at 48 kHz
     float bt;                     // kGfskTxBtFt8 or kGfskTxBtFt4
     int64_t first_tone_us;        // when the first symbol starts on the air, on the caller's clock
+    float amplitude;              // of full scale, over 0 and at most 1: hl2_tx_amplitude()
 };
 
 // What one transmission did, for the log: kept until the next begins.
@@ -109,7 +114,7 @@ struct Hl2Tx {
     Hl2TxState state;
     bool swr_latched;
     bool stopping;             // ramping down, or already tailing off, by request or fault
-    float amplitude;           // of full scale, 0..1
+    float amplitude;           // this transmission's, of full scale
     int64_t first_tone_us;
     int64_t keyed_at_us;
     int64_t last_packet_us;
@@ -122,8 +127,13 @@ struct Hl2Tx {
     float frames[2 * HL2_TX_SAMPLES_PER_PACKET];  // one packet of the waveform on its way to 16 bits
 };
 
-// Idle, the latch clear, at an output of `amplitude` of full scale (clamped to 0..1).
-void hl2_tx_init(Hl2Tx* tx, float amplitude);
+// Idle, the latch clear.
+void hl2_tx_init(Hl2Tx* tx);
+
+// The samples' amplitude, of full scale, for an output of `milliwatts`: power taken to go as its square, through
+// kHl2TxFullMilliwatts at full scale. 0 for none or less, 1 for full output or more. Nominal: the one unit
+// measured read 0.07 W asked for 0.1 and 0.55 W asked for 0.5 (hl2.md, Transmit).
+float hl2_tx_amplitude(int milliwatts);
 
 // Arms a transmission. None when armed; otherwise why not, and nothing is armed. The telemetry must already hold a
 // temperature: an HL2 that has not said how warm it is does not transmit.

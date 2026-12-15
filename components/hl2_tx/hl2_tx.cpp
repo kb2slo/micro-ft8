@@ -169,11 +169,18 @@ const char* hl2_tx_fault_name(Hl2TxFault fault)
     return "unknown";
 }
 
-void hl2_tx_init(Hl2Tx* tx, float amplitude)
+void hl2_tx_init(Hl2Tx* tx)
 {
     memset(tx, 0, sizeof *tx);
     tx->state = Hl2TxState::Idle;
-    tx->amplitude = amplitude < 0.0f ? 0.0f : amplitude > 1.0f ? 1.0f : amplitude;
+}
+
+float hl2_tx_amplitude(int milliwatts)
+{
+    if (milliwatts <= 0) {
+        return 0.0f;
+    }
+    return milliwatts >= kHl2TxFullMilliwatts ? 1.0f : sqrtf(static_cast<float>(milliwatts) / kHl2TxFullMilliwatts);
 }
 
 Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemetry& telemetry, int64_t now_us)
@@ -188,12 +195,16 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     if (refused != Hl2TxFault::None) {
         return refused;
     }
+    if (!(request.amplitude > 0.0f) || request.amplitude > 1.0f) {
+        return Hl2TxFault::Signal;  // not clamped: a level the caller did not mean is not sent
+    }
     if (!gfsk_tx_begin(&tx->waveform, request.symbols, request.n_symbols, request.base_hz, request.samples_per_symbol,
                        request.bt, kSampleRate)) {
         return Hl2TxFault::Signal;
     }
     tx->report = Hl2TxReport{};
     tx->report.fifo_min = UINT16_MAX;
+    tx->amplitude = request.amplitude;
     tx->first_tone_us = request.first_tone_us;
     tx->keyed_at_us = 0;
     tx->last_packet_us = now_us;

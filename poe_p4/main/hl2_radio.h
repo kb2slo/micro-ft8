@@ -14,8 +14,11 @@
 // the ELF shows (docs/architecture/hl2.md, Safety).
 #ifdef CONFIG_HL2_TRANSMIT
 constexpr bool kHl2TransmitBuilt = true;
+// The most this build asks an HL2 for, whatever the station's setting says (docs/architecture/hl2.md, Safety, 3).
+constexpr int kHl2TxMaxMilliwatts = CONFIG_HL2_TX_MAX_MILLIWATTS;
 #else
 constexpr bool kHl2TransmitBuilt = false;
+constexpr int kHl2TxMaxMilliwatts = 0;
 #endif
 
 // Registers the HL2's table with radio_control. Main loop; once is enough, more is harmless. Nothing unless
@@ -24,7 +27,7 @@ void hl2_radio_start(void);
 
 // ---- For the HL2's task (hl2_transport.cpp), and only where transmit is built --------------------------------
 
-// The drive and buffer registers of this build, and the transmit NCO: on the dial of the transmission begun
+// The drive and buffer registers, and the transmit NCO: on the dial of the transmission begun
 // last (a stopped one is still ramping down there), or the station's before any. False when one cannot be made (a
 // dial above the HL2's range): the packet is then receive's alone, with no transmit register in it.
 bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer);

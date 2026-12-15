@@ -192,6 +192,54 @@ int main()
         station_file_free(file);
     }
 
+    // An HL2's power goes with its section: the first HL2 to say who it is keeps the level set before it had, a
+    // second one never seen starts at the bench level, and each has its own from then on.
+    {
+        StationFile* file = station_file_new();
+        StationSettings s = defaults();
+        s.radio = kStationRadioHl2;
+        s.band_sel = 9;
+        s.hl2_power_mw = 2000;
+        station_file_put(file, "hl2", s, "t");
+        station_file_use_section(file, "hl2", "hl2:AAA", &s, defaults(), "t");
+        CHECK(s.hl2_power_mw == 2000 && s.band_sel == 9, "the first HL2 to say who it is keeps its power");
+        station_file_use_section(file, "hl2:AAA", "hl2:BBB", &s, defaults(), "t");
+        CHECK(s.band_sel == 9, "a second HL2 starts as a copy of the first");
+        CHECK(s.hl2_power_mw == kStationHl2PowerDefaultMw, "but at the bench level, not the first one's power");
+        s.hl2_power_mw = 100;
+        station_file_use_section(file, "hl2:BBB", "hl2:AAA", &s, defaults(), "t");
+        CHECK(s.hl2_power_mw == 2000, "and the first has its own back");
+        station_file_use_section(file, "hl2:AAA", "hl2:BBB", &s, defaults(), "t");
+        CHECK(s.hl2_power_mw == 100, "as has the second");
+        station_file_free(file);
+    }
+
+    // An HL2's power is its section's own (docs/architecture/hl2.md, Transmit): a QMX's section holds none, and an
+    // HL2's that does not say, or says a level that is not one, has the default, whatever the caller held.
+    {
+        StationSettings hl2 = defaults();
+        hl2.radio = kStationRadioHl2;
+        hl2.hl2_power_mw = 500;
+        StationFile* file = station_file_new();
+        station_file_put(file, "hl2:001c", hl2, "t");
+        station_file_put(file, "qmx", hl2, "t");
+        const std::string text = station_file_text(file);
+        CHECK(text.find("\"tx_power_mw\":\t500") != std::string::npos, "the HL2's section holds its power");
+        CHECK(text.find("tx_power_mw") == text.rfind("tx_power_mw"), "and a QMX's holds none");
+        StationSettings back = defaults();
+        station_file_get(file, "hl2:001c", &back);
+        CHECK(back.hl2_power_mw == 500, "the power reads back");
+        station_file_free(file);
+
+        for (const char* section : {"{\"band_sel\":\"20m\"}", "{\"tx_power_mw\":750}", "{\"tx_power_mw\":\"5000\"}"}) {
+            StationFile* other = station_file_parse(std::string("{\"radios\":{\"hl2:b\":") + section + "}}");
+            StationSettings held = hl2;  // 500 mW, as the radio before was left
+            station_file_get(other, "hl2:b", &held);
+            CHECK(held.hl2_power_mw == kStationHl2PowerDefaultMw, "a section that names no level has the default");
+            station_file_free(other);
+        }
+    }
+
     // A section's name from what a radio says of itself.
     CHECK(station_radio_section_of(kStationRadioQmx, "0123-ABCD") == "qmx:0123-ABCD", "an identity names a section");
     CHECK(station_radio_section_of(kStationRadioQmx, "QMX+ 160-6m") == "qmx:QMX+160-6m", "cut down to a name's letters");

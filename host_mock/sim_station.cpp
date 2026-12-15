@@ -708,6 +708,24 @@ static std::string handle(const std::string& method, const std::string& url,
         return config_json("qrz_key");
     }
     if (method == "PUT" && path == "/api/config") {
+        // An HL2's power is refused as the main board refuses it (station_hl2_power_refusal()), so a browser test
+        // sees the reason and the control put back. hl2_tx_max_mw is the firmware's cap: a test writes it to be
+        // a station whose firmware transmits on an HL2, which the simulator is not until then.
+        const std::string power_key = "hl2_power_mw=";
+        if (body.compare(0, power_key.size(), power_key) == 0) {
+            std::string value = body.substr(power_key.size());
+            while (!value.empty() && (value.back() == '\n' || value.back() == '\r')) {
+                value.pop_back();
+            }
+            const auto held = [](const char* key) {
+                const auto it = g_cfg.find(key);
+                return it == g_cfg.end() ? 0 : std::atoi(it->second.c_str());
+            };
+            if (const char* why = station_hl2_power_refusal(value.c_str(), held("radio"), held("hl2_tx_max_mw"))) {
+                *status = 400;
+                return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
+            }
+        }
         apply_config_body(body);
         return "{\"ok\":true}";
     }

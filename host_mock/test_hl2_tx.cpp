@@ -165,7 +165,7 @@ struct Bench {
     int keyed_packets = 0;
     int64_t last_keyed_at = -1;
 
-    explicit Bench(float amplitude = 1.0f) { hl2_tx_init(&tx, amplitude); }
+    Bench() { hl2_tx_init(&tx); }
 
     void packet()
     {
@@ -210,6 +210,7 @@ Hl2TxRequest ft8_at(int64_t first_tone_tick)
     r.samples_per_symbol = 7680;
     r.bt = kGfskTxBtFt8;
     r.first_tone_us = us_of(first_tone_tick);
+    r.amplitude = 1.0f;
     return r;
 }
 
@@ -285,7 +286,7 @@ void test_clean_transmission()
 
     // And again, FT4, straight after: the session is reusable.
     static const uint8_t ft4[105] = {0, 1, 3, 2, 1, 0, 2, 3, 3, 1, 0, 2, 2, 0, 1, 3};
-    Hl2TxRequest again{ft4, 105, 600.0f, 2304, kGfskTxBtFt4, us_of(b.hl2.now + ticks_of_ms(500))};
+    Hl2TxRequest again{ft4, 105, 600.0f, 2304, kGfskTxBtFt4, us_of(b.hl2.now + ticks_of_ms(500)), 1.0f};
     expect(hl2_tx_begin(&b.tx, again, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a second transmission arms after the first");
     b.run_until_idle();
     expect(b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 105u * 2304u && b.hl2.off_at.size() == 2,
@@ -441,9 +442,11 @@ void test_swr_latch()
     expect(swapped.tx.swr_latched, "a unit with the two power words the other way round trips the same");
     expect(swapped.tx.report.power_words_swapped, "and its report says which word read as forward");
 
-    Bench quiet(0.05f);  // 12.5 mW: under the 50 mW the ratio is believed from
+    Bench quiet;  // 12 mW: under the 50 mW the ratio is believed from
     quiet.hl2.gamma = 0.9f;
-    hl2_tx_begin(&quiet.tx, ft8_at(ticks_of_ms(500)), quiet.hl2.telemetry(), 0);
+    Hl2TxRequest low = ft8_at(ticks_of_ms(500));
+    low.amplitude = hl2_tx_amplitude(12);
+    hl2_tx_begin(&quiet.tx, low, quiet.hl2.telemetry(), 0);
     quiet.run_until_idle();
     float w = 0.0f, s = 0.0f;
     expect(!quiet.tx.swr_latched && quiet.tx.report.fault == Hl2TxFault::None && !hl2_tx_power_swr(&quiet.tx, &w, &s),
@@ -523,6 +526,44 @@ void test_radio_refuses()
     bad.base_hz = 23990.0f;
     expect(hl2_tx_begin(&b.tx, bad, b.hl2.telemetry(), 0) == Hl2TxFault::Signal && b.tx.state == Hl2TxState::Idle,
            "and so is a tone past the edge of the sampled band");
+    for (float level : {0.0f, -0.5f, 1.01f, NAN}) {
+        bad = ft8_at(ticks_of_ms(500));
+        bad.amplitude = level;
+        expect(hl2_tx_begin(&b.tx, bad, b.hl2.telemetry(), 0) == Hl2TxFault::Signal && b.tx.state == Hl2TxState::Idle,
+               "and so is no level, or one over full scale: it is not clamped to one that was not asked for");
+    }
+}
+
+// The output asked for is this transmission's alone (docs/architecture/hl2.md, Transmit): the samples' amplitude,
+// power as its square under the HL2's full 5 W.
+void test_levels()
+{
+    expect(hl2_tx_amplitude(kHl2TxFullMilliwatts) == 1.0f && hl2_tx_amplitude(9000) == 1.0f, "full output is full scale, and no more");
+    expect(hl2_tx_amplitude(0) == 0.0f && hl2_tx_amplitude(-5) == 0.0f, "no output is none");
+    expect(fabsf(hl2_tx_amplitude(1250) - 0.5f) < 1e-6f && fabsf(hl2_tx_amplitude(2) - 0.02f) < 1e-6f,
+           "a quarter of the power is half the amplitude: 2 mW is 2% of full scale");
+
+    Bench b;
+    b.hl2.gamma = 0.2f;
+    float last_w = 0.0f;
+    for (int milliwatts : {500, 2000, 100}) {  // one after another on one session: up, then down
+        Hl2TxRequest r = ft8_at(b.hl2.now + ticks_of_ms(500));
+        r.amplitude = hl2_tx_amplitude(milliwatts);
+        expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a level arms");
+        const size_t before = b.hl2.played.size();
+        b.run_until_idle();
+        int16_t peak = 0;
+        for (size_t i = before; i < b.hl2.played.size(); ++i) {
+            peak = std::max<int16_t>(peak, static_cast<int16_t>(abs(b.hl2.played[i].i)));
+        }
+        expect(abs(peak - lrintf(r.amplitude * 32767.0f)) <= 1, "the samples peak at that level's amplitude");
+        float w = 0.0f, swr = 0.0f;
+        expect(b.tx.report.fault == Hl2TxFault::None && hl2_tx_power_swr(&b.tx, &w, &swr) &&
+                   fabsf(w - milliwatts / 1000.0f) < 0.02f * milliwatts / 1000.0f + 0.002f,
+               "and the HL2 reads that power forward");
+        expect(w != last_w, "each transmission is at its own level, not the last one's");
+        last_w = w;
+    }
 }
 
 void test_stop()
@@ -614,6 +655,7 @@ int main()
     test_fifo_dry();
     test_swr_latch();
     test_radio_refuses();
+    test_levels();
     test_stop();
     test_registers();
     if (g_fails) {

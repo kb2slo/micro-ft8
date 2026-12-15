@@ -9,23 +9,14 @@ menu "micro-FT8"
             air yet. Turn it on only to run the bench procedure in docs/TEST_PLAN.md, into a dummy load
             (docs/architecture/hl2.md, Safety).
 
-    config HL2_TX_DRIVE_STEP
-        int "HL2 transmit drive step (0 to 15)"
+    config HL2_TX_MAX_MILLIWATTS
+        int "Most an HL2 is asked for, in milliwatts"
         depends on HL2_TRANSMIT
-        range 0 15
-        default 0
+        range 2 5000
+        default 5000
         help
-            The AD9866's transmit gain: 15 is full, each step down is 0.5 dB, so 0 is 7.5 dB under full. With
-            the level below, this is the station's output, and its cap: nothing at run time raises it.
-
-    config HL2_TX_LEVEL_PERCENT
-        int "HL2 transmit level, percent of full scale"
-        depends on HL2_TRANSMIT
-        range 1 100
-        default 5
-        help
-            The amplitude of the samples the HL2 is sent. Power goes as its square: 5 percent at drive step 0
-            is about 33 dB under the HL2's full 5 W, a couple of milliwatts, which is where the bench procedure
-            starts. 100 at step 15 is full power.
+            The cap on the station's HL2 power setting (Settings, Radio & bands, Transmit power): a level over
+            this is refused, and one already saved is brought down to it. 5000 is the HL2's full 5 W. The
+            setting itself starts at about 2 mW, where the bench procedure starts, whatever this is.
 
 endmenu
