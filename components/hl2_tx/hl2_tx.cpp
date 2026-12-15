@@ -26,7 +26,8 @@ void forward_reverse(const Hl2Telemetry& t, uint16_t* forward, uint16_t* reverse
 // Why the HL2 may not transmit at all just now, from what it reports of itself.
 Hl2TxFault radio_refuses(const Hl2Telemetry& t)
 {
-    if (!(t.seen & 0x02) || hl2_temperature_c(t.temperature_code) > kHl2TxMaxTemperatureC) {
+    // A code of 0 is a sensor not yet read, not an HL2 at -50 C.
+    if (!(t.seen & 0x02) || t.temperature_code == 0 || hl2_temperature_c(t.temperature_code) > kHl2TxMaxTemperatureC) {
         return Hl2TxFault::Temperature;
     }
     if ((t.seen & 0x01) && t.tx_inhibited) {
@@ -43,7 +44,8 @@ void end(Hl2Tx* tx, Hl2TxFault fault)
     }
 }
 
-// A fault found while the stream is whole: the carrier ramps down and the zeros follow, as for a cancel.
+// A fault found while the stream is whole: the carrier ramps down and the zeros follow, as for a cancel. One
+// that comes before the first tone sample leaves nothing to ramp: only zeros follow, and no tone is ever sent.
 void wind_down(Hl2Tx* tx, Hl2TxFault fault)
 {
     if (tx->report.fault == Hl2TxFault::None) {
@@ -54,7 +56,8 @@ void wind_down(Hl2Tx* tx, Hl2TxFault fault)
     }
     tx->stopping = true;
     tx->lead_samples = 0;
-    gfsk_tx_stop(&tx->waveform, static_cast<uint32_t>(kHl2TxStopRampMs * kSampleRate / 1000));
+    const bool tone_sent = tx->report.tone_samples > 0;
+    gfsk_tx_stop(&tx->waveform, tone_sent ? static_cast<uint32_t>(kHl2TxStopRampMs * kSampleRate / 1000) : 0u);
 }
 
 // The standing-wave latch: over the limit, with enough forward power to read it, for kHl2TxSwrTripMs on end.
@@ -190,9 +193,14 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
         case Hl2TxState::Armed: {
             // A sample plays the latency after it is sent, so the first tone is sent that much early, and the keyed
             // silence before it starts the lead-in earlier still. Begun too late for all of that, it keys at once
-            // and the tones start as early as they can.
+            // and the tones start as early as they can; later than kHl2TxMaxLateMs, it never keys.
             const int64_t tone_sent_at_us = tx->first_tone_us - kHl2TxLatencyMs * kUsPerMs;
             if (now_us < tone_sent_at_us - kHl2TxLeadInMs * kUsPerMs) {
+                return false;
+            }
+            if (now_us > tone_sent_at_us + kHl2TxMaxLateMs * kUsPerMs) {
+                tx->report.start_late_us = static_cast<int32_t>(now_us - tone_sent_at_us);
+                end(tx, Hl2TxFault::Gap);
                 return false;
             }
             const Hl2TxFault refused = radio_refuses(telemetry);

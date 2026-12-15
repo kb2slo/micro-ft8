@@ -295,15 +295,42 @@ void test_begun_late()
 {
     Bench b;
     b.run(ticks_of_ms(100));
-    const int64_t first_tone = b.hl2.now + ticks_of_ms(10);  // asked for in 10 ms: less than the latency alone
+    const int64_t first_tone = b.hl2.now + ticks_of_ms(20);  // asked for in 20 ms: less than the latency alone
     expect(hl2_tx_begin(&b.tx, ft8_at(first_tone), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a late start arms");
     const int64_t begun = b.hl2.now;
     b.run_until_idle();
     expect(b.hl2.on_at.size() == 1 && b.hl2.on_at[0] <= begun + 1, "and keys with its first packet");
     expect(b.hl2.on_at.size() == 1 && b.hl2.first_played_at == b.hl2.on_at[0] + ticks_of_ms(kHl2TxLatencyMs) &&
-               b.tx.report.start_late_us >= 29000 && b.tx.report.start_late_us <= 31000,
-           "its first tone as soon as the latency allows, 30 ms after the moment asked for, and it says so");
+               b.tx.report.start_late_us >= 19000 && b.tx.report.start_late_us <= 21000,
+           "its first tone as soon as the latency allows, 20 ms after the moment asked for, and it says so");
     expect(b.tx.report.tone_samples == 79u * 7680u && b.tx.report.fault == Hl2TxFault::None, "still whole");
+
+    // Later than the caller's own end of the transmission allows for, it never keys: a transmission cut short at
+    // its end would count as sent.
+    Bench late;
+    late.run(ticks_of_ms(100));
+    hl2_tx_begin(&late.tx, ft8_at(late.hl2.now), late.hl2.telemetry(), us_of(late.hl2.now));  // wanted now: 40 ms late
+    late.run(ticks_of_ms(1000));
+    expect(late.keyed_packets == 0 && late.hl2.on_at.empty() && late.tx.state == Hl2TxState::Idle &&
+               late.tx.report.fault == Hl2TxFault::Gap,
+           "a start more than 30 ms late is not made at all: the radio never keys, and the fault says why");
+    expect(late.tx.report.start_late_us >= 39000 && late.tx.report.start_late_us <= 41000, "the report says how late");
+
+    Bench stalled;  // armed in good time, and the writer stalls across the moment it should have keyed
+    hl2_tx_begin(&stalled.tx, ft8_at(ticks_of_ms(500)), stalled.hl2.telemetry(), 0);
+    stalled.run(ticks_of_ms(430));
+    stalled.stall(ticks_of_ms(70));  // to the first tone's own moment: 40 ms past when it had to be sent
+    stalled.run(ticks_of_ms(1000));
+    expect(stalled.keyed_packets == 0 && stalled.hl2.on_at.empty() && stalled.tx.report.fault == Hl2TxFault::Gap,
+           "nor is one whose writer stalled across the moment of keying");
+    Bench brief;
+    hl2_tx_begin(&brief.tx, ft8_at(ticks_of_ms(500)), brief.hl2.telemetry(), 0);
+    brief.run(ticks_of_ms(430));
+    brief.stall(ticks_of_ms(50));  // 20 ms past
+    brief.run_until_idle();
+    expect(brief.tx.report.fault == Hl2TxFault::None && brief.tx.report.tone_samples == 79u * 7680u &&
+               brief.tx.report.start_late_us >= 19000 && brief.tx.report.start_late_us <= 23000,
+           "a stall that leaves it 20 ms late still keys, and the transmission is whole");
 }
 
 void test_stalled_writer()
@@ -452,6 +479,11 @@ void test_radio_refuses()
     expect(hl2_tx_begin(&unknown.tx, ft8_at(ticks_of_ms(500)), none, 0) == Hl2TxFault::Temperature,
            "an HL2 that has not reported a temperature does not transmit");
 
+    Hl2Telemetry unread = unknown.hl2.telemetry();
+    unread.temperature_code = 0;
+    expect(hl2_tx_begin(&unknown.tx, ft8_at(ticks_of_ms(500)), unread, 0) == Hl2TxFault::Temperature,
+           "nor one whose temperature word is still 0: a sensor not yet read, not an HL2 at -50 C");
+
     Bench inhibited;
     inhibited.hl2.inhibit = true;
     expect(hl2_tx_begin(&inhibited.tx, ft8_at(ticks_of_ms(500)), inhibited.hl2.telemetry(), 0) == Hl2TxFault::Inhibited,
@@ -498,6 +530,19 @@ void test_stop()
     expect(b.hl2.off_at.size() == 1 && b.hl2.off_at[0] < at + ticks_of_ms(80) && !b.hl2.played.empty() &&
                b.hl2.played.back().i == 0 && b.hl2.played.back().q == 0,
            "and the radio unkeyed 80 ms after the stop, on silence");
+
+    Bench lead;  // stopped while keyed and still silent, before the first tone sample
+    hl2_tx_begin(&lead.tx, ft8_at(ticks_of_ms(500)), lead.hl2.telemetry(), 0);
+    lead.run(ticks_of_ms(450));
+    expect(lead.keyed_packets > 0 && lead.tx.report.tone_samples == 0, "keyed, in the silence before the first tone");
+    hl2_tx_stop(&lead.tx);
+    lead.run_until_idle();
+    bool silent = true;
+    for (const Sample& p : lead.hl2.played) {
+        silent = silent && p.i == 0 && p.q == 0;
+    }
+    expect(silent && lead.tx.report.tone_samples == 0 && lead.tx.report.stopped && lead.hl2.off_at.size() == 1,
+           "stopped there, it sends no tone at all, not even a ramp: the radio keyed, stayed silent and unkeyed");
 
     Bench done;
     hl2_tx_begin(&done.tx, ft8_at(ticks_of_ms(500)), done.hl2.telemetry(), 0);

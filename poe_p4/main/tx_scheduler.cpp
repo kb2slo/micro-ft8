@@ -210,6 +210,14 @@ static int waveform_start_ms(void) {
     return radio_control_get_capabilities()->waveform_start_ms;
 }
 
+// What the radio said when it refused to begin, or `otherwise`. While transmit is held the radio is never asked,
+// so what it said last is about an earlier slot.
+static std::string radio_refusal(const std::string &otherwise) {
+    radio_tx_status_t status = {};
+    const bool said = !radio_control_tx_held() && radio_control_tx_status(&status) && status.refusal;
+    return said ? std::string(status.refusal) : otherwise;
+}
+
 // The least gap from keying to RF: the operator's TX delay for a radio keyed tone by tone (TX; to the first TA).
 // A radio handed the whole waveform keys itself, its own fixed time before the first tone, so the gap is what it
 // needs and the operator's setting does not lengthen it (docs/architecture/hl2.md, Transmit).
@@ -326,10 +334,8 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     const int rx_dial_hz = porta_p4_station_freq_hz();
     const esp_err_t err = radio_control_begin_tx(rx_dial_hz + (int)plan.dial_shift_hz, tx_base_hz, rx_dial_hz);
     if (err != ESP_OK) {
-        radio_tx_status_t status = {};
-        const bool said = radio_control_tx_status(&status) && status.refusal;
+        skip_reason = radio_refusal(std::string("radio TX begin failed: ") + esp_err_to_name(err));
         radio_control_end_tx();
-        skip_reason = said ? std::string(status.refusal) : std::string("radio TX begin failed: ") + esp_err_to_name(err);
         return TxStart::Skipped;
     }
     const int64_t keyed_ms = rtc_now_ms();  // after TX; returned, so the gap is not cut short
@@ -348,10 +354,8 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
         static_cast<float>(tx_base_hz), n ? s_tx_tones + tone_idx : nullptr, n,
         proto->tone_spacing, proto->samples_per_symbol, proto->gaussian_bt, (int)(first_tone_ms - rtc_now_ms()));
     if (cpfsk != ESP_OK && cpfsk != ESP_ERR_NOT_SUPPORTED) {
-        radio_tx_status_t status = {};
-        const bool said = radio_control_tx_status(&status) && status.refusal;
+        skip_reason = radio_refusal(std::string("CPFSK start failed: ") + esp_err_to_name(cpfsk));
         radio_control_end_tx();
-        skip_reason = said ? std::string(status.refusal) : std::string("CPFSK start failed: ") + esp_err_to_name(cpfsk);
         return TxStart::Skipped;
     }
 
@@ -642,6 +646,7 @@ static void swr_lock_tick(void) {
             ESP_LOGI(TAG, "SR; answered: SWR protection lock is %s", locked ? "SET" : "clear");
             s_swr_trip = SwrTrip{};  // a new connection starts clean
             if (locked) {
+                s_stopped_reason = kSwrReason;  // not what another radio last stopped on
                 swr_trip_on_locked_before_tx(s_swr_trip);
                 debug_log_line("SWR protection lock set before we keyed: stopped until CQ, reply or Tune");
             }

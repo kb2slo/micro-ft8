@@ -61,9 +61,11 @@ constexpr int kLnaStartDb = 20;
 constexpr int kLnaFloorDb = -12;
 constexpr int kLnaStepDb = 3;
 constexpr int64_t kLnaCheckUs = 1000 * 1000;
-// While keyed, and this long after, the receiver hears our own transmitter: a clipped ADC then is no reason to
-// take gain off, which never comes back within a stream.
-constexpr int64_t kTxClipHoldUs = 200 * 1000;
+// While keyed, and this long after, RF may still be up: the HL2 plays what it was sent for its buffer's latency,
+// ramps, and holds PTT for the hang (hl2_tx.h: 40 ms and 12 ms), and a relay takes a few more to let go. The
+// receiver hears our own transmitter, so a clipped ADC then is no reason to take gain off, which never comes
+// back within a stream; and a dial change waits, so no filter relay moves under RF.
+constexpr int64_t kTxRfHoldUs = 200 * 1000;
 constexpr EventBits_t kLinkUp = BIT0;
 constexpr EventBits_t kActive = BIT1;  // the HL2 is the radio feeding channel 0
 
@@ -164,6 +166,7 @@ static bool s_ft4_ready = false;
 static std::atomic<uint32_t> s_frontend_us{0};
 static std::atomic<uint32_t> s_ring_drops{0};  // packets with no room in the ring
 static std::atomic<uint32_t> s_dial_hz{0};     // the station's dial: the receiver's NCO
+static std::atomic<uint32_t> s_applied_dial_hz{0};  // the dial the stream's NCO and filters are set for now
 
 
 static void ring_write_packet(const float* frames)
@@ -377,7 +380,8 @@ static void stream(int sock, const sockaddr_in& hl2)
     uint32_t packets = 0, clipped = 0;
     // Transmit, where it is built: each packet is then the session's to key (hl2_radio.h).
     bool keyed = false;
-    int64_t last_keyed_us = -kTxClipHoldUs;
+    int64_t last_keyed_us = -kTxRfHoldUs;
+    s_applied_dial_hz.store(dial);
     bool tx_broken = false;  // a packet the codec refused: this stream sends receive's packets from then on
     if (kHl2TransmitBuilt) {
         hl2_radio_stream(true);
@@ -429,9 +433,13 @@ static void stream(int sock, const sockaddr_in& hl2)
         ring_write_packet(s_frames);
         const uint32_t want = s_dial_hz.load(std::memory_order_relaxed);
         const int32_t want_shift = s_nco_shift_hz.load(std::memory_order_relaxed);
-        if (want != dial || want_shift != shift) {
-            // The band or its channels changed: retune and refilter from the next control packet on.
+        // The band or its channels changed: retune and refilter from the next control packet on. Not under a
+        // transmission, nor while the HL2 is still playing one out: a filter relay is never moved under RF. The
+        // change waits; hl2_transport_dial() says the old dial until it is made.
+        const bool rf_up = kHl2TransmitBuilt && (keyed || last_rx - last_keyed_us < kTxRfHoldUs);
+        if ((want != dial || want_shift != shift) && !rf_up) {
             dial = want;
+            s_applied_dial_hz.store(dial);
             shift = want_shift;
             if (!hl2_nco_register(0, static_cast<uint32_t>(static_cast<int64_t>(want) + shift), &nco)) {
                 ESP_LOGE(TAG, "dial %lu Hz is outside the HL2's range; NCO kept", (unsigned long)want);
@@ -440,7 +448,7 @@ static void stream(int sock, const sockaddr_in& hl2)
             ESP_LOGI(TAG, "NCO %lu Hz, N2ADR filters 0x%02x for %lu Hz", (unsigned long)nco.value,
                      (unsigned)((config.value >> 17) & 0x7F), (unsigned long)want);
         }
-        const bool hears_itself = last_rx - last_keyed_us < kTxClipHoldUs;
+        const bool hears_itself = last_rx - last_keyed_us < kTxRfHoldUs;
         for (const Hl2Status& s : pkt.status) {
             hl2_apply_status(s, &tel);
             if (!s.command_response && s.address == 0 && !hears_itself) {
@@ -661,7 +669,7 @@ bool hl2_transport_overloaded(void)
 
 uint32_t hl2_transport_dial(void)
 {
-    return s_dial_hz.load();
+    return s_applied_dial_hz.load();
 }
 
 void hl2_transport_set_dial(uint32_t hz)

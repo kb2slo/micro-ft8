@@ -18,7 +18,9 @@ bool hl2_transport_set_active(bool active);
 // it so each decode carries it. Main loop only (porta_host.cpp's sync_vfo, radio_select.cpp).
 void hl2_transport_set_dial(uint32_t hz);
 
-// The dial the receiver and its N2ADR filter are set for: hl2_transport_set_dial()'s last. Any task.
+// The dial the receiver and its N2ADR filters are set for now. It follows hl2_transport_set_dial() within a
+// packet, except that a change asked for under a transmission waits until the HL2 has played it out: the filter
+// relays are not moved under RF. Any task.
 uint32_t hl2_transport_dial(void);
 
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.

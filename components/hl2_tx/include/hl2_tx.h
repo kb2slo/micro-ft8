@@ -36,6 +36,10 @@ constexpr int kHl2TxStopRampMs = 5;
 // Keyed packets further apart than this end the transmission: by then the FIFO is nearly empty, and filling the
 // hole would hold the radio keyed by a writer that is not keeping up.
 constexpr int kHl2TxGapMs = 30;
+// A transmission whose first tone would start more than this late never keys: its caller counts the tones by the
+// clock and takes the radio back a little after the last (tx_scheduler.cpp, 85 ms after this session ends), so a
+// later one would be cut short and still count as sent. A stall of this task around keying is what makes one late.
+constexpr int kHl2TxMaxLateMs = 30;
 // The FIFO's recovery flag is believed only this long after keying: a status word is up to two reads old.
 constexpr int kHl2TxFifoGraceMs = 30;
 // A sequence gap upstream is made up with this many extra packets at most, so the FIFO keeps its depth.
@@ -57,9 +61,9 @@ enum class Hl2TxFault : uint8_t {
     Signal,       // the waveform was refused: no symbols, or a tone outside the sampled band
     SwrLatched,   // the latch is set: nothing transmits until hl2_tx_clear_swr_latch()
     Swr,          // this transmission set it
-    Temperature,  // the board is over kHl2TxMaxTemperatureC, or has not said how warm it is
+    Temperature,  // the board is over kHl2TxMaxTemperatureC, or has not said how warm it is (a code of 0 included)
     Inhibited,    // the HL2's TX-inhibit input is asserted
-    Gap,          // keyed packets came more than kHl2TxGapMs apart
+    Gap,          // keyed packets came more than kHl2TxGapMs apart, or it would have keyed over kHl2TxMaxLateMs late
     FifoDry,      // the HL2 reported its transmit FIFO ran empty, or overflowed, while keyed
     Stream,       // the stream stopped
 };
@@ -124,8 +128,10 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
 // HL2_TX_SAMPLES_PER_PACKET samples (I then Q). False: it is not, and iq is untouched.
 bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq);
 
-// Ends the transmission early: an armed one never keys; a keyed one ramps down, tails off and unkeys within a
-// few packets. Nothing if none is under way. Not a fault: the report says stopped.
+// Ends the transmission early: an armed one never keys; a keyed one ramps down and tails off, and the session is
+// Idle within a few packets. One stopped before its first tone sample sends no tone at all, only zeros. The HL2
+// goes on playing what it was sent: RF ends the latency, the ramp and the hang after that (some 60 ms).
+// Nothing if none is under way. Not a fault: the report says stopped.
 void hl2_tx_stop(Hl2Tx* tx);
 
 // The stream stopped (the link, the HL2, another radio chosen): no more packets will be sent. Idle at once.

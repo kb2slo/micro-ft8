@@ -120,8 +120,10 @@ esp_err_t op_begin_tx(int tx_dial_hz, int /*tx_base_hz*/, int rx_dial_hz)
     if (!s_ready.load()) {
         return ESP_ERR_INVALID_STATE;
     }
-    // The receive filter in line is the one chosen for the transport's dial; a transmission planned against
-    // another dial would be checked against the wrong filter.
+    // The receive filters in line are the ones chosen for the dial the transport has applied; a transmission
+    // planned against another would be checked against the wrong filter. A band change asked for while the last
+    // transmission was still playing out is applied only afterwards (hl2_transport_dial()), and refused here
+    // until it is.
     Hl2Register nco{};
     if (tx_dial_hz <= 0 || static_cast<uint32_t>(rx_dial_hz) != hl2_transport_dial() ||
         !hl2_tx_nco_register(static_cast<uint32_t>(tx_dial_hz), &nco)) {
@@ -266,7 +268,12 @@ void hl2_radio_start(void)
 bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer)
 {
     // The transmission's dial was checked when it began (op_begin_tx()); the station's may be one the HL2 cannot
-    // reach, and a register left unmade would go out as a write of zeros to register 0.
+    // transmit on, and a register left unmade would go out as a write of zeros to register 0. The station's is
+    // asked of every packet, whatever the last transmission's was: on such a dial the radio is not ready.
+    Hl2Register station{};
+    if (!hl2_tx_nco_register(station_dial_hz, &station)) {
+        return false;
+    }
     const uint32_t tx_dial_hz = s_tx_dial_hz.load();
     return hl2_tx_nco_register(tx_dial_hz ? tx_dial_hz : station_dial_hz, tx_nco) &&
            hl2_tx_drive_register(kDriveStep, drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, buffer);
@@ -289,7 +296,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
             report = s_tx.report;
         }
     }
-    if (!s_ready.load() && (telemetry.seen & 0x02)) {
+    if (!s_ready.load() && (telemetry.seen & 0x02) && telemetry.temperature_code != 0) {
         s_ready.store(true);
     }
     if (ended) {
