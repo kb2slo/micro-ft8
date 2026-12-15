@@ -6,7 +6,8 @@
 ## Verifiability
 
 <!-- Which applied (AGENTS.md, Fix defects in the slice): proven here (host test, build, dead-code
-     proof) · needs the hardware (Pending row added) · neither yet (unproven, and says so). -->
+     proof) · needs the hardware (its check under Field checks; a Pending row too where operating would
+     not show the fault) · neither yet (unproven, and says so). -->
 
 ## Checks
 
@@ -14,7 +15,7 @@
 
 ## Field checks
 
-<!-- Each step's result, and the build it ran on (its SHA, and whether -dirty). Or "None needed:" and why. -->
+<!-- The check's numbered steps, each step's result, and the build it ran on (its SHA, and whether -dirty). Or "None needed:" and why. -->
 
 ## Audits
 
