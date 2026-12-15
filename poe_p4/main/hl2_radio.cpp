@@ -90,16 +90,20 @@ void log_report(const Hl2TxReport& r)
         watts = forward_watts;
         swr = hl2_swr(r.forward_code, r.reverse_code);
     }
-    static char line[256];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
+    static char line[288];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
+    char hot[48] = "";
+    if (r.hot_packets) {
+        snprintf(hot, sizeof hot, " (%u packets read over %.0f C)", (unsigned)r.hot_packets, (double)kHl2TxMaxTemperatureC);
+    }
     snprintf(line, sizeof line,
              "HL2 tx %s: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
-             "fwd %u rev %u%s (%.2f W, SWR %.1f), %.1f C",
+             "fwd %u rev %u%s (%.2f W, SWR %.1f), %.1f C%s",
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
              (unsigned)r.fifo_max, (unsigned)r.forward_code, (unsigned)r.reverse_code,
              r.power_words_swapped ? " (words swapped)" : "", (double)watts, (double)swr,
-             (double)r.max_temperature_c);
+             (double)r.max_temperature_c, hot);
     ESP_LOGI(TAG, "%s", line);
     if (r.fault != Hl2TxFault::None || r.start_late_us >= 1000) {
         debug_log_line(line);

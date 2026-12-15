@@ -49,8 +49,11 @@ constexpr float kHl2TxSwrLimit = 3.0f;
 constexpr float kHl2TxSwrMinForwardWatts = 0.05f;
 constexpr int kHl2TxSwrTripMs = 100;
 // No transmission starts, and one under way stops, above this: under the 55 C at which the gateware cuts the
-// transmitter off without telling anyone.
+// transmitter off without telling anyone. While keyed it has to read over for this long on end: in the first
+// packets after it is keyed this unit's temperature and power words have read 0, 250 C and 5 W with nothing yet
+// played (bench, 2026-12-15, gateware 74.2), so no reading taken then is believed by itself.
 constexpr float kHl2TxMaxTemperatureC = 50.0f;
+constexpr int kHl2TxTemperatureTripMs = 100;
 // The HL2's up-converter takes Q the other way round from I = cos, Q = sin (hl2.md, Facts), as its receiver sends it.
 constexpr bool kHl2TxNegateQ = true;
 
@@ -61,7 +64,7 @@ enum class Hl2TxFault : uint8_t {
     Signal,       // the waveform was refused: no symbols, or a tone outside the sampled band
     SwrLatched,   // the latch is set: nothing transmits until hl2_tx_clear_swr_latch()
     Swr,          // this transmission set it
-    Temperature,  // the board is over kHl2TxMaxTemperatureC, or has not said how warm it is (a code of 0 included)
+    Temperature,  // over kHl2TxMaxTemperatureC (while keyed, for kHl2TxTemperatureTripMs), or no temperature yet
     Inhibited,    // the HL2's TX-inhibit input is asserted
     Gap,          // keyed packets came more than kHl2TxGapMs apart, or it would have keyed over kHl2TxMaxLateMs late
     FifoDry,      // the HL2 reported its transmit FIFO ran empty, or overflowed, while keyed
@@ -98,7 +101,8 @@ struct Hl2TxReport {
     uint16_t forward_code;    // the larger power reading at its peak, and the other one then
     uint16_t reverse_code;
     bool power_words_swapped; // at that peak the larger was the word the protocol names reverse
-    float max_temperature_c;
+    float max_temperature_c;  // power and temperature are taken once the HL2 is playing, a latency after keying
+    uint16_t hot_packets;     // keyed packets whose temperature read over the limit, tripped or not
 };
 
 struct Hl2Tx {
@@ -110,6 +114,7 @@ struct Hl2Tx {
     int64_t keyed_at_us;
     int64_t last_packet_us;
     int64_t swr_over_since_us; // 0: not over the limit
+    int64_t hot_since_us;      // 0: not over the temperature limit
     uint32_t lead_samples;     // silence still to send before the first tone
     uint32_t tail_samples;     // zeros still to send after the last
     Hl2TxReport report;

@@ -75,18 +75,38 @@ bool swr_trips(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
     return now_us - tx->swr_over_since_us >= kHl2TxSwrTripMs * kUsPerMs;
 }
 
+// Over the temperature limit for kHl2TxTemperatureTripMs on end, while keyed (hl2_tx.h: why not one reading).
+bool temperature_trips(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
+{
+    if (hl2_temperature_c(t.temperature_code) <= kHl2TxMaxTemperatureC) {
+        tx->hot_since_us = 0;
+        return false;
+    }
+    if (tx->report.hot_packets < UINT16_MAX) {
+        ++tx->report.hot_packets;
+    }
+    if (tx->hot_since_us == 0) {
+        tx->hot_since_us = now_us;
+    }
+    return now_us - tx->hot_since_us >= kHl2TxTemperatureTripMs * kUsPerMs;
+}
+
 void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
 {
     Hl2TxReport& r = tx->report;
-    uint16_t forward, reverse;
-    forward_reverse(t, &forward, &reverse);
-    if (forward > r.forward_code) {
-        r.forward_code = forward;
-        r.reverse_code = reverse;
-        r.power_words_swapped = t.reverse_code > t.forward_code;
-    }
-    if (t.seen & 0x02) {
-        r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));
+    // Power and temperature from when the HL2 is playing: before that there is no RF to read, and what the
+    // words hold just after keying is not a reading (hl2_tx.h).
+    if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs) {
+        uint16_t forward, reverse;
+        forward_reverse(t, &forward, &reverse);
+        if (forward > r.forward_code) {
+            r.forward_code = forward;
+            r.reverse_code = reverse;
+            r.power_words_swapped = t.reverse_code > t.forward_code;
+        }
+        if (t.seen & 0x02) {
+            r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));
+        }
     }
     // The FIFO's depth once it is playing: for the first latency it is only filling.
     if ((t.seen & 0x01) && now_us - tx->keyed_at_us >= (kHl2TxLatencyMs + kHl2TxFifoGraceMs) * kUsPerMs) {
@@ -178,6 +198,7 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->keyed_at_us = 0;
     tx->last_packet_us = now_us;
     tx->swr_over_since_us = 0;
+    tx->hot_since_us = 0;
     tx->lead_samples = 0;
     tx->tail_samples = kHl2TxTailSamples;
     tx->stopping = false;
@@ -238,12 +259,13 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
 
     // Then what winds it down: the stream is whole, so the carrier is ramped off and tailed with zeros.
     if (!tx->stopping) {
-        const Hl2TxFault refused = radio_refuses(telemetry);
         if (swr_trips(tx, telemetry, now_us)) {
             tx->swr_latched = true;
             wind_down(tx, Hl2TxFault::Swr);
-        } else if (refused != Hl2TxFault::None) {
-            wind_down(tx, refused);
+        } else if (temperature_trips(tx, telemetry, now_us)) {
+            wind_down(tx, Hl2TxFault::Temperature);
+        } else if ((telemetry.seen & 0x01) && telemetry.tx_inhibited) {
+            wind_down(tx, Hl2TxFault::Inhibited);
         }
     }
 

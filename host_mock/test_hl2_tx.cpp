@@ -67,6 +67,7 @@ struct FakeHl2 {
     float temperature_c = 35.0f;
     bool inhibit = false;
     bool swap_power_words = false;     // a unit whose sense transformer is wired the other way
+    uint16_t forward_word = 0;         // not 0: what the forward word reads, whatever is being played
 
     bool on() const { return state != State::NotTx; }
 
@@ -151,7 +152,7 @@ struct FakeHl2 {
         const float volts = state == State::PttTx ? hypotf(last.i, last.q) / 32767.0f : 0.0f;  // of full output
         const uint16_t forward = static_cast<uint16_t>(lroundf(3383.0f * volts));
         const uint16_t reverse = static_cast<uint16_t>(lroundf(3383.0f * volts * gamma));
-        t.forward_code = swap_power_words ? reverse : forward;
+        t.forward_code = forward_word ? forward_word : swap_power_words ? reverse : forward;
         t.reverse_code = swap_power_words ? forward : reverse;
         return t;
     }
@@ -471,8 +472,26 @@ void test_radio_refuses()
     const int64_t at = hot.hl2.now;
     hot.run_until_idle();
     expect(hot.tx.report.fault == Hl2TxFault::Temperature && !hot.tx.swr_latched && hot.hl2.off_at.size() == 1 &&
-               hot.hl2.off_at[0] < at + ticks_of_ms(100),
-           "and one that warms past the limit mid-transmission is wound down within 100 ms");
+               hot.hl2.off_at[0] > at + ticks_of_ms(kHl2TxTemperatureTripMs) && hot.hl2.off_at[0] < at + ticks_of_ms(200),
+           "and one that reads over the limit for 100 ms mid-transmission is wound down, off the air within 200 ms");
+
+    // What this unit's words read in the first packets after it is keyed: 250 C and 5 W, with nothing yet played.
+    Bench glitch;
+    hl2_tx_begin(&glitch.tx, ft8_at(ticks_of_ms(500)), glitch.hl2.telemetry(), 0);
+    while (glitch.keyed_packets == 0) {
+        glitch.run(kPacket);
+    }
+    glitch.hl2.temperature_c = 250.0f;
+    glitch.hl2.forward_word = 3392;
+    glitch.run(ticks_of_ms(12));
+    glitch.hl2.temperature_c = 35.0f;
+    glitch.hl2.forward_word = 0;
+    glitch.run_until_idle();
+    const Hl2TxReport& g = glitch.tx.report;
+    expect(g.fault == Hl2TxFault::None && g.tone_samples == 79u * 7680u,
+           "readings of 250 C and 5 W in the first 12 ms after keying end nothing: the transmission is whole");
+    expect(g.hot_packets >= 4 && g.hot_packets <= 6 && g.max_temperature_c < 36.0f && g.forward_code < 3392,
+           "they are counted, and are not the report's temperature or its power");
 
     Bench unknown;
     Hl2Telemetry none{};
