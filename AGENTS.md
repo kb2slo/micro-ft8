@@ -232,6 +232,21 @@ the only place every agent and every person can see them — see "Memory lives i
   "fixes" it back. What binds station policy is the control operator's licence and award rules such as
   ARRL's contemporaneous initiation, not WSJT-X.
 
+- **For the HL2, the gateware decides the wire and Quisk is the reference client; station policy is ours.**
+  What the radio does with a register or a status word is the gateware's source (`softerhardware/Hermes-Lite2`,
+  cited per field in [hl2.md](docs/architecture/hl2.md), **Facts**). How a client drives it, and everything
+  about the N2ADR filter board (the sense of a filter bit, the power meter's calibration, the level its
+  amplifier is run at), is Quisk's (`jimahlstrom/quisk`: `hermes/quisk_hardware.py`, `hermes/quisk_widgets.py`,
+  `quisk_conf_defaults.py`), whose author designed that board, with his page for it
+  (`james.ahlstrom.name/hl2filter`). Before inventing a conversion, a default, a sequence or the sense of a
+  bit, read what Quisk does and cite the file and the commit read; differ only by a decision recorded in
+  `hl2.md`, so nobody "fixes" it back. Our own reading of a schematic or a netlist does not outrank the
+  designer's client: where the two disagree, say so and settle it on the bench. Where Quisk is silent or looks
+  wrong, a second open client (Thetis, linHPSDR) breaks the tie. **Station policy** (what ends a transmission,
+  the power levels offered, a latch, what is refused) is ours: Quisk has an operator watching it and stops for
+  almost nothing. All three clients are GPL: read and cited, never copied or translated (**Credit what we use,
+  and never copy GPL code**).
+
 - **Prose is authoritative; a diagram is derived.** Never let a fact live only in a diagram. Agents read
   the prose and may not reconstruct a constraint that exists only as an arrow, and a diagram that is the sole
   source of something goes stale without anyone noticing. Where a diagram earns its place, write it as
