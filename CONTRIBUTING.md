@@ -88,9 +88,11 @@ the gap takes `--allow-skip <check>`, and the result is still reported as not ve
 ## Field checks
 
 Some things only the hardware can show: USB audio and CAT, TX timing, the sidekick link, WiFi. A change
-that touches one adds a numbered check to **Pending** in [docs/TEST_PLAN.md](docs/TEST_PLAN.md). If you
-have a PoE-P4, a QMX and a sidekick, run it and put each step's result in the pull request, with the
-build it ran on. Without the hardware, start with work a host test proves: the logic in `components/`,
+that touches one gives its check in the pull request, as numbered steps with what each should show. If you
+have a PoE-P4, a QMX and a sidekick, run it and put each step's result there, with the build it ran on. A
+check that an evening's operating would not run and show (setup, a reset, an update, a fault that has to be
+provoked) is also a row in **Pending** in [docs/TEST_PLAN.md](docs/TEST_PLAN.md), holding the steps still
+owed. Without the hardware, start with work a host test proves: the logic in `components/`,
 the web app's tested functions, the docs.
 
 ## Working with an AI agent
