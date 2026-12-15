@@ -29,7 +29,9 @@ when any of its requests fails or the page throws. Run it with no other client o
 
 The bar is none failed ([sidekick.md](../../docs/architecture/sidekick.md), **Tasks and cores**, a full server
 closes only a quiet connection). On 2026-12-12 (sidekick `3c358f7`, from a laptop on the same WiFi) 10 of 10
-failed: each lost one to four scripts to `ERR_CONNECTION_RESET` and the page never started.
+failed: each lost one to four scripts to `ERR_CONNECTION_RESET` and the page never started. With the change
+(`7afe963`, the same day) 0 of 20 failed beside 2 open pages, the slowest load 6,690 ms, a connection's first
+try dropped while the listen queue was full, and retried; and 0 of 20 beside 3, the slowest 3,412 ms.
 
 ## A slow client
 
