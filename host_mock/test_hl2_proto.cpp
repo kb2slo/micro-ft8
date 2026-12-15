@@ -124,12 +124,16 @@ static void test_control_packet()
 
     expect(hl2_config_register(Hl2RxRate::Rate48k, 4, &cfg) && cfg.value == ((3u << 3) | (1u << 2)),
            "four receivers: last receiver 3, duplex");
-    expect(hl2_n2adr_receive_filters(7074000) == 0x04, "40 m: the 60/40 m low-pass, the high-pass left in line");
-    expect(hl2_n2adr_receive_filters(14074000) == 0x08 && hl2_n2adr_receive_filters(28074000) == 0x20,
-           "20 m and 10 m: their low-passes, the high-pass in line");
-    expect(hl2_n2adr_receive_filters(3573000) == 0x02 && hl2_n2adr_receive_filters(5357000) == 0x04,
+    // b6 puts the receive high-pass in line: Quisk's own table for the board, 0x42 0x44 0x44 0x48 0x48 0x50 0x50
+    // 0x60 0x60 from 80 m to 10 m and 0x01 on 160 m (Hermes_BandDict).
+    expect(hl2_n2adr_receive_filters(7074000) == 0x44, "40 m: the 60/40 m low-pass, and b6 for the high-pass");
+    expect(hl2_n2adr_receive_filters(14074000) == 0x48 && hl2_n2adr_receive_filters(28074000) == 0x60 &&
+               hl2_n2adr_receive_filters(10136000) == 0x48 && hl2_n2adr_receive_filters(18100000) == 0x50 &&
+               hl2_n2adr_receive_filters(21074000) == 0x50 && hl2_n2adr_receive_filters(24915000) == 0x60,
+           "30 m to 10 m: their low-passes, the high-pass in line");
+    expect(hl2_n2adr_receive_filters(3573000) == 0x42 && hl2_n2adr_receive_filters(5357000) == 0x44,
            "80 m and 60 m: their low-passes, the high-pass in line (it passes them)");
-    expect(hl2_n2adr_receive_filters(1840000) == 0x41, "160 m: its low-pass, and b6 to bypass the high-pass");
+    expect(hl2_n2adr_receive_filters(1840000) == 0x01, "160 m: its low-pass alone, the high-pass out of line: it would cost 17 dB there");
     expect(hl2_config_register(Hl2RxRate::Rate48k, 1, &cfg, 0x41) && ((cfg.value >> 17) & 0x7F) == 0x41 &&
                !(cfg.value & (1u << 16)),
            "the filter byte lands in [23:17], clear of PA enable [16]");
