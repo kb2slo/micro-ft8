@@ -9,10 +9,11 @@
 // gateware 74.2. Written from the gateware's behaviour (softerhardware/Hermes-Lite2, cited per field) and the
 // openHPSDR documents; no client's code was copied.
 //
-// RECEIVE ONLY (S1). This header can build discovery, start, stop, and writes to the receive registers, and
-// nothing that keys the radio: every downstream frame has MOX clear and zero transmit samples, and
-// hl2_encode_control_packet() refuses every other register, and the PA-enable bit of register 0x00. Transmit is
-// S2's, under docs/roadmap/hl2-support.md, Safety.
+// TWO ENCODERS, ONE THAT CANNOT KEY. hl2_encode_control_packet() builds what receive sends: MOX clear, zero
+// transmit samples, and only the receive registers. hl2_encode_tx_packet() is the only thing here that can set
+// MOX, and only together with a full packet of samples; it also takes the transmit registers. Neither will
+// encode what would take away one of the gateware's own protections (docs/architecture/hl2.md, Safety): a PTT
+// hang of 31, register 0x39 (the watchdog switch), or a bit of register 0x00 this header does not name.
 //
 // Every multi-byte field on the wire is big-endian.
 // ============================================================================
@@ -95,10 +96,49 @@ bool hl2_nco_register(int receiver, uint32_t hz, Hl2Register* out);
 bool hl2_lna_register(int gain_db, Hl2Register* out);
 
 // A 1032-byte EP2 packet carrying two register writes, MOX clear and zero transmit samples. Returns its length, or
-// 0 if cap is too small or either register is not one of the receive registers above (or sets register 0x00's
-// PA-enable bit [16]).
+// 0 if cap is too small or either register is not one of the receive registers above, or is register 0x00 with a
+// bit hl2_config_register() does not make: [16] is the PA's EER mode, and [11] hands the fan's pin to band volts,
+// which takes the gateware's over-temperature cut-out with it (control.v:600-645).
 size_t hl2_encode_control_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
                                  uint8_t* out, size_t cap);
+
+// ---- Downstream: transmit --------------------------------------------------------------------------------------
+
+constexpr int HL2_TX_SAMPLES_PER_PACKET = 126;  // 63 a frame, each 16-bit L, R, I, Q (dsopenhpsdr1.v:327-370)
+constexpr int HL2_TX_DRIVE_STEPS = 16;          // the AD9866's transmit gain: step 15 is full, each step down 0.5 dB
+constexpr int HL2_TX_HANG_NEVER = 31;           // "saturated": PTT then drops only on command (radio.v:938)
+
+// Register 0x01: the transmit NCO, in hertz (radio.v:254). False above 38.4 MHz.
+bool hl2_tx_nco_register(uint32_t hz, Hl2Register* out);
+
+// Register 0x09 with the PA on [19] and the drive step in [31:28] (control.v:211-214, ad9866ctrl.v:134), and
+// nothing else: no VNA mode [23], no tune request [20], the T/R relay left to the gateware [18]. With the PA on,
+// the board's RF switch stays on the PA's path in receive as well (control.v:365), as it does for every client
+// that transmits. False for a step outside 0..15.
+bool hl2_tx_drive_register(int step, Hl2Register* out);
+
+// Register 0x17: how many milliseconds of samples the HL2 gathers before it starts playing them [6:0], and how
+// long it stays keyed once they run out [12:8] (radio.v:954-956, :1001, :1037). Both outlast a client, so a
+// station that transmits writes its own. False for a latency outside 1..127 or a hang outside 1..30: 31 is
+// HL2_TX_HANG_NEVER, which would leave the radio keyed when our samples stop.
+bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out);
+
+// The N2ADR low-pass bit (as in hl2_n2adr_receive_filters()) for a transmission occupying low_hz..high_hz, or 0
+// when no one filter covers it: every low-pass is built for the bands it is named for, so a signal below them
+// leaves its second harmonic inside the passband and one above them is cut off. 160 m 1.8-2.0 MHz, 80 m 3.5-4.0,
+// 60/40 m 5.25-7.3, 30/20 m 10.1-14.35, 17/15 m 18.068-21.45, 12/10 m 24.89-29.7. A filter, not a licence: where
+// in a band one may transmit is the operator's to know.
+uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz);
+
+// A 1032-byte EP2 packet carrying two register writes and, when iq is not null, HL2_TX_SAMPLES_PER_PACKET
+// transmit samples (I then Q, 16-bit) with MOX set in both frames. With iq null it is hl2_encode_control_packet()
+// with the transmit registers allowed: MOX clear, samples zero. There is no keying without samples: the HL2 only
+// takes a frame's samples when its MOX is set, and stays keyed only while samples arrive (dsopenhpsdr1.v:351-370,
+// radio.v:1030-1047), so a packet of zeros with MOX set is how a transmission is led in and tailed off.
+// Returns the length, or 0 if cap is too small or a register is neither a receive register nor one made by the
+// three functions above (register 0x09 with any other bit, register 0x17 with a hang of 31, register 0x39).
+size_t hl2_encode_tx_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
+                            const int16_t* iq, uint8_t* out, size_t cap);
 
 // ---- Upstream: receive packets ---------------------------------------------------------------------------------
 
@@ -116,8 +156,10 @@ struct Hl2Telemetry {
     bool ptt;                  // from every status word
     bool adc_clipped;          // address 0, C1[0]: the ADC clipped in the last interval
     bool tx_inhibited;         // address 0, C1[1] clear
-    bool tx_fifo_recovery;     // address 0, C3[7] (fifos.v:116)
-    uint8_t tx_fifo_count;     // address 0, C3[6:0]
+    bool tx_fifo_recovery;     // address 0, C3[7]: the transmit FIFO ran empty or overflowed between two samples.
+                               // Set whenever nothing is being sent, so it means something only while keyed
+                               // (fifos.v:95-116)
+    uint8_t tx_fifo_count;     // address 0, C3[6:0]: samples waiting, in units of 32 (hl2_tx_fifo_samples())
     uint8_t gateware_major;    // address 0, C4
     uint16_t temperature_code; // address 1
     uint16_t forward_code;
@@ -143,6 +185,18 @@ bool hl2_parse_rx_packet(const uint8_t* data, size_t len, int receivers, Hl2RxPa
 
 // Folds one status word into telemetry. A command response changes nothing but ptt.
 void hl2_apply_status(const Hl2Status& status, Hl2Telemetry* telemetry);
+
+// Samples waiting in the transmit FIFO, of the 4,096 it holds (85 ms): the count is its top seven bits.
+int hl2_tx_fifo_samples(const Hl2Telemetry& telemetry);
+
+// Watts from a forward or reverse power code: the detector reads volts, so power goes as the code squared, through
+// the one point Quisk's table for the N2ADR board gives, code 3,383 at 5.0 W (docs/architecture/hl2.md, Facts).
+// Not calibrated on this unit: good for a ratio, and for telling milliwatts from watts.
+float hl2_power_watts(uint16_t code);
+
+// The standing-wave ratio from the two power codes, whichever way round the sense transformer is wired: the larger
+// is taken as forward. 1.0 for no reverse reading; capped at 99.9, which is also the answer for no forward one.
+float hl2_swr(uint16_t code_a, uint16_t code_b);
 
 // ---- Sequence gaps (docs/roadmap/hl2-support.md, Receive) ----------------------------------------------------------------------------
 

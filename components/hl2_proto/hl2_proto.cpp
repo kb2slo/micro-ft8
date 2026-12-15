@@ -1,5 +1,6 @@
 // hl2_proto.cpp — the HL2's Protocol 1 wire format (hl2_proto.h).
 
+#include <cmath>
 #include <cstring>
 
 #include "hl2_proto.h"
@@ -16,12 +17,22 @@ constexpr uint8_t kEndpointUpstream = 0x06;
 constexpr size_t kFrameHeaderLen = 8;  // 7F 7F 7F C0 C1 C2 C3 C4
 constexpr size_t kFrameSampleBytes = HL2_FRAME_LEN - kFrameHeaderLen;
 constexpr uint32_t kMaxNcoHz = 38400000;
-constexpr uint32_t kPaEnableBit = 1u << 16;
+// Register 0x00 as hl2_config_register() makes it: rate, the N2ADR byte, the last receiver, duplex.
+constexpr uint32_t kConfigBits = (3u << 24) | (0x7Fu << 17) | (0xFu << 3) | (1u << 2);
+// Register 0x09 as hl2_tx_drive_register() makes it: the drive step, and the PA on.
+constexpr uint32_t kDriveBits = 0xFu << 28;
+constexpr uint32_t kPaOnBit = 1u << 19;
 
 constexpr uint8_t kRegConfig = 0x00;
 constexpr uint8_t kRegNcoFirst = 0x02;
 constexpr uint8_t kRegNcoLast = kRegNcoFirst + HL2_MAX_RECEIVERS - 1;
 constexpr uint8_t kRegLna = 0x0a;
+constexpr uint8_t kRegTxNco = 0x01;
+constexpr uint8_t kRegDrive = 0x09;
+constexpr uint8_t kRegTxBuffer = 0x17;
+constexpr float kPowerRefCode = 3383.0f;  // Quisk's HL2FilterE3: this code is
+constexpr float kPowerRefWatts = 5.0f;    // this many watts
+constexpr float kSwrMax = 99.9f;
 
 uint16_t be16(const uint8_t* p)
 {
@@ -51,11 +62,11 @@ int32_t be24_signed(const uint8_t* p)
     return static_cast<int32_t>(v);
 }
 
-// The receive registers are the only writes S1 can make (hl2_proto.h, RECEIVE ONLY).
+// The receive registers: all hl2_encode_control_packet() will write.
 bool is_receive_register(const Hl2Register& r)
 {
     if (r.address == kRegConfig) {
-        return (r.value & kPaEnableBit) == 0;
+        return (r.value & ~kConfigBits) == 0;
     }
     if (r.address >= kRegNcoFirst && r.address <= kRegNcoLast) {
         return r.value <= kMaxNcoHz;
@@ -63,14 +74,60 @@ bool is_receive_register(const Hl2Register& r)
     return r.address == kRegLna;
 }
 
-void put_frame(uint8_t* frame, const Hl2Register& r)
+// What hl2_encode_tx_packet() will write: those, and the transmit registers as this file makes them.
+bool is_transmit_register(const Hl2Register& r)
+{
+    switch (r.address) {
+        case kRegTxNco:
+            return r.value <= kMaxNcoHz;
+        case kRegDrive:
+            return (r.value & ~kDriveBits) == kPaOnBit;
+        case kRegTxBuffer: {
+            const uint32_t latency = r.value & 0x7Fu;
+            const uint32_t hang = (r.value >> 8) & 0x1Fu;
+            return (r.value & ~0x1F7Fu) == 0 && latency >= 1 && hang >= 1 && hang != HL2_TX_HANG_NEVER;
+        }
+        default:
+            return is_receive_register(r);
+    }
+}
+
+void put_be16(uint8_t* p, int16_t v)
+{
+    p[0] = static_cast<uint8_t>(static_cast<uint16_t>(v) >> 8);
+    p[1] = static_cast<uint8_t>(v);
+}
+
+// One frame: a register write, and either no samples with MOX (C0[0]) clear, or 63 of them with it set.
+void put_frame(uint8_t* frame, const Hl2Register& r, const int16_t* iq)
 {
     frame[0] = 0x7F;
     frame[1] = 0x7F;
     frame[2] = 0x7F;
-    frame[3] = static_cast<uint8_t>((r.address & 0x3F) << 1);  // C0[0], MOX, stays clear
+    frame[3] = static_cast<uint8_t>(((r.address & 0x3F) << 1) | (iq ? 1 : 0));
     put_be32(frame + 4, r.value);
-    memset(frame + kFrameHeaderLen, 0, kFrameSampleBytes);   // L/R and transmit I/Q all zero
+    memset(frame + kFrameHeaderLen, 0, kFrameSampleBytes);  // L and R stay zero: the HL2 has no audio codec
+    if (!iq) {
+        return;
+    }
+    for (int k = 0; k < HL2_TX_SAMPLES_PER_PACKET / 2; ++k) {
+        uint8_t* sample = frame + kFrameHeaderLen + 8 * k;
+        put_be16(sample + 4, iq[2 * k]);
+        put_be16(sample + 6, iq[2 * k + 1]);
+    }
+}
+
+size_t encode_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second, const int16_t* iq,
+                     uint8_t* out)
+{
+    out[0] = kMagic0;
+    out[1] = kMagic1;
+    out[2] = kTypeData;
+    out[3] = kEndpointDownstream;
+    put_be32(out + 4, sequence);
+    put_frame(out + 8, first, iq);
+    put_frame(out + 8 + HL2_FRAME_LEN, second, iq ? iq + HL2_TX_SAMPLES_PER_PACKET : nullptr);
+    return HL2_PACKET_LEN;
 }
 
 size_t encode_start_stop(uint8_t command, uint8_t* out, size_t cap)
@@ -201,14 +258,71 @@ size_t hl2_encode_control_packet(uint32_t sequence, const Hl2Register& first, co
     if (cap < HL2_PACKET_LEN || !is_receive_register(first) || !is_receive_register(second)) {
         return 0;
     }
-    out[0] = kMagic0;
-    out[1] = kMagic1;
-    out[2] = kTypeData;
-    out[3] = kEndpointDownstream;
-    put_be32(out + 4, sequence);
-    put_frame(out + 8, first);
-    put_frame(out + 8 + HL2_FRAME_LEN, second);
-    return HL2_PACKET_LEN;
+    return encode_packet(sequence, first, second, nullptr, out);
+}
+
+bool hl2_tx_nco_register(uint32_t hz, Hl2Register* out)
+{
+    if (hz > kMaxNcoHz) {
+        return false;
+    }
+    out->address = kRegTxNco;
+    out->value = hz;
+    return true;
+}
+
+bool hl2_tx_drive_register(int step, Hl2Register* out)
+{
+    if (step < 0 || step >= HL2_TX_DRIVE_STEPS) {
+        return false;
+    }
+    out->address = kRegDrive;
+    out->value = (static_cast<uint32_t>(step) << 28) | kPaOnBit;
+    return true;
+}
+
+bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out)
+{
+    if (latency_ms < 1 || latency_ms > 127 || hang_ms < 1 || hang_ms >= HL2_TX_HANG_NEVER) {
+        return false;
+    }
+    out->address = kRegTxBuffer;
+    out->value = (static_cast<uint32_t>(hang_ms) << 8) | static_cast<uint32_t>(latency_ms);
+    return true;
+}
+
+uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz)
+{
+    struct Filter {
+        uint32_t low_hz;
+        uint32_t high_hz;
+    };
+    static const Filter kFilters[] = {
+        {1800000, 2000000},    // b0: 160 m
+        {3500000, 4000000},    // b1: 80 m
+        {5250000, 7300000},    // b2: 60 and 40 m
+        {10100000, 14350000},  // b3: 30 and 20 m
+        {18068000, 21450000},  // b4: 17 and 15 m
+        {24890000, 29700000},  // b5: 12 and 10 m
+    };
+    if (low_hz > high_hz) {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof kFilters / sizeof kFilters[0]; ++i) {
+        if (low_hz >= kFilters[i].low_hz && high_hz <= kFilters[i].high_hz) {
+            return static_cast<uint8_t>(1u << i);
+        }
+    }
+    return 0;
+}
+
+size_t hl2_encode_tx_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
+                            const int16_t* iq, uint8_t* out, size_t cap)
+{
+    if (cap < HL2_PACKET_LEN || !is_transmit_register(first) || !is_transmit_register(second)) {
+        return 0;
+    }
+    return encode_packet(sequence, first, second, iq, out);
 }
 
 int hl2_samples_per_frame(int receivers)
@@ -283,6 +397,32 @@ void hl2_apply_status(const Hl2Status& s, Hl2Telemetry* t)
         default:  // address 3 carries a debug word, unused on an HL2 (control.v:475)
             break;
     }
+}
+
+int hl2_tx_fifo_samples(const Hl2Telemetry& t)
+{
+    return t.tx_fifo_count * 32;
+}
+
+float hl2_power_watts(uint16_t code)
+{
+    const float ratio = static_cast<float>(code) / kPowerRefCode;
+    return kPowerRefWatts * ratio * ratio;
+}
+
+float hl2_swr(uint16_t code_a, uint16_t code_b)
+{
+    const float forward = static_cast<float>(code_a > code_b ? code_a : code_b);
+    const float reverse = static_cast<float>(code_a > code_b ? code_b : code_a);
+    if (forward <= 0.0f) {
+        return kSwrMax;
+    }
+    // The codes are detector volts, so their ratio is the reflection coefficient itself: sqrt(Prev / Pfwd).
+    const float gamma = reverse / forward;
+    if (gamma >= 1.0f) {
+        return kSwrMax;
+    }
+    return fminf((1.0f + gamma) / (1.0f - gamma), kSwrMax);
 }
 
 uint32_t hl2_sequence_note(Hl2SequenceTracker* t, uint32_t sequence)
