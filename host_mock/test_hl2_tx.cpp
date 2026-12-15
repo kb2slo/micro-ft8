@@ -84,6 +84,8 @@ struct FakeHl2 {
     bool swap_power_words = false;     // a unit whose sense transformer is wired the other way
     uint16_t forward_word = 0;         // not 0: what the forward word reads, whatever is being played
     float full_scale_watts = 5.0f;     // what this unit puts out for full-scale samples, on this band
+    float droop = 0.0f;                // how much less of that, as a share, the smallest samples get: the gain
+                                       // of a class-AB amplifier rises with its drive
     float amps_per_root_watt = 0.5f;   // PA current, as a class-AB amplifier draws it: with output volts
 
     bool on() const { return state != State::NotTx; }
@@ -167,7 +169,7 @@ struct FakeHl2 {
         t.tx_inhibited = inhibit;
         t.temperature_code = temperature_code(temperature_c);
         const float volts = state == State::PttTx ? hypotf(last.i, last.q) / 32767.0f : 0.0f;  // of full output
-        const float watts = full_scale_watts * volts * volts;
+        const float watts = full_scale_watts * (1.0f - droop * (1.0f - volts)) * volts * volts;
         const uint16_t forward = power_code(watts);
         const uint16_t reverse = power_code(watts * gamma * gamma);
         t.bias_code = static_cast<uint16_t>(lroundf(amps_per_root_watt * sqrtf(watts) / hl2_pa_current_a(1.0f)));
@@ -563,21 +565,15 @@ void test_radio_refuses()
     }
 }
 
-// The output asked for is this transmission's alone (docs/architecture/hl2.md, Transmit): the samples' amplitude,
-// power as its square under the HL2's full 5 W.
+// A level is this transmission's alone (docs/architecture/hl2.md, Transmit): the samples' amplitude.
 void test_levels()
 {
-    expect(hl2_tx_amplitude(kHl2TxFullMilliwatts) == 1.0f && hl2_tx_amplitude(9000) == 1.0f, "full output is full scale, and no more");
-    expect(hl2_tx_amplitude(0) == 0.0f && hl2_tx_amplitude(-5) == 0.0f, "no output is none");
-    expect(fabsf(hl2_tx_amplitude(1250) - 0.5f) < 1e-6f && fabsf(hl2_tx_amplitude(2) - 0.02f) < 1e-6f,
-           "a quarter of the power is half the amplitude: 2 mW is 2% of full scale");
-
     Bench b;
     b.hl2.gamma = 0.2f;
     float last_w = 0.0f;
-    for (int milliwatts : {500, 2000, 100}) {  // one after another on one session: up, then down
+    for (float watts : {0.5f, 2.0f, 0.1f}) {  // one after another on one session: up, then down
         Hl2TxRequest r = ft8_at(b.hl2.now + ticks_of_ms(500));
-        r.amplitude = hl2_tx_amplitude(milliwatts);
+        r.amplitude = sqrtf(watts / 5.0f);
         expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a level arms");
         const size_t before = b.hl2.played.size();
         b.run_until_idle();
@@ -587,12 +583,129 @@ void test_levels()
         }
         expect(abs(peak - lrintf(r.amplitude * 32767.0f)) <= 1, "the samples peak at that level's amplitude");
         float w = 0.0f, swr = 0.0f;
-        expect(b.tx.report.fault == Hl2TxFault::None && hl2_tx_power_swr(&b.tx, &w, &swr) &&
-                   fabsf(w - milliwatts / 1000.0f) < 0.02f * milliwatts / 1000.0f + 0.002f,
+        expect(b.tx.report.fault == Hl2TxFault::None && hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(w - watts) < 0.02f * watts + 0.002f,
                "and the HL2 reads that power forward");
         expect(w != last_w, "each transmission is at its own level, not the last one's");
         last_w = w;
     }
+}
+
+// One transmission at the level kept for this band, and what it teaches the next. Returns the watts it read.
+float transmit_at(Bench* b, Hl2TxLevels* levels, int band, int milliwatts, Hl2TxLevelRead* read = nullptr, float* sent_at = nullptr)
+{
+    Hl2TxRequest r = ft8_at(b->hl2.now + ticks_of_ms(500));
+    r.amplitude = hl2_tx_level_amplitude(levels, band, milliwatts);
+    if (sent_at) {
+        *sent_at = r.amplitude;
+    }
+    if (hl2_tx_begin(&b->tx, r, b->hl2.telemetry(), us_of(b->hl2.now)) != Hl2TxFault::None) {
+        return -1.0f;
+    }
+    b->run_until_idle();
+    const Hl2TxLevelRead got = hl2_tx_level_note(levels, band, milliwatts, r.amplitude, b->tx.report);
+    if (read) {
+        *read = got;
+    }
+    return hl2_power_watts(b->tx.report.forward_code);
+}
+
+// Output is held to the level asked for by the HL2's own forward reading (hl2_tx.h, Hl2TxLevels).
+void test_level_hold()
+{
+    const uint32_t dials[] = {1840000, 3573000, 5357000, 7074000, 10136000, 14074000, 18100000, 21074000, 24915000, 28074000};
+    bool in_order = true;
+    for (int k = 0; k < kHl2TxBands; ++k) {
+        in_order = in_order && hl2_tx_band(dials[k]) == k && hl2_tx_band(dials[k] + 3000) == k;
+    }
+    expect(in_order && hl2_tx_band(0) == 0 && hl2_tx_band(38000000) == kHl2TxBands - 1,
+           "each FT8 dial from 160 m to 10 m is its own band, and a frequency past either end is the end band");
+
+    Hl2TxLevels levels;
+    hl2_tx_levels_init(&levels);
+    expect(hl2_tx_level_amplitude(&levels, 5, 0) == 0.0f && hl2_tx_level_amplitude(&levels, 5, -3) == 0.0f &&
+               hl2_tx_level_amplitude(&levels, -1, 500) == 0.0f && hl2_tx_level_amplitude(&levels, kHl2TxBands, 500) == 0.0f,
+           "no level, or no such band, is no amplitude");
+    expect(fabsf(hl2_tx_level_amplitude(&levels, 5, 2000) - 0.5f) < 1e-6f,
+           "a band and level never read start from 8 W of full scale: 2 W is half the amplitude");
+
+    // This unit on 20 m: 7.2 W for full-scale samples, where the first build took 5.
+    Bench b;
+    b.hl2.full_scale_watts = 7.2f;
+    Hl2TxLevelRead read = Hl2TxLevelRead::NotRead;
+    const float first = transmit_at(&b, &levels, 5, 5000, &read);
+    expect(read == Hl2TxLevelRead::Held && first > 4.3f && first < 4.7f,
+           "the first transmission at 5 W reads under it, 4.5 W: it started from more full scale than the unit has");
+    const float second = transmit_at(&b, &levels, 5, 5000);
+    const float third = transmit_at(&b, &levels, 5, 5000);
+    expect(fabsf(second - 5.0f) < 0.1f && fabsf(third - 5.0f) < 0.1f, "the second is on it, 5.0 W where it used to read 7.2, and the third stays");
+
+    // The amplifier's gain rises with drive, so what one level learned is not right for another: each keeps its own.
+    b.hl2.droop = 0.35f;
+    const float low_first = transmit_at(&b, &levels, 5, 100);
+    expect(low_first < 0.1f && low_first > 0.04f, "a new level on the same band starts low again, not from the 5 W level's reading");
+    transmit_at(&b, &levels, 5, 100);
+    const float low_third = transmit_at(&b, &levels, 5, 100);
+    expect(fabsf(low_third - 0.1f) < 0.004f, "and is on 0.1 W by its third, on an amplifier with a third less gain down there");
+    b.hl2.droop = 0.0f;
+    expect(fabsf(transmit_at(&b, &levels, 5, 5000) - 5.0f) < 0.1f, "back at 5 W, the first transmission is on it: that level was kept");
+    const float other_band = transmit_at(&b, &levels, 3, 5000);
+    expect(other_band > 4.3f && other_band < 4.7f, "another band starts over");
+
+    // A band this unit is weak on: full scale is all there is.
+    Bench weak;
+    weak.hl2.full_scale_watts = 4.0f;
+    float sent_at = 0.0f;
+    transmit_at(&weak, &levels, 9, 5000);
+    const float most = transmit_at(&weak, &levels, 9, 5000, &read, &sent_at);
+    expect(sent_at == 1.0f && read == Hl2TxLevelRead::Held && fabsf(most - 4.0f) < 0.1f,
+           "asked for 5 W where full scale is 4, it sends full scale and no more, and reads 4 W");
+    expect(fabsf(transmit_at(&weak, &levels, 9, 1000) - 0.5f) < 0.03f && fabsf(transmit_at(&weak, &levels, 9, 1000) - 1.0f) < 0.03f,
+           "and 1 W there is held like any other level");
+
+    // A meter that reads a fifth of the truth: followed, the amplitude would more than double.
+    Bench dead;
+    dead.hl2.full_scale_watts = 1.4f;
+    transmit_at(&dead, &levels, 1, 1000, &read);
+    expect(read == Hl2TxLevelRead::ReadsLow, "a reading under 3 W of full scale is reported as reading low");
+    transmit_at(&dead, &levels, 1, 1000, &read, &sent_at);
+    expect(read == Hl2TxLevelRead::ReadsLow && fabsf(sent_at - sqrtf(1.0f / 3.0f)) < 1e-3f,
+           "and the amplitude stops where 3 W of full scale would give the level: it is not driven up after the meter");
+
+    // What ended on a fault, or was too short to read, teaches nothing.
+    Bench bad;
+    bad.hl2.full_scale_watts = 7.2f;
+    Hl2TxLevels fresh;
+    hl2_tx_levels_init(&fresh);
+    bad.hl2.gamma = 0.6f;
+    transmit_at(&bad, &fresh, 5, 2000, &read);
+    expect(read == Hl2TxLevelRead::NotRead && bad.tx.report.fault == Hl2TxFault::Swr &&
+               fabsf(hl2_tx_level_amplitude(&fresh, 5, 2000) - 0.5f) < 1e-6f,
+           "a transmission the SWR latch ended is not a reading of the level");
+    hl2_tx_clear_swr_latch(&bad.tx);
+    bad.hl2.gamma = 0.0f;
+    Hl2TxRequest r = ft8_at(bad.hl2.now + ticks_of_ms(500));
+    r.amplitude = hl2_tx_level_amplitude(&fresh, 5, 2000);
+    hl2_tx_begin(&bad.tx, r, bad.hl2.telemetry(), us_of(bad.hl2.now));
+    bad.run(ticks_of_ms(1000));
+    hl2_tx_stop(&bad.tx);
+    bad.run_until_idle();
+    expect(hl2_tx_level_note(&fresh, 5, 2000, r.amplitude, bad.tx.report) == Hl2TxLevelRead::NotRead &&
+               bad.tx.report.power_readings > 0 && bad.tx.report.power_readings < kHl2TxLevelMinReadings,
+           "nor is one stopped half a second into its tones: under a second of carrier");
+
+    // Eight levels a band are kept; a ninth takes the place of the oldest.
+    Hl2TxReport whole{};
+    whole.power_readings = 4000;
+    whole.forward_code = 2012.33f;  // 1.81 W
+    for (int k = 1; k <= kHl2TxLevelsKept + 1; ++k) {
+        hl2_tx_level_note(&fresh, 2, 100 * k, 0.5f, whole);  // 7.25 W of full scale
+    }
+    const float kept = sqrtf(900.0f / 7248.0f), forgotten = sqrtf(100.0f / 8000.0f);
+    expect(fabsf(hl2_tx_level_amplitude(&fresh, 2, 900) - kept) < 1e-3f && fabsf(hl2_tx_level_amplitude(&fresh, 2, 100) - forgotten) < 1e-6f &&
+               fabsf(hl2_tx_level_amplitude(&fresh, 2, 200) - sqrtf(200.0f / 7248.0f)) < 1e-3f,
+           "the ninth level is kept, the first is forgotten and starts over, the second is still there");
+    hl2_tx_levels_init(&fresh);
+    expect(fabsf(hl2_tx_level_amplitude(&fresh, 2, 900) - sqrtf(900.0f / 8000.0f)) < 1e-6f, "and a new stream forgets them all");
 }
 
 // What a transmission reports of its power is the mean over its steady carrier (hl2_tx.h, kHl2TxPowerSettleMs).
@@ -720,6 +833,7 @@ int main()
     test_swr_latch();
     test_radio_refuses();
     test_levels();
+    test_level_hold();
     test_power_report();
     test_stop();
     test_registers();

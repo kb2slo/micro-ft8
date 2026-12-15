@@ -59,9 +59,8 @@ constexpr int kHl2TxPowerSettleMs = 50;
 constexpr float kHl2TxMaxTemperatureC = 50.0f;
 constexpr int kHl2TxTemperatureTripMs = 100;
 // Output is set by the samples alone: the drive register stays at its top step and a level is the samples'
-// amplitude under full scale, which is this much on an N2ADR-filtered HL2 (hl2.md, Transmit).
+// amplitude under full scale, found from the HL2's own forward reading (Hl2TxLevels, below; hl2.md, Transmit).
 constexpr int kHl2TxDriveStep = HL2_TX_DRIVE_STEPS - 1;
-constexpr int kHl2TxFullMilliwatts = 5000;
 // The HL2's up-converter takes Q the other way round from I = cos, Q = sin (hl2.md, Facts), as its receiver sends it.
 constexpr bool kHl2TxNegateQ = true;
 
@@ -94,7 +93,7 @@ struct Hl2TxRequest {
     uint32_t samples_per_symbol;  // at 48 kHz
     float bt;                     // kGfskTxBtFt8 or kGfskTxBtFt4
     int64_t first_tone_us;        // when the first symbol starts on the air, on the caller's clock
-    float amplitude;              // of full scale, over 0 and at most 1: hl2_tx_amplitude()
+    float amplitude;              // of full scale, over 0 and at most 1: hl2_tx_level_amplitude()
 };
 
 // What one transmission did, for the log: kept until the next begins.
@@ -139,11 +138,6 @@ struct Hl2Tx {
 // Idle, the latch clear.
 void hl2_tx_init(Hl2Tx* tx);
 
-// The samples' amplitude, of full scale, for an output of `milliwatts`: power taken to go as its square, through
-// kHl2TxFullMilliwatts at full scale. 0 for none or less, 1 for full output or more. Nominal: the one unit
-// measured read 0.096 W asked for 0.1, 0.59 W asked for 0.5 and 7.2 W asked for 5 (hl2.md, Transmit).
-float hl2_tx_amplitude(int milliwatts);
-
 // Arms a transmission. None when armed; otherwise why not, and nothing is armed. The telemetry must already hold a
 // temperature: an HL2 that has not said how warm it is does not transmit.
 Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemetry& telemetry, int64_t now_us);
@@ -168,6 +162,56 @@ void hl2_tx_clear_swr_latch(Hl2Tx* tx);
 // the mean over its steady carrier. False before any reading, or with a forward one under
 // kHl2TxSwrMinForwardWatts.
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr);
+
+// ---- Output held to the level asked for (docs/architecture/hl2.md, Transmit) ----------------------------------------
+//
+// What full-scale samples put out differs from one HL2 to the next, from band to band, and with the level itself:
+// the one unit measured gave 4.8 W of full scale at its 0.1 W level and 7.9 W at 3 W, on 20 m. So a level is held
+// by the HL2's own forward reading: what a transmission read sets the amplitude of the next one on that band at
+// that level. Quisk leaves this to the operator, who turns each band's level down until a load shows 5 W.
+// Nothing here changes a transmission under way, and nothing is kept past a stream: an HL2 that streams again
+// may be another unit, or the same one on another supply.
+
+constexpr int kHl2TxBands = 10;       // 160, 80, 60, 40, 30, 20, 17, 15, 12 and 10 m: hl2_tx_band()
+constexpr int kHl2TxLevelsKept = 8;   // levels remembered a band; a ninth takes the place of the oldest
+// Where a band and level not yet read start from: more full-scale output than a unit is expected to have, so
+// the first transmission is under the level asked for, and the second on it.
+constexpr int kHl2TxFullStartMilliwatts = 8000;
+// The least full-scale output a reading is believed to show. One that says less is a meter reading low (a dead
+// detector, a filter board this calibration is not for) or a band this unit is weak on: the amplitude stops
+// rising here, which leaves the output under what was asked for if the reading is true.
+constexpr int kHl2TxFullLeastMilliwatts = 3000;
+// A transmission teaches the next only with this many power readings: a second of steady carrier.
+constexpr uint32_t kHl2TxLevelMinReadings = 380;
+
+struct Hl2TxLevels {
+    struct Kept {
+        uint16_t milliwatts;       // the level; 0: nothing kept here
+        uint16_t full_milliwatts;  // what full scale would read, as that level's last transmission read it
+    };
+    Kept kept[kHl2TxBands][kHl2TxLevelsKept];
+    uint8_t next[kHl2TxBands];     // where a level not yet kept goes
+};
+
+// Nothing read: every band and level starts from kHl2TxFullStartMilliwatts.
+void hl2_tx_levels_init(Hl2TxLevels* levels);
+
+// The band a frequency is taken as: 0 for 160 m up to kHl2TxBands - 1 for 10 m, the nearest for one between.
+int hl2_tx_band(uint32_t hz);
+
+// The samples' amplitude, of full scale, for `milliwatts` on `band`: power taken to go as its square, through
+// what full scale last read there at that level. 0 for no level or no such band; never over 1, which is all the
+// HL2 has when the level is more than it reads full scale as giving.
+float hl2_tx_level_amplitude(const Hl2TxLevels* levels, int band, int milliwatts);
+
+enum class Hl2TxLevelRead : uint8_t {
+    NotRead,   // nothing learned: it ended on a fault, or had under kHl2TxLevelMinReadings readings
+    Held,      // its reading is what the next transmission on this band at this level starts from
+    ReadsLow,  // it read under kHl2TxFullLeastMilliwatts of full scale: the next starts from that, and no higher
+};
+
+// What the transmission just ended, sent at `amplitude` for `milliwatts` on `band`, teaches the next.
+Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, float amplitude, const Hl2TxReport& report);
 
 // ---- The registers a station that transmits keeps writing ----------------------------------------------------------
 

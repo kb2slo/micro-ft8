@@ -35,6 +35,8 @@ constexpr int kTonesWide = 8;  // FT8's eight tones; FT4's four are taken as wid
 
 static SemaphoreHandle_t s_lock;
 static Hl2Tx s_tx;                    // under s_lock
+static Hl2TxLevels s_levels;          // under s_lock: what each band and level last read, this stream
+static int s_tx_band;                 // under s_lock: the band of the transmission begun last
 static Hl2Telemetry s_telemetry;      // under s_lock: as the HL2's task last saw it
 static bool s_begun;                  // under s_lock: a transmission was begun and not yet ended by end_tx()
 static const char* s_refusal;         // under s_lock: why the last begin was refused
@@ -76,28 +78,30 @@ const char* hud_reason(Hl2TxFault fault)
     return "HL2 fault";
 }
 
-void log_report(const Hl2TxReport& r)
+void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read)
 {
     // The means over the steady carrier (hl2_tx.h). Under the least forward power the ratio is not read: SWR 0.0.
     const float watts = hl2_power_watts(r.forward_code);
     const float swr = watts >= kHl2TxSwrMinForwardWatts ? hl2_swr(r.forward_code, r.reverse_code) : 0.0f;
-    static char line[320];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
+    static char line[384];  // the HL2's task alone writes it (hl2_radio_packet(), hl2_radio_stream())
     char hot[48] = "";
     if (r.hot_packets) {
         snprintf(hot, sizeof hot, " (%u packets read over %.0f C)", (unsigned)r.hot_packets, (double)kHl2TxMaxTemperatureC);
     }
+    const double drive_db = amplitude > 0.0f ? 20.0 * log10((double)amplitude) : 0.0;
     snprintf(line, sizeof line,
-             "HL2 tx %s, set to %d mW: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
-             "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s",
+             "HL2 tx %s, set to %d mW at %.1f dB: %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
+             "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s%s",
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : r.stopped ? "stopped early" : "whole",
-             s_tx_milliwatts.load(),
+             s_tx_milliwatts.load(), drive_db,
              (unsigned long)r.keyed_packets, (unsigned long)r.tone_samples, (long)(r.start_late_us / 1000),
              (unsigned long)(r.max_gap_us / 1000), (unsigned)(r.fifo_min == UINT16_MAX ? 0 : r.fifo_min),
              (unsigned)r.fifo_max, (double)r.forward_code, (double)r.reverse_code,
              r.power_words_swapped ? " (words swapped)" : "", (double)watts, (double)swr,
-             (double)hl2_pa_current_a(r.current_code), (double)r.max_temperature_c, hot);
+             (double)hl2_pa_current_a(r.current_code), (double)r.max_temperature_c, hot,
+             level_read == Hl2TxLevelRead::ReadsLow ? ", power reads low: drive held" : "");
     ESP_LOGI(TAG, "%s", line);
-    if (r.fault != Hl2TxFault::None || r.start_late_us >= 1000) {
+    if (r.fault != Hl2TxFault::None || r.start_late_us >= 1000 || level_read == Hl2TxLevelRead::ReadsLow) {
         debug_log_line(line);
     }
 }
@@ -162,9 +166,11 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
     const int64_t now_us = esp_timer_get_time();
     request.first_tone_us = now_us + static_cast<int64_t>(start_in_ms) * 1000;
     // The station's setting as it stands now, under this build's cap: this transmission's from start to end,
-    // whatever the setting is changed to meanwhile.
+    // whatever the setting is changed to meanwhile. Its amplitude is what the last transmission on this band at
+    // this level read it should be (hl2_tx.h, Hl2TxLevels).
     const int milliwatts = porta_p4_station_hl2_power_mw();
-    request.amplitude = hl2_tx_amplitude(milliwatts);
+    const int band = hl2_tx_band(static_cast<uint32_t>(low_hz));
+    request.amplitude = hl2_tx_level_amplitude(&s_levels, band, milliwatts);
     const Hl2TxFault fault = hl2_tx_begin(&s_tx, request, s_telemetry, now_us);
     if (fault != Hl2TxFault::None) {
         s_refusal = hud_reason(fault);
@@ -172,6 +178,7 @@ esp_err_t op_begin_cpfsk_tx(float base_hz, const uint8_t* symbols, size_t symbol
         return ESP_FAIL;
     }
     s_begun = true;
+    s_tx_band = band;
     s_tx_milliwatts.store(milliwatts);
     return ESP_OK;
 }
@@ -259,6 +266,7 @@ void hl2_radio_start(void)
         return;
     }
     hl2_tx_init(&s_tx);
+    hl2_tx_levels_init(&s_levels);
     radio_control_set_hl2_ops(&k_ops);
     char line[96];
     snprintf(line, sizeof line, "HL2 transmit is built in: %d mW at most", kHl2TxMaxMilliwatts);
@@ -287,6 +295,8 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
     }
     bool keyed = false, ended = false;
     Hl2TxReport report{};
+    float amplitude = 0.0f;
+    Hl2TxLevelRead level_read = Hl2TxLevelRead::NotRead;
     {
         Lock lock;
         s_telemetry = telemetry;
@@ -295,13 +305,15 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
         ended = before != Hl2TxState::Idle && s_tx.state == Hl2TxState::Idle;  // sent whole, or ended by a fault
         if (ended) {
             report = s_tx.report;
+            amplitude = s_tx.amplitude;
+            level_read = hl2_tx_level_note(&s_levels, s_tx_band, s_tx_milliwatts.load(), amplitude, report);
         }
     }
     if (!s_ready.load() && (telemetry.seen & 0x02) && telemetry.temperature_code != 0) {
         s_ready.store(true);
     }
     if (ended) {
-        log_report(report);
+        log_report(report, amplitude, level_read);
     }
     return keyed;
 }
@@ -313,6 +325,7 @@ void hl2_radio_stream(bool up)
     }
     bool ended = false;
     Hl2TxReport report{};
+    float amplitude = 0.0f;
     {
         Lock lock;
         s_ready.store(false);  // up: until this stream has reported a temperature (hl2_radio_packet())
@@ -321,10 +334,14 @@ void hl2_radio_stream(bool up)
             hl2_tx_stream_lost(&s_tx);
             ended = true;
             report = s_tx.report;
+            amplitude = s_tx.amplitude;
+        }
+        if (up) {
+            hl2_tx_levels_init(&s_levels);  // this stream's HL2 may be another unit, or on another supply
         }
     }
     if (ended) {
         ESP_LOGW(TAG, "HL2 stream stopped under a transmission");
-        log_report(report);
+        log_report(report, amplitude, Hl2TxLevelRead::NotRead);
     }
 }

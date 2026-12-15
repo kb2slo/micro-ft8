@@ -16,7 +16,8 @@ menu "micro-FT8"
         default 5000
         help
             The cap on the station's HL2 power setting (Settings, Radio & bands, Transmit power): a level over
-            this is refused, and one already saved is brought down to it. 5000 is the HL2's full 5 W. The
+            this is refused, and one already saved is brought down to it. 5000 is the 5 W the HL2's
+            amplifier is meant for; full-scale samples give more (docs/architecture/hl2.md, Transmit). The
             setting itself starts at about 2 mW, where the bench procedure starts, whatever this is.
 
 endmenu

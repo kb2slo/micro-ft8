@@ -180,14 +180,6 @@ void hl2_tx_init(Hl2Tx* tx)
     tx->state = Hl2TxState::Idle;
 }
 
-float hl2_tx_amplitude(int milliwatts)
-{
-    if (milliwatts <= 0) {
-        return 0.0f;
-    }
-    return milliwatts >= kHl2TxFullMilliwatts ? 1.0f : sqrtf(static_cast<float>(milliwatts) / kHl2TxFullMilliwatts);
-}
-
 Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemetry& telemetry, int64_t now_us)
 {
     if (tx->state != Hl2TxState::Idle) {
@@ -331,6 +323,61 @@ bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
     *watts = forward_watts;
     *swr = hl2_swr(tx->report.forward_code, tx->report.reverse_code);
     return true;
+}
+
+void hl2_tx_levels_init(Hl2TxLevels* levels)
+{
+    memset(levels, 0, sizeof *levels);
+}
+
+int hl2_tx_band(uint32_t hz)
+{
+    // Each edge is between two bands: 160 | 80 | 60 | 40 | 30 | 20 | 17 | 15 | 12 | 10 m.
+    static const uint32_t kEdges[kHl2TxBands - 1] = {2700000,  4500000,  6200000,  8600000, 12000000,
+                                                     16200000, 19600000, 23000000, 26500000};
+    int band = 0;
+    while (band < kHl2TxBands - 1 && hz >= kEdges[band]) {
+        ++band;
+    }
+    return band;
+}
+
+float hl2_tx_level_amplitude(const Hl2TxLevels* levels, int band, int milliwatts)
+{
+    if (band < 0 || band >= kHl2TxBands || milliwatts <= 0) {
+        return 0.0f;
+    }
+    int full = kHl2TxFullStartMilliwatts;
+    for (const Hl2TxLevels::Kept& kept : levels->kept[band]) {
+        if (kept.milliwatts == milliwatts) {
+            full = kept.full_milliwatts;
+        }
+    }
+    return milliwatts >= full ? 1.0f : sqrtf(static_cast<float>(milliwatts) / static_cast<float>(full));
+}
+
+Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, float amplitude, const Hl2TxReport& report)
+{
+    if (band < 0 || band >= kHl2TxBands || milliwatts <= 0 || milliwatts > UINT16_MAX || !(amplitude > 0.0f) ||
+        report.fault != Hl2TxFault::None || report.power_readings < kHl2TxLevelMinReadings) {
+        return Hl2TxLevelRead::NotRead;
+    }
+    const float read = 1000.0f * hl2_power_watts(report.forward_code) / (amplitude * amplitude);
+    const bool low = read < kHl2TxFullLeastMilliwatts;
+    const float full = low ? kHl2TxFullLeastMilliwatts : fminf(read, UINT16_MAX);
+    Hl2TxLevels::Kept* at = nullptr;
+    for (Hl2TxLevels::Kept& kept : levels->kept[band]) {
+        if (kept.milliwatts == milliwatts) {
+            at = &kept;
+        }
+    }
+    if (!at) {
+        at = &levels->kept[band][levels->next[band]];
+        levels->next[band] = static_cast<uint8_t>((levels->next[band] + 1) % kHl2TxLevelsKept);
+    }
+    at->milliwatts = static_cast<uint16_t>(milliwatts);
+    at->full_milliwatts = static_cast<uint16_t>(lrintf(full));
+    return low ? Hl2TxLevelRead::ReadsLow : Hl2TxLevelRead::Held;
 }
 
 void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second)
