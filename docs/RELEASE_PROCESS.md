@@ -166,6 +166,11 @@ a commit CI has not run green.
 says so on stdout). Then it prints the tag and commit and asks before pushing;
 `--yes` skips the prompt.
 
+**A release waits on the field checks that gate it** (maintainer, 2026-12-15). Work can reach `main` with
+bench checks still owed, as HL2 transmit did: [TEST_PLAN.md](TEST_PLAN.md), **Pending**, holds those rows under
+**Before the next release**, and each is run and closed, or moved out of that group by the maintainer, before
+the tag is cut. The script does not check this; the maintainer does, at the review.
+
 **An agent may cut a release, on the maintainer's word for that release** (maintainer, 2026-11-23), in two
 runs of the same script. `python3 tools/cut_release.py 3.0.0 --review` makes every check above, prints the
 tag, the commit and the note as the terminal prompt would, and creates nothing. `--approved-at <sha>`, the

@@ -5,8 +5,7 @@
 // which begins and stops transmissions through radio_control, and the HL2's task, which asks it for each
 // packet), the radio_control table, and the log line a transmission leaves.
 //
-// NOT PROVEN ON A RADIO. Everything this file reaches has only run on a host, against a model of the HL2. It is
-// compiled into every image and called in none unless CONFIG_HL2_TRANSMIT is set (poe_p4/main/Kconfig.projbuild).
+// Compiled into every image, and called in none built with CONFIG_HL2_TRANSMIT off (poe_p4/main/Kconfig.projbuild).
 
 #include <atomic>
 #include <cmath>
