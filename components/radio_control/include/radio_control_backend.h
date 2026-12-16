@@ -17,8 +17,9 @@ typedef struct {
     esp_err_t (*set_tone_hz)(float tone_hz);
     esp_err_t (*end_tx)(void);
     esp_err_t (*key_up)(void);         // stop RF but stay keyed; null = RX; is the only way
-    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz);  // a steady carrier until taken off: Tune,
-                                                                    // and the amplifier prime; null = no Tune
+    // A steady carrier until taken off: Tune, and the amplifier prime; null = no Tune. ESP_ERR_NOT_FINISHED
+    // from enable says nothing was keyed because the radio is still taking a band change, and to ask again.
+    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz);
     esp_err_t (*set_time)(int hour, int minute, int second);
     void (*reset_tx_power_swr)(void);
     void (*poll_tx_power_swr)(void);

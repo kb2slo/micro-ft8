@@ -142,15 +142,19 @@ esp_err_t take_tx_dial(int tx_dial_hz, int rx_dial_hz)
     if (!s_ready.load()) {
         return ESP_ERR_INVALID_STATE;
     }
-    // The receive filters in line are the ones chosen for the dial the transport has applied; a transmission
-    // planned against another would be checked against the wrong filter. A band change asked for while the last
-    // transmission was still playing out is applied only afterwards (hl2_transport_dial()), and refused here
-    // until it is.
     Hl2Register nco{};
-    if (tx_dial_hz <= 0 || static_cast<uint32_t>(rx_dial_hz) != hl2_transport_dial() ||
-        !hl2_tx_nco_register(static_cast<uint32_t>(tx_dial_hz), &nco)) {
+    if (tx_dial_hz <= 0 || !hl2_tx_nco_register(static_cast<uint32_t>(tx_dial_hz), &nco)) {
         s_refusal = "HL2 off the dial";
         return ESP_ERR_INVALID_STATE;
+    }
+    // The receive filters in line are the ones chosen for the dial the transport has applied; a transmission
+    // planned against another would be checked against the wrong filter. The stream applies a band change at
+    // its next packet, or once the last transmission has played out (hl2_transport_dial()), so one begun in the
+    // same pass of the main loop as the change is refused here until it is: not finished, which a caller that
+    // can wait asks again (the amplifier prime, radio_control_backend.h).
+    if (static_cast<uint32_t>(rx_dial_hz) != hl2_transport_dial()) {
+        s_refusal = "HL2 off the dial";
+        return ESP_ERR_NOT_FINISHED;
     }
     s_tx_dial_hz.store(static_cast<uint32_t>(tx_dial_hz));  // only ever one the transmit NCO can take
     return ESP_OK;

@@ -27,7 +27,9 @@ typedef enum {
     AMP_BAND_PRIME_ABORT_STALLED,
 } amp_band_prime_abort_reason_t;
 
-// The carrier: on, and off again. Neither waits on the radio beyond its own call.
+// The carrier: on, and off again. Neither waits on the radio beyond its own call. A key() that returns
+// ESP_ERR_NOT_FINISHED keyed nothing, the radio still taking the band change that asked for the prime: it is
+// asked again each tick, for a second at most.
 typedef struct {
     esp_err_t (*key)(void);    // radio_control_set_tune(true, ...)
     esp_err_t (*unkey)(void);  // radio_control_set_tune(false, ...): sent after a key that failed, too

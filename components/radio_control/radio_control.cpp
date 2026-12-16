@@ -181,7 +181,10 @@ esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz) {
     if (!ops || !ops->set_tune) return ESP_ERR_INVALID_STATE;
     if (enable && s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     if (enable) note_keyed(RADIO_KEYED_TUNE);
-    return ops->set_tune(enable, freq_hz, tone_hz);
+    const esp_err_t err = ops->set_tune(enable, freq_hz, tone_hz);
+    // Not yet on the band asked for: nothing was keyed (radio_control_backend.h), so nothing for the watchdog.
+    if (enable && err == ESP_ERR_NOT_FINISHED) note_keyed(RADIO_KEYED_NONE);
+    return err;
 }
 
 bool radio_control_has_tune(void) {

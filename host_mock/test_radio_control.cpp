@@ -29,6 +29,7 @@ static esp_err_t fake_begin_tx(int tx_dial, int, int rx_dial) { ++g_calls; g_tx_
 static esp_err_t fake_tone(float) { ++g_calls; return ESP_OK; }
 static esp_err_t fake_ok(void) { ++g_calls; return ESP_OK; }
 static esp_err_t fake_tune(bool, int, int) { ++g_calls; return ESP_OK; }
+static esp_err_t fake_tune_not_yet(bool enable, int, int) { ++g_calls; return enable ? ESP_ERR_NOT_FINISHED : ESP_OK; }
 static int g_power_offs = 0;
 static esp_err_t fake_power_off(void) { ++g_power_offs; return ESP_OK; }
 // What keys the radio and what un-keys it, counted apart for the hold (held()).
@@ -229,6 +230,11 @@ static void hl2_backend()
            "one with a carrier has, by the call every radio's Tune is, and the TX watchdog times it as Tune");
     expect(radio_control_set_tune(false, 0, 0) == ESP_OK && g_calls == 2 && radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
            "and takes it off the same way");
+    hl2.set_tune = fake_tune_not_yet;
+    expect(radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_NOT_FINISHED &&
+               radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
+           "a radio still changing band keyed nothing: its answer is passed on, and the TX watchdog times nothing");
+    hl2.set_tune = fake_tune;
 
     g_hl2_status = {true, true, "SWR protection", nullptr};
     expect(radio_control_tx_status(&status) && status.stopped && status.latched &&

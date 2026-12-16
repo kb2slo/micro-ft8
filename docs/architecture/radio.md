@@ -102,9 +102,12 @@ has a low-power carrier on the new band before the next transmission. The carrie
 * **An HL2:** its own carrier at the Transmit power setting and no more than 0.5 W ([hl2.md](hl2.md),
   **Transmit**, Tune), keyed ahead of its RF as a message is, by the Min TX delay or its own 60 ms. The pulse is
   held that much longer (`tune_start_to_rf_ms()`, `tx_timing.h`; 0 for a QMX, whose Tune mode keys and sequences
-  itself), so the amplifier has its 500 ms of RF either way. **Not run on a radio, and no amplifier has sensed
-  it:** whether 0.5 W, or the under-0.5 W a band's first carrier starts at, is enough for one to pick its band
-  is the bench's ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**).
+  itself), so the amplifier has its 500 ms of RF either way. Its stream makes a band change at its next packet,
+  after the main loop has asked for the prime, so the first ask finds it off the dial: the backend answers
+  `ESP_ERR_NOT_FINISHED`, nothing keyed, and the prime asks again each tick, for a second at most
+  (`kBandChangeWaitMs`, `amp_band_prime.cpp`). **No amplifier has sensed it:** whether 0.5 W, or the
+  under-0.5 W a band's first carrier starts at, is enough for one to pick its band is the bench's
+  ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**).
 
 It never keys on
 its own at boot, at reconnect, on a same-band frequency edit or on a pushed radio state. **A band set while the

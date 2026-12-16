@@ -3,6 +3,9 @@
 #include <atomic>
 
 static constexpr int64_t kStallMs = 1000;
+// How long a radio still taking the band change is asked again before the prime gives up: an HL2 holds a
+// change of band back until the last transmission's RF is down, 200 ms (docs/architecture/hl2.md, Safety).
+static constexpr int64_t kBandChangeWaitMs = 1000;
 
 enum class Phase {
     Idle,
@@ -21,6 +24,7 @@ struct Prime {
     Phase phase;
     int64_t next_at;
     int64_t last_now;
+    int64_t key_from;  // the first tick that asked for the carrier
     bool aborted;
     amp_band_prime_abort_reason_t abort_reason;
 };
@@ -123,6 +127,7 @@ void amp_band_prime_tick(int64_t now_ms)
         s.user = pending.user;
         s.phase = Phase::Key;
         s.last_now = now_ms;
+        s.key_from = now_ms;
         pending_state.store(0);
         if (cancel_requested.load()) {
             s.aborted = true;
@@ -152,8 +157,12 @@ void amp_band_prime_tick(int64_t now_ms)
     switch (s.phase) {
         case Phase::Idle:
             return;
-        case Phase::Key:
-            if (s.io->key() != ESP_OK) {
+        case Phase::Key: {
+            const esp_err_t err = s.io->key();
+            if (err == ESP_ERR_NOT_FINISHED && now_ms - s.key_from < kBandChangeWaitMs) {
+                return;  // the band change that asked for this prime is not made yet: nothing was keyed
+            }
+            if (err != ESP_OK) {
                 note_radio_failure();
                 s.phase = Phase::Unkey;
                 return;
@@ -161,6 +170,7 @@ void amp_band_prime_tick(int64_t now_ms)
             s.next_at = now_ms + s.lead_ms + AMP_BAND_PRIME_PULSE_MS;
             s.phase = Phase::Wait;
             return;
+        }
         case Phase::Wait:
             if (now_ms < s.next_at) {
                 return;

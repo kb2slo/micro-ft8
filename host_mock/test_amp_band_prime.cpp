@@ -11,6 +11,7 @@ std::vector<std::string> calls;
 amp_band_prime_event_t last_event = {};
 int event_count = 0;
 bool fail_key = false;
+int not_yet = 0;  // how many more key() calls find the radio still changing band
 
 void expect(bool condition, const char* message)
 {
@@ -23,6 +24,10 @@ void expect(bool condition, const char* message)
 esp_err_t key()
 {
     calls.push_back("on");
+    if (not_yet > 0) {
+        --not_yet;
+        return ESP_ERR_NOT_FINISHED;
+    }
     return fail_key ? ESP_FAIL : ESP_OK;
 }
 
@@ -47,6 +52,7 @@ void reset_observation()
     last_event = {};
     event_count = 0;
     fail_key = false;
+    not_yet = 0;
 }
 
 }  // namespace
@@ -135,6 +141,50 @@ int main()
     expect(calls.empty() && event_count == 1 && last_event.kind == AMP_BAND_PRIME_ABORTED &&
                last_event.abort_reason == AMP_BAND_PRIME_ABORT_CANCELLED && !amp_band_prime_busy(),
            "one cancelled before it keyed never keys");
+
+    // A radio still taking the band change that asked for the prime (an HL2's stream applies one at its next
+    // packet, or once the last transmission's RF is down) keyed nothing: asked again, not given up on.
+    reset_observation();
+    not_yet = 3;
+    expect(amp_band_prime_request_start(&io, 0, on_event, nullptr) == AMP_BAND_PRIME_START_OK,
+           "request on a radio still changing band accepted");
+    amp_band_prime_tick(7000);
+    amp_band_prime_tick(7010);
+    amp_band_prime_tick(7020);
+    expect(calls == std::vector<std::string>({"on", "on", "on"}) && amp_band_prime_busy() && event_count == 0,
+           "a radio still changing band is asked again, with nothing to take off");
+    amp_band_prime_tick(7030);
+    amp_band_prime_tick(7030 + AMP_BAND_PRIME_PULSE_MS - 1);
+    expect(calls.size() == 4 && event_count == 0, "the pulse is timed from the key that took");
+    amp_band_prime_tick(7030 + AMP_BAND_PRIME_PULSE_MS);
+    expect(calls == std::vector<std::string>({"on", "on", "on", "on", "off"}) && event_count == 1 &&
+               last_event.kind == AMP_BAND_PRIME_DONE,
+           "and ends as any other");
+
+    reset_observation();
+    not_yet = 1000;
+    expect(amp_band_prime_request_start(&io, 0, on_event, nullptr) == AMP_BAND_PRIME_START_OK,
+           "request on a radio that never takes the band accepted");
+    amp_band_prime_tick(9000);
+    amp_band_prime_tick(9999);
+    expect(calls.size() == 2 && event_count == 0, "it is asked for a second");
+    amp_band_prime_tick(10000);
+    amp_band_prime_tick(10010);
+    expect(calls == std::vector<std::string>({"on", "on", "on", "off"}) && event_count == 1 &&
+               last_event.kind == AMP_BAND_PRIME_ABORTED && last_event.abort_reason == AMP_BAND_PRIME_ABORT_RADIO &&
+               !amp_band_prime_busy(),
+           "and then given up on, as a carrier the radio refused");
+
+    reset_observation();
+    not_yet = 1000;
+    expect(amp_band_prime_request_start(&io, 0, on_event, nullptr) == AMP_BAND_PRIME_START_OK,
+           "request to cancel while the radio changes band accepted");
+    amp_band_prime_tick(11000);
+    amp_band_prime_request_cancel();
+    amp_band_prime_tick(11010);
+    expect(calls == std::vector<std::string>{"on"} && event_count == 1 && last_event.kind == AMP_BAND_PRIME_ABORTED &&
+               last_event.abort_reason == AMP_BAND_PRIME_ABORT_CANCELLED && !amp_band_prime_busy(),
+           "one cancelled while it waits never keyed, so has nothing to take off");
 
     // Before a transmission: prime a band set while the radio was away, once.
     expect(amp_band_prime_needed(1, AMP_BAND_PRIME_NONE, 3), "boot: the first transmission primes");
