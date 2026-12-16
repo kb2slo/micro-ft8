@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 
 #include "amp_band_prime.h"
+#include "adif.h"
 #include "app_name.h"
 #include "autoseq.h"
 #include "callsign_hashtable.h"
@@ -80,11 +81,31 @@ static std::atomic<const rx_source_ops_t *> s_run_source{nullptr};  // and its s
 static void rx_plan_tick(void) {
     RxPlan plan;
     plan.n = porta_p4_rx_plan(plan.channels, RX_MAX_CHANNELS);
+    // A run is placed by each channel's mode and its dial's distance from the first's, so a plan on one band
+    // that moved whole (a band change with FT8 alone, or to a band where FT4 sits as far from FT8) keeps its
+    // run: the radio follows the dial, and the slot in flight is not cut short. Channels on two bands are
+    // placed by their dials themselves.
     bool same = plan.n == s_rx_plan.n;
+    bool moved = false;
+    const char *band = plan.n > 0 ? adif_band_for_hz(plan.channels[0].dial_hz) : nullptr;
+    const char *band_was = same && plan.n > 0 ? adif_band_for_hz(s_rx_plan.channels[0].dial_hz) : nullptr;
     for (int c = 0; same && c < plan.n; ++c) {
-        same = plan.channels[c] == s_rx_plan.channels[c];
+        const RxChannel &now = plan.channels[c], &was = s_rx_plan.channels[c];
+        if (now == was) {
+            continue;
+        }
+        moved = true;
+        same = now.mode == was.mode &&
+               (int64_t)now.dial_hz - (int64_t)plan.channels[0].dial_hz ==
+                   (int64_t)was.dial_hz - (int64_t)s_rx_plan.channels[0].dial_hz &&
+               band[0] && band_was && adif_band_for_hz(now.dial_hz) == band && adif_band_for_hz(was.dial_hz) == band_was;
     }
     if (same && s_rx_plan_gen.load() != 0) {
+        if (moved) {
+            portENTER_CRITICAL(&s_rx_plan_mux);
+            s_rx_plan = plan;
+            portEXIT_CRITICAL(&s_rx_plan_mux);
+        }
         return;
     }
     portENTER_CRITICAL(&s_rx_plan_mux);
