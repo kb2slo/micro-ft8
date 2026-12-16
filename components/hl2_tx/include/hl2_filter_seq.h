@@ -91,7 +91,8 @@ struct Hl2FilterPacket {
 void hl2_filter_seq_init(Hl2FilterSeq* seq, uint8_t rest, int packets_per_second);
 
 // Receive's byte changed (another band, another placement). False, and nothing changes, unless Idle: the caller
-// asks again once it is.
+// asks again once it is. The new byte is not read back here, so it is not yet in line: the next transmission
+// moves to its own byte and reads that, even when the two are the same.
 bool hl2_filter_seq_set_rest(Hl2FilterSeq* seq, uint8_t rest);
 
 // Starts the sequence for a transmission that needs `tx` in line, to be READY within deadline_ms. False, and

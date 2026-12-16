@@ -306,7 +306,9 @@ static void test_cancel()
     expect(r.run_until([&] { return hl2_filter_seq_ready(&r.seq); }, 2000) < 0, "ended while moving: never ready");
     expect(r.seq.phase == Hl2FilterPhase::Idle && r.bus.pins == kRest && !r.moved_hot, "receive's byte back after the hold");
     // Receive's byte may change once idle, and the stream's own start is a fresh sequence.
-    expect(hl2_filter_seq_set_rest(&r.seq, 0x50) && hl2_filter_seq_in_line(&r.seq) == 0x50, "idle: receive's byte may change");
+    expect(hl2_filter_seq_set_rest(&r.seq, 0x50) && hl2_filter_seq_in_line(&r.seq) == 0, "idle: receive's byte may change, unread");
+    expect(hl2_filter_seq_begin(&r.seq, 0x50, 400) && r.seq.phase == Hl2FilterPhase::Moving, "and a transmission on it reads it first");
+    expect(r.run_until([&] { return hl2_filter_seq_ready(&r.seq); }, 400) >= 0 && hl2_filter_seq_in_line(&r.seq) == 0x50 && !r.seq.rest_unread, "read back: in line");
     hl2_filter_seq_init(&r.seq, kRest, 381);
     expect(r.seq.phase == Hl2FilterPhase::Idle && hl2_filter_seq_in_line(&r.seq) == kRest, "and init starts over");
 }

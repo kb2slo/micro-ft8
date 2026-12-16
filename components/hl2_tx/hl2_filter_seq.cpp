@@ -47,6 +47,8 @@ bool hl2_filter_seq_set_rest(Hl2FilterSeq* seq, uint8_t rest)
     if (seq->phase != Hl2FilterPhase::Idle) {
         return false;
     }
+    // A new byte is written but not read here: it counts as in line only once a transmission's move has read it.
+    seq->rest_unread = seq->rest_unread || rest != seq->rest;
     seq->rest = rest;
     seq->wanted = rest;
     return true;
