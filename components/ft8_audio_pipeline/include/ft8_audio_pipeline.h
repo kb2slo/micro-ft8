@@ -58,6 +58,10 @@ typedef struct {
     // the run: the console's lines name the channel by it ("SLOT/FT8-80m"), and its activity is not
     // reported, since on_activity tells channels apart by mode alone.
     const char* band_label;
+    // 0: the channel's budget and its decode's start are its mode's, by what shares its window
+    // (decode_budget.h). Else its share of a shared budget in units a period (decode_plan_shares()): its decode
+    // starts where its mode's does alone, and may finish after its period's end, since no reply waits on it.
+    int shared_units;
 } ft8_audio_channel_config_t;
 
 typedef struct {
@@ -83,6 +87,7 @@ typedef struct {
     bool station;             // ft8_audio_channel_config_t's
     int32_t dial_offset_hz;   // ft8_audio_channel_config_t's
     const char* band_label;   // ft8_audio_channel_config_t's
+    int budget_units;         // the channel's shared_units: 0 for its mode's own budget
     bool beside_other;        // the source carries another channel too, so decodes share a window
     monitor_t* monitor;
     const float* block_gain;  // the AGC gain per waterfall block (decode_snr.h)

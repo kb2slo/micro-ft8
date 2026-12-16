@@ -21,6 +21,14 @@ int decode_trigger_blocks(int ft4, int64_t period_idx, int beside_other);
 // DECODE_COST_SEARCH for FT8, DECODE_COST_SEARCH_FT4 for FT4.
 int decode_cost_search(int ft4);
 
+// A shared budget: `capacity_units` a 15 s cycle, split evenly between the plan's `n` channels, whatever their
+// band or mode. `ft4[i]` is channel i's mode (0 FT8, 1 FT4). A channel never gets more than its mode's budget
+// alone would be over the cycle (one FT8 slot, two FT4 periods); what it leaves is split evenly between the
+// others. Writes each admitted channel's units for one of its periods to units_out, and returns how many
+// channels are admitted: the plan's first m, the most for which no channel's period falls under its mode's
+// floor (DECODE_SHARE_FLOOR_*). Channels past m get 0: they are refused, not decoded badly. Pure.
+int decode_plan_shares(const int* ft4, int n, int capacity_units, int* units_out);
+
 #ifdef __cplusplus
 }
 #endif

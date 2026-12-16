@@ -57,6 +57,41 @@ int main()
     expect(DECODE_TRIGGER_FT8 < 93 && DECODE_TRIGGER_FT4 < 156, "starts fit the waterfalls");
     expect_int(decode_cost_search(0), DECODE_COST_SEARCH, "FT8's search");
     expect_int(decode_cost_search(1), DECODE_COST_SEARCH_FT4, "FT4's search");
+    // A shared budget: channels on more than one stream split a cycle's units evenly, each held to its mode's most.
+    {
+        int units[6];
+        const int four[] = {0, 1, 0, 1};  // FT8 and FT4 on each of two bands
+        expect_int(decode_plan_shares(four, 4, DECODE_SHARED_UNITS, units), 4, "two bands, FT8 and FT4 on each: all four admitted");
+        expect(units[0] == DECODE_SHARED_UNITS / 4 && units[2] == units[0], "each FT8 channel gets a quarter of the cycle");
+        expect(units[1] == DECODE_SHARED_UNITS / 8 && units[3] == units[1], "each FT4 channel the same, over its two periods");
+        expect(units[0] + 2 * units[1] + units[2] + 2 * units[3] <= DECODE_SHARED_UNITS, "and together no more than the cycle holds");
+        const int two[] = {0, 0};  // two FT8 bands
+        expect_int(decode_plan_shares(two, 2, DECODE_SHARED_UNITS, units), 2, "two FT8 bands: both admitted");
+        expect(units[0] == DECODE_BUDGET_UNITS && units[1] == DECODE_BUDGET_UNITS, "each at FT8's budget alone: never more");
+        const int three[] = {0, 1, 0};
+        expect_int(decode_plan_shares(three, 3, DECODE_SHARED_UNITS, units), 3, "three channels: all admitted");
+        expect(units[0] == DECODE_BUDGET_UNITS && units[2] == DECODE_BUDGET_UNITS &&
+                   units[1] == (DECODE_SHARED_UNITS - 2 * DECODE_BUDGET_UNITS) / 2,
+               "what FT8's most leaves of its even share goes to FT4");
+        const int order_a[] = {0, 0, 1, 1}, order_b[] = {1, 0, 1, 0};
+        int a[4], b[4];
+        decode_plan_shares(order_a, 4, DECODE_SHARED_UNITS, a);
+        decode_plan_shares(order_b, 4, DECODE_SHARED_UNITS, b);
+        expect(a[0] == b[1] && a[2] == b[0], "no channel is ranked: a share does not depend on the plan's order");
+        // Admission: channels are refused from the plan's end while any share would fall under its floor.
+        expect_int(decode_plan_shares(four, 4, 4 * DECODE_SHARE_FLOOR_FT8, units), 4, "at the floor: admitted");
+        expect_int(decode_plan_shares(four, 4, 4 * DECODE_SHARE_FLOOR_FT8 - 4, units), 3, "just under: the last channel is refused");
+        expect(units[3] == 0 && units[0] >= DECODE_SHARE_FLOOR_FT8, "a refused channel gets nothing, and the rest are over the floor");
+        expect_int(decode_plan_shares(four, 4, DECODE_SHARE_FLOOR_FT8, units), 1, "a cycle that holds one channel admits one");
+        expect_int(decode_plan_shares(four, 4, DECODE_SHARE_FLOOR_FT8 - 1, units), 0, "and one that holds none admits none");
+        const int six[] = {0, 0, 0, 0, 0, 0};
+        expect_int(decode_plan_shares(six, 6, DECODE_SHARED_UNITS, units), 6, "six FT8 channels at 3,666 each are admitted");
+        expect_int(decode_plan_shares(six, 6, 8000, units), 5, "at 8,000 a cycle only five are");
+        int again[6];
+        decode_plan_shares(six, 6, 8000, again);
+        expect(again[0] == units[0] && again[4] == units[4] && again[5] == 0, "the same plan gets the same shares every time");
+        expect_int(decode_plan_shares(four, 0, DECODE_SHARED_UNITS, units), 0, "no channels, none admitted");
+    }
     if (g_fails == 0) printf("decode_budget: all checks passed\n");
     return g_fails ? 1 : 0;
 }

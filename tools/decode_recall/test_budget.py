@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import report  # noqa: E402
 
 TIMING = re.compile(r" (wall_ms|find_ms|decode_ms|find_us|decode_us)=\d+")
-TIGHT = [3000, 4500, 6000]
+TIGHT = [1500, 2750, 3000, 4500, 5500, 6000]  # with the shares a shared budget hands out, and its floor
 
 
 def run(config, wavs):

@@ -511,7 +511,9 @@ void decode_slot(const ft8_slot_t* slot) {
       .subtract_neighbors = DECODE_SUBTRACT_NEIGHBORS,
       .subtract_fraction = DECODE_SUBTRACT_FRACTION,
       .hash_if = &hash_if,
-      .budget_units = decode_budget_units(ft4, slot->slot_idx, slot->beside_other ? 1 : 0),
+      .budget_units = slot->budget_units > 0
+                          ? slot->budget_units
+                          : decode_budget_units(ft4, slot->slot_idx, slot->beside_other ? 1 : 0),
       .cost_search = decode_cost_search(ft4),
       .cost_candidate = DECODE_COST_CANDIDATE,
   };

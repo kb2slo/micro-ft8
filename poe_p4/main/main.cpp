@@ -13,6 +13,8 @@
 #include "app_name.h"
 #include "autoseq.h"
 #include "callsign_hashtable.h"
+#include "decode_budget.h"
+#include "decode_limits.h"
 #include "decode_pipeline.h"
 #include "debug_log.h"
 #include "decode_tx_state.h"
@@ -173,6 +175,32 @@ static void decode_audio_task(void * /*arg*/) {
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }
+            // Channels on more than one stream share a decode budget evenly, and one that would get too little
+            // is refused (decode_plan_shares(); docs/architecture/decode.md, The work budget). On one stream each
+            // keeps its mode's own budget.
+            int shared_units[RX_MAX_CHANNELS] = {};
+            bool streams_differ = false;
+            for (int c = 1; c < plan.n; ++c) {
+                streams_differ = streams_differ || placement.placed[c].stream != placement.placed[0].stream;
+            }
+            if (streams_differ) {
+                int ft4[RX_MAX_CHANNELS];
+                for (int c = 0; c < plan.n; ++c) {
+                    ft4[c] = plan.channels[c].mode == RxMode::FT4 ? 1 : 0;
+                }
+                const int admitted = decode_plan_shares(ft4, plan.n, DECODE_SHARED_UNITS, shared_units);
+                if (admitted < plan.n) {
+                    ESP_LOGW(TAG, "%d of %d channels decoded: the rest would get too little of the shared budget",
+                             admitted, plan.n);
+                    debug_log_line("DECODE channels refused: too little of the shared budget for all");
+                    if (admitted == 0) {
+                        vTaskDelay(pdMS_TO_TICKS(1000));
+                        continue;
+                    }
+                    plan.n = admitted;
+                    source->place(plan.channels, plan.n, &placement);
+                }
+            }
             for (int c = 0; c < plan.n; ++c) {
                 cfg.channels[c] = {
                     .channel = c,
@@ -185,7 +213,12 @@ static void decode_audio_task(void * /*arg*/) {
                     .band_label = placement.placed[c].stream != placement.placed[0].stream
                                       ? adif_band_for_hz(plan.channels[c].dial_hz)
                                       : nullptr,
+                    .shared_units = shared_units[c],
                 };
+                if (shared_units[c] > 0) {
+                    ESP_LOGI(TAG, "channel %d: %s at %lu Hz, %d units a period of the shared budget", c,
+                             cfg.channels[c].mode->name, (unsigned long)plan.channels[c].dial_hz, shared_units[c]);
+                }
                 if (cfg.channels[c].band_label) {
                     ESP_LOGI(TAG, "%s on %s too, at %lu Hz", cfg.channels[c].mode->name, cfg.channels[c].band_label,
                              (unsigned long)plan.channels[c].dial_hz);

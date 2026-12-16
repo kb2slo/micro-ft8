@@ -178,7 +178,9 @@ static bool channel_start(Ft8Channel* ch, const ft8_audio_pipeline_config_t* cfg
     ch->handed_slot_idx = -1;
     ch->cfg = cfg;
     ch->chan = chan;
-    ch->beside_other = cfg->n_channels > 1;
+    // Sharing a window with another channel moves a decode's start and its budget (decode_budget.h); a channel
+    // with a share of a shared budget starts as its mode does alone.
+    ch->beside_other = cfg->n_channels > 1 && chan->shared_units == 0;
     ch->tag = tag;
     if (chan->channel < 0 || chan->channel >= RX_MAX_CHANNELS || chan->mode == nullptr) {
         ESP_LOGE(tag, "channel %d refused: %d channels, mode %s", chan->channel, RX_MAX_CHANNELS,
@@ -441,6 +443,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
                     .station = chan->station,
                     .dial_offset_hz = chan->dial_offset_hz,
                     .band_label = chan->band_label,
+                    .budget_units = chan->shared_units,
                     .beside_other = ch->beside_other,
                     .monitor = &ch->decode_mon[w],
                     .block_gain = ch->block_gain[w],
@@ -587,7 +590,11 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
 
     while (!cfg->should_stop(cfg->ctx)) {
         bool any = false;
-        for (int c = 0; c < n_channels; ++c) {
+        // Channels due together are handed to decode in this order, and decode takes them first come, first
+        // served. Sharing a budget, the order turns by one each 15 s, so no channel is always the last decoded.
+        const int first = cfg->channels[0].shared_units > 0 ? (int)((rtc_now_ms() / 15000) % n_channels) : 0;
+        for (int k = 0; k < n_channels; ++k) {
+            const int c = (first + k) % n_channels;
             any = channel_drain(&ch[c], s_drain_tmp, cfg->should_stop, cfg->ctx) || any;
         }
         if (!any) {
