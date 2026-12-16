@@ -130,6 +130,8 @@ const two = { radio: '6', band_sel: '3', active_bands: '80 40 30 20', rx_bands: 
 assert.deepStrictEqual(plain(ctx.rxBandChips(two)).map((c) => c.band.name + (c.on ? '+' : '-') + ' ' + c.modes),
   ['80m+ FT8 + FT4', '30m- FT8', '20m- FT8'], 'a chip per active band but the operating one, with what each listens to');
 assert.deepStrictEqual(plain(ctx.rxBandChips(Object.assign({}, two, { radio: '2' }))), [], 'none on a radio with one receiver');
+assert.deepStrictEqual(plain(ctx.rxBandChips(Object.assign({}, two, { active_bands: '40 20' }))).map((c) => c.band.name + (c.on ? '+' : '-')),
+  ['80m+', '20m-'], 'a band listened to that is no longer active keeps its chip, so it can be turned off');
 assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { rx_bands: '40 80m' }))).map((b) => b.name), ['80m'],
   'the operating band is not listened to beside itself');
 assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { radio: '2' }))), [], 'and a QMX listens to none');

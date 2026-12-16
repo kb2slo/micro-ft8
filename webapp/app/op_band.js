@@ -95,12 +95,15 @@ function rxBandsListened(cfg) {
   return BANDS.filter(function (b) { return b.i !== cur && want[String(b.n)]; });
 }
 // The drawer's chips: every band Operate offers but the operating one, each { band, on, modes }; modes is what that
-// band listens to, from its own listen<N>, as the main board plans it. [] on a radio with one receiver.
+// band listens to, from its own listen<N>, as the main board plans it. A band listened to that Operate does not
+// offer, one no longer active, keeps its chip, so it can be turned off (bench, 2026-12-16: 30m listened to and not
+// active had none). [] on a radio with one receiver.
 function rxBandChips(cfg) {
   if (!rxBandsOffered(cfg) || operatingBandIdx(cfg) < 0) return [];
   var cur = operatingBandIdx(cfg);
   var on = rxBandsListened(cfg);
-  return dockBands(cfg).filter(function (b) { return b.i !== cur; }).map(function (b) {
+  var offered = dockBands(cfg);
+  return BANDS.filter(function (b) { return b.i !== cur && (offered.indexOf(b) >= 0 || on.indexOf(b) >= 0); }).map(function (b) {
     var modes = bandChannels(cfg, b.i).filter(function (c) { return c.on; }).map(function (c) { return c.mode; });
     return { band: b, on: on.indexOf(b) >= 0, modes: modes.join(' + ') };
   });
