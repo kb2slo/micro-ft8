@@ -62,6 +62,10 @@ struct StationSettings {
     int gps_baud;
     std::string comment1;
     std::string active_bands;
+    // The bands listened to beside the operating band, as band names without the "m", in band order: "80 30".
+    // Empty: the operating band alone. Which of them a radio can carry is its receive source's to say
+    // (docs/architecture/decode.md, Channels); kept normalized by station_parse().
+    std::string rx_bands;
     // An amplifier is in use. Off, the four settings below are kept but not in force: read them
     // through station_tx_min_delay_ms(), station_amp_swr_guard() and station_amp_prime_on_band_change().
     bool amp = false;
@@ -119,6 +123,13 @@ std::string station_serialize(const StationSettings& in);
 
 // The channels band `band` listens to (kStationListen*): FT8 alone unless set.
 int station_listen(const StationSettings& s, int band);
+
+// True if `band` is one of rx_bands, the bands listened to beside the operating band.
+bool station_rx_band(const StationSettings& s, int band);
+
+// rx_bands as it is kept: every band named in `value`, with or without its "m", separated by spaces or commas,
+// in band order and once each; a name that is no band is dropped.
+std::string station_rx_bands_normalized(const std::string& value);
 
 // True for the keys CONFIG may set (call, grid, band0…, ft4band0…, listen0…, …). Clock
 // lines are not included — the clock is not persisted here.
