@@ -157,7 +157,9 @@ static void test_control_packet()
     // Receive only: nothing that keys or drives the radio can be encoded.
     hl2_config_register(Hl2RxRate::Rate48k, 1, &cfg);
     const Hl2Register refused[] = {
-        {0x00, cfg.value | (1u << 16)},  // register 0x00 with PA enable
+        {0x00, cfg.value | (1u << 16)},  // register 0x00 with the PA's EER mode
+        {0x00, cfg.value | (1u << 11)},  // or band volts, which switches off the over-temperature cut-out
+        {0x00, cfg.value | (1u << 13)},  // or any other bit hl2_config_register() does not make
         {0x01, 14074000},                // TX NCO
         {0x09, 0xF0000000},              // drive level
         {0x17, 31u << 8},                // PTT hang 31, no auto-unkey
@@ -169,6 +171,152 @@ static void test_control_packet()
         expect(hl2_encode_control_packet(1, cfg, r, pkt, sizeof pkt) == 0, "in either frame");
     }
     expect(hl2_encode_control_packet(1, cfg, cfg, pkt, HL2_PACKET_LEN - 1) == 0, "a short buffer is refused");
+}
+
+// One transmit sample of a packet, as the HL2 reads it: 16-bit L, R, I, Q, 63 to a frame.
+static int16_t tx_sample(const uint8_t* pkt, int index, int field)
+{
+    const uint8_t* frame = pkt + 8 + (index / 63) * HL2_FRAME_LEN;
+    const uint8_t* at = frame + 8 + 8 * (index % 63) + 2 * field;
+    return static_cast<int16_t>((at[0] << 8) | at[1]);
+}
+
+static void test_tx_packet()
+{
+    Hl2Register cfg{}, rx_nco{}, tx_nco{}, drive{}, buffer{};
+    hl2_config_register(Hl2RxRate::Rate48k, 1, &cfg, 0x04);
+    hl2_nco_register(0, 7074000, &rx_nco);
+    expect(hl2_tx_nco_register(7074000, &tx_nco) && tx_nco.address == 0x01 && tx_nco.value == 7074000,
+           "the transmit NCO is register 0x01, in hertz");
+    expect(!hl2_tx_nco_register(38400001, &tx_nco), "above 38.4 MHz is refused");
+    hl2_tx_nco_register(7074000, &tx_nco);
+    expect(hl2_tx_drive_register(0, &drive) && drive.address == 0x09 && drive.value == (1u << 19),
+           "drive step 0: register 0x09 with the PA on and nothing else");
+    expect(hl2_tx_drive_register(15, &drive) && drive.value == (0xF0000000u | (1u << 19)), "step 15 is [31:28] full");
+    expect(!hl2_tx_drive_register(16, &drive) && !hl2_tx_drive_register(-1, &drive), "a step outside 0..15 is refused");
+    expect(hl2_tx_buffer_register(40, 12, &buffer) && buffer.address == 0x17 && buffer.value == ((12u << 8) | 40u),
+           "40 ms of latency and a 12 ms hang: register 0x17, hang in [12:8]");
+    expect(!hl2_tx_buffer_register(40, 31, &buffer), "a hang of 31, which never unkeys, is refused");
+    expect(!hl2_tx_buffer_register(40, 0, &buffer) && !hl2_tx_buffer_register(0, 12, &buffer) &&
+               !hl2_tx_buffer_register(128, 12, &buffer) && !hl2_tx_buffer_register(40, 32, &buffer),
+           "and so are a hang or a latency of nothing, or beyond their fields");
+    hl2_tx_buffer_register(40, 12, &buffer);
+    hl2_tx_drive_register(3, &drive);
+
+    // Not keyed: the transmit registers go out, with MOX clear and no samples.
+    uint8_t pkt[HL2_PACKET_LEN];
+    expect(hl2_encode_tx_packet(7, tx_nco, drive, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN &&
+               hl2_encode_tx_packet(7, buffer, cfg, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN,
+           "the transmit registers encode in a transmit packet");
+    expect(frame_is_receive_only(pkt + 8) && frame_is_receive_only(pkt + 8 + HL2_FRAME_LEN),
+           "and with no samples given, MOX is clear and the samples are zero");
+    uint8_t rx_pkt[HL2_PACKET_LEN];
+    hl2_encode_control_packet(9, cfg, rx_nco, rx_pkt, sizeof rx_pkt);
+    hl2_encode_tx_packet(9, cfg, rx_nco, nullptr, pkt, sizeof pkt);
+    expect(memcmp(pkt, rx_pkt, sizeof pkt) == 0, "an unkeyed transmit packet of receive registers is the receive packet");
+
+    // Keyed: MOX in both frames, and 126 samples where the HL2 reads them.
+    int16_t iq[2 * HL2_TX_SAMPLES_PER_PACKET];
+    for (int k = 0; k < HL2_TX_SAMPLES_PER_PACKET; ++k) {
+        iq[2 * k] = static_cast<int16_t>(1000 + k);
+        iq[2 * k + 1] = static_cast<int16_t>(-2000 - k);
+    }
+    iq[0] = 32767;
+    iq[1] = -32768;
+    expect(hl2_encode_tx_packet(0x01020304, cfg, tx_nco, iq, pkt, sizeof pkt) == HL2_PACKET_LEN, "a keyed packet encodes");
+    expect(pkt[0] == 0xEF && pkt[1] == 0xFE && pkt[2] == 0x01 && pkt[3] == 0x02 && pkt[4] == 1 && pkt[5] == 2 &&
+               pkt[6] == 3 && pkt[7] == 4,
+           "with the downstream header and its sequence number");
+    expect(pkt[8 + 3] == 0x01 && pkt[8 + HL2_FRAME_LEN + 3] == ((0x01 << 1) | 0x01),
+           "MOX set in both frames, beside each frame's register address");
+    expect(pkt[8 + HL2_FRAME_LEN + 4] == 0x00 && pkt[8 + HL2_FRAME_LEN + 5] == 0x6B && pkt[8 + HL2_FRAME_LEN + 6] == 0xF0 &&
+               pkt[8 + HL2_FRAME_LEN + 7] == 0xD0,
+           "and the register's value: 7,074,000 is 00 6B F0 D0");
+    bool placed = tx_sample(pkt, 0, 2) == 32767 && tx_sample(pkt, 0, 3) == -32768;
+    bool silent_audio = true;
+    for (int k = 0; k < HL2_TX_SAMPLES_PER_PACKET; ++k) {
+        placed = placed && (k == 0 || (tx_sample(pkt, k, 2) == 1000 + k && tx_sample(pkt, k, 3) == -2000 - k));
+        silent_audio = silent_audio && tx_sample(pkt, k, 0) == 0 && tx_sample(pkt, k, 1) == 0;
+    }
+    expect(placed, "every sample lands as big-endian I then Q, 63 to a frame, the second frame carrying on from the first");
+    expect(silent_audio, "and the left and right audio words stay zero");
+    expect(pkt[8 + 8 + 4] == 0x7F && pkt[8 + 8 + 5] == 0xFF && pkt[8 + 8 + 6] == 0x80 && pkt[8 + 8 + 7] == 0x00,
+           "full scale is 7F FF, and its negative 80 00");
+
+    // What would take away a protection of the gateware's own is refused, keyed or not.
+    const Hl2Register refused[] = {
+        {0x17, (31u << 8) | 40u},              // a PTT hang of 31: keyed until told otherwise
+        {0x17, 40u},                           // no hang at all
+        {0x17, (12u << 8) | 40u | (1u << 16)}, // a bit the register does not have
+        {0x39, 0x09000000},                    // the watchdog off
+        {0x39, 0x08000000},                    // register 0x39 at all
+        {0x09, (1u << 19) | (1u << 23)},       // VNA mode
+        {0x09, (1u << 19) | (1u << 20)},       // a tune request
+        {0x09, (1u << 19) | (1u << 18)},       // the T/R relay disabled
+        {0x09, 0xF0000000},                    // drive with the PA off: not a register this file makes
+        {0x00, cfg.value | (1u << 11)},        // band volts: no over-temperature cut-out
+        {0x00, cfg.value | (1u << 16)},        // the PA's EER mode
+        {0x01, 38400001},                      // a transmit NCO beyond the radio
+        {0x0e, 1u << 15},                      // a register this file does not know
+    };
+    for (const Hl2Register& r : refused) {
+        expect(hl2_encode_tx_packet(1, r, cfg, iq, pkt, sizeof pkt) == 0, "a register that removes a protection is refused");
+        expect(hl2_encode_tx_packet(1, cfg, r, nullptr, pkt, sizeof pkt) == 0, "in either frame, keyed or not");
+    }
+    expect(hl2_encode_tx_packet(1, cfg, cfg, iq, pkt, HL2_PACKET_LEN - 1) == 0, "a short buffer is refused");
+
+    // The transmit filter: the one low-pass built for where the whole signal sits, or none.
+    expect(hl2_n2adr_transmit_filter(7075000, 7075050) == 0x04 && hl2_n2adr_transmit_filter(14075000, 14075050) == 0x08,
+           "40 m goes through the 60/40 m low-pass, 20 m through the 30/20 m one");
+    expect(hl2_n2adr_transmit_filter(1841000, 1841050) == 0x01 && hl2_n2adr_transmit_filter(3574000, 3574050) == 0x02 &&
+               hl2_n2adr_transmit_filter(5358000, 5358050) == 0x04 && hl2_n2adr_transmit_filter(10137000, 10137050) == 0x08 &&
+               hl2_n2adr_transmit_filter(18101000, 18101050) == 0x10 && hl2_n2adr_transmit_filter(21075000, 21075050) == 0x10 &&
+               hl2_n2adr_transmit_filter(24916000, 24916050) == 0x20 && hl2_n2adr_transmit_filter(28075000, 28075050) == 0x20,
+           "and every FT8 dial from 160 to 10 m has its filter");
+    expect(hl2_n2adr_transmit_filter(9000000, 9000050) == 0 && hl2_n2adr_transmit_filter(50314000, 50314050) == 0 &&
+               hl2_n2adr_transmit_filter(1000000, 1000050) == 0 && hl2_n2adr_transmit_filter(4500000, 4500050) == 0,
+           "between the filters' bands, below them and on 6 m there is none");
+    expect(hl2_n2adr_transmit_filter(7299990, 7300040) == 0 && hl2_n2adr_transmit_filter(10099990, 10100040) == 0 &&
+               hl2_n2adr_transmit_filter(7299950, 7300000) == 0x04,
+           "a signal with either edge outside has none; one that ends on the edge has");
+    expect(hl2_n2adr_transmit_filter(7076000, 7075000) == 0, "and so has a signal given backwards");
+    const uint32_t bands[][2] = {{1800000, 2000000},   {3500000, 4000000},   {5250000, 7300000},
+                                 {10100000, 14350000}, {18068000, 21450000}, {24890000, 29700000}};
+    bool same = true;
+    for (const auto& band : bands) {
+        for (uint32_t hz = band[0]; hz + 50 <= band[1]; hz += 1000) {
+            same = same && hl2_n2adr_transmit_filter(hz, hz + 50) == (hl2_n2adr_receive_filters(hz) & 0x3F);
+        }
+    }
+    expect(same, "wherever a filter covers the signal, it is the low-pass receive already has in line there");
+}
+
+static void test_tx_telemetry()
+{
+    Hl2Telemetry t{};
+    Hl2Status s{};
+    s.address = 0;
+    s.data[0] = 0x1E;         // C1 as an HL2 sends it with TX allowed and no clip: 000111 1 0
+    s.data[2] = 0x80 | 0x3C;  // C3: recovery, and 60 units of 32 samples waiting
+    s.data[3] = 74;
+    hl2_apply_status(s, &t);
+    expect(t.tx_fifo_recovery && t.tx_fifo_count == 60 && hl2_tx_fifo_samples(t) == 1920 && !t.tx_inhibited,
+           "address 0: the transmit FIFO's recovery flag and its count, 60 units being 1,920 samples");
+    s.data[0] = 0x1C;
+    s.data[2] = 0x7F;
+    hl2_apply_status(s, &t);
+    expect(!t.tx_fifo_recovery && hl2_tx_fifo_samples(t) == 4064 && t.tx_inhibited,
+           "the count's most is 4,064; C1[1] clear is the TX inhibit input");
+
+    expect(fabsf(hl2_power_watts(3383) - 5.0f) < 1e-4f, "code 3,383 is the table's 5.0 W");
+    expect(fabsf(hl2_power_watts(1692) - 1.2507f) < 1e-3f && hl2_power_watts(0) == 0.0f,
+           "half the code is a quarter of the power; no code, none");
+    expect(hl2_swr(3000, 0) == 1.0f, "no reverse reading is 1.0");
+    expect(fabsf(hl2_swr(3000, 1000) - 2.0f) < 1e-4f && fabsf(hl2_swr(1000, 3000) - 2.0f) < 1e-4f,
+           "a third of the forward volts back is 2.0, whichever word is forward");
+    expect(fabsf(hl2_swr(3000, 1500) - 3.0f) < 1e-4f, "half back is 3.0");
+    expect(hl2_swr(3000, 3000) == 99.9f && hl2_swr(0, 0) == 99.9f && hl2_swr(4095, 4090) == 99.9f,
+           "all of it back, or nothing forward, is the cap, 99.9");
 }
 
 static void test_rx_packet()
@@ -261,6 +409,8 @@ int main()
     test_discovery();
     test_start_stop();
     test_control_packet();
+    test_tx_packet();
+    test_tx_telemetry();
     test_rx_packet();
     test_sequence();
     test_link_local();

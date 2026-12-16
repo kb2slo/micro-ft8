@@ -1,0 +1,560 @@
+// hl2_tx: one transmission on an HL2 (components/hl2_tx/include/hl2_tx.h), run against a model of the HL2's
+// transmit side as its gateware behaves (docs/architecture/hl2.md, Facts): samples are taken only from keyed
+// packets, gathered for the buffer latency, played at 48 kHz, and when they run out the last one is held for the
+// PTT hang before the radio unkeys by itself.
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <vector>
+
+#include "hl2_tx.h"
+
+static int g_fails = 0;
+
+static void expect(bool ok, const char* msg)
+{
+    if (!ok) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        ++g_fails;
+    }
+}
+
+namespace {
+
+constexpr int kRate = 48000;
+constexpr int kPacket = HL2_TX_SAMPLES_PER_PACKET;
+
+int64_t us_of(int64_t ticks)  // a tick is one sample period
+{
+    return ticks * 125 / 6;
+}
+
+int64_t ticks_of_ms(int ms)
+{
+    return static_cast<int64_t>(ms) * kRate / 1000;
+}
+
+uint16_t temperature_code(float c)
+{
+    return static_cast<uint16_t>(lroundf((c * 0.01f + 0.5f) * 4096.0f / 3.26f));
+}
+
+struct Sample {
+    int16_t i, q;
+};
+
+// The HL2's transmit side. Time is in sample ticks.
+struct FakeHl2 {
+    enum class State { NotTx, PreTx, PttTx };
+    State state = State::NotTx;
+    std::deque<Sample> fifo;
+    int64_t now = 0;
+    int64_t timer = 0;
+    Sample last{0, 0};
+    bool empty_since_read = true, reported_empty = true;  // the recovery flag, one status read behind
+    int64_t reads = 0;
+    // What it did.
+    std::vector<Sample> played;        // every sample sent to the DAC while transmitting, held ones included
+    int64_t first_played_at = -1;
+    std::vector<int64_t> on_at, off_at;
+    int64_t held = 0;                  // samples played from an empty FIFO
+    int64_t dropped_packets = 0;
+    // What the test sets.
+    bool deaf = false;                 // downstream packets are lost on the way
+    float gamma = 0.0f;                // reflected volts over forward volts
+    float temperature_c = 35.0f;
+    bool inhibit = false;
+    bool swap_power_words = false;     // a unit whose sense transformer is wired the other way
+
+    bool on() const { return state != State::NotTx; }
+
+    void receive(bool keyed, const int16_t* iq)
+    {
+        if (!keyed) {
+            return;
+        }
+        if (deaf) {
+            ++dropped_packets;
+            return;
+        }
+        for (int k = 0; k < kPacket; ++k) {
+            if (fifo.size() < 4096) {
+                fifo.push_back({iq[2 * k], iq[2 * k + 1]});
+            }
+        }
+    }
+
+    void tick()
+    {
+        switch (state) {
+            case State::NotTx:
+                if (!fifo.empty()) {
+                    state = State::PreTx;
+                    timer = ticks_of_ms(kHl2TxLatencyMs) - 1;  // so the first sample plays the latency after this tick
+                    on_at.push_back(now);
+                }
+                break;
+            case State::PreTx:
+                if (--timer <= 0) {
+                    state = State::PttTx;
+                    timer = ticks_of_ms(kHl2TxHangMs);
+                }
+                break;
+            case State::PttTx:
+                if (!fifo.empty()) {
+                    last = fifo.front();
+                    fifo.pop_front();
+                    timer = ticks_of_ms(kHl2TxHangMs);
+                } else {
+                    ++held;
+                    if (--timer <= 0) {
+                        state = State::NotTx;
+                        off_at.push_back(now);
+                        last = {0, 0};
+                        break;
+                    }
+                }
+                if (first_played_at < 0) {
+                    first_played_at = now;
+                }
+                played.push_back(last);
+                break;
+        }
+        if (fifo.empty()) {
+            empty_since_read = true;
+        }
+        ++now;
+    }
+
+    void advance(int64_t ticks)
+    {
+        for (int64_t i = 0; i < ticks; ++i) {
+            tick();
+        }
+    }
+
+    // The status words as they stand: address 0 is read afresh every other packet.
+    Hl2Telemetry telemetry()
+    {
+        Hl2Telemetry t{};
+        t.seen = 0x07;
+        if ((reads++ & 1) == 0) {
+            reported_empty = empty_since_read;
+            empty_since_read = fifo.empty();
+        }
+        t.tx_fifo_recovery = reported_empty;
+        t.tx_fifo_count = static_cast<uint8_t>(fifo.size() / 32 > 127 ? 127 : fifo.size() / 32);
+        t.tx_inhibited = inhibit;
+        t.temperature_code = temperature_code(temperature_c);
+        const float volts = state == State::PttTx ? hypotf(last.i, last.q) / 32767.0f : 0.0f;  // of full output
+        const uint16_t forward = static_cast<uint16_t>(lroundf(3383.0f * volts));
+        const uint16_t reverse = static_cast<uint16_t>(lroundf(3383.0f * volts * gamma));
+        t.forward_code = swap_power_words ? reverse : forward;
+        t.reverse_code = swap_power_words ? forward : reverse;
+        return t;
+    }
+};
+
+// A station: the session, the radio, and the packets between them, one every 126 ticks.
+struct Bench {
+    Hl2Tx tx;
+    FakeHl2 hl2;
+    int keyed_packets = 0;
+    int64_t last_keyed_at = -1;
+
+    explicit Bench(float amplitude = 1.0f) { hl2_tx_init(&tx, amplitude); }
+
+    void packet()
+    {
+        int16_t iq[2 * kPacket];
+        const bool keyed = hl2_tx_packet(&tx, us_of(hl2.now), hl2.telemetry(), iq);
+        if (keyed) {
+            ++keyed_packets;
+            last_keyed_at = hl2.now;
+        }
+        hl2.receive(keyed, iq);
+    }
+
+    void run(int64_t ticks)
+    {
+        for (int64_t done = 0; done < ticks; done += kPacket) {
+            packet();
+            hl2.advance(kPacket);
+        }
+    }
+
+    void stall(int64_t ticks) { hl2.advance(ticks); }  // the radio runs on; nothing is sent
+
+    void run_until_idle(int64_t limit_ticks = 20 * kRate)
+    {
+        const int64_t until = hl2.now + limit_ticks;
+        while (hl2.now < until && (tx.state != Hl2TxState::Idle || hl2.on())) {
+            run(kPacket);
+        }
+    }
+};
+
+const uint8_t kFt8Tones[79] = {3, 1, 4, 0, 6, 5, 2, 0, 7, 1, 2, 3, 4, 5, 6, 7, 0, 1, 7, 6, 5, 4, 3, 2, 1, 0, 3,
+                               5, 7, 2, 4, 6, 1, 0, 3, 3, 1, 4, 0, 6, 5, 2, 2, 5, 0, 7, 3, 1, 6, 4, 4, 1, 6, 3,
+                               7, 0, 5, 2, 0, 0, 7, 7, 1, 2, 6, 5, 3, 4, 2, 1, 0, 6, 3, 1, 4, 0, 6, 5, 2};
+
+Hl2TxRequest ft8_at(int64_t first_tone_tick)
+{
+    Hl2TxRequest r{};
+    r.symbols = kFt8Tones;
+    r.n_symbols = 79;
+    r.base_hz = 1500.0f;
+    r.samples_per_symbol = 7680;
+    r.bt = kGfskTxBtFt8;
+    r.first_tone_us = us_of(first_tone_tick);
+    return r;
+}
+
+// The waveform as the HL2 should be handed it: 16 bits, Q the other way round.
+std::vector<Sample> expected_waveform(const Hl2TxRequest& r, float amplitude)
+{
+    static GfskTx g;
+    std::vector<Sample> out;
+    gfsk_tx_begin(&g, r.symbols, r.n_symbols, r.base_hz, r.samples_per_symbol, r.bt, kRate);
+    float frame[2];
+    while (gfsk_tx_read(&g, frame, 1) == 1) {
+        out.push_back({static_cast<int16_t>(lrintf(frame[0] * amplitude * 32767.0f)),
+                       static_cast<int16_t>(lrintf(-frame[1] * amplitude * 32767.0f))});
+    }
+    return out;
+}
+
+bool same(const Sample& a, const Sample& b)
+{
+    return a.i == b.i && a.q == b.q;
+}
+
+void test_clean_transmission()
+{
+    Bench b;
+    const int64_t first_tone = ticks_of_ms(500);
+    const Hl2TxRequest request = ft8_at(first_tone);
+    expect(hl2_tx_begin(&b.tx, request, b.hl2.telemetry(), 0) == Hl2TxFault::None, "a transmission arms");
+    expect(hl2_tx_begin(&b.tx, request, b.hl2.telemetry(), 0) == Hl2TxFault::Busy, "and a second is refused while it is");
+    b.run(ticks_of_ms(430));
+    expect(b.keyed_packets == 0 && !b.hl2.on(), "nothing is keyed until the lead-in and the latency before the first tone");
+    b.run_until_idle();
+
+    const std::vector<Sample> want = expected_waveform(request, 1.0f);
+    expect(want.size() == 79u * 7680u, "the waveform is 79 symbols");
+    expect(b.hl2.on_at.size() == 1 && b.hl2.off_at.size() == 1, "the radio keyed once and unkeyed by itself");
+    const int64_t keyed_at = b.hl2.on_at.empty() ? 0 : b.hl2.on_at[0];
+    expect(keyed_at >= ticks_of_ms(440) && keyed_at < ticks_of_ms(440) + kPacket + 1,
+           "keyed 60 ms before the first tone: 40 ms of latency and 20 ms of silence");
+    // The radio plays from the latency after it keyed: silence up to the first tone, the waveform, the tail.
+    const int64_t silence = first_tone - b.hl2.first_played_at;
+    expect(silence >= ticks_of_ms(kHl2TxLeadInMs) - kPacket - 1 && silence <= ticks_of_ms(kHl2TxLeadInMs) + 1,
+           "the first tone plays at the moment asked for, to the sample");
+    bool quiet = true, exact = silence >= 0 && b.hl2.played.size() >= static_cast<size_t>(silence) + want.size();
+    for (int64_t k = 0; k < silence && static_cast<size_t>(k) < b.hl2.played.size(); ++k) {
+        quiet = quiet && b.hl2.played[static_cast<size_t>(k)].i == 0 && b.hl2.played[static_cast<size_t>(k)].q == 0;
+    }
+    for (size_t k = 0; exact && k < want.size(); ++k) {
+        exact = same(b.hl2.played[static_cast<size_t>(silence) + k], want[k]);
+    }
+    expect(quiet, "before it the radio is keyed and silent");
+    expect(exact, "then every sample of the waveform, 16-bit, Q the other way round, none missing and none repeated");
+    bool tail_quiet = true;
+    for (size_t k = static_cast<size_t>(silence < 0 ? 0 : silence) + want.size(); k < b.hl2.played.size(); ++k) {
+        tail_quiet = tail_quiet && b.hl2.played[k].i == 0 && b.hl2.played[k].q == 0;
+    }
+    expect(tail_quiet, "and nothing but zeros after it: the sample the HL2 holds through the hang is silence");
+    const int64_t off = b.hl2.off_at.empty() ? 0 : b.hl2.off_at[0];
+    const int64_t tones_end = first_tone + static_cast<int64_t>(want.size());
+    expect(off > tones_end && off <= tones_end + kHl2TxTailSamples + kPacket + ticks_of_ms(kHl2TxHangMs) + 1,
+           "it unkeys a tail and a hang after the last tone");
+
+    const Hl2TxReport& r = b.tx.report;
+    expect(b.tx.state == Hl2TxState::Idle && r.fault == Hl2TxFault::None && !r.stopped, "the session ends idle, with no fault");
+    expect(r.tone_samples == want.size() && r.start_late_us == 0, "having handed over every tone sample, on time");
+    expect(r.keyed_packets == static_cast<uint32_t>(b.keyed_packets) && r.max_gap_us <= us_of(kPacket) + 1,
+           "in packets one packet apart");
+    expect(r.fifo_min >= 1920 - 2 * kPacket && r.fifo_max <= 1920 + 2 * kPacket,
+           "and the HL2's FIFO stayed about its 40 ms deep throughout");
+    expect(b.hl2.held == ticks_of_ms(kHl2TxHangMs), "the only held samples are the hang's, at the end");
+    expect(static_cast<int64_t>(b.keyed_packets) * kPacket - silence - static_cast<int64_t>(want.size()) >= kHl2TxTailSamples,
+           "and at least a packet of keyed zeros followed the last tone sample");
+
+    // And again, FT4, straight after: the session is reusable.
+    static const uint8_t ft4[105] = {0, 1, 3, 2, 1, 0, 2, 3, 3, 1, 0, 2, 2, 0, 1, 3};
+    Hl2TxRequest again{ft4, 105, 600.0f, 2304, kGfskTxBtFt4, us_of(b.hl2.now + ticks_of_ms(500))};
+    expect(hl2_tx_begin(&b.tx, again, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a second transmission arms after the first");
+    b.run_until_idle();
+    expect(b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 105u * 2304u && b.hl2.off_at.size() == 2,
+           "and FT4 goes out whole too");
+}
+
+void test_begun_late()
+{
+    Bench b;
+    b.run(ticks_of_ms(100));
+    const int64_t first_tone = b.hl2.now + ticks_of_ms(10);  // asked for in 10 ms: less than the latency alone
+    expect(hl2_tx_begin(&b.tx, ft8_at(first_tone), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a late start arms");
+    const int64_t begun = b.hl2.now;
+    b.run_until_idle();
+    expect(b.hl2.on_at.size() == 1 && b.hl2.on_at[0] <= begun + 1, "and keys with its first packet");
+    expect(b.hl2.on_at.size() == 1 && b.hl2.first_played_at == b.hl2.on_at[0] + ticks_of_ms(kHl2TxLatencyMs) &&
+               b.tx.report.start_late_us >= 29000 && b.tx.report.start_late_us <= 31000,
+           "its first tone as soon as the latency allows, 30 ms after the moment asked for, and it says so");
+    expect(b.tx.report.tone_samples == 79u * 7680u && b.tx.report.fault == Hl2TxFault::None, "still whole");
+}
+
+void test_stalled_writer()
+{
+    // A short stall: the FIFO absorbs it.
+    Bench brief;
+    hl2_tx_begin(&brief.tx, ft8_at(ticks_of_ms(500)), brief.hl2.telemetry(), 0);
+    brief.run(ticks_of_ms(2000));
+    brief.stall(ticks_of_ms(20));
+    for (int i = 0; i < 8; ++i) {
+        brief.packet();  // the packets that queued up behind the stall, all at once: 20 ms is 7.6 of them
+    }
+    brief.run_until_idle();
+    expect(brief.tx.report.fault == Hl2TxFault::None && brief.tx.report.tone_samples == 79u * 7680u &&
+               brief.hl2.held == ticks_of_ms(kHl2TxHangMs) && brief.tx.report.max_gap_us >= 20000,
+           "a 20 ms stall, made up afterwards, costs nothing: no sample held, the transmission whole");
+
+    // A long one: the transmission ends, and nothing more is keyed.
+    Bench b;
+    hl2_tx_begin(&b.tx, ft8_at(ticks_of_ms(500)), b.hl2.telemetry(), 0);
+    b.run(ticks_of_ms(2000));
+    const int64_t stalled_at = b.hl2.now;
+    const int keyed_before = b.keyed_packets;
+    b.stall(ticks_of_ms(kHl2TxGapMs + 5));
+    b.run(ticks_of_ms(1000));
+    expect(b.tx.state == Hl2TxState::Idle && b.tx.report.fault == Hl2TxFault::Gap,
+           "a writer 35 ms behind ends the transmission");
+    expect(b.keyed_packets == keyed_before, "with no keyed packet after the gap: it is never filled");
+    expect(b.hl2.off_at.size() == 1 && b.hl2.off_at[0] <= stalled_at + ticks_of_ms(kHl2TxLatencyMs + kHl2TxHangMs) + kPacket,
+           "so the radio unkeys by itself, within its latency and hang of the last sample");
+    b.run(ticks_of_ms(3000));
+    expect(b.hl2.on_at.size() == 1 && !b.hl2.on(), "and stays unkeyed");
+    expect(hl2_tx_begin(&b.tx, ft8_at(b.hl2.now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None,
+           "a gap latches nothing: the next transmission arms");
+}
+
+void test_fifo_dry()
+{
+    Bench b;
+    hl2_tx_begin(&b.tx, ft8_at(ticks_of_ms(500)), b.hl2.telemetry(), 0);
+    b.run(ticks_of_ms(2000));
+    expect(b.tx.state == Hl2TxState::Keyed, "keyed, two seconds in");
+    b.hl2.deaf = true;  // our packets stop arriving, though we keep sending them
+    b.run(ticks_of_ms(200));
+    expect(b.tx.state == Hl2TxState::Idle && b.tx.report.fault == Hl2TxFault::FifoDry,
+           "the HL2 reporting its FIFO ran dry ends the transmission");
+    const int64_t dropped = b.hl2.dropped_packets;
+    b.hl2.deaf = false;
+    b.run(ticks_of_ms(500));
+    expect(b.hl2.dropped_packets == dropped && b.hl2.on_at.size() == 1 && !b.hl2.on(),
+           "and nothing more is keyed, heard or not");
+
+    // The flag reads set before a transmission, when the FIFO is empty because nothing was sent: not a fault.
+    Bench fresh;
+    expect(fresh.hl2.telemetry().tx_fifo_recovery, "an idle HL2 reports the flag set");
+    hl2_tx_begin(&fresh.tx, ft8_at(ticks_of_ms(500)), fresh.hl2.telemetry(), 0);
+    fresh.run_until_idle();
+    expect(fresh.tx.report.fault == Hl2TxFault::None, "which a transmission's first packets do not mistake for a dry FIFO");
+}
+
+void test_swr_latch()
+{
+    Bench b;
+    b.hl2.gamma = 0.6f;  // SWR 4
+    const int64_t first_tone = ticks_of_ms(500);
+    hl2_tx_begin(&b.tx, ft8_at(first_tone), b.hl2.telemetry(), 0);
+    b.run_until_idle();
+    expect(b.tx.swr_latched && b.tx.report.fault == Hl2TxFault::Swr, "SWR 4 for 100 ms trips the latch");
+    const int64_t off = b.hl2.off_at.empty() ? 0 : b.hl2.off_at[0];
+    expect(off > first_tone + ticks_of_ms(kHl2TxSwrTripMs) && off < first_tone + ticks_of_ms(250),
+           "and RF is off a quarter of a second into the tones, not 12.6 s");
+    // It ramps down: the last non-zero samples fall away, none is cut at full amplitude.
+    size_t last_loud = 0;
+    for (size_t k = 0; k < b.hl2.played.size(); ++k) {
+        if (hypotf(b.hl2.played[k].i, b.hl2.played[k].q) > 0.9f * 32767.0f) {
+            last_loud = k;
+        }
+    }
+    bool falls = last_loud + 300 < b.hl2.played.size();
+    for (size_t k = last_loud + 1; falls && k < last_loud + 240; ++k) {
+        falls = hypotf(b.hl2.played[k].i, b.hl2.played[k].q) <= hypotf(b.hl2.played[k - 1].i, b.hl2.played[k - 1].q) + 1.5f;
+    }
+    expect(falls && b.hl2.played[last_loud + 260].i == 0 && b.hl2.played[last_loud + 260].q == 0,
+           "the carrier ramps down over 5 ms and ends on zeros");
+    float watts = 0.0f, swr = 0.0f;
+    expect(hl2_tx_power_swr(&b.tx, &watts, &swr) && fabsf(watts - 5.0f) < 0.05f && fabsf(swr - 4.0f) < 0.05f,
+           "the readout is its peak: 5.0 W forward at SWR 4.0");
+
+    const int64_t now = b.hl2.now;
+    expect(hl2_tx_begin(&b.tx, ft8_at(now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(now)) == Hl2TxFault::SwrLatched,
+           "latched, nothing transmits");
+    b.run(ticks_of_ms(1000));
+    expect(b.hl2.on_at.size() == 1, "nothing at all");
+    hl2_tx_clear_swr_latch(&b.tx);
+    b.hl2.gamma = 0.2f;  // SWR 1.5
+    expect(hl2_tx_begin(&b.tx, ft8_at(b.hl2.now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None,
+           "until the operator clears the latch");
+    b.run_until_idle();
+    expect(!b.tx.swr_latched && b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 79u * 7680u,
+           "and into SWR 1.5 the transmission goes out whole");
+
+    Bench swapped;
+    swapped.hl2.gamma = 0.6f;
+    swapped.hl2.swap_power_words = true;
+    hl2_tx_begin(&swapped.tx, ft8_at(ticks_of_ms(500)), swapped.hl2.telemetry(), 0);
+    swapped.run_until_idle();
+    expect(swapped.tx.swr_latched, "a unit with the two power words the other way round trips the same");
+
+    Bench quiet(0.05f);  // 12.5 mW: under the 50 mW the ratio is believed from
+    quiet.hl2.gamma = 0.9f;
+    hl2_tx_begin(&quiet.tx, ft8_at(ticks_of_ms(500)), quiet.hl2.telemetry(), 0);
+    quiet.run_until_idle();
+    float w = 0.0f, s = 0.0f;
+    expect(!quiet.tx.swr_latched && quiet.tx.report.fault == Hl2TxFault::None && !hl2_tx_power_swr(&quiet.tx, &w, &s),
+           "below the least forward power the ratio is not read: no trip, and no readout");
+
+    Bench spike;
+    hl2_tx_begin(&spike.tx, ft8_at(ticks_of_ms(500)), spike.hl2.telemetry(), 0);
+    spike.run(ticks_of_ms(1000));
+    spike.hl2.gamma = 0.8f;
+    spike.run(ticks_of_ms(kHl2TxSwrTripMs - 20));
+    spike.hl2.gamma = 0.1f;
+    spike.run_until_idle();
+    expect(!spike.tx.swr_latched && spike.tx.report.fault == Hl2TxFault::None, "80 ms of high SWR, then normal, does not trip");
+}
+
+void test_radio_refuses()
+{
+    Bench hot;
+    hot.hl2.temperature_c = 51.0f;
+    expect(hl2_tx_begin(&hot.tx, ft8_at(ticks_of_ms(500)), hot.hl2.telemetry(), 0) == Hl2TxFault::Temperature,
+           "an HL2 at 51 C does not transmit");
+    hot.hl2.temperature_c = 49.0f;
+    expect(hl2_tx_begin(&hot.tx, ft8_at(ticks_of_ms(500)), hot.hl2.telemetry(), 0) == Hl2TxFault::None, "at 49 C it does");
+    hot.run(ticks_of_ms(3000));
+    hot.hl2.temperature_c = 52.0f;
+    const int64_t at = hot.hl2.now;
+    hot.run_until_idle();
+    expect(hot.tx.report.fault == Hl2TxFault::Temperature && !hot.tx.swr_latched && hot.hl2.off_at.size() == 1 &&
+               hot.hl2.off_at[0] < at + ticks_of_ms(100),
+           "and one that warms past the limit mid-transmission is wound down within 100 ms");
+
+    Bench unknown;
+    Hl2Telemetry none{};
+    expect(hl2_tx_begin(&unknown.tx, ft8_at(ticks_of_ms(500)), none, 0) == Hl2TxFault::Temperature,
+           "an HL2 that has not reported a temperature does not transmit");
+
+    Bench inhibited;
+    inhibited.hl2.inhibit = true;
+    expect(hl2_tx_begin(&inhibited.tx, ft8_at(ticks_of_ms(500)), inhibited.hl2.telemetry(), 0) == Hl2TxFault::Inhibited,
+           "nor one whose TX inhibit input is on");
+
+    Bench warms;  // armed cool, hot by the time it would key
+    hl2_tx_begin(&warms.tx, ft8_at(ticks_of_ms(500)), warms.hl2.telemetry(), 0);
+    warms.hl2.temperature_c = 60.0f;
+    warms.run(ticks_of_ms(1000));
+    expect(warms.keyed_packets == 0 && warms.tx.report.fault == Hl2TxFault::Temperature && warms.tx.state == Hl2TxState::Idle,
+           "the check is made again at the moment of keying");
+
+    Bench b;
+    Hl2TxRequest bad = ft8_at(ticks_of_ms(500));
+    bad.n_symbols = 0;
+    expect(hl2_tx_begin(&b.tx, bad, b.hl2.telemetry(), 0) == Hl2TxFault::Signal, "no symbols is refused");
+    bad = ft8_at(ticks_of_ms(500));
+    bad.base_hz = 23990.0f;
+    expect(hl2_tx_begin(&b.tx, bad, b.hl2.telemetry(), 0) == Hl2TxFault::Signal && b.tx.state == Hl2TxState::Idle,
+           "and so is a tone past the edge of the sampled band");
+}
+
+void test_stop()
+{
+    Bench armed;
+    hl2_tx_begin(&armed.tx, ft8_at(ticks_of_ms(500)), armed.hl2.telemetry(), 0);
+    armed.run(ticks_of_ms(200));
+    hl2_tx_stop(&armed.tx);
+    armed.run(ticks_of_ms(2000));
+    expect(armed.keyed_packets == 0 && armed.hl2.on_at.empty() && armed.tx.state == Hl2TxState::Idle,
+           "stopped before it keyed, a transmission never keys");
+
+    Bench b;
+    hl2_tx_begin(&b.tx, ft8_at(ticks_of_ms(500)), b.hl2.telemetry(), 0);
+    b.run(ticks_of_ms(4000));
+    const int64_t at = b.hl2.now;
+    hl2_tx_stop(&b.tx);
+    hl2_tx_stop(&b.tx);
+    b.run_until_idle();
+    expect(b.tx.report.fault == Hl2TxFault::None && b.tx.report.stopped && b.tx.report.tone_samples < 79u * 7680u,
+           "stopped mid-transmission, it ends early, by request and not by fault");
+    expect(b.keyed_packets > 0 && b.last_keyed_at <= at + ticks_of_ms(kHl2TxStopRampMs) + kHl2TxTailSamples + 2 * kPacket,
+           "the last keyed packet a ramp and a tail later");
+    expect(b.hl2.off_at.size() == 1 && b.hl2.off_at[0] < at + ticks_of_ms(80) && !b.hl2.played.empty() &&
+               b.hl2.played.back().i == 0 && b.hl2.played.back().q == 0,
+           "and the radio unkeyed 80 ms after the stop, on silence");
+
+    Bench done;
+    hl2_tx_begin(&done.tx, ft8_at(ticks_of_ms(500)), done.hl2.telemetry(), 0);
+    done.run(ticks_of_ms(500 - kHl2TxLatencyMs) + 79 * 7680 + kPacket);  // every tone handed over, the tail under way
+    hl2_tx_stop(&done.tx);
+    done.run_until_idle();
+    expect(!done.tx.report.stopped && done.tx.report.tone_samples == 79u * 7680u,
+           "a stop after the last tone was handed over cuts nothing short");
+
+    Bench lost;
+    hl2_tx_begin(&lost.tx, ft8_at(ticks_of_ms(500)), lost.hl2.telemetry(), 0);
+    lost.run(ticks_of_ms(3000));
+    hl2_tx_stream_lost(&lost.tx);
+    expect(lost.tx.state == Hl2TxState::Idle && lost.tx.report.fault == Hl2TxFault::Stream, "a lost stream ends it at once");
+    hl2_tx_stream_lost(&lost.tx);
+    hl2_tx_stop(&lost.tx);
+    expect(lost.tx.report.fault == Hl2TxFault::Stream, "and an idle session ignores a stop");
+}
+
+void test_registers()
+{
+    Hl2TxRegisters r{};
+    expect(hl2_config_register(Hl2RxRate::Rate48k, 1, &r.config, 0x04) && hl2_lna_register(20, &r.lna) &&
+               hl2_nco_register(0, 7074000, &r.rx_nco) && hl2_tx_nco_register(7074000, &r.tx_nco) &&
+               hl2_tx_drive_register(0, &r.drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, &r.buffer),
+           "the registers of a station that transmits, the buffer at this file's latency and hang");
+    unsigned seen = 0;
+    bool encodes = true;
+    int16_t iq[2 * kPacket] = {};
+    uint8_t pkt[HL2_PACKET_LEN];
+    for (uint32_t seq = 0; seq < 8; ++seq) {
+        Hl2Register first{}, second{};
+        hl2_tx_register_pair(r, seq, &first, &second);
+        seen |= 1u << (first.address == 0x00 ? 0 : first.address == 0x0a ? 1 : first.address == 0x09 ? 2 : first.address == 0x17 ? 3 : 7);
+        seen |= 1u << (second.address == 0x02 ? 4 : second.address == 0x01 ? 5 : 7);
+        encodes = encodes && hl2_encode_tx_packet(seq, first, second, iq, pkt, sizeof pkt) == HL2_PACKET_LEN &&
+                  hl2_encode_tx_packet(seq, first, second, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN;
+    }
+    expect(seen == 0x3F, "every four packets carry config, LNA, drive, buffer and both NCOs, and nothing else");
+    expect(encodes, "and each pair encodes, keyed or not");
+}
+
+}  // namespace
+
+int main()
+{
+    test_clean_transmission();
+    test_begun_late();
+    test_stalled_writer();
+    test_fifo_dry();
+    test_swr_latch();
+    test_radio_refuses();
+    test_stop();
+    test_registers();
+    if (g_fails) {
+        fprintf(stderr, "test_hl2_tx: %d failure(s)\n", g_fails);
+        return 1;
+    }
+    printf("test_hl2_tx: ok\n");
+    return 0;
+}

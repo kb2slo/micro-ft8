@@ -1,7 +1,8 @@
 // The HL2 over the P4's Ethernet port, receive only (hl2_transport.h; docs/roadmap/hl2-support.md, Decided and Backend; row mg9c).
 //
 // Board-only: the EMAC, the IP101 PHY, lwIP and one UDP socket. Everything sent and parsed goes through
-// components/hl2_proto, which cannot encode MOX or any transmit register, so nothing here can key the radio.
+// components/hl2_proto, and every data packet through hl2_encode_control_packet(), which cannot encode MOX or any
+// transmit register, so nothing here can key the radio.
 //
 // Addresses (docs/roadmap/hl2-support.md, Decided): ours is static link-local, derived from our MAC as the HL2 derives its own,
 // so the segment needs no DHCP server and no conflict probe. Finding the HL2 never assumes 169.254/16 beyond the
