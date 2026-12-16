@@ -152,8 +152,8 @@ function applyRadioPush(cfg, e) {
 function radioChipState(cfg) {
   var cat = yn(cfg.cat_ready) === 'yes', audio = yn(cfg.audio_rx) === 'yes';
   // The HL2 (Settings > Radio): no CAT. The main board says what its transport knows (hl2=). Its stream up is
-  // receive only, unless the main board says the radio can be keyed (cat_ready, which only firmware built to
-  // transmit on an HL2 sends for one: docs/architecture/hl2.md, Safety).
+  // receive only, unless the main board says the radio can be keyed (cat_ready, which firmware built with
+  // HL2 transmit off never sends for one: docs/architecture/hl2.md, Safety).
   if (String(cfg.radio) === '6') {
     switch (String(cfg.hl2 || '')) {
       case 'streaming':

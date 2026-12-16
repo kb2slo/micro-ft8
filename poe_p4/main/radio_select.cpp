@@ -32,7 +32,7 @@ void radio_select_apply(int station_radio)
     tx_scheduler_cancel();
     if (station_radio == kStationRadioHl2) {
         s_qmx_active = false;
-        // Without transmit built in (hl2_radio.h), which is every release, the HL2 has no backend: nothing can be
+        // Without transmit built in (hl2_radio.h) the HL2 has no backend: nothing can be
         // keyed or retuned, a QMX still on the Host port included.
         if (kHl2TransmitBuilt) {
             hl2_radio_start();

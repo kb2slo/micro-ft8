@@ -1,7 +1,7 @@
 // The HL2 over the P4's Ethernet port (hl2_transport.h; docs/architecture/hl2.md).
 //
 // Board-only: the EMAC, the IP101 PHY, lwIP and one UDP socket. Everything sent and parsed goes through
-// components/hl2_proto. In a build without CONFIG_HL2_TRANSMIT, which is every release, every data packet goes
+// components/hl2_proto. In a build without CONFIG_HL2_TRANSMIT every data packet goes
 // through hl2_encode_control_packet(), which cannot encode MOX or any transmit register, so nothing here can key
 // the radio. With it, each packet is hl2_encode_tx_packet()'s, keyed when the transmit session says so
 // (hl2_radio.h, components/hl2_tx): not yet proven on a radio.

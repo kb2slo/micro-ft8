@@ -6,8 +6,8 @@
 #include "sdkconfig.h"
 
 // The HL2 as a radio the station transmits with: its radio_control table, and the one transmission session the
-// HL2's task feeds packet by packet (hl2_radio.cpp; docs/architecture/hl2.md, Transmit and Safety). Only in a
-// build with CONFIG_HL2_TRANSMIT: without it nothing here is registered or called, and the HL2 receives only.
+// HL2's task feeds packet by packet (hl2_radio.cpp; docs/architecture/hl2.md, Transmit and Safety). In a
+// build with CONFIG_HL2_TRANSMIT off nothing here is registered or called, and the HL2 receives only.
 
 // Whether this build can transmit on an HL2. A constant, so that where it is false the compiler drops every call
 // below and the linker everything behind them: the image then holds no code that can key an HL2, which `nm` on

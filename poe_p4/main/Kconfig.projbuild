@@ -2,12 +2,11 @@ menu "micro-FT8"
 
     config HL2_TRANSMIT
         bool "Transmit on a Hermes-Lite 2"
-        default n
+        default y
         help
-            Off, the default and what every release is built with: an HL2 receives only, and nothing in the image
-            can key it. On: the station transmits on an HL2 as it does on a QMX. It has not transmitted on the
-            air yet. Turn it on only to run the bench procedure in docs/TEST_PLAN.md, into a dummy load
-            (docs/architecture/hl2.md, Safety).
+            On, the default: the station transmits on an HL2 as it does on a QMX, at the power the operator
+            sets, which starts at about 2 mW (docs/architecture/hl2.md, Transmit and Safety). Off: an HL2
+            receives only, and nothing in the image can key it.
 
     config HL2_TX_MAX_MILLIWATTS
         int "Most an HL2 is asked for, in milliwatts"

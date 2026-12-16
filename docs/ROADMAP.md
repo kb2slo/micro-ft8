@@ -8,7 +8,7 @@ How things work now: `architecture/` (start at [architecture/system.md](architec
 
 | ID | Item | Why / constraint |
 | --- | --- | --- |
-| abkw | <a id="abkw"></a>HL2 transmit, barefoot | Epic [knpp](roadmap/hl2-support.md#abkw). Taken ahead of the 1.0 backlog (maintainer, 2026-12-14). The HL2 keys from the P4 as a QMX does: the waveform, its timing and the protections of the epic's **Safety**, off unless built in. **Done-when:** which telemetry word is forward on this unit, read while transmitting; the bench procedure passes into a dummy load and is recorded in TEST_PLAN; then a QSO on the air at 5 W (field). |
+| abkw | <a id="abkw"></a>HL2 transmit, barefoot | Epic [knpp](roadmap/hl2-support.md#abkw). Taken ahead of the 1.0 backlog (maintainer, 2026-12-14). The HL2 keys from the P4 as a QMX does: the waveform, its timing and the protections of the epic's **Safety**. Built in, and on the air at 5 W (2026-12-15); a release waits on the bench steps still owed ([TEST_PLAN.md](TEST_PLAN.md), **Before the next release**). **Done-when:** which telemetry word is forward on this unit, read while transmitting; the bench procedure passes into a dummy load and is recorded in TEST_PLAN; then a QSO on the air at 5 W (field). |
 
 ## Backlog
 
