@@ -272,13 +272,19 @@ static bool is_tx_slot(const Ft8Channel* ch)
     return ft8_tx_slot_is_tx(is_ft4(ch), ch->chan->station, ch->slot_idx);
 }
 
+// A channel on another band (band_label) only listens: the transmission's index and the applied marks are the
+// operating band's channels' to clear and set. The marks tell channels apart by mode alone, so another band's FT4
+// channel would otherwise clear the index before the operating band's FT4 channel had skipped its period, and
+// open the gate on a decode that was not its own. It is still deaf in a period we transmit in (is_tx_slot()).
 static void clear_tx_slot(const Ft8Channel* ch)
 {
+    if (ch->chan->band_label) return;
     ft8_tx_slot_clear(is_ft4(ch), ch->chan->station, ch->slot_idx);
 }
 
 static void mark_applied(const Ft8Channel* ch, int64_t slot_idx)
 {
+    if (ch->chan->band_label) return;
     ft8_tx_slot_mark_applied(is_ft4(ch), ch->chan->station, slot_idx);
 }
 

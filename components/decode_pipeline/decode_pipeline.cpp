@@ -453,8 +453,11 @@ static decode_helper_t* decode_helper() {
 
 // A slot is published: an FT4 one, the station's or beside it, marks its period for FT4's gate; the station's
 // marks it applied for the TX gate, then clears the in-progress flag, in that order (decode_tx_state.h). Any other
-// channel's slots touch neither.
+// channel's slots touch neither, a channel on another band among them (ft8_audio_pipeline.cpp, clear_tx_slot()).
 static void mark_station_slot_done(const ft8_slot_t* slot) {
+  if (slot->band_label) {
+    return;
+  }
   if (rx_mode_of(slot->mode) == RxMode::FT4 && slot->slot_idx > decode_tx_state_get_ft4_applied_period_idx()) {
     decode_tx_state_set_ft4_applied_period_idx(slot->slot_idx);
   }
