@@ -27,6 +27,14 @@ constexpr uint8_t kRegConfig = 0x00;
 constexpr uint8_t kRegNcoFirst = 0x02;
 constexpr uint8_t kRegNcoLast = kRegNcoFirst + HL2_MAX_RECEIVERS - 1;
 constexpr uint8_t kRegLna = 0x0a;
+// The second I2C bus, and the read of the N2ADR's MCP23008 from its register 0x09: C1 0x07 a read, C2 the chip's
+// address, C3 its register (i2c_bus2.v:182-189).
+constexpr uint8_t kRegI2cBus2 = 0x3d;
+constexpr uint8_t kI2cRead = 0x07;
+constexpr uint8_t kN2adrChip = 0x20;
+constexpr uint8_t kMcpGpio = 0x09;
+constexpr uint32_t kN2adrReadback = (static_cast<uint32_t>(kI2cRead) << 24) | (static_cast<uint32_t>(kN2adrChip) << 16) |
+                                    (static_cast<uint32_t>(kMcpGpio) << 8);
 constexpr uint8_t kRegTxNco = 0x01;
 constexpr uint8_t kRegDrive = 0x09;
 constexpr uint8_t kRegTxBuffer = 0x17;
@@ -79,17 +87,23 @@ int32_t be24_signed(const uint8_t* p)
 bool is_receive_register(const Hl2Register& r)
 {
     if (r.address == kRegConfig) {
-        return (r.value & ~kConfigBits) == 0;
+        return !r.request && (r.value & ~kConfigBits) == 0;
     }
     if (r.address >= kRegNcoFirst && r.address <= kRegNcoLast) {
-        return r.value <= kMaxNcoHz;
+        return !r.request && r.value <= kMaxNcoHz;
     }
-    return r.address == kRegLna;
+    if (r.address == kRegI2cBus2) {
+        return r.request && r.value == kN2adrReadback;  // this one read, and no write to any chip on the bus
+    }
+    return !r.request && r.address == kRegLna;
 }
 
 // What hl2_encode_tx_packet() will write: those, and the transmit registers as this file makes them.
 bool is_transmit_register(const Hl2Register& r)
 {
+    if (r.request) {
+        return is_receive_register(r);
+    }
     switch (r.address) {
         case kRegTxNco:
             return r.value <= kMaxNcoHz;
@@ -120,7 +134,7 @@ void put_frame(uint8_t* frame, const Hl2Register& r, const int16_t* iq)
     frame[0] = 0x7F;
     frame[1] = 0x7F;
     frame[2] = 0x7F;
-    frame[3] = static_cast<uint8_t>(((r.address & 0x3F) << 1) | (iq ? 1 : 0));
+    frame[3] = static_cast<uint8_t>((r.request ? 0x80 : 0) | ((r.address & 0x3F) << 1) | (iq ? 1 : 0));
     put_be32(frame + 4, r.value);
     memset(frame + kFrameHeaderLen, 0, kFrameSampleBytes);  // L and R stay zero: the HL2 has no audio codec
     if (!iq) {
@@ -224,6 +238,7 @@ bool hl2_config_register(Hl2RxRate rate, int receivers, Hl2Register* out, uint8_
         return false;
     }
     out->address = kRegConfig;
+    out->request = false;
     out->value = (static_cast<uint32_t>(rate) << 24) | (static_cast<uint32_t>(n2adr & 0x7F) << 17) |
                  (static_cast<uint32_t>(receivers - 1) << 3) | (1u << 2);
     return true;
@@ -265,6 +280,7 @@ bool hl2_nco_register(int receiver, uint32_t hz, Hl2Register* out)
         return false;
     }
     out->address = static_cast<uint8_t>(kRegNcoFirst + receiver);
+    out->request = false;
     out->value = hz;
     return true;
 }
@@ -275,6 +291,7 @@ bool hl2_lna_register(int gain_db, Hl2Register* out)
         return false;
     }
     out->address = kRegLna;
+    out->request = false;
     out->value = (1u << 6) | static_cast<uint32_t>(gain_db + 12);
     return true;
 }
@@ -294,6 +311,7 @@ bool hl2_tx_nco_register(uint32_t hz, Hl2Register* out)
         return false;
     }
     out->address = kRegTxNco;
+    out->request = false;
     out->value = hz;
     return true;
 }
@@ -304,6 +322,7 @@ bool hl2_tx_drive_register(int step, Hl2Register* out)
         return false;
     }
     out->address = kRegDrive;
+    out->request = false;
     out->value = (static_cast<uint32_t>(step) << 28) | kPaOnBit;
     return true;
 }
@@ -314,6 +333,7 @@ bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out)
         return false;
     }
     out->address = kRegTxBuffer;
+    out->request = false;
     out->value = (static_cast<uint32_t>(hang_ms) << 8) | static_cast<uint32_t>(latency_ms);
     return true;
 }
@@ -324,6 +344,7 @@ bool hl2_tx_lna_register(int gain_db, Hl2Register* out)
         return false;
     }
     out->address = kRegTxLna;
+    out->request = false;
     out->value = kTxLnaOn | (static_cast<uint32_t>(gain_db + 12) << 8);
     return true;
 }
@@ -412,6 +433,27 @@ bool hl2_parse_rx_packet(const uint8_t* d, size_t len, int receivers, Hl2RxPacke
         }
     }
     return true;
+}
+
+void hl2_n2adr_readback_register(Hl2Register* out)
+{
+    out->address = kRegI2cBus2;
+    out->value = kN2adrReadback;
+    out->request = true;
+}
+
+Hl2Readback hl2_n2adr_readback_check(const Hl2Status& s, uint8_t n2adr)
+{
+    if (!s.command_response || s.address != kRegI2cBus2) {
+        return Hl2Readback::NotAnAnswer;
+    }
+    // data[] is C1..C4. A request dropped comes back as it went: 0x07, the chip's address, its register, 0x00.
+    if (s.data[0] == kI2cRead && s.data[1] == kN2adrChip && s.data[2] == kMcpGpio && s.data[3] == 0) {
+        return Hl2Readback::Dropped;
+    }
+    const uint8_t want = n2adr & 0x7F;  // GP7 is the receive antenna bit, which we never set (i2c_bus2.v:200)
+    const bool outputs = s.data[0] == 0 && s.data[1] == 0;  // polarity, direction
+    return outputs && s.data[2] == want && s.data[3] == want ? Hl2Readback::Matches : Hl2Readback::Differs;
 }
 
 void hl2_apply_status(const Hl2Status& s, Hl2Telemetry* t)

@@ -74,6 +74,7 @@ enum class Hl2RxRate : uint8_t { Rate48k = 0, Rate96k = 1, Rate192k = 2, Rate384
 struct Hl2Register {
     uint8_t address;
     uint32_t value;
+    bool request = false;  // C0[7]: the HL2 answers upstream (Hl2Status::command_response). Only the read below.
 };
 
 // Register 0x00: rate [25:24], the N2ADR filter byte [23:17], last receiver [6:3], duplex [2]
@@ -101,7 +102,8 @@ bool hl2_nco_register(int receiver, uint32_t hz, Hl2Register* out);
 bool hl2_lna_register(int gain_db, Hl2Register* out);
 
 // A 1032-byte EP2 packet carrying two register writes, MOX clear and zero transmit samples. Returns its length, or
-// 0 if cap is too small or either register is not one of the receive registers above, or is register 0x00 with a
+// 0 if cap is too small or either register is not one of the receive registers above or the relays' read
+// (hl2_n2adr_readback_register()), or is register 0x00 with a
 // bit hl2_config_register() does not make: [16] is the PA's EER mode, and [11] hands the fan's pin to band volts,
 // which takes the gateware's over-temperature cut-out with it (control.v:600-645).
 size_t hl2_encode_control_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
@@ -155,6 +157,35 @@ bool hl2_n2adr_may_transmit(uint8_t in_line, uint32_t low_hz, uint32_t high_hz);
 // four functions above (register 0x09 with any other bit, register 0x17 with a hang of 31, register 0x39).
 size_t hl2_encode_tx_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
                             const int16_t* iq, uint8_t* out, size_t cap);
+
+// ---- The N2ADR's relays, read back ---------------------------------------------------------------------------
+//
+// NOT RUN ON A RADIO, AND NOTHING SENDS IT YET (docs/roadmap/several-channels.md, Later: a reply on any band an HL2
+// listens to moves the low-pass for the transmission). Written from the gateware's source at 883a338 (74.2).
+//
+// The N2ADR's relays are the pins of an MCP23008 at 0x20 on the HL2's second I2C bus, which the gateware writes
+// from register 0x00's filter byte (hl2_config_register()). A command to register 0x3d reads that bus: C1 0x07
+// (0x06 would write), the chip's address in C2, the chip's register in C3 (i2c_bus2.v:182-189), four bytes read
+// from there, the first in C4 (:287-306). From the chip's register 0x09 those are its pins (C4), its output latch
+// (C3) and, its register pointer having wrapped, its direction (C2) and polarity (C1), both 0x00 on this board.
+// The pointer's wrap is from the chip's datasheet: a bench step.
+
+// The read, and the only command to an I2C bus either encoder will send: it writes nothing to any chip.
+void hl2_n2adr_readback_register(Hl2Register* out);
+
+struct Hl2Status;
+
+enum class Hl2Readback : uint8_t {
+    NotAnAnswer,  // a status word, or an answer to another command
+    Dropped,      // the request's own bytes came back: the read met the gateware's filter write and was not made
+                  // (i2c_bus2.v:151, :190-208). Ask again
+    Differs,      // the chip answered, or the bus read as something with no chip there (the gateware ignores a
+                  // missing acknowledge), and its pins or its latch are not the byte
+    Matches,      // pins and latch are the byte, every pin an output: the chip holds it and drives it. Not that a
+                  // contact moved
+};
+// What one upstream frame's status says of the relays, against the filter byte last sent in register 0x00.
+Hl2Readback hl2_n2adr_readback_check(const Hl2Status& status, uint8_t n2adr);
 
 // ---- Upstream: receive packets ---------------------------------------------------------------------------------
 
