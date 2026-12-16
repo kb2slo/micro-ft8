@@ -23,6 +23,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "flash_table_update.h"
+#include "hl2_radio.h"
 #include "hl2_rx_frontend.h"
 #include "hl2_transport.h"
 #include "porta.h"
@@ -270,8 +271,12 @@ static const char *sync_vfo(const char *reason) {
         return "no band frequency";
     }
     if (radio_select_hl2_feeds_decode()) {
-        // The HL2 has no CAT: its receiver's NCO follows the dial (hl2_transport.h). Receive only, so no
-        // transmission can be under way to wait for.
+        // The HL2 has no CAT: its receiver's NCO follows the dial (hl2_transport.h). Never under a transmission,
+        // as for a QMX below: the dial picks the low-pass filter the transmitter is playing through.
+        if (decode_tx_state_get_tx_active()) {
+            ESP_LOGW(TAG, "VFO sync skipped (%s): TX active", reason ? reason : "");
+            return "TX active";
+        }
         hl2_transport_set_dial((uint32_t)freq_hz);
         return nullptr;
     }
@@ -447,6 +452,11 @@ bool porta_p4_station_amp_swr_guard(void) {
 int porta_p4_station_tx_min_delay_ms(void) {
     ensure_seeded();
     return station_tx_min_delay_ms(s_station);
+}
+
+int porta_p4_station_hl2_power_mw(void) {
+    ensure_seeded();
+    return station_hl2_power_in_force(s_station, kHl2TxMaxMilliwatts);
 }
 
 bool porta_p4_station_call_ok(void) {
@@ -845,6 +855,15 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
              hl2_transport_state_name(), hl2_transport_overloaded() ? 1 : 0);
     text += live;
 
+    // The most this build asks an HL2 for, in a build that transmits on one: Settings offers the power levels up
+    // to it, and none without it (docs/architecture/hl2.md, Transmit).
+    if (kHl2TransmitBuilt) {
+        // And what the last transmission read when it read low, for the radio bar; 0 when it did not.
+        char cap[64];
+        snprintf(cap, sizeof(cap), "hl2_tx_max_mw=%d\nhl2_tx_low_mw=%d\n", kHl2TxMaxMilliwatts, hl2_radio_tx_low_mw());
+        text += cap;
+    }
+
     // The HL2's gateware, as its discovery reply gave it, while it is the radio (docs/architecture/hl2.md, Gateware).
     unsigned gw_major = 0, gw_minor = 0;
     if (strcmp(hl2_transport_state_name(), "off") != 0 && hl2_transport_gateware(&gw_major, &gw_minor)) {
@@ -959,6 +978,13 @@ const char *porta_host_config_set(const char *key, const char *value) {
         const long ms = strtol(value, &end, 10);
         if (end == value || *end != '\0' || ms < 0 || ms > kStationTxMinDelayMaxMs) {
             return "min TX delay is 0 to 500 ms";
+        }
+    }
+
+    if (strcmp(key, "hl2_power_mw") == 0) {
+        // Refused, not dropped or brought down: Settings must not show a power the HL2 is not asked for.
+        if (const char *why = station_hl2_power_refusal(value, s_station.radio, kHl2TxMaxMilliwatts)) {
+            return why;
         }
     }
 
@@ -1106,6 +1132,9 @@ const char *porta_host_tune(bool on) {
     }
     if (on && !radio_control_ready()) {
         return "CAT not ready";
+    }
+    if (on && !radio_control_get_capabilities()->can_md8_tune) {
+        return "This radio has no Tune";  // an HL2: s_tune must not be set for a carrier that never keys
     }
     if (on) {
         tx_scheduler_swr_operator_start(true);

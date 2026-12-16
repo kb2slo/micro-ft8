@@ -1,0 +1,23 @@
+menu "micro-FT8"
+
+    config HL2_TRANSMIT
+        bool "Transmit on a Hermes-Lite 2"
+        default n
+        help
+            Off, the default and what every release is built with: an HL2 receives only, and nothing in the image
+            can key it. On: the station transmits on an HL2 as it does on a QMX. It has not transmitted on the
+            air yet. Turn it on only to run the bench procedure in docs/TEST_PLAN.md, into a dummy load
+            (docs/architecture/hl2.md, Safety).
+
+    config HL2_TX_MAX_MILLIWATTS
+        int "Most an HL2 is asked for, in milliwatts"
+        depends on HL2_TRANSMIT
+        range 2 5000
+        default 5000
+        help
+            The cap on the station's HL2 power setting (Settings, Radio & bands, Transmit power): a level over
+            this is refused, and one already saved is brought down to it. 5000 is the 5 W the HL2's
+            amplifier is meant for; full-scale samples give more (docs/architecture/hl2.md, Transmit). The
+            setting itself starts at about 2 mW, where the bench procedure starts, whatever this is.
+
+endmenu

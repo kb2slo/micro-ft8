@@ -114,6 +114,50 @@ int main()
         station_parse("amp_swr_guard=0\n", &s);
         expect_true(!s.amp_swr_guard, "and turns off");
         expect_true(station_key_known("amp_swr_guard"), "key known to CONFIG");
+        // An HL2's output (docs/architecture/hl2.md, Transmit): one of a list of levels, the bench level until set.
+        {
+            StationSettings h;
+            station_settings_init(&h);
+            expect_int(h.hl2_power_mw, kStationHl2PowerDefaultMw, "HL2 power starts at the bench level");
+            expect_true(station_hl2_power_ok(kStationHl2PowerDefaultMw), "which is one of the levels");
+            station_parse("hl2_power_mw=500\n", &h);
+            expect_int(h.hl2_power_mw, 500, "a level is taken");
+            for (const char* bad : {"hl2_power_mw=750\n", "hl2_power_mw=0\n", "hl2_power_mw=-500\n", "hl2_power_mw=5001\n",
+                                    "hl2_power_mw=\n", "hl2_power_mw=full\n"}) {
+                station_parse(bad, &h);
+                expect_int(h.hl2_power_mw, 500, "anything else keeps the level it had");
+            }
+            expect_true(station_key_known("hl2_power_mw"), "hl2_power_mw known to CONFIG");
+            expect_true(station_serialize(h).find("hl2_power_mw") == std::string::npos, "a QMX's settings do not carry it");
+            h.radio = kStationRadioHl2;
+            StationSettings back;
+            station_settings_init(&back);
+            station_parse(station_serialize(h), &back);
+            expect_int(back.hl2_power_mw, 500, "an HL2's do, and it round-trips");
+            // In force: the setting under the build's cap, on a level. A build that does not transmit has none.
+            h.hl2_power_mw = 5000;
+            expect_int(station_hl2_power_in_force(h, 5000), 5000, "full power under a full cap");
+            expect_int(station_hl2_power_in_force(h, 500), 500, "a setting over the cap is brought down to it");
+            expect_int(station_hl2_power_in_force(h, 750), 500, "to the level under a cap that is not one");
+            expect_int(station_hl2_power_in_force(h, 0), 0, "and a build that does not transmit asks for nothing");
+            h.hl2_power_mw = 100;
+            expect_int(station_hl2_power_in_force(h, 5000), 100, "a setting under the cap stands");
+            // A write: refused, not brought down, so Settings shows what the HL2 is asked for.
+            expect_true(station_hl2_power_refusal("500", kStationRadioHl2, 5000) == nullptr, "a level under the cap is taken");
+            expect_true(station_hl2_power_refusal("5000", kStationRadioHl2, 5000) == nullptr, "and one at it");
+            expect_true(station_hl2_power_refusal("1000", kStationRadioHl2, 500) != nullptr, "one over it is refused");
+            expect_true(station_hl2_power_refusal("750", kStationRadioHl2, 5000) != nullptr, "so is a value that is not a level");
+            for (const char* bad : {"", "500 ", "500mW", "0.5", "-500", "99999999999999999999"}) {
+                expect_true(station_hl2_power_refusal(bad, kStationRadioHl2, 5000) != nullptr, "and one that is not a number");
+            }
+            expect_true(station_hl2_power_refusal("500", kStationRadioQmx, 5000) != nullptr, "a QMX has no such setting");
+            expect_true(station_hl2_power_refusal("2", kStationRadioHl2, 0) != nullptr, "nor has a build that does not transmit");
+            int last = 0;
+            for (int level : kStationHl2PowerMw) {
+                expect_true(level > last && level <= 5000, "the levels rise, to the HL2's 5 W");
+                last = level;
+            }
+        }
         expect_true(s.amp_ptt == kStationAmpPttNone, "amp PTT keying is none by default");
         station_parse("amp_ptt=1\n", &s);
         expect_true(s.amp_ptt == kStationAmpPttGround, "amp_ptt=1 is TX PTT grounded");

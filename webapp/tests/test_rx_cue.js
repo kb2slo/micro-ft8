@@ -32,6 +32,11 @@ assert.strictEqual(ctx.radioChipState(hl2('busy')), 'busy');
 assert.strictEqual(ctx.radioChipState(hl2('lost')), 'streamlost', 'lost is red, like CAT lost');
 assert.strictEqual(ctx.radioChipState(hl2('found')), 'found');
 assert.strictEqual(ctx.radioChipState(hl2('streaming', { audio_rx: '1' })), 'rxonly');
+// Firmware built to transmit on an HL2 says the radio can be keyed (cat_ready): ready, as a QMX is.
+assert.strictEqual(ctx.radioChipState(hl2('streaming', { audio_rx: '1', cat_ready: '1' })), 'ready');
+assert.strictEqual(ctx.radioChipState(hl2('streaming', { audio_rx: '1', cat_ready: '1', decode_failed: '1' })), 'nodecode');
+assert.strictEqual(ctx.radioChipState(hl2('streaming', { cat_ready: '1' })), 'found', 'no audio yet');
+assert.strictEqual(ctx.radioChipState(hl2('lost', { cat_ready: '1' })), 'streamlost', 'a stale cat_ready does not outrank a lost stream');
 
 // The QMX: no audio, and why, from its USB presence and CAT.
 const qmx = (extra) => Object.assign({ radio: '2', cat_ready: '1', audio_rx: '1', decode_failed: '0' }, extra || {});

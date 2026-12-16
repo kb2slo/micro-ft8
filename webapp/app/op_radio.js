@@ -151,13 +151,15 @@ function applyRadioPush(cfg, e) {
 // it reports the wanted frequency, in Digi, on VFO A without split; anything else is a drift.
 function radioChipState(cfg) {
   var cat = yn(cfg.cat_ready) === 'yes', audio = yn(cfg.audio_rx) === 'yes';
-  // The HL2 (Settings > Radio): no CAT, receive only so far (row mg9c, docs/roadmap/hl2-support.md). The main board says what its
-  // transport knows (hl2=); its stream up is all it can be.
+  // The HL2 (Settings > Radio): no CAT. The main board says what its transport knows (hl2=). Its stream up is
+  // receive only, unless the main board says the radio can be keyed (cat_ready, which only firmware built to
+  // transmit on an HL2 sends for one: docs/architecture/hl2.md, Safety).
   if (String(cfg.radio) === '6') {
     switch (String(cfg.hl2 || '')) {
       case 'streaming':
         if (!audio) return 'found';
-        return yn(cfg.decode_failed) === 'yes' ? 'nodecode' : 'rxonly';
+        if (yn(cfg.decode_failed) === 'yes') return 'nodecode';
+        return cat ? 'ready' : 'rxonly';
       case 'busy': return 'busy';
       case 'lost': return 'streamlost';
       case 'found': return 'found';
@@ -211,9 +213,10 @@ function hl2GatewareRow(cfg) {
 // operator's thumb is, and the sub-line says CAT is lost (decided 2026-10-25).
 // chip: radioChipState()'s answer. hud: the last TX HUD event, or null. ctx: {tune (Tune is on),
 // ourCq (txIsOurCq()), band, freq ("14.074"), radio ("QMX"), swrTrips (tripped transmissions in a
-// row, noteTxHud()), act (" · 3 refs · 0000Z 3h12m" or ''), wantMHz (the drift's reading),
+// row, noteTxHud()), swrLatched (the stop was a radio's own latch, at its first trip), act (" · 3 refs · 0000Z 3h12m" or ''), wantMHz (the drift's reading),
 // linkLost (linkLost()), unpaired (!paired()), noMain (mainBoardAway()), held (noteHeldStop()'s stop, or
-// null)}. A firmware update has no state here: the page following one
+// null), powerLow (an HL2's output is under its setting: SettingsUi.hl2PowerLowText()'s "reads 2.1 W, set 5 W",
+// or '')}. A firmware update has no state here: the page following one
 // shows its progress sheet over every tab, the bar included (webapp.md, Settings › Software update).
 // Returns {state, tone: 'red'|'amber'|'grey'|'quiet', main, sub, glyph, label, stop}; stop is the
 // Stop button's text, '' when there is nothing on the air to stop.
@@ -229,6 +232,7 @@ function radioBarState(chip, hud, ctx) {
     if (hud.hz) bits.push(hud.hz + ' Hz');
     if (hud.batt > -1) bits.push(hud.batt + '%' + (hud.batt <= 20 ? ' battery low' : ' battery'));
     if (chip === 'lost') bits.push('CAT lost');
+    if (ctx.powerLow) bits.push('power low');
     return { state: tuning ? 'tune' : 'tx', tone: 'red', main: where, sub: bits.join(' · '), glyph: '●',
              label: '', stop: tuning ? 'Stop Tune' : (ctx.ourCq ? 'Stop CQ' : 'Stop TX') };
   }
@@ -238,8 +242,10 @@ function radioBarState(chip, hud, ctx) {
              stop: '' };
   }
   if (on && /swr/i.test(hud.reason || '')) {
-    if ((ctx.swrTrips | 0) >= 2 || hud.nk) {
-      return { state: 'trip2', tone: 'red', main: 'Stopped: SWR tripped twice',
+    // A radio with a latch of its own (an HL2) stops the station at its first trip, and its reason says so.
+    var latchedNow = SWR_LATCHED.test(hud.reason);
+    if (latchedNow || (ctx.swrTrips | 0) >= 2 || hud.nk) {
+      return { state: 'trip2', tone: 'red', main: latchedNow || ctx.swrLatched ? 'Stopped: high SWR' : 'Stopped: SWR tripped twice',
                sub: 'CQ ended · queue cleared · check the antenna', glyph: '✕', label: 'Radio ›', stop: '' };
     }
     return { state: 'trip', tone: 'red', main: 'SWR protection tripped',
@@ -286,7 +292,7 @@ function radioBarState(chip, hud, ctx) {
   // the queue and stays stopped until the operator calls CQ, replies or tunes (radio.md, SWR
   // protection trips on a QMX), so the bar keeps saying so until the next transmission.
   if ((ctx.swrTrips | 0) >= 2) {
-    return { state: 'trip2', tone: 'red', main: 'Stopped: SWR tripped twice',
+    return { state: 'trip2', tone: 'red', main: ctx.swrLatched ? 'Stopped: high SWR' : 'Stopped: SWR tripped twice',
              sub: 'CQ ended · queue cleared · check the antenna', glyph: '✕', label: 'Radio ›', stop: '' };
   }
   var problem = {
@@ -303,6 +309,12 @@ function radioBarState(chip, hud, ctx) {
   if (problem) {
     return { state: chip, tone: problem.tone, main: chip === 'none' ? (ctx.band || '—') + ' · —' : where,
              sub: problem.sub, glyph: problem.glyph, label: problem.label, stop: '' };
+  }
+  // An HL2 whose last transmission here read under its setting, and is not driven harder after a meter that may
+  // be wrong (hl2.md, Transmit): the station works, so it is said where Ready would be, until one reads right.
+  if (ctx.powerLow) {
+    return { state: 'powerlow', tone: 'amber', main: where, sub: 'TX power low \u00b7 ' + ctx.powerLow, glyph: '!',
+             label: 'Radio \u203a', stop: '' };
   }
   return { state: 'ready', tone: 'quiet', main: where, sub: radio + ' ready' + (ctx.act || ''), glyph: '✓',
            label: 'Band & radio', stop: '' };
@@ -331,19 +343,24 @@ function txReadout(hud, tuning, keyedMs, tunePct) {
 // The main board ended Tune on high SWR itself (radio.md, SWR protection trips on a QMX): the TX HUD reason
 // "Tune: SWR 9.98 over 3.0". Not a trip of the radio's protection, so it is not counted as one.
 var TUNE_SWR_STOP = /^Tune: SWR /;
+// A radio with a standing-wave latch of its own (an HL2: docs/architecture/hl2.md, Safety) stops the station at
+// its first trip, with the TX HUD reason "SWR protection: latched": counted as the two in a row that stop a QMX
+// station, and track.latched says the bar is to word it as one stop.
+var SWR_LATCHED = /latched/i;
 function noteTxHud(track, hud) {
   if (hud.active && !hud.nk) {
     if (!track.cur) track.cur = { tripped: false };
     if (hud.aborted && /swr/i.test(hud.reason || '') && !TUNE_SWR_STOP.test(hud.reason) && !track.cur.tripped) {
       track.cur.tripped = true;
-      track.count++;
+      track.latched = SWR_LATCHED.test(hud.reason);
+      track.count += track.latched ? 2 : 1;
     }
   } else if (!hud.active && track.cur) {
-    if (!track.cur.tripped) track.count = 0;
+    if (!track.cur.tripped) { track.count = 0; track.latched = false; }
     track.cur = null;
   }
 }
-var swrTrack = { count: 0, cur: null };
+var swrTrack = { count: 0, cur: null, latched: false };
 
 // The stops radioBarState() keeps saying after their slot (its ctx.held). A single SWR trip is not
 // one: its QSO tries again next slot, and its state is over when its slot is.
@@ -410,10 +427,10 @@ function renderRadioBar() {
   var ctx = {
     tune: yn(cfg.tune) === 'yes', ourCq: txIsOurCq(),
     band: operatingBandName(cfg),
-    freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(), swrTrips: swrTrack.count,
+    freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
     act: refs.length ? ' · ' + refs.length + (refs.length === 1 ? ' ref' : ' refs') + ' · 0000Z ' + utcDayLeft(Date.now()) : '',
     wantMHz: rs ? fmtHzMHz(rs.hz) : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
-    sweep: yn(cfg.swr_sweep) === 'yes', held: null
+    sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg)
   };
   var live = radioBarState(chip, hud, ctx);
   heldStop = noteHeldStop(heldStop, live, radioBarLive, lastTxHudEventMs > 0);
@@ -476,6 +493,9 @@ function renderRadioDrawer(cfg, st) {
   } else if (st === 'lost') {
     rows.push(['USB', dev || 'seen'], ['CAT', 'stopped answering']);
     note = 'A slot that cannot be keyed is skipped and not counted. It transmits again once CAT answers.';
+  } else if (String(cfg.radio) === '6') {
+    // The HL2 is not on USB and reports no dial of its own: what it is, and its gateware row below.
+    rows.push(['Radio', 'HL2 on Ethernet']);
   } else {
     rows.push(['USB', dev || 'QMX']);
     // The version the radio reports (VN;), as the QRP Labs release names it: 1_04_004 reads 1.04.004.
@@ -497,7 +517,7 @@ function renderRadioDrawer(cfg, st) {
   var summary = '';
   if (st === 'ready') {
     summary = rows.filter(function (r) { return r[0] !== 'Radio reports'; })
-      .map(function (r) { return r[0] === 'USB' ? r[1] : r[0] === 'Radio firmware' ? 'FW ' + r[1] : r[1]; })
+      .map(function (r) { return r[0] === 'USB' ? r[1] : r[0] === 'Radio firmware' ? 'FW ' + r[1] : r[0] === 'Gateware' ? 'gateware ' + r[1] : r[1]; })
       .filter(function (t) { return t && t !== '\u2014'; }).join(' \u00b7 ');
     rows = [];
   }
@@ -523,9 +543,11 @@ function renderRadioDrawer(cfg, st) {
   // A problem's note and actions come first; Ready keeps Retune VFO with the rest, below.
   document.getElementById('opRadioProblem').hidden = !note && retune.hidden;
   var tune = document.getElementById('opTune');
-  tune.hidden = st !== 'ready' && st !== 'drift';
+  // Not for an HL2: it has no Tune carrier, and no VFO of its own to set again.
+  var hl2 = String(cfg.radio) === '6';
+  tune.hidden = hl2 || (st !== 'ready' && st !== 'drift');
   tune.textContent = 'Tune: ' + (yn(cfg.tune) === 'yes' ? 'On' : 'Off');
-  document.getElementById('opRadioRetuneReady').hidden = st !== 'ready';
+  document.getElementById('opRadioRetuneReady').hidden = hl2 || st !== 'ready';
 
   // Tune: power and SWR large enough to read while adjusting a tuner.
   var meter = document.getElementById('opRadioTuneMeter');

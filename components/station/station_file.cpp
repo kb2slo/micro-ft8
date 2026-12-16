@@ -318,6 +318,13 @@ void station_file_get(const StationFile* file, const char* radio, StationSetting
         if (ptt >= 0) {
             line_int(text, "amp_ptt", ptt);
         }
+        // A section says its own power or has the default: never the level the last radio was left at. A value
+        // that is not one of the levels is dropped by station_parse(), which leaves the default.
+        line_int(text, "hl2_power_mw", kStationHl2PowerDefaultMw);
+        const cJSON* power = member(section, "tx_power_mw");
+        if (cJSON_IsNumber(power)) {
+            line_int(text, "hl2_power_mw", power->valueint);
+        }
     }
     station_parse(text, io);
 }
@@ -373,6 +380,9 @@ void station_file_put(StationFile* file, const char* radio, const StationSetting
     set_bool(amp, "swr_guard", in.amp_swr_guard);
     set_string(amp, "ptt", kAmpPttWords[in.amp_ptt >= 0 && in.amp_ptt <= 2 ? in.amp_ptt : 0]);
     set_bool(amp, "prime_on_band_change", in.amp_prime_on_band_change);
+    if (strncmp(radio, "hl2", 3) == 0) {
+        set_number(section, "tx_power_mw", in.hl2_power_mw);  // an HL2's alone: a QMX's power is set in the QMX
+    }
 }
 
 std::string station_radio_section_of(int radio, const std::string& identity)
@@ -412,6 +422,8 @@ void station_file_use_section(StationFile* file, const std::string& from, const 
         cJSON_AddItemToObject(radios, to.c_str(), cJSON_DetachItemFromObjectCaseSensitive(radios, from.c_str()));
     } else {
         station_file_put(file, from.c_str(), *io, written_by);
+        // A copy but for the power: an HL2 never seen starts at the bench level, whatever the last was left at.
+        io->hl2_power_mw = defaults.hl2_power_mw;
         if (!same_kind) {
             const int radio = io->radio;
             StationSettings fresh = defaults;

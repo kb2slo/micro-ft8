@@ -162,6 +162,7 @@ static void test_control_packet()
         {0x00, cfg.value | (1u << 13)},  // or any other bit hl2_config_register() does not make
         {0x01, 14074000},                // TX NCO
         {0x09, 0xF0000000},              // drive level
+        {0x0e, 3u << 14},                // the gain while keyed
         {0x17, 31u << 8},                // PTT hang 31, no auto-unkey
         {0x39, 1u << 27},                // watchdog disable
         {0x06, 7074000},                 // receiver 5's NCO
@@ -202,10 +203,18 @@ static void test_tx_packet()
            "and so are a hang or a latency of nothing, or beyond their fields");
     hl2_tx_buffer_register(40, 12, &buffer);
     hl2_tx_drive_register(3, &drive);
+    Hl2Register tx_lna{};
+    expect(hl2_tx_lna_register(-12, &tx_lna) && tx_lna.address == 0x0e && tx_lna.value == 0xC000,
+           "the gain while keyed is register 0x0e: -12 dB is code 0 in [13:8], under enable [15] and direct mode [14]");
+    expect(hl2_tx_lna_register(48, &tx_lna) && tx_lna.value == (0xC000u | (60u << 8)) && !hl2_tx_lna_register(49, &tx_lna) &&
+               !hl2_tx_lna_register(-13, &tx_lna),
+           "+48 dB is code 60, and outside -12..+48 dB is refused");
+    hl2_tx_lna_register(-12, &tx_lna);
 
     // Not keyed: the transmit registers go out, with MOX clear and no samples.
     uint8_t pkt[HL2_PACKET_LEN];
     expect(hl2_encode_tx_packet(7, tx_nco, drive, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN &&
+               hl2_encode_tx_packet(7, tx_lna, tx_nco, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN &&
                hl2_encode_tx_packet(7, buffer, cfg, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN,
            "the transmit registers encode in a transmit packet");
     expect(frame_is_receive_only(pkt + 8) && frame_is_receive_only(pkt + 8 + HL2_FRAME_LEN),
@@ -257,7 +266,10 @@ static void test_tx_packet()
         {0x00, cfg.value | (1u << 11)},        // band volts: no over-temperature cut-out
         {0x00, cfg.value | (1u << 16)},        // the PA's EER mode
         {0x01, 38400001},                      // a transmit NCO beyond the radio
-        {0x0e, 1u << 15},                      // a register this file does not know
+        {0x0e, 1u << 15},                      // the keyed gain's enable without direct mode: not as this file makes it
+        {0x0e, (3u << 14) | (61u << 8)},       // a gain code past +48 dB
+        {0x0e, (3u << 14) | 1u},               // a bit the register does not have
+        {0x10, 1u << 8},                       // a register this file does not know
     };
     for (const Hl2Register& r : refused) {
         expect(hl2_encode_tx_packet(1, r, cfg, iq, pkt, sizeof pkt) == 0, "a register that removes a protection is refused");
@@ -308,15 +320,31 @@ static void test_tx_telemetry()
     expect(!t.tx_fifo_recovery && hl2_tx_fifo_samples(t) == 4064 && t.tx_inhibited,
            "the count's most is 4,064; C1[1] clear is the TX inhibit input");
 
-    expect(fabsf(hl2_power_watts(3383) - 5.0f) < 1e-4f, "code 3,383 is the table's 5.0 W");
-    expect(fabsf(hl2_power_watts(1692) - 1.2507f) < 1e-3f && hl2_power_watts(0) == 0.0f,
-           "half the code is a quarter of the power; no code, none");
+    // The N2ADR E3 board's own calibration (hl2_proto.h): its points, volts linear between them.
+    expect(fabsf(hl2_power_watts(3382.79f) - 4.97913f) < 1e-4f && fabsf(hl2_power_watts(1196.59f) - 0.66548f) < 1e-5f &&
+               fabsf(hl2_power_watts(25.87f) - 0.00255f) < 1e-6f,
+           "a table point reads its own watts: code 3,383 is 4.98 W, code 1,197 is 0.665 W");
+    expect(fabsf(hl2_power_watts(400) - 0.0958f) < 0.0005f && fabsf(hl2_power_watts(1121) - 0.589f) < 0.001f,
+           "between points volts are linear: code 400 is 0.096 W, where a square law through the top says 0.070");
+    expect(fabsf(hl2_power_watts(4070) - 7.208f) < 0.002f && fabsf(hl2_power_watts(4095) - 7.296f) < 0.002f,
+           "over the top point power goes as the code squared: code 4,070 is 7.21 W");
+    expect(hl2_power_watts(0) == 0.0f && hl2_power_watts(-3.0f) == 0.0f, "no code, no power");
+    bool rises = true;
+    for (int code = 1; code <= 4095; ++code) {
+        rises = rises && hl2_power_watts(static_cast<float>(code)) > hl2_power_watts(static_cast<float>(code - 1));
+    }
+    expect(rises, "and every code reads more than the one below it");
+
     expect(hl2_swr(3000, 0) == 1.0f, "no reverse reading is 1.0");
-    expect(fabsf(hl2_swr(3000, 1000) - 2.0f) < 1e-4f && fabsf(hl2_swr(1000, 3000) - 2.0f) < 1e-4f,
-           "a third of the forward volts back is 2.0, whichever word is forward");
-    expect(fabsf(hl2_swr(3000, 1500) - 3.0f) < 1e-4f, "half back is 3.0");
+    expect(fabsf(hl2_swr(3382.79f, 1196.59f) - 2.1525f) < 0.001f && fabsf(hl2_swr(1196.59f, 3382.79f) - 2.1525f) < 0.001f,
+           "0.665 W back of 4.98 W is 2.15, whichever word is forward");
+    expect(fabsf(hl2_swr(1121, 518) - 3.0f) < 0.02f,
+           "a quarter of 0.59 W back is 3.0: the codes' own ratio, 0.46, would have said 2.7");
+    expect(fabsf(hl2_swr(400, 200) - 3.80f) < 0.03f, "and at 0.1 W half the code back is 3.8, not 3.0");
     expect(hl2_swr(3000, 3000) == 99.9f && hl2_swr(0, 0) == 99.9f && hl2_swr(4095, 4090) == 99.9f,
            "all of it back, or nothing forward, is the cap, 99.9");
+    expect(fabsf(hl2_pa_current_a(2000) - 1.0108f) < 0.001f && hl2_pa_current_a(0) == 0.0f,
+           "the bias code is PA current: code 2,000 is 1.01 A");
 }
 
 static void test_rx_packet()
@@ -353,6 +381,10 @@ static void test_rx_packet()
     hl2_apply_status(s2, &t);
     expect(t.temperature_code == 0x3CF && t.forward_code == 10 && t.reverse_code == 12 && t.bias_code == 0,
            "addresses 1 and 2: temperature, forward, reverse, bias");
+    Hl2Status unread{false, false, 1, {0x00, 0x00, 0x00, 0x1C}};  // as the HL2 sends just after it is keyed
+    hl2_apply_status(unread, &t);
+    expect(t.temperature_code == 0x3CF && t.forward_code == 28,
+           "a temperature word of 0 is no reading: the last one stands, and the power beside it is still taken");
     Hl2Status cmd{true, true, 0x3A, {0xFF, 0xFF, 0xFF, 0xFF}};
     hl2_apply_status(cmd, &t);
     expect(t.ptt && t.reverse_code == 12, "a command response changes only PTT");

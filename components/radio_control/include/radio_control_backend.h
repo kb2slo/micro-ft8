@@ -22,13 +22,17 @@ typedef struct {
     void (*reset_tx_power_swr)(void);
     void (*poll_tx_power_swr)(void);
     bool (*get_tx_power_swr)(float* power_w, float* swr);
-    // Null for a radio that takes its tones over CAT (QMX), which is also the
-    // radio whose tones start kTxToneLeadMs after the slot (tx_timing.h).
+    // Null for a radio that takes its tones over CAT (QMX). The first symbol starts on the air start_in_ms
+    // from the call (radio_control.h).
     esp_err_t (*begin_cpfsk_tx)(float base_hz,
                                 const uint8_t* symbols,
                                 size_t symbol_count,
                                 float tone_spacing_hz,
-                                uint32_t samples_per_symbol);
+                                uint32_t samples_per_symbol,
+                                float gaussian_bt,
+                                int start_in_ms);
+    bool (*tx_status)(radio_tx_status_t* out);  // null = the radio cannot end a transmission by itself
+    void (*clear_tx_latch)(void);               // null = it has no latch
     const radio_swr_io_t* swr_io;  // null = cannot sweep
     const radio_swr_lock_t* swr_lock;  // null = no SWR-protection lock to read
     esp_err_t (*power_off)(void);      // null = cannot be switched off over CAT (QMX PS0;; can_ps0)
@@ -47,3 +51,7 @@ typedef struct {
 } radio_control_ops_t;
 
 const radio_control_ops_t* radio_control_qmx_get_ops(void);
+
+// The HL2's table: board code, since it drives the Ethernet stream (poe_p4/main/hl2_radio.cpp). Registered once,
+// at start, before RADIO_CONTROL_HL2 is selected; the pointer must stay valid.
+void radio_control_set_hl2_ops(const radio_control_ops_t* ops);

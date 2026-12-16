@@ -22,6 +22,7 @@ struct ProtocolConfig {
     int            total_symbols;///< Total channel symbols (FT8_NN / FT4_NN)
     float          tone_spacing; ///< Tone spacing in Hz (6.25 FT8, 20.8333 FT4)
     uint32_t       samples_per_symbol; ///< Exact samples at 48 kHz UAC OUT
+    float          gaussian_bt;  ///< The GFSK pulse's bandwidth times the symbol period (2.0 FT8, 1.0 FT4)
 };
 
 inline constexpr ProtocolConfig kProtocolFT8 = {
@@ -32,6 +33,7 @@ inline constexpr ProtocolConfig kProtocolFT8 = {
     .total_symbols = FT8_NN,
     .tone_spacing  = 6.25f,
     .samples_per_symbol = 7680,
+    .gaussian_bt   = 2.0f,
 };
 
 inline constexpr ProtocolConfig kProtocolFT4 = {
@@ -42,6 +44,7 @@ inline constexpr ProtocolConfig kProtocolFT4 = {
     .total_symbols = FT4_NN,
     .tone_spacing  = 20.8333f,
     .samples_per_symbol = 2304,
+    .gaussian_bt   = 1.0f,
 };
 
 // g_protocol — the station's mode. Defined in poe_p4/main/main.cpp as

@@ -26,7 +26,8 @@ void forward_reverse(const Hl2Telemetry& t, uint16_t* forward, uint16_t* reverse
 // Why the HL2 may not transmit at all just now, from what it reports of itself.
 Hl2TxFault radio_refuses(const Hl2Telemetry& t)
 {
-    if (!(t.seen & 0x02) || hl2_temperature_c(t.temperature_code) > kHl2TxMaxTemperatureC) {
+    // A code of 0 is an HL2 that has never given a reading (hl2_apply_status() keeps the last), not one at -50 C.
+    if (!(t.seen & 0x02) || t.temperature_code == 0 || hl2_temperature_c(t.temperature_code) > kHl2TxMaxTemperatureC) {
         return Hl2TxFault::Temperature;
     }
     if ((t.seen & 0x01) && t.tx_inhibited) {
@@ -43,7 +44,8 @@ void end(Hl2Tx* tx, Hl2TxFault fault)
     }
 }
 
-// A fault found while the stream is whole: the carrier ramps down and the zeros follow, as for a cancel.
+// A fault found while the stream is whole: the carrier ramps down and the zeros follow, as for a cancel. One
+// that comes before the first tone sample leaves nothing to ramp: only zeros follow, and no tone is ever sent.
 void wind_down(Hl2Tx* tx, Hl2TxFault fault)
 {
     if (tx->report.fault == Hl2TxFault::None) {
@@ -54,7 +56,8 @@ void wind_down(Hl2Tx* tx, Hl2TxFault fault)
     }
     tx->stopping = true;
     tx->lead_samples = 0;
-    gfsk_tx_stop(&tx->waveform, static_cast<uint32_t>(kHl2TxStopRampMs * kSampleRate / 1000));
+    const bool tone_sent = tx->report.tone_samples > 0;
+    gfsk_tx_stop(&tx->waveform, tone_sent ? static_cast<uint32_t>(kHl2TxStopRampMs * kSampleRate / 1000) : 0u);
 }
 
 // The standing-wave latch: over the limit, with enough forward power to read it, for kHl2TxSwrTripMs on end.
@@ -72,17 +75,56 @@ bool swr_trips(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
     return now_us - tx->swr_over_since_us >= kHl2TxSwrTripMs * kUsPerMs;
 }
 
+// The forward latch: the steady carrier's first kHl2TxNoForwardReadings averaged under what the standing-wave
+// latch reads from (hl2_tx.h). The mean, so a reading or two that dropped out does not trip it; and of those
+// first ones alone, so a carrier that read well then is the standing-wave latch's business from there on.
+bool forward_missing(const Hl2Tx* tx)
+{
+    return tx->needs_forward && tx->report.power_readings == kHl2TxNoForwardReadings &&
+           hl2_power_watts(tx->report.forward_code) < kHl2TxSwrMinForwardWatts;
+}
+
+// Over the temperature limit for kHl2TxTemperatureTripMs on end, while keyed (hl2_tx.h: why not one reading).
+bool temperature_trips(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
+{
+    if (hl2_temperature_c(t.temperature_code) <= kHl2TxMaxTemperatureC) {
+        tx->hot_since_us = 0;
+        return false;
+    }
+    if (tx->report.hot_packets < UINT16_MAX) {
+        ++tx->report.hot_packets;
+    }
+    if (tx->hot_since_us == 0) {
+        tx->hot_since_us = now_us;
+    }
+    return now_us - tx->hot_since_us >= kHl2TxTemperatureTripMs * kUsPerMs;
+}
+
 void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
 {
     Hl2TxReport& r = tx->report;
-    uint16_t forward, reverse;
-    forward_reverse(t, &forward, &reverse);
-    if (forward > r.forward_code) {
-        r.forward_code = forward;
-        r.reverse_code = reverse;
-    }
-    if (t.seen & 0x02) {
+    // Power and temperature from when the HL2 is playing: before that there is no RF to read, and what the
+    // words hold just after keying is not a reading (hl2_tx.h).
+    if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs && (t.seen & 0x02)) {
         r.max_temperature_c = fmaxf(r.max_temperature_c, hl2_temperature_c(t.temperature_code));
+    }
+    if (now_us - tx->keyed_at_us >= kHl2TxLatencyMs * kUsPerMs && (t.seen & 0x01) && t.adc_clipped &&
+        r.clipped_packets < UINT16_MAX) {
+        ++r.clipped_packets;
+    }
+    // Power and PA current are means over the steady carrier: the tones are playing and have been for the settle
+    // time, and more are still being handed over, so what plays now is not yet the ramp down or the tail.
+    const int64_t steady_from_us = tx->first_tone_us + r.start_late_us + kHl2TxPowerSettleMs * kUsPerMs;
+    if (!tx->stopping && now_us >= steady_from_us && gfsk_tx_remaining(&tx->waveform) > 0 && (t.seen & 0x06) == 0x06) {
+        tx->forward_sum += t.forward_code;
+        tx->reverse_sum += t.reverse_code;
+        tx->current_sum += t.bias_code;
+        const float n = static_cast<float>(++r.power_readings);
+        const float named_forward = tx->forward_sum / n, named_reverse = tx->reverse_sum / n;
+        r.power_words_swapped = named_reverse > named_forward;
+        r.forward_code = r.power_words_swapped ? named_reverse : named_forward;
+        r.reverse_code = r.power_words_swapped ? named_forward : named_reverse;
+        r.current_code = tx->current_sum / n;
     }
     // The FIFO's depth once it is playing: for the first latency it is only filling.
     if ((t.seen & 0x01) && now_us - tx->keyed_at_us >= (kHl2TxLatencyMs + kHl2TxFifoGraceMs) * kUsPerMs) {
@@ -131,6 +173,8 @@ const char* hl2_tx_fault_name(Hl2TxFault fault)
             return "SWR protection is latched";
         case Hl2TxFault::Swr:
             return "high SWR";
+        case Hl2TxFault::NoForward:
+            return "no forward power read";
         case Hl2TxFault::Temperature:
             return "the HL2 is too hot, or has not reported its temperature";
         case Hl2TxFault::Inhibited:
@@ -145,11 +189,10 @@ const char* hl2_tx_fault_name(Hl2TxFault fault)
     return "unknown";
 }
 
-void hl2_tx_init(Hl2Tx* tx, float amplitude)
+void hl2_tx_init(Hl2Tx* tx)
 {
     memset(tx, 0, sizeof *tx);
     tx->state = Hl2TxState::Idle;
-    tx->amplitude = amplitude < 0.0f ? 0.0f : amplitude > 1.0f ? 1.0f : amplitude;
 }
 
 Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemetry& telemetry, int64_t now_us)
@@ -160,9 +203,15 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     if (tx->swr_latched) {
         return Hl2TxFault::SwrLatched;
     }
+    if (tx->forward_latched) {
+        return Hl2TxFault::NoForward;
+    }
     const Hl2TxFault refused = radio_refuses(telemetry);
     if (refused != Hl2TxFault::None) {
         return refused;
+    }
+    if (!(request.amplitude > 0.0f) || request.amplitude > 1.0f) {
+        return Hl2TxFault::Signal;  // not clamped: a level the caller did not mean is not sent
     }
     if (!gfsk_tx_begin(&tx->waveform, request.symbols, request.n_symbols, request.base_hz, request.samples_per_symbol,
                        request.bt, kSampleRate)) {
@@ -170,10 +219,14 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     }
     tx->report = Hl2TxReport{};
     tx->report.fifo_min = UINT16_MAX;
+    tx->amplitude = request.amplitude;
+    tx->needs_forward = request.milliwatts >= kHl2TxForwardFromMilliwatts;
     tx->first_tone_us = request.first_tone_us;
     tx->keyed_at_us = 0;
     tx->last_packet_us = now_us;
     tx->swr_over_since_us = 0;
+    tx->hot_since_us = 0;
+    tx->forward_sum = tx->reverse_sum = tx->current_sum = 0;
     tx->lead_samples = 0;
     tx->tail_samples = kHl2TxTailSamples;
     tx->stopping = false;
@@ -189,9 +242,14 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
         case Hl2TxState::Armed: {
             // A sample plays the latency after it is sent, so the first tone is sent that much early, and the keyed
             // silence before it starts the lead-in earlier still. Begun too late for all of that, it keys at once
-            // and the tones start as early as they can.
+            // and the tones start as early as they can; later than kHl2TxMaxLateMs, it never keys.
             const int64_t tone_sent_at_us = tx->first_tone_us - kHl2TxLatencyMs * kUsPerMs;
             if (now_us < tone_sent_at_us - kHl2TxLeadInMs * kUsPerMs) {
+                return false;
+            }
+            if (now_us > tone_sent_at_us + kHl2TxMaxLateMs * kUsPerMs) {
+                tx->report.start_late_us = static_cast<int32_t>(now_us - tone_sent_at_us);
+                end(tx, Hl2TxFault::Gap);
                 return false;
             }
             const Hl2TxFault refused = radio_refuses(telemetry);
@@ -229,12 +287,16 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
 
     // Then what winds it down: the stream is whole, so the carrier is ramped off and tailed with zeros.
     if (!tx->stopping) {
-        const Hl2TxFault refused = radio_refuses(telemetry);
         if (swr_trips(tx, telemetry, now_us)) {
             tx->swr_latched = true;
             wind_down(tx, Hl2TxFault::Swr);
-        } else if (refused != Hl2TxFault::None) {
-            wind_down(tx, refused);
+        } else if (forward_missing(tx)) {
+            tx->forward_latched = true;
+            wind_down(tx, Hl2TxFault::NoForward);
+        } else if (temperature_trips(tx, telemetry, now_us)) {
+            wind_down(tx, Hl2TxFault::Temperature);
+        } else if ((telemetry.seen & 0x01) && telemetry.tx_inhibited) {
+            wind_down(tx, Hl2TxFault::Inhibited);
         }
     }
 
@@ -269,15 +331,16 @@ void hl2_tx_stream_lost(Hl2Tx* tx)
     }
 }
 
-void hl2_tx_clear_swr_latch(Hl2Tx* tx)
+void hl2_tx_clear_latches(Hl2Tx* tx)
 {
     tx->swr_latched = false;
+    tx->forward_latched = false;
 }
 
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
 {
     const float forward_watts = hl2_power_watts(tx->report.forward_code);
-    if (forward_watts < kHl2TxSwrMinForwardWatts) {
+    if (tx->report.power_readings == 0 || forward_watts < kHl2TxSwrMinForwardWatts) {
         return false;
     }
     *watts = forward_watts;
@@ -285,9 +348,78 @@ bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
     return true;
 }
 
+void hl2_tx_levels_init(Hl2TxLevels* levels)
+{
+    memset(levels, 0, sizeof *levels);
+}
+
+int hl2_tx_band(uint32_t hz)
+{
+    // Each edge is between two bands: 160 | 80 | 60 | 40 | 30 | 20 | 17 | 15 | 12 | 10 m.
+    static const uint32_t kEdges[kHl2TxBands - 1] = {2700000,  4500000,  6200000,  8600000, 12000000,
+                                                     16200000, 19600000, 23000000, 26500000};
+    int band = 0;
+    while (band < kHl2TxBands - 1 && hz >= kEdges[band]) {
+        ++band;
+    }
+    return band;
+}
+
+float hl2_tx_level_amplitude(const Hl2TxLevels* levels, int band, int milliwatts)
+{
+    if (band < 0 || band >= kHl2TxBands || milliwatts <= 0) {
+        return 0.0f;
+    }
+    int full = kHl2TxFullStartMilliwatts;
+    for (const Hl2TxLevels::Kept& kept : levels->kept[band]) {
+        if (kept.milliwatts == milliwatts) {
+            full = kept.full_milliwatts;
+        }
+    }
+    return milliwatts >= full ? 1.0f : sqrtf(static_cast<float>(milliwatts) / static_cast<float>(full));
+}
+
+Hl2TxLevelRead hl2_tx_level_note(Hl2TxLevels* levels, int band, int milliwatts, float amplitude, const Hl2TxReport& report)
+{
+    if (band < 0 || band >= kHl2TxBands || milliwatts <= 0 || milliwatts > UINT16_MAX || !(amplitude > 0.0f) ||
+        report.fault != Hl2TxFault::None || report.power_readings < kHl2TxLevelMinReadings) {
+        return Hl2TxLevelRead::NotRead;
+    }
+    const float read_milliwatts = 1000.0f * hl2_power_watts(report.forward_code);
+    const float read = read_milliwatts / (amplitude * amplitude);
+    const bool low = read < kHl2TxFullLeastMilliwatts;
+    const float full = low ? kHl2TxFullLeastMilliwatts : fminf(read, UINT16_MAX);
+    Hl2TxLevels::Kept* at = nullptr;
+    for (Hl2TxLevels::Kept& kept : levels->kept[band]) {
+        if (kept.milliwatts == milliwatts) {
+            at = &kept;
+        }
+    }
+    if (!at) {
+        at = &levels->kept[band][levels->next[band]];
+        levels->next[band] = static_cast<uint8_t>((levels->next[band] + 1) % kHl2TxLevelsKept);
+    }
+    at->milliwatts = static_cast<uint16_t>(milliwatts);
+    at->full_milliwatts = static_cast<uint16_t>(lrintf(full));
+    if (low) {
+        // At least 1: hl2_tx_level_low() says "it read low" by anything but 0, a reading of nothing included.
+        levels->low_band = static_cast<uint8_t>(band);
+        levels->low_level = static_cast<uint16_t>(milliwatts);
+        levels->low_milliwatts = static_cast<uint16_t>(fmaxf(1.0f, fminf(roundf(read_milliwatts), UINT16_MAX)));
+    } else if (levels->low_band == band && levels->low_level == milliwatts) {
+        levels->low_milliwatts = 0;
+    }
+    return low ? Hl2TxLevelRead::ReadsLow : Hl2TxLevelRead::Held;
+}
+
+int hl2_tx_level_low(const Hl2TxLevels* levels, int band, int milliwatts)
+{
+    return levels->low_band == band && levels->low_level == milliwatts ? levels->low_milliwatts : 0;
+}
+
 void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second)
 {
-    switch (sequence & 3u) {
+    switch (sequence % 5u) {
         case 0:
             *first = registers.config;
             break;
@@ -297,8 +429,11 @@ void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl
         case 2:
             *first = registers.drive;
             break;
-        default:
+        case 3:
             *first = registers.buffer;
+            break;
+        default:
+            *first = registers.tx_lna;
             break;
     }
     *second = (sequence & 1u) ? registers.tx_nco : registers.rx_nco;

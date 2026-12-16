@@ -613,6 +613,7 @@ static const radio_control_capabilities_t k_capabilities = {
     .can_md8_tune = true,
     .can_ps0 = true,
     .can_sr = true,
+    .waveform_start_ms = 0,  // keyed tone by tone
 };
 
 static const radio_control_ops_t k_ops = {
@@ -631,6 +632,8 @@ static const radio_control_ops_t k_ops = {
     .poll_tx_power_swr = qmx_poll_tx_power_swr,
     .get_tx_power_swr = qmx_get_tx_power_swr,
     .begin_cpfsk_tx = nullptr,
+    .tx_status = nullptr,       // its lock is k_swr_lock
+    .clear_tx_latch = nullptr,
     .swr_io = &k_swr_io,
     .swr_lock = &k_swr_lock,
     .power_off = qmx_power_off,

@@ -123,6 +123,11 @@ bool hl2_tx_drive_register(int step, Hl2Register* out);
 // HL2_TX_HANG_NEVER, which would leave the radio keyed when our samples stop.
 bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out);
 
+// Register 0x0e: the receiver's gain while the HL2 transmits, -12..+48 dB, with its enable [15] and direct mode
+// [14] (ad9866.v:137-148). Without it the gain stays where receive has it, into a receiver that hears its own
+// transmitter. False outside that range.
+bool hl2_tx_lna_register(int gain_db, Hl2Register* out);
+
 // The N2ADR low-pass bit (as in hl2_n2adr_receive_filters()) for a transmission occupying low_hz..high_hz, or 0
 // when no one filter covers it: every low-pass is built for the bands it is named for, so a signal below them
 // leaves its second harmonic inside the passband and one above them is cut off. 160 m 1.8-2.0 MHz, 80 m 3.5-4.0,
@@ -136,7 +141,7 @@ uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz);
 // takes a frame's samples when its MOX is set, and stays keyed only while samples arrive (dsopenhpsdr1.v:351-370,
 // radio.v:1030-1047), so a packet of zeros with MOX set is how a transmission is led in and tailed off.
 // Returns the length, or 0 if cap is too small or a register is neither a receive register nor one made by the
-// three functions above (register 0x09 with any other bit, register 0x17 with a hang of 31, register 0x39).
+// four functions above (register 0x09 with any other bit, register 0x17 with a hang of 31, register 0x39).
 size_t hl2_encode_tx_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
                             const int16_t* iq, uint8_t* out, size_t cap);
 
@@ -161,7 +166,7 @@ struct Hl2Telemetry {
                                // (fifos.v:95-116)
     uint8_t tx_fifo_count;     // address 0, C3[6:0]: samples waiting, in units of 32 (hl2_tx_fifo_samples())
     uint8_t gateware_major;    // address 0, C4
-    uint16_t temperature_code; // address 1
+    uint16_t temperature_code; // address 1: the last reading that was not 0; 0 until there is one
     uint16_t forward_code;
     uint16_t reverse_code;     // address 2
     uint16_t bias_code;
@@ -189,14 +194,22 @@ void hl2_apply_status(const Hl2Status& status, Hl2Telemetry* telemetry);
 // Samples waiting in the transmit FIFO, of the 4,096 it holds (85 ms): the count is its top seven bits.
 int hl2_tx_fifo_samples(const Hl2Telemetry& telemetry);
 
-// Watts from a forward or reverse power code: the detector reads volts, so power goes as the code squared, through
-// the one point Quisk's table for the N2ADR board gives, code 3,383 at 5.0 W (docs/architecture/hl2.md, Facts).
-// Not calibrated on this unit: good for a ratio, and for telling milliwatts from watts.
-float hl2_power_watts(uint16_t code);
+// Watts from a forward or reverse power code, by the N2ADR board's own calibration: the ten points its designer
+// measured on the E3 board, from 2.6 mW to 5.0 W, as Quisk publishes them (quisk_conf_defaults.py, HL2FilterE3),
+// with volts taken as linear between two of them. The detector is a diode: a square law through the top point
+// reads a quarter low at 0.1 W. Over the top point, code 3,383, Quisk has no measurement either and takes power
+// as the code squared, as this does. Not checked against a wattmeter on this unit. The code may be
+// a mean of readings.
+float hl2_power_watts(float code);
 
-// The standing-wave ratio from the two power codes, whichever way round the sense transformer is wired: the larger
-// is taken as forward. 1.0 for no reverse reading; capped at 99.9, which is also the answer for no forward one.
-float hl2_swr(uint16_t code_a, uint16_t code_b);
+// The standing-wave ratio from the two power codes, whichever way round the sense transformer is wired: each is
+// taken to watts, the larger is forward, and the reflection coefficient is sqrt(P_rev / P_fwd). 1.0 for no
+// reverse reading; capped at 99.9, which is also the answer for no forward one.
+float hl2_swr(float code_a, float code_b);
+
+// Amps the PA draws, from the bias code: 3.26 V across the 12-bit range, a sense amplifier of 50 on 0.04 ohms, and
+// the 1000 / 1270 divider ahead of the ADC (docs/architecture/hl2.md, Facts).
+float hl2_pa_current_a(float code);
 
 // ---- Sequence gaps (docs/roadmap/hl2-support.md, Receive) ----------------------------------------------------------------------------
 

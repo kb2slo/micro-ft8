@@ -210,6 +210,7 @@ enum class StationKey {
     Tries,
     CqTries,
     TxMinDelay,
+    Hl2PowerMw,
     ActRefs,
     QrzKey,
     QrzBook,
@@ -245,6 +246,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "tries") return StationKey::Tries;
     if (name == "cq_tries") return StationKey::CqTries;
     if (name == "tx_min_delay_ms") return StationKey::TxMinDelay;
+    if (name == "hl2_power_mw") return StationKey::Hl2PowerMw;
     if (name == "act_refs") return StationKey::ActRefs;
     if (name == "qrz_key") return StationKey::QrzKey;
     if (name == "qrz_book") return StationKey::QrzBook;
@@ -398,6 +400,11 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
             if (sscanf(value.c_str(), "%d", &val) == 1 && val >= 0 &&
                 val <= kStationTxMinDelayMaxMs) {
                 io->tx_min_delay_ms = val;
+            }
+            break;
+        case StationKey::Hl2PowerMw:
+            if (sscanf(value.c_str(), "%d", &val) == 1 && station_hl2_power_ok(val)) {
+                io->hl2_power_mw = val;
             }
             break;
         case StationKey::ActRefs:
@@ -584,6 +591,9 @@ std::string station_serialize(const StationSettings& in)
     put_int(out, "amp_swr_guard", in.amp_swr_guard ? 1 : 0);
     put_int(out, "amp_ptt", in.amp_ptt);
     put_int(out, "amp_prime_on_band_change", in.amp_prime_on_band_change ? 1 : 0);
+    if (in.radio == kStationRadioHl2) {
+        put_int(out, "hl2_power_mw", in.hl2_power_mw);  // an HL2's alone: a QMX's power is set in the QMX
+    }
     put_str(out, "act_refs", in.act_refs);
     put_str(out, "qrz_key", in.qrz_key);
     put_str(out, "qrz_book", in.qrz_book);
@@ -625,6 +635,43 @@ StationSettings station_masked(const StationSettings& in)
     StationSettings out = in;
     out.qrz_key = station_mask_secret(in.qrz_key);
     return out;
+}
+
+bool station_hl2_power_ok(int milliwatts)
+{
+    for (int level : kStationHl2PowerMw) {
+        if (level == milliwatts) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int station_hl2_power_in_force(const StationSettings& s, int max_mw)
+{
+    int in_force = 0;
+    for (int level : kStationHl2PowerMw) {
+        if (level <= s.hl2_power_mw && level <= max_mw) {
+            in_force = level;
+        }
+    }
+    return in_force;
+}
+
+const char* station_hl2_power_refusal(const char* value, int radio, int max_mw)
+{
+    if (max_mw <= 0) {
+        return "this build does not transmit on an HL2";
+    }
+    if (radio != kStationRadioHl2) {
+        return "the radio is not an HL2";
+    }
+    char* end = nullptr;
+    const long mw = value ? strtol(value, &end, 10) : 0;
+    if (!value || end == value || *end != '\0' || mw <= 0 || mw > 5000 || !station_hl2_power_ok(static_cast<int>(mw))) {
+        return "HL2 power is 2, 100, 500, 1000, 2000, 3000, 4000 or 5000 mW";
+    }
+    return mw > max_mw ? "over the most this build transmits" : nullptr;
 }
 
 int station_tx_min_delay_ms(const StationSettings& s)

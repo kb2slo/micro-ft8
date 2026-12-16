@@ -173,6 +173,55 @@ function radioKeptText(cfg) {
   }
   return 'Bands and amplifier settings are kept for this radio: ' + (model ? model + ' \u00b7 ' : '') + name + '.';
 }
+// ---- Settings › Radio & bands: an HL2's transmit power (hl2.md, Transmit) ----
+// The levels the station takes, in milliwatts: kStationHl2PowerMw (components/station/include/station.h), held to
+// it by webapp/tests/test_hl2_power.js. The first is the bench level, under what the HL2's SWR protection reads.
+var HL2_POWERS_MW = [2, 100, 500, 1000, 2000, 3000, 4000, 5000];
+function hl2PowerLabel(mw) {
+  return mw < 100 ? 'Bench level (about ' + mw + ' mW)' : (mw / 1000) + ' W';
+}
+// What Transmit power offers and shows, from the config reply: the levels up to the firmware's cap (hl2_tx_max_mw,
+// which only firmware that transmits on an HL2 sends) and the one in force, the largest over neither the setting
+// nor the cap, as the main board takes it (station_hl2_power_in_force()). null when the radio is not an HL2 or
+// its firmware does not transmit: there is no control. Pure, so webapp/tests/test_hl2_power.js runs it.
+function hl2PowerModel(cfg) {
+  var cap = parseInt(cfg.hl2_tx_max_mw, 10) || 0;
+  if (String(cfg.radio) !== '6' || cap <= 0) return null;
+  var set = parseInt(cfg.hl2_power_mw, 10) || 0, levels = [], inForce = 0;
+  HL2_POWERS_MW.forEach(function (mw) {
+    if (mw > cap) return;
+    levels.push({ mw: mw, label: hl2PowerLabel(mw) });
+    if (mw <= set) inForce = mw;
+  });
+  return levels.length ? { levels: levels, inForce: inForce || levels[0].mw } : null;
+}
+// The HL2's output is under its setting, for the radio bar (hl2.md, Transmit): "reads 2.1 W, set 5 W" from what
+// the last transmission on this band at this level read (hl2_tx_low_mw, 0 or absent when it read as it should),
+// or '' when there is nothing to say. Under a watt the reading is given to two places: 0.47 W, and 0.00 W for a
+// meter that read nothing.
+function hl2PowerLowText(cfg) {
+  var m = hl2PowerModel(cfg), low = parseInt(cfg.hl2_tx_low_mw, 10) || 0;
+  if (!m || low <= 0) return '';
+  return 'reads ' + (low / 1000).toFixed(low < 1000 ? 2 : 1) + ' W, set ' +
+    (m.inForce < 100 ? m.inForce + ' mW' : (m.inForce / 1000) + ' W');
+}
+// The control, and the radio's name in the Radio menu: "receive only" unless this firmware transmits on one.
+function renderHl2Power(cfg) {
+  var m = hl2PowerModel(cfg), sel = document.getElementById('hl2_power_mw');
+  var name = 'Hermes-Lite 2' + (parseInt(cfg.hl2_tx_max_mw, 10) > 0 ? '' : ' (receive only)');
+  var opt = document.querySelector('#radio option[value="6"]');
+  if (opt.textContent !== name) opt.textContent = name;
+  document.getElementById('hl2Power').hidden = !m;
+  if (!m) return;
+  // Rebuilt only when the levels change (a firmware with another cap), so a re-read leaves an open menu alone.
+  var levels = m.levels.map(function (l) { return l.mw; }).join(' ');
+  var held = Array.prototype.map.call(sel.options, function (o) { return o.value; }).join(' ');
+  if (held !== levels) {
+    sel.innerHTML = m.levels.map(function (l) { return '<option value=' + l.mw + '>' + l.label + '</option>'; }).join('');
+  }
+  sel.value = String(m.inForce);
+}
+
 function renderRadioKept(cfg) {
   var el = document.getElementById('radioKept'), text = radioKeptText(cfg);
   if (el.textContent !== text) el.textContent = text;
@@ -704,6 +753,7 @@ function setForm(cfg) {
     el.value = String(cfg[k]);
   });
   syncAmpDetail();
+  renderHl2Power(cfg);
   updateCommentHint(cfg);  // after the loop: it reads the Comment field the loop just filled
 }
 
@@ -1204,6 +1254,10 @@ function initForm() {
   });
 
   document.getElementById('amp').addEventListener('change', syncAmpDetail);
+  // A refusal (a level over the firmware's cap, a radio that is no longer the HL2) reloads the control.
+  document.getElementById('hl2_power_mw').onchange = function () {
+    sheetPutLine('hl2_power_mw=' + this.value, 'Setting transmit power\u2026');
+  };
 
   document.getElementById('bandList').addEventListener('change', function (e) {
     if (!e.target.classList.contains('bandactive')) return;
@@ -1264,7 +1318,7 @@ return {
   // For webapp/tests/test_help.js and test_settings_menu.js.
   settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
-  radioKeptText: radioKeptText, versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
+  radioKeptText: radioKeptText, hl2PowerModel: hl2PowerModel, hl2PowerLowText: hl2PowerLowText, HL2_POWERS_MW: HL2_POWERS_MW, versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
   settingsFileName: settingsFileName, emailSettings: emailSettings, HELP_MAIL_MAX: HELP_MAIL_MAX, radioReportText: radioReportText, reflowLicence: reflowLicence,
   shareMethod: shareMethod, SHARE: SHARE,
   waitForSetupPage: waitForSetupPage, updateNetInfo: updateNetInfo, apDefaultName: function () { return apDefaultName; },

@@ -133,6 +133,19 @@ static void skip_values() {
     check(tx_skip_tones(3199, 160, 500, 50) == 17, "3199 ms", label);
     check(tx_skip_tones(300, 160, 500, 500) == 1, "a 500 ms delay at 300 ms", label);
     check(tx_skip_tones(1000, 160, 0, 0) == 6, "no lead or delay is slot_ms / symbol", label);
+    // A radio handed the whole waveform starts on a symbol boundary: the first tone still 80 ms away.
+    check(tx_skip_tones_whole(0, 160, 500, 80) == 0, "whole: on the boundary", label);
+    check(tx_skip_tones_whole(420, 160, 500, 80) == 0, "whole: tone 0 is exactly 80 ms away", label);
+    check(tx_skip_tones_whole(421, 160, 500, 80) == 1, "whole: tone 0 is 79 ms away, so tone 1", label);
+    check(tx_skip_tones_whole(580, 160, 500, 80) == 1, "whole: tone 1 is exactly 80 ms away", label);
+    check(tx_skip_tones_whole(581, 160, 500, 80) == 2, "whole: tone 1 is 79 ms away, so tone 2", label);
+    bool earliest = true;
+    for (int slot_ms = 0; slot_ms < 4000; ++slot_ms) {
+        const int skip = tx_skip_tones_whole(slot_ms, 160, 500, 80);
+        const int64_t tone_at = tx_tone_time_ms(0, skip, 160, 500);
+        earliest = earliest && tone_at - slot_ms >= 80 && (skip == 0 || tone_at - 160 - slot_ms < 80);
+    }
+    check(earliest, "whole: at every millisecond of the first 4 s, the earliest tone still 80 ms away", label);
     check(tx_first_rf_ms(1234, 50) == 1284, "first RF is the delay after TX;", label);
 }
 

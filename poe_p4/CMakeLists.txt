@@ -48,6 +48,8 @@ set(EXTRA_COMPONENT_DIRS
     "${CMAKE_CURRENT_LIST_DIR}/../components/flash_table"
     "${CMAKE_CURRENT_LIST_DIR}/../components/heard_ring"
     "${CMAKE_CURRENT_LIST_DIR}/../components/hl2_proto"
+    "${CMAKE_CURRENT_LIST_DIR}/../components/hl2_tx"
+    "${CMAKE_CURRENT_LIST_DIR}/../components/gfsk_tx"
 )
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

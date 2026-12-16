@@ -1208,6 +1208,17 @@ function bootDone() {
         <p id=radioKept class=setnote hidden></p>
         <p class=setnote>Connect, tune and clock sync now live on Operate. A new radio takes over at once; the change is refused while transmitting or tuning.</p>
 
+        <!-- An HL2's output (hl2PowerModel(), renderHl2Power()): kept on the station for this radio, and shown
+             only for an HL2 on firmware that transmits on one (hl2.md, Transmit). -->
+        <div id=hl2Power hidden>
+          <div class=setrow>
+            <label class=fld><span>Transmit power</span>
+              <select id=hl2_power_mw></select>
+            </label>
+          </div>
+          <p class=setnote>The HL2 is held to this by its own power meter, from its next transmission. The first one on a band or at a new level starts low; the next is on it. While it transmits, Operate shows the power the HL2 reads. The bench level is for a dummy load: under about 0.05 W the SWR protection reads nothing.</p>
+        </div>
+
         <!-- The radio's own settings (RADIO_SETTINGS, renderRadioSettings()): read from the radio when
              it connects and written to it on a change, never stored on the station. -->
         <div id=radioSettings hidden>

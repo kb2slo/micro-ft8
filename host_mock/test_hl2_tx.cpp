@@ -45,6 +45,21 @@ struct Sample {
     int16_t i, q;
 };
 
+// The power code the N2ADR's detector reads for these watts: hl2_power_watts() the other way round.
+uint16_t power_code(float watts)
+{
+    int lo = 0, hi = 4095;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (hl2_power_watts(static_cast<float>(mid)) < watts) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return static_cast<uint16_t>(lo > 0 && watts - hl2_power_watts(lo - 1.0f) < hl2_power_watts(static_cast<float>(lo)) - watts ? lo - 1 : lo);
+}
+
 // The HL2's transmit side. Time is in sample ticks.
 struct FakeHl2 {
     enum class State { NotTx, PreTx, PttTx };
@@ -66,7 +81,13 @@ struct FakeHl2 {
     float gamma = 0.0f;                // reflected volts over forward volts
     float temperature_c = 35.0f;
     bool inhibit = false;
+    bool clipping = false;             // the ADC's overload flag
     bool swap_power_words = false;     // a unit whose sense transformer is wired the other way
+    uint16_t forward_word = 0;         // not 0: what the forward word reads, whatever is being played
+    float full_scale_watts = 5.0f;     // what this unit puts out for full-scale samples, on this band
+    float droop = 0.0f;                // how much less of that, as a share, the smallest samples get: the gain
+                                       // of a class-AB amplifier rises with its drive
+    float amps_per_root_watt = 0.5f;   // PA current, as a class-AB amplifier draws it: with output volts
 
     bool on() const { return state != State::NotTx; }
 
@@ -147,11 +168,14 @@ struct FakeHl2 {
         t.tx_fifo_recovery = reported_empty;
         t.tx_fifo_count = static_cast<uint8_t>(fifo.size() / 32 > 127 ? 127 : fifo.size() / 32);
         t.tx_inhibited = inhibit;
+        t.adc_clipped = clipping;
         t.temperature_code = temperature_code(temperature_c);
         const float volts = state == State::PttTx ? hypotf(last.i, last.q) / 32767.0f : 0.0f;  // of full output
-        const uint16_t forward = static_cast<uint16_t>(lroundf(3383.0f * volts));
-        const uint16_t reverse = static_cast<uint16_t>(lroundf(3383.0f * volts * gamma));
-        t.forward_code = swap_power_words ? reverse : forward;
+        const float watts = full_scale_watts * (1.0f - droop * (1.0f - volts)) * volts * volts;
+        const uint16_t forward = power_code(watts);
+        const uint16_t reverse = power_code(watts * gamma * gamma);
+        t.bias_code = static_cast<uint16_t>(lroundf(amps_per_root_watt * sqrtf(watts) / hl2_pa_current_a(1.0f)));
+        t.forward_code = forward_word ? forward_word : swap_power_words ? reverse : forward;
         t.reverse_code = swap_power_words ? forward : reverse;
         return t;
     }
@@ -164,7 +188,7 @@ struct Bench {
     int keyed_packets = 0;
     int64_t last_keyed_at = -1;
 
-    explicit Bench(float amplitude = 1.0f) { hl2_tx_init(&tx, amplitude); }
+    Bench() { hl2_tx_init(&tx); }
 
     void packet()
     {
@@ -209,6 +233,7 @@ Hl2TxRequest ft8_at(int64_t first_tone_tick)
     r.samples_per_symbol = 7680;
     r.bt = kGfskTxBtFt8;
     r.first_tone_us = us_of(first_tone_tick);
+    r.amplitude = 1.0f;
     return r;
 }
 
@@ -284,7 +309,7 @@ void test_clean_transmission()
 
     // And again, FT4, straight after: the session is reusable.
     static const uint8_t ft4[105] = {0, 1, 3, 2, 1, 0, 2, 3, 3, 1, 0, 2, 2, 0, 1, 3};
-    Hl2TxRequest again{ft4, 105, 600.0f, 2304, kGfskTxBtFt4, us_of(b.hl2.now + ticks_of_ms(500))};
+    Hl2TxRequest again{ft4, 105, 600.0f, 2304, kGfskTxBtFt4, us_of(b.hl2.now + ticks_of_ms(500)), 1.0f};
     expect(hl2_tx_begin(&b.tx, again, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a second transmission arms after the first");
     b.run_until_idle();
     expect(b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 105u * 2304u && b.hl2.off_at.size() == 2,
@@ -295,15 +320,42 @@ void test_begun_late()
 {
     Bench b;
     b.run(ticks_of_ms(100));
-    const int64_t first_tone = b.hl2.now + ticks_of_ms(10);  // asked for in 10 ms: less than the latency alone
+    const int64_t first_tone = b.hl2.now + ticks_of_ms(20);  // asked for in 20 ms: less than the latency alone
     expect(hl2_tx_begin(&b.tx, ft8_at(first_tone), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a late start arms");
     const int64_t begun = b.hl2.now;
     b.run_until_idle();
     expect(b.hl2.on_at.size() == 1 && b.hl2.on_at[0] <= begun + 1, "and keys with its first packet");
     expect(b.hl2.on_at.size() == 1 && b.hl2.first_played_at == b.hl2.on_at[0] + ticks_of_ms(kHl2TxLatencyMs) &&
-               b.tx.report.start_late_us >= 29000 && b.tx.report.start_late_us <= 31000,
-           "its first tone as soon as the latency allows, 30 ms after the moment asked for, and it says so");
+               b.tx.report.start_late_us >= 19000 && b.tx.report.start_late_us <= 21000,
+           "its first tone as soon as the latency allows, 20 ms after the moment asked for, and it says so");
     expect(b.tx.report.tone_samples == 79u * 7680u && b.tx.report.fault == Hl2TxFault::None, "still whole");
+
+    // Later than the caller's own end of the transmission allows for, it never keys: a transmission cut short at
+    // its end would count as sent.
+    Bench late;
+    late.run(ticks_of_ms(100));
+    hl2_tx_begin(&late.tx, ft8_at(late.hl2.now), late.hl2.telemetry(), us_of(late.hl2.now));  // wanted now: 40 ms late
+    late.run(ticks_of_ms(1000));
+    expect(late.keyed_packets == 0 && late.hl2.on_at.empty() && late.tx.state == Hl2TxState::Idle &&
+               late.tx.report.fault == Hl2TxFault::Gap,
+           "a start more than 30 ms late is not made at all: the radio never keys, and the fault says why");
+    expect(late.tx.report.start_late_us >= 39000 && late.tx.report.start_late_us <= 41000, "the report says how late");
+
+    Bench stalled;  // armed in good time, and the writer stalls across the moment it should have keyed
+    hl2_tx_begin(&stalled.tx, ft8_at(ticks_of_ms(500)), stalled.hl2.telemetry(), 0);
+    stalled.run(ticks_of_ms(430));
+    stalled.stall(ticks_of_ms(70));  // to the first tone's own moment: 40 ms past when it had to be sent
+    stalled.run(ticks_of_ms(1000));
+    expect(stalled.keyed_packets == 0 && stalled.hl2.on_at.empty() && stalled.tx.report.fault == Hl2TxFault::Gap,
+           "nor is one whose writer stalled across the moment of keying");
+    Bench brief;
+    hl2_tx_begin(&brief.tx, ft8_at(ticks_of_ms(500)), brief.hl2.telemetry(), 0);
+    brief.run(ticks_of_ms(430));
+    brief.stall(ticks_of_ms(50));  // 20 ms past
+    brief.run_until_idle();
+    expect(brief.tx.report.fault == Hl2TxFault::None && brief.tx.report.tone_samples == 79u * 7680u &&
+               brief.tx.report.start_late_us >= 19000 && brief.tx.report.start_late_us <= 23000,
+           "a stall that leaves it 20 ms late still keys, and the transmission is whole");
 }
 
 void test_stalled_writer()
@@ -390,14 +442,14 @@ void test_swr_latch()
            "the carrier ramps down over 5 ms and ends on zeros");
     float watts = 0.0f, swr = 0.0f;
     expect(hl2_tx_power_swr(&b.tx, &watts, &swr) && fabsf(watts - 5.0f) < 0.05f && fabsf(swr - 4.0f) < 0.05f,
-           "the readout is its peak: 5.0 W forward at SWR 4.0");
+           "the readout is what it read before the trip: 5.0 W forward at SWR 4.0");
 
     const int64_t now = b.hl2.now;
     expect(hl2_tx_begin(&b.tx, ft8_at(now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(now)) == Hl2TxFault::SwrLatched,
            "latched, nothing transmits");
     b.run(ticks_of_ms(1000));
     expect(b.hl2.on_at.size() == 1, "nothing at all");
-    hl2_tx_clear_swr_latch(&b.tx);
+    hl2_tx_clear_latches(&b.tx);
     b.hl2.gamma = 0.2f;  // SWR 1.5
     expect(hl2_tx_begin(&b.tx, ft8_at(b.hl2.now + ticks_of_ms(500)), b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None,
            "until the operator clears the latch");
@@ -411,14 +463,27 @@ void test_swr_latch()
     hl2_tx_begin(&swapped.tx, ft8_at(ticks_of_ms(500)), swapped.hl2.telemetry(), 0);
     swapped.run_until_idle();
     expect(swapped.tx.swr_latched, "a unit with the two power words the other way round trips the same");
+    expect(swapped.tx.report.power_words_swapped, "and its report says which word read as forward");
 
-    Bench quiet(0.05f);  // 12.5 mW: under the 50 mW the ratio is believed from
+    Bench quiet;  // 12 mW: under the 50 mW the ratio is believed from
     quiet.hl2.gamma = 0.9f;
-    hl2_tx_begin(&quiet.tx, ft8_at(ticks_of_ms(500)), quiet.hl2.telemetry(), 0);
+    Hl2TxRequest low = ft8_at(ticks_of_ms(500));
+    low.amplitude = sqrtf(0.012f / 5.0f);
+    hl2_tx_begin(&quiet.tx, low, quiet.hl2.telemetry(), 0);
     quiet.run_until_idle();
     float w = 0.0f, s = 0.0f;
     expect(!quiet.tx.swr_latched && quiet.tx.report.fault == Hl2TxFault::None && !hl2_tx_power_swr(&quiet.tx, &w, &s),
            "below the least forward power the ratio is not read: no trip, and no readout");
+
+    Bench half;  // half a watt into SWR 3.2: the detector's two codes are 0.48 apart there, which alone reads 2.8
+    half.hl2.gamma = 0.52f;
+    Hl2TxRequest half_watt = ft8_at(ticks_of_ms(500));
+    half_watt.amplitude = sqrtf(0.5f / 5.0f);
+    hl2_tx_begin(&half.tx, half_watt, half.hl2.telemetry(), 0);
+    half.run_until_idle();
+    expect(half.tx.swr_latched && half.tx.report.fault == Hl2TxFault::Swr && hl2_tx_power_swr(&half.tx, &w, &s) &&
+               fabsf(w - 0.5f) < 0.02f && fabsf(s - 3.17f) < 0.08f,
+           "SWR 3.2 trips at half a watt as it does at five: the ratio is of the two powers, not the two codes");
 
     Bench spike;
     hl2_tx_begin(&spike.tx, ft8_at(ticks_of_ms(500)), spike.hl2.telemetry(), 0);
@@ -428,6 +493,73 @@ void test_swr_latch()
     spike.hl2.gamma = 0.1f;
     spike.run_until_idle();
     expect(!spike.tx.swr_latched && spike.tx.report.fault == Hl2TxFault::None, "80 ms of high SWR, then normal, does not trip");
+}
+
+// The forward latch (hl2_tx.h, kHl2TxForwardFromMilliwatts): no forward power read at a level that should show some.
+void test_forward_latch()
+{
+    Bench b;
+    b.hl2.full_scale_watts = 0.0f;  // a meter that reads nothing, or an amplifier that puts nothing out
+    const int64_t first_tone = ticks_of_ms(500);
+    Hl2TxRequest r = ft8_at(first_tone);
+    r.milliwatts = 500;
+    r.amplitude = 0.25f;  // as a first transmission at 0.5 W is sent: from 8 W of full scale
+    hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), 0);
+    b.run_until_idle();
+    expect(b.tx.forward_latched && !b.tx.swr_latched && b.tx.report.fault == Hl2TxFault::NoForward,
+           "at 0.5 W, a carrier that reads no forward power sets the forward latch");
+    const int64_t off = b.hl2.off_at.empty() ? 0 : b.hl2.off_at[0];
+    expect(off > first_tone + ticks_of_ms(500) && off < first_tone + ticks_of_ms(750),
+           "and RF is off some 0.6 s into the tones, not 12.6 s");
+    float w = 0.0f, s = 0.0f;
+    expect(!hl2_tx_power_swr(&b.tx, &w, &s), "with no power to show");
+    Hl2TxLevels levels;
+    hl2_tx_levels_init(&levels);
+    expect(hl2_tx_level_note(&levels, 5, 500, r.amplitude, b.tx.report) == Hl2TxLevelRead::NotRead, "nor a reading of the level");
+
+    r.first_tone_us = us_of(b.hl2.now + ticks_of_ms(500));
+    expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::NoForward, "latched, nothing transmits");
+    b.run(ticks_of_ms(1000));
+    expect(b.hl2.on_at.size() == 1, "nothing at all");
+    hl2_tx_clear_latches(&b.tx);
+    b.hl2.full_scale_watts = 7.2f;
+    r.first_tone_us = us_of(b.hl2.now + ticks_of_ms(500));
+    expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "until the operator clears the latch");
+    b.run_until_idle();
+    expect(!b.tx.forward_latched && b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 79u * 7680u,
+           "and with power read the transmission goes out whole");
+
+    // What is not a blind meter: a weak band's low first transmission, and the levels under half a watt.
+    Bench weak;
+    weak.hl2.full_scale_watts = 1.0f;
+    Hl2TxRequest first = ft8_at(ticks_of_ms(500));
+    first.milliwatts = 500;
+    first.amplitude = 0.25f;
+    hl2_tx_begin(&weak.tx, first, weak.hl2.telemetry(), 0);
+    weak.run_until_idle();
+    expect(!weak.tx.forward_latched && weak.tx.report.fault == Hl2TxFault::None && hl2_tx_power_swr(&weak.tx, &w, &s) && w > 0.055f && w < 0.07f,
+           "0.06 W read at the 0.5 W level, a first transmission on a band with 1 W of full scale, does not set it");
+    Bench tenth;
+    tenth.hl2.full_scale_watts = 0.0f;
+    Hl2TxRequest small = ft8_at(ticks_of_ms(500));
+    small.milliwatts = 100;
+    small.amplitude = 0.11f;
+    hl2_tx_begin(&tenth.tx, small, tenth.hl2.telemetry(), 0);
+    tenth.run_until_idle();
+    expect(!tenth.tx.forward_latched && tenth.tx.report.fault == Hl2TxFault::None && tenth.tx.report.tone_samples == 79u * 7680u,
+           "nor is it kept at 0.1 W or the bench level, where a first transmission may fairly read under 0.05 W");
+
+    // A meter that reads, then stops reading, is the standing-wave latch's and the level's business, not this one's.
+    Bench fades;
+    fades.hl2.full_scale_watts = 7.2f;
+    Hl2TxRequest whole = ft8_at(ticks_of_ms(500));
+    whole.milliwatts = 5000;
+    hl2_tx_begin(&fades.tx, whole, fades.hl2.telemetry(), 0);
+    fades.run(ticks_of_ms(3000));
+    fades.hl2.full_scale_watts = 0.0f;
+    fades.run_until_idle();
+    expect(!fades.tx.forward_latched && fades.tx.report.fault == Hl2TxFault::None,
+           "it is the carrier's first half second that is read: one that read well then is not stopped later");
 }
 
 void test_radio_refuses()
@@ -443,13 +575,36 @@ void test_radio_refuses()
     const int64_t at = hot.hl2.now;
     hot.run_until_idle();
     expect(hot.tx.report.fault == Hl2TxFault::Temperature && !hot.tx.swr_latched && hot.hl2.off_at.size() == 1 &&
-               hot.hl2.off_at[0] < at + ticks_of_ms(100),
-           "and one that warms past the limit mid-transmission is wound down within 100 ms");
+               hot.hl2.off_at[0] > at + ticks_of_ms(kHl2TxTemperatureTripMs) && hot.hl2.off_at[0] < at + ticks_of_ms(200),
+           "and one that reads over the limit for 100 ms mid-transmission is wound down, off the air within 200 ms");
+
+    // What this unit's words read in the first packets after it is keyed: 250 C and 5 W, with nothing yet played.
+    Bench glitch;
+    hl2_tx_begin(&glitch.tx, ft8_at(ticks_of_ms(500)), glitch.hl2.telemetry(), 0);
+    while (glitch.keyed_packets == 0) {
+        glitch.run(kPacket);
+    }
+    glitch.hl2.temperature_c = 250.0f;
+    glitch.hl2.forward_word = 3392;
+    glitch.run(ticks_of_ms(12));
+    glitch.hl2.temperature_c = 35.0f;
+    glitch.hl2.forward_word = 0;
+    glitch.run_until_idle();
+    const Hl2TxReport& g = glitch.tx.report;
+    expect(g.fault == Hl2TxFault::None && g.tone_samples == 79u * 7680u,
+           "readings of 250 C and 5 W in the first 12 ms after keying end nothing: the transmission is whole");
+    expect(g.hot_packets >= 4 && g.hot_packets <= 6 && g.max_temperature_c < 36.0f && g.forward_code < 3392,
+           "they are counted, and are not the report's temperature or its power");
 
     Bench unknown;
     Hl2Telemetry none{};
     expect(hl2_tx_begin(&unknown.tx, ft8_at(ticks_of_ms(500)), none, 0) == Hl2TxFault::Temperature,
            "an HL2 that has not reported a temperature does not transmit");
+
+    Hl2Telemetry unread = unknown.hl2.telemetry();
+    unread.temperature_code = 0;
+    expect(hl2_tx_begin(&unknown.tx, ft8_at(ticks_of_ms(500)), unread, 0) == Hl2TxFault::Temperature,
+           "nor one whose temperature word is still 0: a sensor not yet read, not an HL2 at -50 C");
 
     Bench inhibited;
     inhibited.hl2.inhibit = true;
@@ -471,6 +626,210 @@ void test_radio_refuses()
     bad.base_hz = 23990.0f;
     expect(hl2_tx_begin(&b.tx, bad, b.hl2.telemetry(), 0) == Hl2TxFault::Signal && b.tx.state == Hl2TxState::Idle,
            "and so is a tone past the edge of the sampled band");
+    for (float level : {0.0f, -0.5f, 1.01f, NAN}) {
+        bad = ft8_at(ticks_of_ms(500));
+        bad.amplitude = level;
+        expect(hl2_tx_begin(&b.tx, bad, b.hl2.telemetry(), 0) == Hl2TxFault::Signal && b.tx.state == Hl2TxState::Idle,
+               "and so is no level, or one over full scale: it is not clamped to one that was not asked for");
+    }
+}
+
+// A level is this transmission's alone (docs/architecture/hl2.md, Transmit): the samples' amplitude.
+void test_levels()
+{
+    Bench b;
+    b.hl2.gamma = 0.2f;
+    float last_w = 0.0f;
+    for (float watts : {0.5f, 2.0f, 0.1f}) {  // one after another on one session: up, then down
+        Hl2TxRequest r = ft8_at(b.hl2.now + ticks_of_ms(500));
+        r.amplitude = sqrtf(watts / 5.0f);
+        expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), us_of(b.hl2.now)) == Hl2TxFault::None, "a level arms");
+        const size_t before = b.hl2.played.size();
+        b.run_until_idle();
+        int16_t peak = 0;
+        for (size_t i = before; i < b.hl2.played.size(); ++i) {
+            peak = std::max<int16_t>(peak, static_cast<int16_t>(abs(b.hl2.played[i].i)));
+        }
+        expect(abs(peak - lrintf(r.amplitude * 32767.0f)) <= 1, "the samples peak at that level's amplitude");
+        float w = 0.0f, swr = 0.0f;
+        expect(b.tx.report.fault == Hl2TxFault::None && hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(w - watts) < 0.02f * watts + 0.002f,
+               "and the HL2 reads that power forward");
+        expect(w != last_w, "each transmission is at its own level, not the last one's");
+        last_w = w;
+    }
+}
+
+// One transmission at the level kept for this band, and what it teaches the next. Returns the watts it read.
+float transmit_at(Bench* b, Hl2TxLevels* levels, int band, int milliwatts, Hl2TxLevelRead* read = nullptr, float* sent_at = nullptr)
+{
+    Hl2TxRequest r = ft8_at(b->hl2.now + ticks_of_ms(500));
+    r.amplitude = hl2_tx_level_amplitude(levels, band, milliwatts);
+    r.milliwatts = milliwatts;
+    if (sent_at) {
+        *sent_at = r.amplitude;
+    }
+    if (hl2_tx_begin(&b->tx, r, b->hl2.telemetry(), us_of(b->hl2.now)) != Hl2TxFault::None) {
+        return -1.0f;
+    }
+    b->run_until_idle();
+    const Hl2TxLevelRead got = hl2_tx_level_note(levels, band, milliwatts, r.amplitude, b->tx.report);
+    if (read) {
+        *read = got;
+    }
+    return hl2_power_watts(b->tx.report.forward_code);
+}
+
+// Output is held to the level asked for by the HL2's own forward reading (hl2_tx.h, Hl2TxLevels).
+void test_level_hold()
+{
+    const uint32_t dials[] = {1840000, 3573000, 5357000, 7074000, 10136000, 14074000, 18100000, 21074000, 24915000, 28074000};
+    bool in_order = true;
+    for (int k = 0; k < kHl2TxBands; ++k) {
+        in_order = in_order && hl2_tx_band(dials[k]) == k && hl2_tx_band(dials[k] + 3000) == k;
+    }
+    expect(in_order && hl2_tx_band(0) == 0 && hl2_tx_band(38000000) == kHl2TxBands - 1,
+           "each FT8 dial from 160 m to 10 m is its own band, and a frequency past either end is the end band");
+
+    Hl2TxLevels levels;
+    hl2_tx_levels_init(&levels);
+    expect(hl2_tx_level_amplitude(&levels, 5, 0) == 0.0f && hl2_tx_level_amplitude(&levels, 5, -3) == 0.0f &&
+               hl2_tx_level_amplitude(&levels, -1, 500) == 0.0f && hl2_tx_level_amplitude(&levels, kHl2TxBands, 500) == 0.0f,
+           "no level, or no such band, is no amplitude");
+    expect(fabsf(hl2_tx_level_amplitude(&levels, 5, 2000) - 0.5f) < 1e-6f,
+           "a band and level never read start from 8 W of full scale: 2 W is half the amplitude");
+
+    // This unit on 20 m: 7.2 W for full-scale samples, where the first build took 5.
+    Bench b;
+    b.hl2.full_scale_watts = 7.2f;
+    Hl2TxLevelRead read = Hl2TxLevelRead::NotRead;
+    const float first = transmit_at(&b, &levels, 5, 5000, &read);
+    expect(read == Hl2TxLevelRead::Held && first > 4.3f && first < 4.7f,
+           "the first transmission at 5 W reads under it, 4.5 W: it started from more full scale than the unit has");
+    const float second = transmit_at(&b, &levels, 5, 5000);
+    const float third = transmit_at(&b, &levels, 5, 5000);
+    expect(fabsf(second - 5.0f) < 0.1f && fabsf(third - 5.0f) < 0.1f, "the second is on it, 5.0 W where it used to read 7.2, and the third stays");
+
+    // The amplifier's gain rises with drive, so what one level learned is not right for another: each keeps its own.
+    b.hl2.droop = 0.35f;
+    const float low_first = transmit_at(&b, &levels, 5, 100);
+    expect(low_first < 0.1f && low_first > 0.04f, "a new level on the same band starts low again, not from the 5 W level's reading");
+    transmit_at(&b, &levels, 5, 100);
+    const float low_third = transmit_at(&b, &levels, 5, 100);
+    expect(fabsf(low_third - 0.1f) < 0.004f, "and is on 0.1 W by its third, on an amplifier with a third less gain down there");
+    b.hl2.droop = 0.0f;
+    expect(fabsf(transmit_at(&b, &levels, 5, 5000) - 5.0f) < 0.1f, "back at 5 W, the first transmission is on it: that level was kept");
+    const float other_band = transmit_at(&b, &levels, 3, 5000);
+    expect(other_band > 4.3f && other_band < 4.7f, "another band starts over");
+
+    // A band this unit is weak on: full scale is all there is.
+    Bench weak;
+    weak.hl2.full_scale_watts = 4.0f;
+    float sent_at = 0.0f;
+    transmit_at(&weak, &levels, 9, 5000);
+    const float most = transmit_at(&weak, &levels, 9, 5000, &read, &sent_at);
+    expect(sent_at == 1.0f && read == Hl2TxLevelRead::Held && fabsf(most - 4.0f) < 0.1f,
+           "asked for 5 W where full scale is 4, it sends full scale and no more, and reads 4 W");
+    expect(fabsf(transmit_at(&weak, &levels, 9, 1000) - 0.5f) < 0.03f && fabsf(transmit_at(&weak, &levels, 9, 1000) - 1.0f) < 0.03f,
+           "and 1 W there is held like any other level");
+
+    // A meter that reads a fifth of the truth: followed, the amplitude would more than double.
+    Bench dead;
+    dead.hl2.full_scale_watts = 1.4f;
+    transmit_at(&dead, &levels, 1, 1000, &read);
+    expect(read == Hl2TxLevelRead::ReadsLow, "a reading under 3 W of full scale is reported as reading low");
+    transmit_at(&dead, &levels, 1, 1000, &read, &sent_at);
+    expect(read == Hl2TxLevelRead::ReadsLow && fabsf(sent_at - sqrtf(1.0f / 3.0f)) < 1e-3f,
+           "and the amplitude stops where 3 W of full scale would give the level: it is not driven up after the meter");
+    // What it read is kept for the operator, and said of that band at that level and no other.
+    const int low_read = hl2_tx_level_low(&levels, 1, 1000);
+    expect(low_read > 440 && low_read < 490, "what it last read, 0.47 W for the 1 W asked, is kept to tell the operator");
+    expect(hl2_tx_level_low(&levels, 1, 2000) == 0 && hl2_tx_level_low(&levels, 5, 5000) == 0 && hl2_tx_level_low(&levels, 9, 5000) == 0 &&
+               hl2_tx_level_low(&levels, -1, 1000) == 0 && hl2_tx_level_low(&levels, 1, 0) == 0,
+           "nothing is said of a level not yet sent there, of one that reads as it should, of a band at full scale, or of no band or level");
+    transmit_at(&b, &levels, 5, 5000, &read);
+    expect(read == Hl2TxLevelRead::Held && hl2_tx_level_low(&levels, 1, 1000) == low_read, "a good reading on another band leaves it standing");
+    transmit_at(&dead, &levels, 2, 500, &read);
+    expect(read == Hl2TxLevelRead::ReadsLow && hl2_tx_level_low(&levels, 2, 500) > 0 && hl2_tx_level_low(&levels, 1, 1000) == 0,
+           "one is kept, the last: a low reading elsewhere takes its place, and the first says so again when it next transmits");
+    transmit_at(&dead, &levels, 1, 1000, &read);
+    expect(read == Hl2TxLevelRead::ReadsLow && hl2_tx_level_low(&levels, 1, 1000) > 0, "as it does");
+    dead.hl2.full_scale_watts = 7.2f;
+    transmit_at(&dead, &levels, 1, 1000, &read);
+    expect(read == Hl2TxLevelRead::Held && hl2_tx_level_low(&levels, 1, 1000) == 0, "and it is taken back by a transmission there that reads as it should");
+
+    // What ended on a fault, or was too short to read, teaches nothing.
+    Bench bad;
+    bad.hl2.full_scale_watts = 7.2f;
+    Hl2TxLevels fresh;
+    hl2_tx_levels_init(&fresh);
+    bad.hl2.gamma = 0.6f;
+    transmit_at(&bad, &fresh, 5, 2000, &read);
+    expect(read == Hl2TxLevelRead::NotRead && bad.tx.report.fault == Hl2TxFault::Swr &&
+               fabsf(hl2_tx_level_amplitude(&fresh, 5, 2000) - 0.5f) < 1e-6f,
+           "a transmission the SWR latch ended is not a reading of the level");
+    hl2_tx_clear_latches(&bad.tx);
+    bad.hl2.gamma = 0.0f;
+    Hl2TxRequest r = ft8_at(bad.hl2.now + ticks_of_ms(500));
+    r.amplitude = hl2_tx_level_amplitude(&fresh, 5, 2000);
+    hl2_tx_begin(&bad.tx, r, bad.hl2.telemetry(), us_of(bad.hl2.now));
+    bad.run(ticks_of_ms(1000));
+    hl2_tx_stop(&bad.tx);
+    bad.run_until_idle();
+    expect(hl2_tx_level_note(&fresh, 5, 2000, r.amplitude, bad.tx.report) == Hl2TxLevelRead::NotRead &&
+               bad.tx.report.power_readings > 0 && bad.tx.report.power_readings < kHl2TxLevelMinReadings,
+           "nor is one stopped half a second into its tones: under a second of carrier");
+
+    // Eight levels a band are kept; a ninth takes the place of the oldest.
+    Hl2TxReport whole{};
+    whole.power_readings = 4000;
+    whole.forward_code = 2012.33f;  // 1.81 W
+    for (int k = 1; k <= kHl2TxLevelsKept + 1; ++k) {
+        hl2_tx_level_note(&fresh, 2, 100 * k, 0.5f, whole);  // 7.25 W of full scale
+    }
+    const float kept = sqrtf(900.0f / 7248.0f), forgotten = sqrtf(100.0f / 8000.0f);
+    expect(fabsf(hl2_tx_level_amplitude(&fresh, 2, 900) - kept) < 1e-3f && fabsf(hl2_tx_level_amplitude(&fresh, 2, 100) - forgotten) < 1e-6f &&
+               fabsf(hl2_tx_level_amplitude(&fresh, 2, 200) - sqrtf(200.0f / 7248.0f)) < 1e-3f,
+           "the ninth level is kept, the first is forgotten and starts over, the second is still there");
+    hl2_tx_levels_init(&fresh);
+    expect(fabsf(hl2_tx_level_amplitude(&fresh, 2, 900) - sqrtf(900.0f / 8000.0f)) < 1e-6f, "and a new stream forgets them all");
+}
+
+// What a transmission reports of its power is the mean over its steady carrier (hl2_tx.h, kHl2TxPowerSettleMs).
+void test_power_report()
+{
+    Bench b;
+    b.hl2.gamma = 0.2f;
+    hl2_tx_begin(&b.tx, ft8_at(ticks_of_ms(500)), b.hl2.telemetry(), 0);
+    b.run(ticks_of_ms(500 + kHl2TxPowerSettleMs - 10));
+    float w = 0.0f, swr = 0.0f;
+    expect(b.tx.report.power_readings == 0 && !hl2_tx_power_swr(&b.tx, &w, &swr),
+           "nothing is read while the carrier comes up: no power for the first 50 ms of the tones");
+    b.run(ticks_of_ms(3000));
+    b.hl2.forward_word = 4095;  // one bad reading, as this unit gives just after keying
+    b.hl2.clipping = true;      // and the receiver overloaded by its own transmitter for as long
+    b.run(ticks_of_ms(10));
+    b.hl2.forward_word = 0;
+    b.hl2.clipping = false;
+    expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(w - 5.0f) < 0.05f && fabsf(swr - 1.5f) < 0.03f,
+           "during the transmission the readout is the mean so far, and 10 ms of a full-scale word hardly moves it");
+    b.run_until_idle();
+    const Hl2TxReport& r = b.tx.report;
+    const uint32_t steady = static_cast<uint32_t>((79 * 7680 - ticks_of_ms(kHl2TxLatencyMs + kHl2TxPowerSettleMs)) / kPacket);
+    expect(r.fault == Hl2TxFault::None && r.power_readings > steady - 8 && r.power_readings < steady + 8,
+           "it is taken until the last tone is handed over: none of the tail or of the unkeyed radio after it");
+    expect(fabsf(hl2_power_watts(r.forward_code) - 5.0f) < 0.05f && fabsf(hl2_swr(r.forward_code, r.reverse_code) - 1.5f) < 0.03f &&
+               !r.power_words_swapped,
+           "so a whole transmission reports the carrier's own power: 5.0 W at SWR 1.5");
+    expect(fabsf(hl2_pa_current_a(r.current_code) - 0.5f * sqrtf(5.0f)) < 0.01f, "and the current the PA drew for it, 1.12 A");
+    expect(r.clipped_packets >= 3 && r.clipped_packets <= 5, "and counts the packets in which the ADC said it clipped: 10 ms of them");
+
+    Bench cut;  // stopped by the operator: the ramp down is not in the mean either
+    hl2_tx_begin(&cut.tx, ft8_at(ticks_of_ms(500)), cut.hl2.telemetry(), 0);
+    cut.run(ticks_of_ms(2000));
+    hl2_tx_stop(&cut.tx);
+    cut.run_until_idle();
+    expect(cut.tx.report.power_readings > 500 && fabsf(hl2_power_watts(cut.tx.report.forward_code) - 5.0f) < 0.05f,
+           "one stopped early reports what it read up to the stop");
 }
 
 void test_stop()
@@ -498,6 +857,19 @@ void test_stop()
                b.hl2.played.back().i == 0 && b.hl2.played.back().q == 0,
            "and the radio unkeyed 80 ms after the stop, on silence");
 
+    Bench lead;  // stopped while keyed and still silent, before the first tone sample
+    hl2_tx_begin(&lead.tx, ft8_at(ticks_of_ms(500)), lead.hl2.telemetry(), 0);
+    lead.run(ticks_of_ms(450));
+    expect(lead.keyed_packets > 0 && lead.tx.report.tone_samples == 0, "keyed, in the silence before the first tone");
+    hl2_tx_stop(&lead.tx);
+    lead.run_until_idle();
+    bool silent = true;
+    for (const Sample& p : lead.hl2.played) {
+        silent = silent && p.i == 0 && p.q == 0;
+    }
+    expect(silent && lead.tx.report.tone_samples == 0 && lead.tx.report.stopped && lead.hl2.off_at.size() == 1,
+           "stopped there, it sends no tone at all, not even a ramp: the radio keyed, stayed silent and unkeyed");
+
     Bench done;
     hl2_tx_begin(&done.tx, ft8_at(ticks_of_ms(500)), done.hl2.telemetry(), 0);
     done.run(ticks_of_ms(500 - kHl2TxLatencyMs) + 79 * 7680 + kPacket);  // every tone handed over, the tail under way
@@ -521,21 +893,23 @@ void test_registers()
     Hl2TxRegisters r{};
     expect(hl2_config_register(Hl2RxRate::Rate48k, 1, &r.config, 0x04) && hl2_lna_register(20, &r.lna) &&
                hl2_nco_register(0, 7074000, &r.rx_nco) && hl2_tx_nco_register(7074000, &r.tx_nco) &&
-               hl2_tx_drive_register(0, &r.drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, &r.buffer),
-           "the registers of a station that transmits, the buffer at this file's latency and hang");
+               hl2_tx_drive_register(0, &r.drive) && hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs, &r.buffer) &&
+               hl2_tx_lna_register(kHl2TxReceiveGainDb, &r.tx_lna) && r.tx_lna.value == 0xC000,
+           "the registers of a station that transmits: the buffer at this file's latency and hang, the keyed gain at its least");
     unsigned seen = 0;
     bool encodes = true;
     int16_t iq[2 * kPacket] = {};
     uint8_t pkt[HL2_PACKET_LEN];
-    for (uint32_t seq = 0; seq < 8; ++seq) {
+    for (uint32_t seq = 100; seq < 105; ++seq) {
         Hl2Register first{}, second{};
         hl2_tx_register_pair(r, seq, &first, &second);
-        seen |= 1u << (first.address == 0x00 ? 0 : first.address == 0x0a ? 1 : first.address == 0x09 ? 2 : first.address == 0x17 ? 3 : 7);
+        seen |= 1u << (first.address == 0x00 ? 0 : first.address == 0x0a ? 1 : first.address == 0x09 ? 2 : first.address == 0x17 ? 3 :
+                       first.address == 0x0e ? 6 : 7);
         seen |= 1u << (second.address == 0x02 ? 4 : second.address == 0x01 ? 5 : 7);
         encodes = encodes && hl2_encode_tx_packet(seq, first, second, iq, pkt, sizeof pkt) == HL2_PACKET_LEN &&
                   hl2_encode_tx_packet(seq, first, second, nullptr, pkt, sizeof pkt) == HL2_PACKET_LEN;
     }
-    expect(seen == 0x3F, "every four packets carry config, LNA, drive, buffer and both NCOs, and nothing else");
+    expect(seen == 0x7F, "any five packets carry config, LNA, drive, buffer, the keyed gain and both NCOs, and nothing else");
     expect(encodes, "and each pair encodes, keyed or not");
 }
 
@@ -548,7 +922,11 @@ int main()
     test_stalled_writer();
     test_fifo_dry();
     test_swr_latch();
+    test_forward_latch();
     test_radio_refuses();
+    test_levels();
+    test_level_hold();
+    test_power_report();
     test_stop();
     test_registers();
     if (g_fails) {

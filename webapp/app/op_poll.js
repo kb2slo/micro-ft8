@@ -539,6 +539,7 @@ function resetLiveState(restarted) {
     radioBarLive = '';
     swrTrack.count = 0;
     swrTrack.cur = null;
+    swrTrack.latched = false;
     lastTxHudEventMs = 0;
     usbState = null;
     everCatUp = false;

@@ -126,9 +126,11 @@ project either firmware image links ([`tools/licences.py`](tools/licences.py) ch
 - **[Inter](https://github.com/rsms/inter)**, by Rasmus Andersson and the Inter Project Authors (SIL Open Font
   License 1.1), sets the app's wordmark; `webapp/app/wordmark.css` embeds two weights cut down to its letters.
 - **[Hermes-Lite 2](https://github.com/softerhardware/Hermes-Lite2)**, by Steve Haynal KF7O and contributors.
-  Its gateware was the reference for the HL2's Protocol 1 fields in `components/hl2_proto`.
+  Its gateware was the reference for the HL2's Protocol 1 fields in `components/hl2_proto`, and for how its
+  transmit buffer keys and unkeys the radio (`components/hl2_tx`).
 - **[Quisk](https://github.com/jimahlstrom/quisk)**, by James Ahlstrom N2ADR, who also designed the HL2's
-  filter board, is the reference for how a client drives the HL2.
+  filter board, is the reference for how a client drives the HL2. The filter board's power-meter
+  calibration in `components/hl2_proto` is his measurements, as Quisk publishes them.
 
 WSJT-X and qmx-panadapter are GPL-3.0 projects, Quisk is GPL, and parts of the Hermes-Lite 2 gateware are
 GPL; all four were read as references. No code from any of them is in this repository.

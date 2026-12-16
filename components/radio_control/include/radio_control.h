@@ -12,9 +12,12 @@ extern "C" {
 
 typedef enum {
     RADIO_CONTROL_QMX = 0,
-    // No radio under CAT control: every operation is unsupported and ready() is false. The HL2, until it has
-    // a backend of its own (row mg9c, docs/roadmap/hl2-support.md), and any radio that must not be keyed.
+    // No radio under our control: every operation is unsupported and ready() is false. An HL2 whose transmit is
+    // not built in (docs/architecture/hl2.md, Safety), and any radio that must not be keyed.
     RADIO_CONTROL_NONE = 1,
+    // The HL2, transmitting: the table the board registers with radio_control_set_hl2_ops()
+    // (radio_control_backend.h). With none registered it is RADIO_CONTROL_NONE.
+    RADIO_CONTROL_HL2 = 2,
 } radio_control_backend_t;
 
 typedef struct {
@@ -25,6 +28,9 @@ typedef struct {
     bool can_md8_tune;
     bool can_ps0;
     bool can_sr;  // SR; reads the SWR-protection lock (QMX 1_04_004 and later; the firmware may still refuse it)
+    // For a radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2): the least time it needs
+    // from that call to the first tone on the air. 0 for a radio keyed tone by tone (a QMX).
+    int waveform_start_ms;
 } radio_control_capabilities_t;
 
 // What an SWR sweep needs from the radio, one CAT command per call, none of them
@@ -180,7 +186,8 @@ esp_err_t radio_control_end_tx(void);
 int radio_control_tx_retuned_hz(void);
 // RF off with PTT still held (QMX TA0;); ESP_ERR_NOT_SUPPORTED where end_tx() is the only stop.
 esp_err_t radio_control_key_up(void);
-// How long after the slot boundary this radio's first tone is due (tx_timing.h).
+// How long after the slot boundary a radio's first tone is due (tx_timing.h): WSJT-X's 0.5 s, whichever radio
+// is selected; 0 with none.
 int radio_control_tone_lead_ms(void);
 esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz);
 // What has the radio keyed, for the TX watchdog (tx_watchdog.h; docs/architecture/radio.md, The TX watchdog):
@@ -204,11 +211,29 @@ bool radio_control_tx_held(void);
 // Firmware updates). Sent and not waited on; the radio answers nothing and drops its USB within a second.
 // Nothing over USB switches it back on. ESP_ERR_NOT_SUPPORTED where the radio has no such command (no can_ps0).
 esp_err_t radio_control_power_off(void);
+// Hands a radio that makes the waveform itself (an HL2) the symbols still to send, after
+// radio_control_begin_tx(): the first of them starts on the air start_in_ms from now, and the rest follow at
+// the radio's own sample clock. ESP_ERR_NOT_SUPPORTED for a radio keyed tone by tone (a QMX).
 esp_err_t radio_control_begin_cpfsk_tx(float base_hz,
                                        const uint8_t* symbols,
                                        size_t symbol_count,
                                        float tone_spacing_hz,
-                                       uint32_t samples_per_symbol);
+                                       uint32_t samples_per_symbol,
+                                       float gaussian_bt,
+                                       int start_in_ms);
+
+// What the radio itself has done to a transmission, for one that can end a transmission by itself (an HL2: its
+// standing-wave latch, its forward latch, a hot board, samples that fell behind; docs/architecture/hl2.md, Safety).
+typedef struct {
+    bool stopped;         // it ended the transmission begun last before its last tone
+    bool latched;         // it will not transmit again until radio_control_clear_tx_latch()
+    const char* reason;   // why it stopped or is latched, for the TX HUD (under 24 characters); NULL when neither
+    const char* refusal;  // why it refused the last radio_control_begin_cpfsk_tx(); NULL when it did not
+} radio_tx_status_t;
+// False, and *out untouched, for a radio that cannot say (a QMX: its lock is radio_control_swr_lock()).
+bool radio_control_tx_status(radio_tx_status_t* out);
+// The operator's reset of that latch: a CQ, a reply. Nothing for a radio without one.
+void radio_control_clear_tx_latch(void);
 
 // The sweep's radio operations, or NULL when the selected radio cannot sweep
 // (no can_md8_tune). The pointer stays valid for the life of the program. Its key

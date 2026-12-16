@@ -40,6 +40,9 @@ bool porta_p4_amp_prime_before_tx(void);
 // The band last primed or tried, AMP_BAND_PRIME_NONE (-1) before any: for a trip's log line.
 int porta_p4_amp_primed_band(void);
 int porta_p4_station_tx_min_delay_ms(void);  // least TX;-to-first-RF gap, 0..500
+// The output an HL2 is asked for, in milliwatts: the station's setting, under this build's cap
+// (station_hl2_power_in_force()). 0 in a build that does not transmit on one. Main loop.
+int porta_p4_station_hl2_power_mw(void);
 void porta_p4_companion_status_tick(void);
 void porta_p4_tx_hud_tick(void);
 void porta_p4_radio_push_tick(void);

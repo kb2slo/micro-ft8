@@ -30,6 +30,13 @@ constexpr int kStationAmpPttNone = 0;
 constexpr int kStationAmpPttGround = 1;  // TX PTT grounded: a Micro PA100+
 constexpr int kStationAmpPtt5v = 2;      // TX PTT +5V
 
+// hl2_power_mw='s values: the output an HL2 is asked for, in milliwatts (docs/architecture/hl2.md, Transmit).
+// A list, not a range, so every level is one somebody has looked at; the first is the bench level, which is
+// under what the HL2's standing-wave protection can see. Anything else keeps the value it had.
+constexpr int kStationHl2PowerMw[] = {2, 100, 500, 1000, 2000, 3000, 4000, 5000};
+constexpr int kStationHl2PowerDefaultMw = 2;
+bool station_hl2_power_ok(int milliwatts);
+
 // listen<N>='s values: the channels the station listens to on band N, as a set of modes
 // (docs/architecture/decode.md, Channels). Each channel's frequency is the band's dial for that mode, band<N>
 // and ft4band<N>. Unset, or anything else, reads as FT8 alone.
@@ -63,6 +70,7 @@ struct StationSettings {
     int amp_ptt = kStationAmpPttNone;  // kStationAmpPtt*: how the amp is keyed from the QMX's PTT jack
     bool amp_prime_on_band_change = false;  // brief QMX SWR Tune pulse after an explicit band change
     int listen[kStationBandCount];  // kStationListen* per band: which channels it listens to
+    int hl2_power_mw = kStationHl2PowerDefaultMw;  // one of kStationHl2PowerMw; kept for an HL2 only
     int tries;     // transmissions per QSO message (autoseq.md, Tries)
     int cq_tries;  // transmissions in a whole CQ (autoseq.md, Tries)
     // "POTA:US-1234,SOTA:W7O/CC-001" -- the active activation's references,
@@ -94,6 +102,13 @@ void station_settings_init(StationSettings* out);
 int station_tx_min_delay_ms(const StationSettings& s);
 bool station_amp_swr_guard(const StationSettings& s);
 bool station_amp_prime_on_band_change(const StationSettings& s);
+
+// An HL2's output in force: the largest level that is neither over the setting nor over `max_mw`, the build's
+// cap. 0 when there is none, as in a build that does not transmit on an HL2 (max_mw 0).
+int station_hl2_power_in_force(const StationSettings& s, int max_mw);
+// The refusal for a CONFIG write of hl2_power_mw, or nullptr: a value that is not a level, a level over the
+// build's cap, a station whose radio is not an HL2, or a build that does not transmit on one.
+const char* station_hl2_power_refusal(const char* value, int radio, int max_mw);
 
 // Overlay key=value lines onto *io. Unknown keys ignored. date=, time=,
 // rtc_comp=, and rtc_sleep_epoch= are ignored (clock is not persisted).

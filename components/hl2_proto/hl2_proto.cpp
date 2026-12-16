@@ -30,8 +30,21 @@ constexpr uint8_t kRegLna = 0x0a;
 constexpr uint8_t kRegTxNco = 0x01;
 constexpr uint8_t kRegDrive = 0x09;
 constexpr uint8_t kRegTxBuffer = 0x17;
-constexpr float kPowerRefCode = 3383.0f;  // Quisk's HL2FilterE3: this code is
-constexpr float kPowerRefWatts = 5.0f;    // this many watts
+constexpr uint8_t kRegTxLna = 0x0e;
+// Register 0x0e as hl2_tx_lna_register() makes it: the gain's code in [13:8] under its enable and direct mode.
+constexpr uint32_t kTxLnaOn = (1u << 15) | (1u << 14);
+constexpr uint32_t kTxLnaCodeMost = 60;  // +48 dB
+// The N2ADR E3 board's power detector as its designer measured it: ADC code, watts (hl2_power_watts()).
+struct PowerPoint {
+    float code;
+    float watts;
+};
+constexpr PowerPoint kPowerTable[] = {
+    {0.0f, 0.0f},          {25.87f, 0.002550f},   {101.02f, 0.012752f},  {265.29f, 0.050601f},
+    {647.92f, 0.21646f},   {1196.59f, 0.66548f},  {1603.70f, 1.15572f},  {2012.33f, 1.81189f},
+    {2616.77f, 3.00858f},  {3173.82f, 4.39274f},  {3382.79f, 4.97913f},
+};
+constexpr int kPowerPoints = sizeof kPowerTable / sizeof kPowerTable[0];
 constexpr float kSwrMax = 99.9f;
 
 uint16_t be16(const uint8_t* p)
@@ -87,6 +100,9 @@ bool is_transmit_register(const Hl2Register& r)
             const uint32_t hang = (r.value >> 8) & 0x1Fu;
             return (r.value & ~0x1F7Fu) == 0 && latency >= 1 && hang >= 1 && hang != HL2_TX_HANG_NEVER;
         }
+        case kRegTxLna:
+            return (r.value & ~(kTxLnaOn | (0x3Fu << 8))) == 0 && (r.value & kTxLnaOn) == kTxLnaOn &&
+                   ((r.value >> 8) & 0x3Fu) <= kTxLnaCodeMost;
         default:
             return is_receive_register(r);
     }
@@ -291,6 +307,16 @@ bool hl2_tx_buffer_register(int latency_ms, int hang_ms, Hl2Register* out)
     return true;
 }
 
+bool hl2_tx_lna_register(int gain_db, Hl2Register* out)
+{
+    if (gain_db < -12 || gain_db > 48) {
+        return false;
+    }
+    out->address = kRegTxLna;
+    out->value = kTxLnaOn | (static_cast<uint32_t>(gain_db + 12) << 8);
+    return true;
+}
+
 uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz)
 {
     struct Filter {
@@ -386,10 +412,16 @@ void hl2_apply_status(const Hl2Status& s, Hl2Telemetry* t)
             t->tx_fifo_count = s.data[2] & 0x7F;
             t->gateware_major = s.data[3];
             break;
-        case 1:
-            t->temperature_code = be16(s.data) & 0x0FFF;
+        case 1: {
+            // A temperature word of 0 is no reading, and the last one stands: the HL2 sends one in the first
+            // packets after it is keyed (bench, 2026-12-15, gateware 74.2), and 0 would read as -50 C.
+            const uint16_t temperature = be16(s.data) & 0x0FFF;
+            if (temperature != 0) {
+                t->temperature_code = temperature;
+            }
             t->forward_code = be16(s.data + 2) & 0x0FFF;
             break;
+        }
         case 2:
             t->reverse_code = be16(s.data) & 0x0FFF;
             t->bias_code = be16(s.data + 2) & 0x0FFF;
@@ -404,25 +436,45 @@ int hl2_tx_fifo_samples(const Hl2Telemetry& t)
     return t.tx_fifo_count * 32;
 }
 
-float hl2_power_watts(uint16_t code)
+float hl2_power_watts(float code)
 {
-    const float ratio = static_cast<float>(code) / kPowerRefCode;
-    return kPowerRefWatts * ratio * ratio;
+    if (!(code > 0.0f)) {
+        return 0.0f;
+    }
+    const PowerPoint& top = kPowerTable[kPowerPoints - 1];
+    if (code >= top.code) {
+        const float ratio = code / top.code;
+        return top.watts * ratio * ratio;
+    }
+    int hi = 1;
+    while (kPowerTable[hi].code < code) {
+        ++hi;
+    }
+    const PowerPoint& a = kPowerTable[hi - 1];
+    const PowerPoint& b = kPowerTable[hi];
+    const float va = sqrtf(a.watts), vb = sqrtf(b.watts);
+    const float volts = va + (vb - va) * (code - a.code) / (b.code - a.code);
+    return volts * volts;
 }
 
-float hl2_swr(uint16_t code_a, uint16_t code_b)
+float hl2_swr(float code_a, float code_b)
 {
-    const float forward = static_cast<float>(code_a > code_b ? code_a : code_b);
-    const float reverse = static_cast<float>(code_a > code_b ? code_b : code_a);
+    const float watts_a = hl2_power_watts(code_a), watts_b = hl2_power_watts(code_b);
+    const float forward = watts_a > watts_b ? watts_a : watts_b;
+    const float reverse = watts_a > watts_b ? watts_b : watts_a;
     if (forward <= 0.0f) {
         return kSwrMax;
     }
-    // The codes are detector volts, so their ratio is the reflection coefficient itself: sqrt(Prev / Pfwd).
-    const float gamma = reverse / forward;
+    const float gamma = sqrtf(reverse / forward);
     if (gamma >= 1.0f) {
         return kSwrMax;
     }
     return fminf((1.0f + gamma) / (1.0f - gamma), kSwrMax);
+}
+
+float hl2_pa_current_a(float code)
+{
+    return code > 0.0f ? 3.26f * code / 4096.0f / 50.0f / 0.04f * 1.27f : 0.0f;
 }
 
 uint32_t hl2_sequence_note(Hl2SequenceTracker* t, uint32_t sequence)
