@@ -29,17 +29,20 @@ static esp_err_t fake_begin_tx(int tx_dial, int, int rx_dial) { ++g_calls; g_tx_
 static esp_err_t fake_tone(float) { ++g_calls; return ESP_OK; }
 static esp_err_t fake_ok(void) { ++g_calls; return ESP_OK; }
 static esp_err_t fake_tune(bool, int, int) { ++g_calls; return ESP_OK; }
+static esp_err_t fake_tune_not_yet(bool enable, int, int) { ++g_calls; return enable ? ESP_ERR_NOT_FINISHED : ESP_OK; }
 static int g_power_offs = 0;
 static esp_err_t fake_power_off(void) { ++g_power_offs; return ESP_OK; }
 // What keys the radio and what un-keys it, counted apart for the hold (held()).
 static int g_keyed = 0, g_unkeyed = 0;
 static float g_cpfsk_bt = 0.0f;
 static int g_cpfsk_start_in_ms = 0;
-static esp_err_t fake_cpfsk(float, const uint8_t*, size_t, float, uint32_t, float bt, int start_in_ms)
+static int g_cpfsk_key_to_rf_ms = 0;
+static esp_err_t fake_cpfsk(float, const uint8_t*, size_t, float, uint32_t, float bt, int start_in_ms, int key_to_rf_ms)
 {
     ++g_keyed;
     g_cpfsk_bt = bt;
     g_cpfsk_start_in_ms = start_in_ms;
+    g_cpfsk_key_to_rf_ms = key_to_rf_ms;
     return ESP_OK;
 }
 static esp_err_t fake_swr_key(void) { ++g_keyed; return ESP_OK; }
@@ -183,9 +186,11 @@ static void hl2_backend()
     radio_control_set_backend(RADIO_CONTROL_HL2);
     g_calls = 0;
     expect(!radio_control_ready() && radio_control_begin_tx(14074000, 1500, 14074000) != ESP_OK &&
-               radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 7680, 2.0f, 500) != ESP_OK && g_calls == 0,
+               radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 7680, 2.0f, 500, 60) != ESP_OK && g_calls == 0,
            "the HL2 with no table registered is no radio: not ready, nothing keys");
     expect(radio_control_tone_lead_ms() == 0 && !radio_control_tx_status(&status), "it has no tone lead and no status");
+    expect(!radio_control_has_tune() && radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_INVALID_STATE && g_calls == 0,
+           "and no Tune carrier: firmware that does not transmit on an HL2 has none to offer");
     radio_control_end_tx();
     expect(strcmp(radio_control_backend_name(RADIO_CONTROL_HL2), "hl2") == 0, "its name is hl2");
 
@@ -207,12 +212,29 @@ static void hl2_backend()
     g_keyed = 0;
     expect(radio_control_begin_tx(14074000, 1500, 14074000) == ESP_OK && radio_control_keyed(nullptr) == RADIO_KEYED_MESSAGE,
            "a transmission begins, and is noted as keyed for the TX watchdog");
-    expect(radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 20.8333f, 2304, 1.0f, 437) == ESP_OK && g_keyed == 1 &&
-               g_cpfsk_bt == 1.0f && g_cpfsk_start_in_ms == 437,
-           "its symbols reach the radio with their pulse and when the first is due on the air");
+    expect(radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 20.8333f, 2304, 1.0f, 437, 120) == ESP_OK && g_keyed == 1 &&
+               g_cpfsk_bt == 1.0f && g_cpfsk_start_in_ms == 437 && g_cpfsk_key_to_rf_ms == 120,
+           "its symbols reach the radio with their pulse, when the first is due on the air, and how long ahead of it to key");
     expect(radio_control_key_up() == ESP_OK && radio_control_end_tx() == ESP_OK &&
                radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
            "and its end un-keys it");
+
+    // Tune is the table's to offer: a radio is asked for a carrier only when it has one.
+    expect(!radio_control_has_tune() && radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_INVALID_STATE,
+           "a table with no carrier has no Tune, and is not noted as keyed for one");
+    radio_control_set_tune(false, 0, 0);
+    hl2.set_tune = fake_tune;
+    g_calls = 0;
+    expect(radio_control_has_tune() && radio_control_set_tune(true, 14074000, 1500) == ESP_OK && g_calls == 1 &&
+               radio_control_keyed(nullptr) == RADIO_KEYED_TUNE,
+           "one with a carrier has, by the call every radio's Tune is, and the TX watchdog times it as Tune");
+    expect(radio_control_set_tune(false, 0, 0) == ESP_OK && g_calls == 2 && radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
+           "and takes it off the same way");
+    hl2.set_tune = fake_tune_not_yet;
+    expect(radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_NOT_FINISHED &&
+               radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
+           "a radio still changing band keyed nothing: its answer is passed on, and the TX watchdog times nothing");
+    hl2.set_tune = fake_tune;
 
     g_hl2_status = {true, true, "SWR protection", nullptr};
     expect(radio_control_tx_status(&status) && status.stopped && status.latched &&
@@ -223,8 +245,10 @@ static void hl2_backend()
 
     radio_control_hold_tx(true);
     expect(radio_control_begin_tx(14074000, 1500, 14074000) != ESP_OK &&
-               radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 7680, 2.0f, 500) != ESP_OK,
+               radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 7680, 2.0f, 500, 60) != ESP_OK,
            "an update's hold refuses an HL2's transmission as it does a QMX's");
+    g_calls = 0;
+    expect(radio_control_set_tune(true, 14074000, 1500) != ESP_OK && g_calls == 0, "and its carrier");
     radio_control_hold_tx(false);
 
     radio_control_set_backend(RADIO_CONTROL_QMX);
@@ -232,8 +256,9 @@ static void hl2_backend()
     radio_control_clear_tx_latch();
     expect(!radio_control_tx_status(&status) && g_hl2_latch_clears == 1 && radio_control_tone_lead_ms() == kTxToneLeadMs,
            "a QMX has no such status or latch, and the same 0.5 s");
+    expect(radio_control_has_tune(), "a QMX has its own Tune");
     radio_control_set_backend(RADIO_CONTROL_NONE);
-    expect(radio_control_tone_lead_ms() == 0, "no radio, no lead");
+    expect(radio_control_tone_lead_ms() == 0 && !radio_control_has_tune(), "no radio, no lead and no Tune");
     radio_control_set_backend(RADIO_CONTROL_QMX);
 }
 
@@ -248,7 +273,7 @@ static void held()
            "the sweep is handed the radio's own operations");
     g_keyed = 0;
     expect(io && io->key() == ESP_OK && g_keyed == 1, "and its key reaches the radio");
-    expect(radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 1920, 2.0f, 500) == ESP_OK && g_keyed == 2,
+    expect(radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 1920, 2.0f, 500, 60) == ESP_OK && g_keyed == 2,
            "a symbol transmission keys");
     expect(radio_control_set_tune(true, 14074000, 1500) == ESP_OK, "Tune keys");
     expect(radio_control_begin_tx(7047500, 1500, 7074000) == ESP_OK && radio_control_tx_retuned_hz() == 7047500,
@@ -271,7 +296,7 @@ static void held()
                g_tx_dial == 0,
            "and one that would retune leaves the radio where it is");
     expect(radio_control_set_tune(true, 14074000, 1500) != ESP_OK, "Tune is refused");
-    expect(radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 1920, 2.0f, 500) != ESP_OK, "a symbol transmission is refused");
+    expect(radio_control_begin_cpfsk_tx(1500.0f, symbols, 4, 6.25f, 1920, 2.0f, 500, 60) != ESP_OK, "a symbol transmission is refused");
     expect(io && io->key() != ESP_OK, "a sweep already running cannot key its next point");
     const radio_swr_io_t* later = radio_control_swr_io();
     expect(later && later->key() != ESP_OK, "nor can a sweep or an amplifier prime started during the hold");

@@ -757,9 +757,14 @@ function setForm(cfg) {
   updateCommentHint(cfg);  // after the loop: it reads the Comment field the loop just filled
 }
 
-// Settings › Amplifier shows its detail only while the switch is On.
+// Settings › Amplifier shows its detail only while the switch is On, and of it what the radio chosen has: the
+// PTT outputs and the SWR-protection lock are a QMX's, and an HL2 keys an amplifier with nothing to set.
 function syncAmpDetail() {
+  var hl2 = document.getElementById('radio').value === '6';
   document.getElementById('ampDetail').hidden = document.getElementById('amp').value !== '1';
+  document.getElementById('ampQmxKeying').hidden = hl2;
+  document.getElementById('ampHl2Keying').hidden = !hl2;
+  document.getElementById('ampQmxSwrGuard').hidden = hl2;
 }
 
 // A Maidenhead locator exactly as components/station/station.cpp's

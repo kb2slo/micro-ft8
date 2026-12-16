@@ -316,6 +316,66 @@ void test_clean_transmission()
            "and FT4 goes out whole too");
 }
 
+// The keyed silence ahead of the first tone is the request's, for an amplifier keyed from the HL2 (hl2_tx.h,
+// kHl2TxLeadInMs): never less than the HL2's own, and the first tone is on time whatever it is.
+void test_lead_in()
+{
+    Bench b;
+    const int64_t first_tone = ticks_of_ms(500);
+    Hl2TxRequest r = ft8_at(first_tone);
+    r.lead_in_ms = 210;  // a minimum TX delay of 250 ms: the latency is the other 40
+    expect(hl2_tx_begin(&b.tx, r, b.hl2.telemetry(), 0) == Hl2TxFault::None, "a transmission with a longer lead-in arms");
+    b.run(ticks_of_ms(240));
+    expect(b.keyed_packets == 0 && !b.hl2.on(), "nothing is keyed until 250 ms before the first tone");
+    b.run_until_idle();
+    const int64_t keyed_at = b.hl2.on_at.empty() ? 0 : b.hl2.on_at[0];
+    expect(keyed_at >= ticks_of_ms(250) && keyed_at < ticks_of_ms(250) + kPacket + 1, "it keys 250 ms before the first tone");
+    const int64_t silence = first_tone - b.hl2.first_played_at;
+    expect(silence >= ticks_of_ms(210) - kPacket - 1 && silence <= ticks_of_ms(210) + 1 && b.tx.report.start_late_us == 0,
+           "plays 210 ms of silence, and the first tone is still on time");
+    expect(b.tx.report.key_to_rf_us > 247000 && b.tx.report.key_to_rf_us <= 250000, "and its report says it keyed 250 ms ahead of RF");
+    const std::vector<Sample> want = expected_waveform(r, 1.0f);
+    bool exact = silence >= 0 && b.hl2.played.size() >= static_cast<size_t>(silence) + want.size();
+    for (size_t k = 0; exact && k < want.size(); ++k) {
+        exact = same(b.hl2.played[static_cast<size_t>(silence) + k], want[k]);
+    }
+    expect(exact && b.tx.report.fault == Hl2TxFault::None && b.tx.report.tone_samples == 79u * 7680u, "to the sample, and whole");
+
+    Bench least;
+    Hl2TxRequest shorter = ft8_at(first_tone);
+    shorter.lead_in_ms = 5;  // a delay under the HL2's own 60 ms
+    hl2_tx_begin(&least.tx, shorter, least.hl2.telemetry(), 0);
+    least.run_until_idle();
+    const int64_t least_keyed = least.hl2.on_at.empty() ? 0 : least.hl2.on_at[0];
+    expect(least_keyed >= ticks_of_ms(440) && least_keyed < ticks_of_ms(440) + kPacket + 1 &&
+               least.tx.report.key_to_rf_us > 57000 && least.tx.report.key_to_rf_us <= 60000,
+           "asked for less than its own 20 ms, it still keys 60 ms before the first tone");
+
+    Bench most;
+    Hl2TxRequest longer = ft8_at(ticks_of_ms(800));
+    longer.lead_in_ms = kHl2TxMaxLeadInMs;
+    expect(hl2_tx_begin(&most.tx, longer, most.hl2.telemetry(), 0) == Hl2TxFault::None, "half a second of lead-in is taken");
+    most.run_until_idle();
+    expect(most.tx.report.fault == Hl2TxFault::None && most.tx.report.tone_samples == 79u * 7680u, "and goes out whole");
+    longer.lead_in_ms = kHl2TxMaxLeadInMs + 1;
+    longer.first_tone_us = us_of(most.hl2.now + ticks_of_ms(800));
+    expect(hl2_tx_begin(&most.tx, longer, most.hl2.telemetry(), us_of(most.hl2.now)) == Hl2TxFault::Signal, "more is refused, not clamped");
+
+    // Handed over too late for the whole lead-in, it keys at once and the tone is not late for that: the
+    // silence is what is shortened, as far as the HL2's own least.
+    Bench late;
+    late.run(ticks_of_ms(100));
+    Hl2TxRequest tight = ft8_at(late.hl2.now + ticks_of_ms(150));
+    tight.lead_in_ms = 210;
+    const int64_t begun = late.hl2.now;
+    hl2_tx_begin(&late.tx, tight, late.hl2.telemetry(), us_of(late.hl2.now));
+    late.run_until_idle();
+    expect(late.hl2.on_at.size() == 1 && late.hl2.on_at[0] <= begun + 1 && late.tx.report.start_late_us == 0 &&
+               late.tx.report.fault == Hl2TxFault::None,
+           "begun 150 ms ahead with 250 ms asked for, it keys with its first packet and the first tone is on time");
+    expect(late.tx.report.key_to_rf_us > 147000 && late.tx.report.key_to_rf_us <= 150000, "and its report says 150 ms, which is what it got");
+}
+
 void test_begun_late()
 {
     Bench b;
@@ -811,7 +871,9 @@ void test_power_report()
     b.hl2.forward_word = 0;
     b.hl2.clipping = false;
     expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(w - 5.0f) < 0.05f && fabsf(swr - 1.5f) < 0.03f,
-           "during the transmission the readout is the mean so far, and 10 ms of a full-scale word hardly moves it");
+           "during the transmission the readout is a mean, of the last quarter second that is whole");
+    expect(fabsf(hl2_power_watts(b.tx.report.forward_code) - 5.0f) < 0.05f,
+           "and 10 ms of a full-scale word hardly moves the mean over the whole carrier");
     b.run_until_idle();
     const Hl2TxReport& r = b.tx.report;
     const uint32_t steady = static_cast<uint32_t>((79 * 7680 - ticks_of_ms(kHl2TxLatencyMs + kHl2TxPowerSettleMs)) / kPacket);
@@ -830,6 +892,104 @@ void test_power_report()
     cut.run_until_idle();
     expect(cut.tx.report.power_readings > 500 && fabsf(hl2_power_watts(cut.tx.report.forward_code) - 5.0f) < 0.05f,
            "one stopped early reports what it read up to the stop");
+}
+
+Hl2TxRequest carrier_at(int64_t first_tone_tick, float amplitude)
+{
+    Hl2TxRequest r{};
+    r.symbols = kHl2TxCarrierSymbols;
+    r.n_symbols = kGfskTxMaxSymbols;
+    r.base_hz = 1500.0f;
+    r.samples_per_symbol = kHl2TxCarrierSamplesPerSymbol;
+    r.bt = kGfskTxBtFt8;
+    r.first_tone_us = us_of(first_tone_tick);
+    r.amplitude = amplitude;
+    r.milliwatts = 500;
+    return r;
+}
+
+// Tune's carrier: one tone until it is taken off, under everything that guards a message (hl2_tx.h).
+void test_carrier()
+{
+    Bench b;
+    b.hl2.gamma = 0.4f;  // SWR 2.33: under the latch
+    expect(hl2_tx_begin(&b.tx, carrier_at(ticks_of_ms(100), 0.25f), b.hl2.telemetry(), 0) == Hl2TxFault::None,
+           "a carrier is a transmission the session takes");
+    b.run(ticks_of_ms(5000));
+    // One tone: every sample the same size once the ramp is over, and each a 1500 Hz step on from the last,
+    // across the symbols it is made of as within them. Q is the other way round, so the turn is negative.
+    const std::vector<Sample>& p = b.hl2.played;
+    const int64_t ramp = kHl2TxCarrierSamplesPerSymbol / 8;
+    const float step = -2.0f * 3.14159265f * 1500.0f / kRate;
+    bool steady = p.size() > 4 * kHl2TxCarrierSamplesPerSymbol, started = false;
+    int64_t first = 0;
+    for (size_t k = 1; k < p.size(); ++k) {
+        if (!started) {
+            started = p[k].i != 0 || p[k].q != 0;
+            first = static_cast<int64_t>(k);
+            continue;
+        }
+        if (static_cast<int64_t>(k) < first + ramp + 2) {
+            continue;
+        }
+        const float size = hypotf(p[k].i, p[k].q);
+        float turn = atan2f(p[k].q, p[k].i) - atan2f(p[k - 1].q, p[k - 1].i);
+        turn += turn > 3.14159265f ? -2.0f * 3.14159265f : turn < -3.14159265f ? 2.0f * 3.14159265f : 0.0f;
+        steady = steady && fabsf(size - 0.25f * 32767.0f) < 2.0f && fabsf(turn - step) < 2e-3f;
+    }
+    expect(steady, "it is one tone at one size, 1500 Hz above the dial, through every symbol it is made of");
+    expect(b.tx.state == Hl2TxState::Keyed && b.hl2.on() && b.tx.report.fault == Hl2TxFault::None,
+           "and it stays up: the radio is keyed five seconds on");
+
+    // What is shown follows the antenna, as a tuner is adjusted; what the transmission reports is still its mean.
+    float w = 0.0f, swr = 0.0f;
+    expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(swr - 2.33f) < 0.05f, "the readout is the antenna's SWR, 2.33");
+    b.hl2.gamma = 0.05f;  // the tuner finds it: SWR 1.1
+    b.run(ticks_of_ms(600));
+    expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(swr - 1.105f) < 0.03f && fabsf(w - 5.0f * 0.25f * 0.25f) < 0.02f,
+           "0.6 s after the antenna is matched the readout says so: SWR 1.1, at the carrier's 0.31 W");
+    expect(hl2_swr(b.tx.report.forward_code, b.tx.report.reverse_code) > 1.9f,
+           "while the mean over the whole carrier is still most of the way back at 2.33");
+
+    hl2_tx_stop(&b.tx);
+    b.run_until_idle();
+    expect(b.tx.report.fault == Hl2TxFault::None && b.tx.report.stopped && b.hl2.off_at.size() == 1 &&
+               b.hl2.played.back().i == 0 && b.hl2.played.back().q == 0,
+           "taken off, it ramps down and the radio unkeys on silence");
+    expect(hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(swr - 1.105f) < 0.03f, "and the readout stays what it last read");
+    hl2_tx_begin(&b.tx, carrier_at(b.hl2.now + ticks_of_ms(100), 0.25f), b.hl2.telemetry(), us_of(b.hl2.now));
+    expect(!hl2_tx_power_swr(&b.tx, &w, &swr), "until the next transmission begins, which has read nothing yet");
+    b.hl2.gamma = 0.3f;  // SWR 1.86
+    b.run(ticks_of_ms(100 + kHl2TxPowerSettleMs + 60));
+    expect(b.tx.report.power_readings > 0 && b.tx.report.power_readings < kHl2TxRecentReadings &&
+               hl2_tx_power_swr(&b.tx, &w, &swr) && fabsf(swr - 1.857f) < 0.05f,
+           "and whose first readings are its own, not the last transmission's quarter second");
+    hl2_tx_stop(&b.tx);
+    b.run_until_idle();
+
+    Bench bad;  // into a bad antenna, the standing-wave latch ends a carrier as it ends a message
+    bad.hl2.gamma = 0.6f;
+    hl2_tx_begin(&bad.tx, carrier_at(ticks_of_ms(100), 0.4f), bad.hl2.telemetry(), 0);
+    bad.run(ticks_of_ms(2000));
+    bad.run_until_idle();
+    expect(bad.tx.swr_latched && bad.tx.report.fault == Hl2TxFault::Swr && bad.hl2.off_at.size() == 1 &&
+               bad.hl2.off_at[0] < ticks_of_ms(100 + 40 + kHl2TxSwrTripMs + 100),
+           "SWR 4 latches a carrier within a quarter second of its RF");
+
+    Bench dead;  // and one that reads no forward power sets the forward latch
+    dead.hl2.full_scale_watts = 0.0f;
+    hl2_tx_begin(&dead.tx, carrier_at(ticks_of_ms(100), 0.25f), dead.hl2.telemetry(), 0);
+    dead.run(ticks_of_ms(2000));
+    dead.run_until_idle();
+    expect(dead.tx.forward_latched && dead.tx.report.fault == Hl2TxFault::NoForward, "no forward power latches a carrier too");
+
+    Bench left;  // left alone it ends by itself, after longer than anything lets a carrier stand
+    hl2_tx_begin(&left.tx, carrier_at(ticks_of_ms(100), 0.25f), left.hl2.telemetry(), 0);
+    left.run_until_idle(40 * kRate);
+    expect(left.tx.state == Hl2TxState::Idle && !left.tx.report.stopped && left.tx.report.fault == Hl2TxFault::None &&
+               left.tx.report.tone_samples == static_cast<uint32_t>(kGfskTxMaxSymbols) * kHl2TxCarrierSamplesPerSymbol &&
+               kHl2TxCarrierMs == 31500 && left.hl2.off_at.size() == 1 && left.hl2.off_at[0] > ticks_of_ms(31500),
+           "31.5 s of carrier, then the radio unkeys: nothing holds it keyed for ever");
 }
 
 void test_stop()
@@ -918,6 +1078,7 @@ void test_registers()
 int main()
 {
     test_clean_transmission();
+    test_lead_in();
     test_begun_late();
     test_stalled_writer();
     test_fifo_dry();
@@ -927,6 +1088,7 @@ int main()
     test_levels();
     test_level_hold();
     test_power_report();
+    test_carrier();
     test_stop();
     test_registers();
     if (g_fails) {

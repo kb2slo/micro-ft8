@@ -181,7 +181,15 @@ esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz) {
     if (!ops || !ops->set_tune) return ESP_ERR_INVALID_STATE;
     if (enable && s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     if (enable) note_keyed(RADIO_KEYED_TUNE);
-    return ops->set_tune(enable, freq_hz, tone_hz);
+    const esp_err_t err = ops->set_tune(enable, freq_hz, tone_hz);
+    // Not yet on the band asked for: nothing was keyed (radio_control_backend.h), so nothing for the watchdog.
+    if (enable && err == ESP_ERR_NOT_FINISHED) note_keyed(RADIO_KEYED_NONE);
+    return err;
+}
+
+bool radio_control_has_tune(void) {
+    const radio_control_ops_t* ops = current_ops();
+    return ops && ops->set_tune;
 }
 
 radio_keyed_t radio_control_keyed(int64_t* since_ms) {
@@ -202,12 +210,13 @@ esp_err_t radio_control_begin_cpfsk_tx(float base_hz,
                                        float tone_spacing_hz,
                                        uint32_t samples_per_symbol,
                                        float gaussian_bt,
-                                       int start_in_ms) {
+                                       int start_in_ms,
+                                       int key_to_rf_ms) {
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->begin_cpfsk_tx) return ESP_ERR_NOT_SUPPORTED;
     if (s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     return ops->begin_cpfsk_tx(base_hz, symbols, symbol_count, tone_spacing_hz,
-                               samples_per_symbol, gaussian_bt, start_in_ms);
+                               samples_per_symbol, gaussian_bt, start_in_ms, key_to_rf_ms);
 }
 
 bool radio_control_tx_status(radio_tx_status_t* out) {
@@ -221,8 +230,8 @@ void radio_control_clear_tx_latch(void) {
     if (ops && ops->clear_tx_latch) ops->clear_tx_latch();
 }
 
-// The sweep and the amplifier prime key through the backend's table directly, and keep its pointer for a whole
-// run, so the hold is checked in the key they are handed, not where the table is asked for.
+// The sweep keys through the backend's table directly, and keeps its pointer for a whole run, so the hold is
+// checked in the key it is handed, not where the table is asked for.
 static esp_err_t swr_key_unless_held(void) {
     if (s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     const radio_control_ops_t* ops = current_ops();

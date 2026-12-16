@@ -17,20 +17,23 @@ typedef struct {
     esp_err_t (*set_tone_hz)(float tone_hz);
     esp_err_t (*end_tx)(void);
     esp_err_t (*key_up)(void);         // stop RF but stay keyed; null = RX; is the only way
+    // A steady carrier until taken off: Tune, and the amplifier prime; null = no Tune. ESP_ERR_NOT_FINISHED
+    // from enable says nothing was keyed because the radio is still taking a band change, and to ask again.
     esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz);
     esp_err_t (*set_time)(int hour, int minute, int second);
     void (*reset_tx_power_swr)(void);
     void (*poll_tx_power_swr)(void);
     bool (*get_tx_power_swr)(float* power_w, float* swr);
     // Null for a radio that takes its tones over CAT (QMX). The first symbol starts on the air start_in_ms
-    // from the call (radio_control.h).
+    // from the call, the radio keyed key_to_rf_ms before it (radio_control.h).
     esp_err_t (*begin_cpfsk_tx)(float base_hz,
                                 const uint8_t* symbols,
                                 size_t symbol_count,
                                 float tone_spacing_hz,
                                 uint32_t samples_per_symbol,
                                 float gaussian_bt,
-                                int start_in_ms);
+                                int start_in_ms,
+                                int key_to_rf_ms);
     bool (*tx_status)(radio_tx_status_t* out);  // null = the radio cannot end a transmission by itself
     void (*clear_tx_latch)(void);               // null = it has no latch
     const radio_swr_io_t* swr_io;  // null = cannot sweep

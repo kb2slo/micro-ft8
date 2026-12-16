@@ -37,6 +37,7 @@
 #include "radio_select.h"
 #include "radio_control.h"
 #include "tx_ready.h"
+#include "tx_timing.h"
 #include "rtc_core.h"
 #include "station.h"
 #include "station_file.h"
@@ -176,10 +177,32 @@ static int station_freq_hz(void) {
     return (int)station_current_plan().radio_dial_hz;
 }
 
+// The carrier Tune and the amplifier prime both use, on the station's dial: whatever radio is chosen
+// (radio_control_set_tune()). The tone is the operator's own offset when the cursor sets it, else 1500 Hz.
+static esp_err_t tune_carrier_on(void) {
+    const int tone_hz = (s_station.offset_src == 1) ? s_station.offset_hz : 1500;  // 1=CURSOR
+    return radio_control_set_tune(true, station_freq_hz(), tone_hz);
+}
+
+static esp_err_t tune_carrier_off(void) {
+    return radio_control_set_tune(false, 0, 0);
+}
+
+static const amp_band_prime_io_t k_amp_prime_io = {tune_carrier_on, tune_carrier_off};
+
+// Why the radio refused the carrier just asked of it, in its own words when it has any (an HL2: a latch still
+// set, a hot board, no filter here), else `otherwise`. While transmit is held the radio was never asked, so what
+// it said last is about an earlier carrier.
+static const char *tune_refusal(const char *otherwise) {
+    radio_tx_status_t status = {};
+    const bool said = !radio_control_tx_held() && radio_control_tx_status(&status) && status.refusal;
+    return said ? status.refusal : otherwise;
+}
+
 static void amp_band_prime_event(const amp_band_prime_event_t *event, void * /*user*/) {
     s_amp_prime_end_ms.store((uint32_t)(esp_timer_get_time() / 1000));
     if (event->kind == AMP_BAND_PRIME_DONE) {
-        ESP_LOGI(TAG, "amplifier band prime: %d ms SWR Tune pulse complete",
+        ESP_LOGI(TAG, "amplifier band prime: %d ms Tune pulse complete",
                  AMP_BAND_PRIME_PULSE_MS);
         return;
     }
@@ -188,8 +211,8 @@ static void amp_band_prime_event(const amp_band_prime_event_t *event, void * /*u
         case AMP_BAND_PRIME_ABORT_CANCELLED:
             why = "cancelled";
             break;
-        case AMP_BAND_PRIME_ABORT_CAT_LOST:
-            why = "CAT failed";
+        case AMP_BAND_PRIME_ABORT_RADIO:
+            why = tune_refusal("the radio refused the carrier");
             break;
         case AMP_BAND_PRIME_ABORT_STALLED:
             why = "main loop stalled";
@@ -214,7 +237,12 @@ static void request_amp_band_prime() {
         ESP_LOGW(TAG, "amplifier band prime skipped: another radio operation is active");
         return;
     }
-    switch (amp_band_prime_request_start(radio_control_swr_io(), amp_band_prime_event, nullptr)) {
+    // How long after the key the radio's RF starts: the pulse is that much longer (tx_timing.h).
+    const radio_control_capabilities_t *caps = radio_control_get_capabilities();
+    const int lead_ms =
+        tune_start_to_rf_ms(porta_p4_station_tx_min_delay_ms(), caps->key_to_rf_ms, caps->handover_ms);
+    switch (amp_band_prime_request_start(radio_control_has_tune() ? &k_amp_prime_io : nullptr, lead_ms,
+                                         amp_band_prime_event, nullptr)) {
         case AMP_BAND_PRIME_START_OK:
             ESP_LOGI(TAG, "amplifier band prime queued");
             s_primed_band.store(s_station.band_sel);
@@ -223,7 +251,7 @@ static void request_amp_band_prime() {
             ESP_LOGW(TAG, "amplifier band prime skipped: already busy");
             break;
         case AMP_BAND_PRIME_START_UNSUPPORTED:
-            ESP_LOGW(TAG, "amplifier band prime skipped: radio has no SWR Tune mode");
+            ESP_LOGW(TAG, "amplifier band prime skipped: radio has no Tune carrier");
             s_primed_band.store(s_station.band_sel);  // tried: never asked again for this band
             break;
     }
@@ -632,13 +660,26 @@ void porta_p4_tx_hud_tick(void) {
         s_tune = false;
         radio_control_set_tune(false, 0, 0);
         tx_scheduler_swr_abort_note();
-        ESP_LOGW(TAG, "CAT tune: stopped by the radio's SWR protection");
+        ESP_LOGW(TAG, "tune: stopped by the radio's SWR protection");
         porta_emit_tx_hud(true, true, false, tx_text, -1.f, -1.f, -1, offset_hz,
                           tx_scheduler_hud_abort_reason());
         return;
     }
     float power_w = -1.f, swr = -1.f;
     (void)radio_control_get_tx_power_swr(&power_w, &swr);
+    radio_tx_status_t status = {};
+    if (s_tune && radio_control_tx_status(&status) && status.stopped) {
+        // A radio that ends a carrier by itself (an HL2: its latches, a hot board, a lost stream; hl2.md, Safety).
+        // A latch stays set: the next Tune press, CQ or reply clears it (tx_scheduler_swr_operator_start()).
+        s_tune = false;
+        radio_control_set_tune(false, 0, 0);
+        snprintf(s_tune_stop_reason, sizeof(s_tune_stop_reason), "%s", status.reason ? status.reason : "radio stopped TX");
+        s_tune_stop_until_ms = now_ms + kTuneStopShownMs;
+        ESP_LOGW(TAG, "tune: stopped by the radio (%s)", s_tune_stop_reason);
+        debug_log_line(std::string("Tune stopped by the radio: ") + s_tune_stop_reason);
+        porta_emit_tx_hud(true, true, false, tx_text, power_w, swr, -1, offset_hz, s_tune_stop_reason);
+        return;
+    }
     if (s_tune && swr_tune_over(swr)) {
         // The radio's protection did not stop Tune into a bad antenna (radio.md, SWR protection trips on a QMX).
         s_tune = false;
@@ -646,7 +687,7 @@ void porta_p4_tx_hud_tick(void) {
         snprintf(s_tune_stop_reason, sizeof(s_tune_stop_reason), "Tune: SWR %.*f over %.1f", swr < 10.f ? 2 : 1,
                  (double)swr, (double)kSwrTuneLimit);
         s_tune_stop_until_ms = now_ms + kTuneStopShownMs;
-        ESP_LOGW(TAG, "CAT tune: stopped at SWR %.2f, over %.1f", (double)swr, (double)kSwrTuneLimit);
+        ESP_LOGW(TAG, "tune: stopped at SWR %.2f, over %.1f", (double)swr, (double)kSwrTuneLimit);
         debug_log_line(std::string("Tune stopped: ") + s_tune_stop_reason);
         porta_emit_tx_hud(true, true, false, tx_text, power_w, swr, -1, offset_hz, s_tune_stop_reason);
         return;
@@ -1133,8 +1174,8 @@ const char *porta_host_tune(bool on) {
     if (on && !radio_control_ready()) {
         return "CAT not ready";
     }
-    if (on && !radio_control_get_capabilities()->can_md8_tune) {
-        return "This radio has no Tune";  // an HL2: s_tune must not be set for a carrier that never keys
+    if (on && !radio_control_has_tune()) {
+        return "This radio has no Tune";  // an HL2 on firmware that does not transmit: never set for no carrier
     }
     if (on) {
         tx_scheduler_swr_operator_start(true);
@@ -1142,18 +1183,22 @@ const char *porta_host_tune(bool on) {
     }
     s_tune = on;
     if (radio_control_ready()) {
-        const int freq_hz = station_freq_hz();
-        const int tune_hz =
-            (s_station.offset_src == 1) ? s_station.offset_hz : 1500;  // 1=CURSOR
         if (on) {
             radio_control_reset_tx_power_swr();
         }
-        if (radio_control_set_tune(s_tune, freq_hz, tune_hz) != ESP_OK) {
-            return "CAT tune failed";
+        if ((on ? tune_carrier_on() : tune_carrier_off()) != ESP_OK) {
+            // A carrier that did not start is not left showing as on: taken off again, whatever state the
+            // radio was left in, and the radio's own reason given when it has one.
+            const char *why = on ? tune_refusal("CAT tune failed") : "CAT tune failed";
+            if (on) {
+                s_tune = false;
+                (void)tune_carrier_off();
+            }
+            return why;
         }
-        ESP_LOGI(TAG, "CAT tune: %s", s_tune ? "TX" : "RX");
+        ESP_LOGI(TAG, "tune: %s", s_tune ? "TX" : "RX");
     } else {
-        ESP_LOGI(TAG, "CAT tune: off (no CAT)");
+        ESP_LOGI(TAG, "tune: off (no radio)");
     }
     return nullptr;
 }

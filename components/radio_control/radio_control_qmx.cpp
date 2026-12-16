@@ -613,7 +613,8 @@ static const radio_control_capabilities_t k_capabilities = {
     .can_md8_tune = true,
     .can_ps0 = true,
     .can_sr = true,
-    .waveform_start_ms = 0,  // keyed tone by tone
+    .key_to_rf_ms = 0,  // keyed tone by tone, the moment TX; returns: the operator's delay is the whole gap
+    .handover_ms = 0,
 };
 
 static const radio_control_ops_t k_ops = {
