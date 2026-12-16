@@ -445,8 +445,8 @@ static void stream(int sock, const sockaddr_in& hl2)
     if (kHl2TransmitBuilt) {
         hl2_radio_stream(may_key);
     }
-    s_stream_receivers.store(receivers);
     xStreamBufferReset(s_ring);  // nothing of an earlier stream; the reader is not running yet
+    s_stream_receivers.store(receivers);  // after the reset: the count is what lets the reader at the ring
     s_ring_drops.store(0);
     s_stream_gen.fetch_add(1);
     s_streaming = true;
@@ -466,8 +466,11 @@ static void stream(int sock, const sockaddr_in& hl2)
             lost = true;
             break;
         }
-        if (s_want_receivers.load(std::memory_order_relaxed) != receivers && !keyed) {
-            replaced = true;  // the packet's layout changes with the number of receivers: a new stream
+        // The packet's layout changes with the number of receivers: a new stream, which sets the filters for
+        // its bands. So not under a transmission, nor while the HL2 is still playing one out (kTxRfHoldUs).
+        if (s_want_receivers.load(std::memory_order_relaxed) != receivers && !keyed &&
+            !(kHl2TransmitBuilt && last_rx - last_keyed_us < kTxRfHoldUs)) {
+            replaced = true;
             break;
         }
         if (now >= next_status) {
