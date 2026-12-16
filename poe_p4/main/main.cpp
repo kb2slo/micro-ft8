@@ -116,6 +116,29 @@ static void rx_plan_tick(void) {
     portEXIT_CRITICAL(&s_rx_plan_mux);
 }
 
+// The channel a reply waits on, as its place in the plan, or -1: the one the station's next transmission goes
+// out on, whose decode decides what that transmission is (a reply to our CQ, the partner's next message).
+// Channels sharing a decode budget give it the first turn (ft8_audio_pipeline.h, reply_channel). Autoseq is the
+// main loop's, so the loop works it out each pass and the decode task reads the answer.
+static std::atomic<int> s_reply_channel{-1};
+
+static void reply_channel_tick(void) {
+    int reply = -1;
+    AutoseqTxEntry pending;
+    if (autoseq_fetch_pending_tx(pending)) {
+        for (int c = 0; c < s_rx_plan.n && reply < 0; ++c) {
+            if (s_rx_plan.channels[c] == pending.channel) {
+                reply = c;
+            }
+        }
+    }
+    s_reply_channel.store(reply, std::memory_order_relaxed);
+}
+
+static int reply_channel(void * /*ctx*/) {
+    return s_reply_channel.load(std::memory_order_relaxed);
+}
+
 // A radio's samples feed decode only while it is the active radio (radio_select.h); choosing another radio ends
 // the pipeline run, as a QMX unplugged does, and the task starts one on the radio now chosen. So does a change
 // of channels: FT4 turned on or off, or a band where its channel sits elsewhere.
@@ -139,6 +162,7 @@ static void decode_audio_task(void * /*arg*/) {
         .on_activity = send_activity,
         .on_undecoded = send_undecoded,
         .take_frontend_us = nullptr,
+        .reply_channel = reply_channel,
         .n_channels = 0,
         .channels = {},
     };
@@ -288,6 +312,7 @@ extern "C" void app_main(void) {
         // and the armed TX (docs/architecture/main_board.md, P4).
         decode_pipeline_apply();
         rx_plan_tick();
+        reply_channel_tick();
         tx_scheduler_tick();
         amp_band_prime_tick(esp_timer_get_time() / 1000);
         // A sweep request accepted just before a TX started waits for it to end; one already

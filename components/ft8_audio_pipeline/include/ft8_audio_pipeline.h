@@ -73,6 +73,10 @@ typedef struct {
     ft8_audio_activity_cb_t on_activity;  // may be null
     ft8_audio_undecoded_cb_t on_undecoded;  // may be null
     ft8_audio_take_frontend_us_cb_t take_frontend_us;  // may be null
+    // The channel a reply waits on, by its index here, or -1: the one whose decode decides the station's next
+    // transmission. Where channels share a budget its slot is decoded first (decode_order_pick()). May be null.
+    // Called on the decode task.
+    int (*reply_channel)(void* ctx);
     // The source's channels, 1..RX_MAX_CHANNELS, which read() fills in this order.
     int n_channels;
     ft8_audio_channel_config_t channels[RX_MAX_CHANNELS];

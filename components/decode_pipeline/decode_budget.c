@@ -76,3 +76,21 @@ int decode_plan_shares(const int* ft4, int n, int capacity_units, int* units_out
     }
     return admitted;
 }
+
+int32_t decode_order_due_ms(int64_t now_ms, int32_t period_ms, int32_t trigger_ms, int32_t grace_ms)
+{
+    if (period_ms <= 0 || now_ms < 0) return INT32_MAX;
+    int32_t due = trigger_ms - (int32_t)(now_ms % period_ms);
+    if (due < -grace_ms) due += period_ms;
+    return due;
+}
+
+int decode_order_pick(const int* channels, int n, int reply_channel, int32_t reply_due_ms, int32_t hold_ms)
+{
+    if (n <= 0) return -1;
+    if (reply_channel < 0) return 0;
+    for (int i = 0; i < n; ++i) {
+        if (channels[i] == reply_channel) return i;
+    }
+    return reply_due_ms <= hold_ms ? -1 : 0;
+}

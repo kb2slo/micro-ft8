@@ -29,6 +29,21 @@ int decode_cost_search(int ft4);
 // floor (DECODE_SHARE_FLOOR_*). Channels past m get 0: they are refused, not decoded badly. Pure.
 int decode_plan_shares(const int* ft4, int n, int capacity_units, int* units_out);
 
+// The order slots waiting for decode are taken in, where channels share a budget (docs/architecture/decode.md,
+// The work budget): the channel a reply waits on first, so its decode is done before the next slot's
+// transmission, and the others as they came. Both pure.
+//
+// How long until the decode of a channel's period starts: its trigger, `trigger_ms` into a period of
+// `period_ms`, against the clock. For `grace_ms` after the trigger it is still that one, 0 or less, since the
+// slot reaches the decode task a little after its last block; then it is the next period's.
+int32_t decode_order_due_ms(int64_t now_ms, int32_t period_ms, int32_t trigger_ms, int32_t grace_ms);
+
+// Which of the `n` waiting slots to decode now, `channels[i]` the channel of the i-th in the order they came:
+// its index, or -1 to wait. With no reply waited on (`reply_channel` < 0), the first. Else that channel's slot
+// when one waits; and with none waiting, nothing while its next is due within `hold_ms` (`reply_due_ms`,
+// above), since a decode started now would still be running when it came. Past that, the first.
+int decode_order_pick(const int* channels, int n, int reply_channel, int32_t reply_due_ms, int32_t hold_ms);
+
 #ifdef __cplusplus
 }
 #endif

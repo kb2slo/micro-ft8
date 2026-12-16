@@ -30,6 +30,8 @@ extern "C" {
 // Defined by decode_pipeline (decode_pipeline.h, decode_budget.h), which this component does not depend on.
 void decode_slot(const ft8_slot_t* slot);
 extern "C" int decode_trigger_blocks(int ft4, int64_t period_idx, int beside_other);
+extern "C" int32_t decode_order_due_ms(int64_t now_ms, int32_t period_ms, int32_t trigger_ms, int32_t grace_ms);
+extern "C" int decode_order_pick(const int* channels, int n, int reply_channel, int32_t reply_due_ms, int32_t hold_ms);
 int64_t rtc_now_ms();
 
 #ifndef FT8_SAMPLE_RATE
@@ -138,11 +140,49 @@ struct DecodeJob {
 };
 static QueueHandle_t s_decode_queue;
 
+
+// The order slots are decoded in, where a run's channels share a budget: the channel a reply waits on first
+// (decode_order_pick(), decode_budget.h; docs/architecture/decode.md, The work budget). Set by a run as it
+// starts and cleared as it ends; any other run decodes in the order slots came, as one channel always has.
+static constexpr int kDecodeJobs = kWaterfalls * RX_MAX_CHANNELS;
+// A slot of another channel is not started this long before the reply's is due: longer than an FT4 period's
+// decode at any share, so FT4's, due 20 ms before FT8's on the same receiver, does not go first.
+static constexpr int32_t kOrderHoldMs = 1000;
+// The reply's slot reaches the queue after its trigger by the audio still in the radio's path and the ring.
+static constexpr int32_t kOrderGraceMs = 300;
+static std::atomic<int (*)(void*)> s_order_reply{nullptr};
+static std::atomic<void*> s_order_ctx{nullptr};
+static std::atomic<int32_t> s_order_period_ms[RX_MAX_CHANNELS];
+static std::atomic<int32_t> s_order_trigger_ms[RX_MAX_CHANNELS];
+static std::atomic<int> s_order_channels{0};
+
 static void decode_task(void*)
 {
+    static DECODE_PSRAM_BSS DecodeJob waiting[kDecodeJobs];
+    int n = 0;
     for (;;) {
-        DecodeJob job;
-        if (xQueueReceive(s_decode_queue, &job, portMAX_DELAY) != pdTRUE) continue;
+        // Everything handed over so far. With none in hand, wait for one; with some held back, look again.
+        while (n < kDecodeJobs && xQueueReceive(s_decode_queue, &waiting[n], n == 0 ? portMAX_DELAY : 0) == pdTRUE) ++n;
+        int channels[kDecodeJobs];
+        for (int i = 0; i < n; ++i) channels[i] = waiting[i].slot.channel;
+        int reply = -1;
+        int32_t due_ms = INT32_MAX;
+        if (auto asked = s_order_reply.load(std::memory_order_acquire)) {
+            reply = asked(s_order_ctx.load(std::memory_order_relaxed));
+            if (reply >= s_order_channels.load(std::memory_order_relaxed)) reply = -1;
+            if (reply >= 0) {
+                due_ms = decode_order_due_ms(rtc_now_ms(), s_order_period_ms[reply].load(std::memory_order_relaxed),
+                                             s_order_trigger_ms[reply].load(std::memory_order_relaxed), kOrderGraceMs);
+            }
+        }
+        const int pick = decode_order_pick(channels, n, reply, due_ms, kOrderHoldMs);
+        if (pick < 0) {
+            vTaskDelay(1);
+            continue;
+        }
+        const DecodeJob job = waiting[pick];
+        for (int i = pick + 1; i < n; ++i) waiting[i - 1] = waiting[i];
+        --n;
         decode_slot(&job.slot);
         job.done->store(false, std::memory_order_release);
     }
@@ -594,6 +634,18 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
 
     for (int c = 0; c < n_channels; ++c) ch[c].slot_idx = rtc_now_ms() / ch[c].slot_ms;
 
+    if (cfg->reply_channel && cfg->channels[0].shared_units > 0) {
+        for (int c = 0; c < n_channels; ++c) {
+            s_order_period_ms[c].store((int32_t)ch[c].slot_ms);
+            // Sharing a budget, a channel's decode starts where its mode's does alone, in every period.
+            const int ft4 = cfg->channels[c].mode->protocol_id == FTX_PROTOCOL_FT4;
+            s_order_trigger_ms[c].store(decode_trigger_blocks(ft4, 0, 0) * ch[c].block_ms);
+        }
+        s_order_channels.store(n_channels);
+        s_order_ctx.store(cfg->ctx);
+        s_order_reply.store(cfg->reply_channel, std::memory_order_release);
+    }
+
     while (!cfg->should_stop(cfg->ctx)) {
         bool any = false;
         // Channels due together are handed to decode in this order, and decode takes them first come, first
@@ -610,6 +662,7 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
         }
     }
 
+    s_order_reply.store(nullptr, std::memory_order_release);
     ingest.stop = true;
     for (int i = 0; i < 50 && !ingest.done; ++i) {
         vTaskDelay(pdMS_TO_TICKS(10));

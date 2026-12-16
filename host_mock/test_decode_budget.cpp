@@ -92,6 +92,31 @@ int main()
         expect(again[0] == units[0] && again[4] == units[4] && again[5] == 0, "the same plan gets the same shares every time");
         expect_int(decode_plan_shares(four, 0, DECODE_SHARED_UNITS, units), 0, "no channels, none admitted");
     }
+    {
+        // The order: FT8's trigger is 13,280 ms into 15 s, FT4's 5,760 ms into 7.5 s.
+        expect_int(decode_order_due_ms(12000, 15000, 13280, 300), 1280, "1.28 s before the trigger");
+        expect_int(decode_order_due_ms(15000 * 7 + 13280, 15000, 13280, 300), 0, "at it, in any slot");
+        expect_int(decode_order_due_ms(13500, 15000, 13280, 300), -220, "just past it, still this slot's");
+        expect_int(decode_order_due_ms(13581, 15000, 13280, 300), 14699, "past the grace, the next slot's");
+        expect_int(decode_order_due_ms(200, 15000, 13280, 300), 13080, "early in a slot");
+        expect_int(decode_order_due_ms(7500 + 5700, 7500, 5760, 300), 60, "an FT4 period's, in the slot's second half");
+        const int waiting[] = {1, 3, 0, 2};
+        expect_int(decode_order_pick(waiting, 0, 0, 0, 1000), -1, "nothing waiting: wait");
+        expect_int(decode_order_pick(waiting, 4, -1, 0, 1000), 0, "no reply waited on: as they came");
+        expect_int(decode_order_pick(waiting, 4, 0, 0, 1000), 2, "the reply's channel first, whatever came before it");
+        expect_int(decode_order_pick(waiting, 2, 0, 20, 1000), -1, "its slot due in 20 ms: the others wait");
+        expect_int(decode_order_pick(waiting, 2, 0, -250, 1000), -1, "and through the grace after its trigger");
+        expect_int(decode_order_pick(waiting, 2, 0, 1000, 1000), -1, "held at the limit");
+        expect_int(decode_order_pick(waiting, 2, 0, 1001, 1000), 0, "not due soon: the others go, as they came");
+        expect_int(decode_order_pick(waiting, 2, 0, 14699, 1000), 0, "its slot never came (we transmitted in it): released after the grace");
+        expect_int(decode_order_pick(waiting, 2, 5, 14699, 1000), 0, "a channel the run does not hold delays nothing once past");
+        const int twice[] = {2, 0, 1, 0};
+        expect_int(decode_order_pick(twice, 4, 0, 0, 1000), 1, "two of the reply's channel: the older");
+        // FT4 comes due 20 ms before FT8 on the same receiver: with a reply waited on in FT8 it is held, not started.
+        const int32_t ft8_due = decode_order_due_ms(13260, 15000, 13280, 300);
+        const int ft4_first[] = {1};
+        expect_int(decode_order_pick(ft4_first, 1, 0, ft8_due, 1000), -1, "FT4 at 13.26 s waits for FT8's slot at 13.28 s");
+    }
     if (g_fails == 0) printf("decode_budget: all checks passed\n");
     return g_fails ? 1 : 0;
 }
