@@ -370,7 +370,7 @@ function enableWrites(on) {
     ['set', 'down', 'up'].forEach(function (k) { document.getElementById(FREQ_ROWS[mode][k]).disabled = !on; });
   });
   document.querySelectorAll('#opBandGrid .bandbtn').forEach(function (b) { b.disabled = !on; });
-  document.querySelectorAll('#opListenChips .lsnchip').forEach(function (b) { b.disabled = !on; });
+  document.querySelectorAll('#opListenChips .lsnchip, #opRxBandChips .lsnchip').forEach(function (b) { b.disabled = !on; });
   document.getElementById('netForget').disabled = !on;
   document.getElementById('netModeSwitch').disabled = !on;
   document.getElementById('netFactory').disabled = !on;

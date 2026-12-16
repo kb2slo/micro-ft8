@@ -48,6 +48,9 @@ assert.strictEqual(bar('drift', null).label, 'Review ›');
 assert.strictEqual(bar('lost', null).label, 'Radio ›');
 assert.strictEqual(bar('lost', null).sub, 'CAT lost · cannot retune');
 assert.strictEqual(bar('found', null).sub, 'QMX found · syncing');
+assert.strictEqual(bar('rxonly', null).sub, 'Receive only · no transmit yet');
+assert.strictEqual(bar('rxonly', null, { twoBands: true }).sub, 'Receive only · listening to two bands',
+                   'an HL2 listening to a second band says why it does not transmit');
 assert.strictEqual(bar('none', null).main, '20m · —', 'no radio: no frequency to claim');
 
 // An HL2 whose output is under its setting (hl2.md, Transmit): amber where Ready would be, the band kept. Any

@@ -124,4 +124,23 @@ assert(r8 > 0 && r4 > r8, "FT8's row, then FT4's, hidden until FT4 is listened t
 assert(src.indexOf('<span class=frqmode>FT4</span>', r4) - r4 < 80, "FT4's row names its mode");
 assert(/FT4: \{ row: 'opFt4FreqRow'[^}]*key: 'ft4band'/.test(bandSrc), "FT4's row writes ft4band<N>");
 assert(/FT8: \{ row: 'opFreqRow'[^}]*key: 'band'/.test(bandSrc), "FT8's row writes band<N>");
+// Other bands listened to, an HL2's second receiver (rx_bands): the model behind the drawer's second row of chips.
+assert.strictEqual(ctx.HL2_RECEIVERS, hl2Num('kHl2RxReceivers'), "the app's receiver count is the header's");
+const two = { radio: '6', band_sel: '3', active_bands: '80 40 30 20', rx_bands: '80', listen1: '3' };
+assert.deepStrictEqual(plain(ctx.rxBandChips(two)).map((c) => c.band.name + (c.on ? '+' : '-') + ' ' + c.modes),
+  ['80m+ FT8 + FT4', '30m- FT8', '20m- FT8'], 'a chip per active band but the operating one, with what each listens to');
+assert.deepStrictEqual(plain(ctx.rxBandChips(Object.assign({}, two, { radio: '2' }))), [], 'none on a radio with one receiver');
+assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { rx_bands: '40 80m' }))).map((b) => b.name), ['80m'],
+  'the operating band is not listened to beside itself');
+assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { radio: '2' }))), [], 'and a QMX listens to none');
+assert.strictEqual(ctx.rxBandTap(two, 80).value, '', 'a tap on the band listened to turns it off');
+assert.strictEqual(ctx.rxBandTap(two, 80).adds, null);
+assert.strictEqual(ctx.rxBandTap(two, 30).value, '30', 'with both receivers in use, a tap on another band switches to it');
+assert.strictEqual(ctx.rxBandTap(two, 30).adds.name, '30m');
+assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).value, '20', 'and a tap with none turns one on');
+assert.strictEqual(ctx.rxBandOnlyHeard(two, 3573.0).name, '80m', 'a decode on the other band is only heard');
+assert.strictEqual(ctx.rxBandOnlyHeard(two, 7074.0), null, 'one on the operating band is not');
+assert.strictEqual(ctx.rxBandOnlyHeard(two, 14074.0), null, 'nor one on a band not listened to');
+const rxRow = src.indexOf('id=opRxBandChips');
+assert(rxRow > src.indexOf('id=opListenChips') && rxRow < r8, "the other bands' chips, under the channel chips");
 console.log('PASS: channels');
