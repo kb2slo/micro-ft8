@@ -1063,7 +1063,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
                 !station_both_fit(after.radio, apart_hz) && (listen_key || fit_before)) {
                 static char s_why[112];
                 const rx_source_ops_t *source = rx_source_for_radio(after.radio);
-                snprintf(s_why, sizeof s_why, "FT4's dial would be %+.1f kHz from FT8's on %s; %s",
+                snprintf(s_why, sizeof s_why, "FT4 is %+.1f kHz from FT8 on %s; %s",
                          apart_hz / 1000.0, kStationBandNames[band],
                          source ? source->pair_window : "no radio is chosen");
                 return s_why;

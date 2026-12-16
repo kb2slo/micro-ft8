@@ -9,6 +9,10 @@
 
 #include "rx_placement.h"
 
+// The longest pair_window: what the settings' refusal leaves of Port A's 64 characters after
+// "FT4 is +106.0 kHz from FT8 on 160m; " (porta_host.cpp).
+constexpr unsigned kRxPairWindowMax = 28;
+
 struct rx_source_ops_t {
     const char* name;  // for the log: "QMX", "HL2"
     // How far apart the source hears FT8 and FT4 on one band, for the settings' refusal.
