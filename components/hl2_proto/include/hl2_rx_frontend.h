@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "iq_frontend.h"
+#include "rx_placement.h"
 
 static const iq_frontend_config_t kHl2RxFrontendConfig = {
     48000,   // input_rate_hz: one receiver at 48 kHz
@@ -65,4 +66,44 @@ inline int32_t hl2_iq_nco_shift_hz(int32_t ft4_minus_ft8_hz)
 inline double hl2_iq_channel_center_hz(int32_t dial_offset_hz, int32_t nco_shift_hz)
 {
     return kHl2RxFrontendConfig.center_hz + (double)dial_offset_hz - (double)nco_shift_hz;
+}
+
+// ---- Placing a plan (rx_placement.h) -----------------------------------------------------------------------------
+
+// Places a plan on one receiver: the radio's dial is the first channel's; the NCO sits there while every channel
+// then fits the window, else midway between the lowest and the highest dial, which is hl2_iq_nco_shift_hz()'s rule
+// for a pair; a channel that leaves the dials more than kHl2Ft4BesideMaxHz apart is refused. Pure.
+inline void hl2_rx_place(const RxChannel* want, int n, RxPlacement* out)
+{
+    *out = RxPlacement{};
+    if (n < 1 || n > RX_MAX_CHANNELS) {
+        out->refusal = n < 1 ? "no channel to listen to" : "more channels than this build holds";
+        out->refused = n < 1 ? 0 : RX_MAX_CHANNELS;
+        return;
+    }
+    out->radio_dial_hz = want[0].dial_hz;
+    int32_t lo = 0, hi = 0;  // the dials' span, against the first
+    for (int c = 0; c < n; ++c) {
+        const int32_t offset = (int32_t)((int64_t)want[c].dial_hz - (int64_t)want[0].dial_hz);
+        const int32_t new_lo = offset < lo ? offset : lo;
+        const int32_t new_hi = offset > hi ? offset : hi;
+        if (new_hi - new_lo > kHl2Ft4BesideMaxHz) {
+            out->refusal = "outside the HL2's receive window on this band";
+            out->refused = c;
+            out->n = 0;
+            return;
+        }
+        lo = new_lo;
+        hi = new_hi;
+    }
+    // On the first dial while the furthest channel either way then fits, as a pair does; else midway.
+    const int32_t shift_lo = hl2_iq_nco_shift_hz(lo), shift_hi = hl2_iq_nco_shift_hz(hi);
+    const int32_t shift = (shift_lo == 0 && shift_hi == 0) ? 0 : (lo + hi) / 2;
+    for (int c = 0; c < n; ++c) {
+        const int32_t offset = (int32_t)((int64_t)want[c].dial_hz - (int64_t)want[0].dial_hz);
+        out->placed[c].stream = 0;
+        out->placed[c].stream_hz = (uint32_t)((int64_t)want[0].dial_hz + shift);
+        out->placed[c].center_hz = (int32_t)hl2_iq_channel_center_hz(offset, shift);
+    }
+    out->n = n;
 }

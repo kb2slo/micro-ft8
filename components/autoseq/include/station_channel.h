@@ -47,6 +47,22 @@ inline StationPlan station_plan(uint32_t ft8_dial_hz, int32_t ft4_minus_ft8_hz, 
     return p;
 }
 
+// The plan as the list of channels the radio is asked to place (rx_placement.h), FT8's first where the band
+// listens to both, so the radio's dial is the first channel's. Returns how many, at most `max`.
+inline int station_rx_channels(const StationPlan& p, RxChannel* out, int max) {
+    int n = 0;
+    if (p.radio_dial_hz == 0 || max < 1) return 0;
+    if (p.listen == kListenFt4) {
+        out[n++] = RxChannel{p.radio_dial_hz, RxMode::FT4};
+        return n;
+    }
+    out[n++] = RxChannel{p.radio_dial_hz, RxMode::FT8};
+    if (p.listen == kListenBoth && n < max) {
+        out[n++] = RxChannel{(uint32_t)((int64_t)p.radio_dial_hz + p.ft4_offset_hz), RxMode::FT4};
+    }
+    return n;
+}
+
 // What the main board knows when it asks: the band's plan, and the dial the radio last reported (dial_history).
 struct StationDials {
     StationPlan plan;

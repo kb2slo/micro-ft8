@@ -17,3 +17,27 @@ const char* qmx_iq_channel_refusal(int32_t dial_offset_hz)
     }
     return nullptr;
 }
+
+void qmx_rx_place(const RxChannel* want, int n, RxPlacement* out)
+{
+    *out = RxPlacement{};
+    if (n < 1 || n > RX_MAX_CHANNELS) {
+        out->refusal = n < 1 ? "no channel to listen to" : "more channels than this build holds";
+        out->refused = n < 1 ? 0 : RX_MAX_CHANNELS;
+        return;
+    }
+    out->radio_dial_hz = want[0].dial_hz;
+    for (int c = 0; c < n; ++c) {
+        const int32_t offset = (int32_t)((int64_t)want[c].dial_hz - (int64_t)want[0].dial_hz);
+        if (const char* why = qmx_iq_channel_refusal(offset)) {
+            out->refusal = why;
+            out->refused = c;
+            out->n = 0;
+            return;
+        }
+        out->placed[c].stream = 0;
+        out->placed[c].stream_hz = want[0].dial_hz - (uint32_t)kQmxIqLoBelowDialHz;
+        out->placed[c].center_hz = (int32_t)qmx_iq_channel_center_hz(offset);
+        out->n = c + 1;
+    }
+}

@@ -14,10 +14,13 @@
 #include "station.h"
 
 #include "hl2_radio.h"
+#include "hl2_rx_frontend.h"
 #include "hl2_transport.h"
 #include "porta_host.h"
+#include "qmx_iq_channel.h"
 #include "qmx_transport.h"
 #include "radio_select.h"
+#include "rx_source.h"
 #include "tx_scheduler.h"
 
 static const char* TAG = "radio_select";
@@ -60,20 +63,52 @@ void radio_select_apply(int station_radio)
     ESP_LOGI(TAG, "radio: QMX");
 }
 
-bool radio_select_qmx_feeds_decode(void)
-{
-    return s_qmx_active;
-}
-
 bool radio_select_hl2_feeds_decode(void)
 {
     return s_hl2_active;
 }
 
-bool radio_select_audio_ready(void)
+// Each radio's receive source (rx_source.h).
+static const rx_source_ops_t kQmxRxSource = {
+    .name = "QMX",
+    .pair_window = "a QMX hears both from -33 to +6 kHz",
+    .place = qmx_rx_place,
+    .ready = qmx_audio_ready,
+    .set_placement = qmx_audio_set_placement,
+    .read = qmx_audio_read_ft8_samples,
+    .should_stop = qmx_audio_should_stop,
+    .take_frontend_us = qmx_audio_take_frontend_us,
+};
+
+static const rx_source_ops_t kHl2RxSource = {
+    .name = "HL2",
+    .pair_window = "an HL2 hears both up to 34 kHz apart",
+    .place = hl2_rx_place,
+    .ready = hl2_audio_ready,
+    .set_placement = hl2_audio_set_placement,
+    .read = hl2_audio_read_ft8_samples,
+    .should_stop = hl2_audio_should_stop,
+    .take_frontend_us = hl2_audio_take_frontend_us,
+};
+
+const rx_source_ops_t* rx_source_for_radio(int station_radio)
+{
+    if (station_radio == kStationRadioHl2) {
+        return &kHl2RxSource;
+    }
+    return station_radio == kStationRadioQmx ? &kQmxRxSource : nullptr;
+}
+
+const rx_source_ops_t* rx_source_active(void)
 {
     if (s_hl2_active) {
-        return hl2_audio_ready();
+        return &kHl2RxSource;
     }
-    return s_qmx_active && qmx_audio_ready();
+    return s_qmx_active ? &kQmxRxSource : nullptr;
+}
+
+bool radio_select_audio_ready(void)
+{
+    const rx_source_ops_t* source = rx_source_active();
+    return source && source->ready();
 }

@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "hl2_rx_frontend.h"
@@ -121,6 +122,65 @@ int main()
         expect(std::fabs(own_db) < 0.1 && std::fabs(10.0 * std::log10(ft8_own / up1000)) < 0.1,
                "each 40 m channel comes out at the level the dial's does");
         expect(ft4_in_ft8 > 60.0 && ft8_in_ft4 > 60.0, "and the other channel's station is more than 60 dB down");
+    }
+
+    // Placing a plan (rx_placement.h): one receiver, its NCO on the first dial or midway.
+    {
+        RxPlacement p;
+        const RxChannel ft8{14074000, RxMode::FT8}, ft4{14080000, RxMode::FT4};
+        hl2_rx_place(&ft8, 1, &p);
+        expect(p.refusal == nullptr && p.n == 1 && p.radio_dial_hz == 14074000 && p.placed[0].stream == 0 &&
+                   p.placed[0].stream_hz == 14074000 && p.placed[0].center_hz == 1500,
+               "FT8 alone: the NCO on the dial, the channel 1,500 Hz above it");
+        hl2_rx_place(&ft4, 1, &p);
+        expect(p.refusal == nullptr && p.radio_dial_hz == 14080000 && p.placed[0].stream_hz == 14080000 &&
+                   p.placed[0].center_hz == 1500,
+               "FT4 alone: the NCO on FT4's dial");
+        const RxChannel both[] = {ft8, ft4};
+        hl2_rx_place(both, 2, &p);
+        expect(p.refusal == nullptr && p.n == 2 && p.radio_dial_hz == 14074000 && p.placed[0].stream_hz == 14074000 &&
+                   p.placed[0].center_hz == 1500 && p.placed[1].center_hz == 7500 && p.placed[1].stream == 0,
+               "20 m's pair: the NCO stays on FT8's dial, FT4 7,500 Hz above it");
+        const RxChannel forty[] = {{7074000, RxMode::FT8}, {7047500, RxMode::FT4}};
+        hl2_rx_place(forty, 2, &p);
+        expect(p.refusal == nullptr && p.radio_dial_hz == 7074000 && p.placed[0].stream_hz == 7060750 &&
+                   p.placed[0].center_hz == 14750 && p.placed[1].center_hz == -11750,
+               "40 m's pair: the NCO midway, FT8 14,750 Hz above it and FT4 11,750 Hz below");
+        expect((int32_t)(p.placed[0].stream_hz - p.radio_dial_hz) == hl2_iq_nco_shift_hz(-26500),
+               "which is the pair's own rule for the NCO");
+        for (int c = 0; c < p.n; ++c) {
+            expect((int64_t)p.placed[c].stream_hz + p.placed[c].center_hz == (int64_t)forty[c].dial_hz + 1500,
+                   "a stream's place plus the centre is the channel's dial plus 1,500 Hz");
+        }
+        // Every standard pair is placed as the pair's functions place it, or refused as they refuse it.
+        const double pairs[][2] = {{1840, 1843}, {3573, 3575}, {7074, 7047.5}, {10136, 10140}, {14074, 14080},
+                                   {18100, 18104}, {21074, 21140}, {24915, 24919}, {28074, 28180}, {50313, 50318}};
+        for (const auto& b : pairs) {
+            const RxChannel pair[] = {{(uint32_t)(b[0] * 1000), RxMode::FT8}, {(uint32_t)(b[1] * 1000), RxMode::FT4}};
+            const int32_t off = (int32_t)pair[1].dial_hz - (int32_t)pair[0].dial_hz;
+            hl2_rx_place(pair, 2, &p);
+            char msg[96];
+            snprintf(msg, sizeof msg, "the pair at %.1f and %.1f kHz is placed or refused as before", b[0], b[1]);
+            if (hl2_iq_channel_refusal(off)) {
+                expect(p.refusal != nullptr && p.refused == 1 && p.n == 0 &&
+                           std::string(p.refusal) == hl2_iq_channel_refusal(off),
+                       msg);
+            } else {
+                const int32_t shift = hl2_iq_nco_shift_hz(off);
+                expect(p.refusal == nullptr && p.n == 2 &&
+                           p.placed[0].stream_hz == (uint32_t)((int32_t)pair[0].dial_hz + shift) &&
+                           p.placed[0].center_hz == (int32_t)hl2_iq_channel_center_hz(0, shift) &&
+                           p.placed[1].center_hz == (int32_t)hl2_iq_channel_center_hz(off, shift),
+                       msg);
+            }
+        }
+        const RxChannel fifteen[] = {{21074000, RxMode::FT8}, {21140000, RxMode::FT4}};
+        hl2_rx_place(fifteen, 2, &p);
+        expect(p.refusal != nullptr && p.refused == 1, "15 m's pair is refused at FT4's channel");
+        hl2_rx_place(&fifteen[1], 1, &p);
+        expect(p.refusal == nullptr && p.n == 1, "15 m's FT4 alone is placed");
+        hl2_rx_place(both, 0, &p);
+        expect(p.refusal != nullptr, "an empty plan is refused");
     }
 
     if (g_fails) {

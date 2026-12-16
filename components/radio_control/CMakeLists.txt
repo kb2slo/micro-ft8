@@ -11,4 +11,5 @@ idf_component_register(
          "qmx_iq_channel.cpp"
     INCLUDE_DIRS "include"
     REQUIRES esp_common esp_timer log dial_history rtc_core
+             decode_types protocol  # rx_placement.h and RX_MAX_CHANNELS, headers only
 )

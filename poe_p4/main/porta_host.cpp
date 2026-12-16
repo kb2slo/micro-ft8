@@ -18,13 +18,11 @@
 #include "debug_log.h"
 #include "decode_tx_state.h"
 #include "dial_history.h"
-#include "qmx_iq_channel.h"
 #include "station_channel.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "flash_table_update.h"
 #include "hl2_radio.h"
-#include "hl2_rx_frontend.h"
 #include "hl2_transport.h"
 #include "porta.h"
 #include "porta_out_queue.h"
@@ -36,6 +34,7 @@
 #include "qso_browse.h"
 #include "radio_select.h"
 #include "radio_control.h"
+#include "rx_source.h"
 #include "tx_ready.h"
 #include "tx_timing.h"
 #include "rtc_core.h"
@@ -156,13 +155,19 @@ static int32_t station_ft4_minus_ft8_hz(void) {
     return band_ft4_minus_ft8_hz(s_station, s_station.band_sel);
 }
 
-// The radio's window holds FT8 and FT4 on this band: a QMX's I/Q while FT4's channel fits it (qmx_iq_channel.h),
-// an HL2's receiver while the two dials are close enough (hl2_rx_frontend.h).
+// The radio's receive source places FT8 and FT4 together on this band (rx_source.h): a QMX's I/Q while FT4's
+// channel fits it (qmx_iq_channel.h), an HL2's receiver while the two dials are close enough (hl2_rx_frontend.h).
+// Placing depends on how far apart the dials are, not on where the band is.
 static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
-    if (radio == kStationRadioHl2) {
-        return hl2_iq_channel_refusal(ft4_minus_ft8_hz) == nullptr;
+    const rx_source_ops_t *source = rx_source_for_radio(radio);
+    if (!source) {
+        return false;
     }
-    return radio == kStationRadioQmx && qmx_iq_channel_refusal(ft4_minus_ft8_hz) == nullptr;
+    const uint32_t ft8_hz = 14074000u;
+    const RxChannel pair[2] = {{ft8_hz, RxMode::FT8}, {(uint32_t)((int64_t)ft8_hz + ft4_minus_ft8_hz), RxMode::FT4}};
+    RxPlacement placement;
+    source->place(pair, 2, &placement);
+    return placement.refusal == nullptr;
 }
 
 // The operating band's plan: the radio's dial and the channels heard there (station_channel.h).
@@ -465,6 +470,11 @@ bool porta_p4_tune_active(void) {
 StationPlan porta_p4_station_plan(void) {
     ensure_seeded();
     return station_current_plan();
+}
+
+int porta_p4_rx_plan(RxChannel *out, int max) {
+    ensure_seeded();
+    return station_rx_channels(station_current_plan(), out, max);
 }
 
 int32_t porta_p4_station_ft4_dial_offset_hz(void) {
@@ -1052,10 +1062,10 @@ const char *porta_host_config_set(const char *key, const char *value) {
             if (band >= 0 && band < kStationBandCount && station_listen(after, band) == kStationListenBoth &&
                 !station_both_fit(after.radio, apart_hz) && (listen_key || fit_before)) {
                 static char s_why[112];
+                const rx_source_ops_t *source = rx_source_for_radio(after.radio);
                 snprintf(s_why, sizeof s_why, "FT4's dial would be %+.1f kHz from FT8's on %s; %s",
                          apart_hz / 1000.0, kStationBandNames[band],
-                         after.radio == kStationRadioHl2 ? "an HL2 hears both up to 34 kHz apart"
-                                                         : "a QMX hears both from -33 to +6 kHz");
+                         source ? source->pair_window : "no radio is chosen");
                 return s_why;
             }
         }
