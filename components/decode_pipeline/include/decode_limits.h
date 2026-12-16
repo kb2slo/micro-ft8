@@ -37,9 +37,11 @@
 
 // A shared budget (decode_budget.h, decode_plan_shares(); decode.md, The work budget): what channels on more
 // than one stream, an HL2's two bands, may spend between them in each 15 s, and the least a channel is worth
-// decoding with. Two receivers and four front ends leave decode less of core 0, and a unit then takes about
-// 0.48 ms against 0.22 ms for one channel (the SLOT lines of 2026-12-15, four channels), so 15 s hold about
-// 31,000 units; 22,000 leaves the rest for capture and for a slot that runs long. FT8's floor is the least
+// decoding with. Sized when two receivers and four front ends left decode's helper little of core 0 and a unit
+// took about 0.48 ms against 0.22 ms for one channel (the SLOT lines of 2026-12-15, four channels), so 15 s held
+// about 31,000 units. Since decodes run ahead on the decode task (decode_workers.c) a unit takes about 0.31 ms
+// there and four channels 6.8 s of each 15 s (2026-12-16, an hour). It stays: 5,500 units cost FT8 one message
+// in a thousand on the corpora, and more would finish later for almost nothing. FT8's floor is the least
 // budget scored (tools/decode_recall/budget.py, 2026-12-15): 1,500 units still found 97.0% of what no budget
 // finds on the two corpora, 5,500 all but one message in 1,006, and under 1,500 nothing is measured, so a
 // channel that would get less is refused rather than decoded at a depth nobody has scored. FT4's floor, five
