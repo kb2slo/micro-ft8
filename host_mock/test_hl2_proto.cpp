@@ -292,6 +292,40 @@ static void test_tx_packet()
                hl2_n2adr_transmit_filter(7299950, 7300000) == 0x04,
            "a signal with either edge outside has none; one that ends on the edge has");
     expect(hl2_n2adr_transmit_filter(7076000, 7075000) == 0, "and so has a signal given backwards");
+
+    // Receivers on several bands: the low-pass for the highest, the high-pass only while the lowest is above it.
+    expect(hl2_n2adr_receive_filters_span(7074000, 7074000) == hl2_n2adr_receive_filters(7074000) &&
+               hl2_n2adr_receive_filters_span(1840000, 1840000) == hl2_n2adr_receive_filters(1840000),
+           "one frequency: the byte it always had");
+    expect(hl2_n2adr_receive_filters_span(3573000, 7074000) == 0x44 && hl2_n2adr_receive_filters_span(7074000, 3573000) == 0x44,
+           "80 m with 40 m: 40 m's low-pass, which 80 m passes too, either way round");
+    expect(hl2_n2adr_receive_filters_span(7074000, 10136000) == 0x48 && hl2_n2adr_receive_filters_span(7074000, 28074000) == 0x60,
+           "40 m with 30 m: 30/20 m's low-pass; with 10 m, 12/10 m's");
+    expect(hl2_n2adr_receive_filters_span(1840000, 7074000) == 0x04,
+           "160 m with 40 m: 40 m's low-pass and no high-pass, which would cost 160 m 17 dB");
+    // May a signal be transmitted with a filter byte in line? Only under the low-pass built for it. Every pair of
+    // bands received at once, and a transmission on each of the two.
+    const uint32_t dials[] = {1840000, 3573000, 5357000, 7074000, 10136000, 14074000, 18100000, 21074000, 24915000, 28074000};
+    const int n_dials = sizeof dials / sizeof dials[0];
+    for (int a = 0; a < n_dials; ++a) {
+        for (int b = 0; b < n_dials; ++b) {
+            const uint8_t in_line = hl2_n2adr_receive_filters_span(dials[a], dials[b]);
+            const uint32_t low = dials[a] < dials[b] ? dials[a] : dials[b], high = dials[a] < dials[b] ? dials[b] : dials[a];
+            const bool same_filter = hl2_n2adr_transmit_filter(low + 1000, low + 1050) ==
+                                     hl2_n2adr_transmit_filter(high + 1000, high + 1050);
+            expect(hl2_n2adr_may_transmit(in_line, high + 1000, high + 1050),
+                   "the higher of two bands received may be transmitted on: its low-pass is the one in line");
+            expect(hl2_n2adr_may_transmit(in_line, low + 1000, low + 1050) == same_filter,
+                   "the lower may only where the two share a low-pass: else its harmonics would pass");
+        }
+    }
+    expect(!hl2_n2adr_may_transmit(hl2_n2adr_receive_filters_span(7074000, 14074000), 7075000, 7075050),
+           "40 m is not transmitted through 20 m's low-pass");
+    expect(hl2_n2adr_may_transmit(0x04, 7075000, 7075050) && hl2_n2adr_may_transmit(0x44, 7075000, 7075050),
+           "the high-pass bit does not matter");
+    expect(!hl2_n2adr_may_transmit(0x00, 7075000, 7075050) && !hl2_n2adr_may_transmit(0x0C, 7075000, 7075050) &&
+               !hl2_n2adr_may_transmit(0x44, 9000000, 9000050),
+           "no filter in line, two in line, or a signal no filter is built for: refused");
     const uint32_t bands[][2] = {{1800000, 2000000},   {3500000, 4000000},   {5250000, 7300000},
                                  {10100000, 14350000}, {18068000, 21450000}, {24890000, 29700000}};
     bool same = true;

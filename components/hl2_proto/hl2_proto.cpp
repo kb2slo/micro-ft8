@@ -248,6 +248,17 @@ uint8_t hl2_n2adr_receive_filters(uint32_t hz)
     return static_cast<uint8_t>(lpf | (hz < 2500000 ? 0u : 1u << 6));  // b6 puts the high-pass in line: not on 160 m
 }
 
+uint8_t hl2_n2adr_receive_filters_span(uint32_t low_hz, uint32_t high_hz)
+{
+    if (low_hz > high_hz) {
+        const uint32_t t = low_hz;
+        low_hz = high_hz;
+        high_hz = t;
+    }
+    const uint8_t low_pass = hl2_n2adr_receive_filters(high_hz) & 0x3F;
+    return static_cast<uint8_t>(low_pass | (hl2_n2adr_receive_filters(low_hz) & 0x40));
+}
+
 bool hl2_nco_register(int receiver, uint32_t hz, Hl2Register* out)
 {
     if (receiver < 0 || receiver >= HL2_MAX_RECEIVERS || hz > kMaxNcoHz) {
@@ -340,6 +351,12 @@ uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz)
         }
     }
     return 0;
+}
+
+bool hl2_n2adr_may_transmit(uint8_t in_line, uint32_t low_hz, uint32_t high_hz)
+{
+    const uint8_t built_for = hl2_n2adr_transmit_filter(low_hz, high_hz);
+    return built_for != 0 && (in_line & 0x3F) == built_for;
 }
 
 size_t hl2_encode_tx_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,

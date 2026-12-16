@@ -89,6 +89,11 @@ bool hl2_config_register(Hl2RxRate rate, int receivers, Hl2Register* out, uint8_
 // would cost 160 m 17 dB.
 uint8_t hl2_n2adr_receive_filters(uint32_t hz);
 
+// The same byte for receivers tuned from low_hz to high_hz at once, on one band or several: the low-pass built
+// for the highest, which everything below it passes too, and the high-pass in line only while the lowest is
+// above it. With low_hz == high_hz it is hl2_n2adr_receive_filters().
+uint8_t hl2_n2adr_receive_filters_span(uint32_t low_hz, uint32_t high_hz);
+
 // Registers 0x02..0x05: receiver 0..3's NCO, in hertz (radio.v:255). False for another receiver or above 38.4 MHz.
 bool hl2_nco_register(int receiver, uint32_t hz, Hl2Register* out);
 
@@ -134,6 +139,12 @@ bool hl2_tx_lna_register(int gain_db, Hl2Register* out);
 // 60/40 m 5.25-7.3, 30/20 m 10.1-14.35, 17/15 m 18.068-21.45, 12/10 m 24.89-29.7. A filter, not a licence: where
 // in a band one may transmit is the operator's to know.
 uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz);
+
+// Whether a transmission occupying low_hz..high_hz may go out with the filter byte `in_line` applied: only when
+// the one low-pass in line is the one built for it. A low-pass for a higher band, which is what receivers on two
+// bands leave in line, passes the lower band's harmonics, so a signal on the lower band is refused. The
+// high-pass bit does not matter: the board takes it out while the HL2 transmits (hl2_n2adr_receive_filters()).
+bool hl2_n2adr_may_transmit(uint8_t in_line, uint32_t low_hz, uint32_t high_hz);
 
 // A 1032-byte EP2 packet carrying two register writes and, when iq is not null, HL2_TX_SAMPLES_PER_PACKET
 // transmit samples (I then Q, 16-bit) with MOX set in both frames. With iq null it is hl2_encode_control_packet()

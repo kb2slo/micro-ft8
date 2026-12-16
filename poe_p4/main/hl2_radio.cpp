@@ -172,12 +172,13 @@ esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_co
     const int64_t low_hz = tx_dial_hz + static_cast<int64_t>(floorf(base_hz));
     const int64_t high_hz = tx_dial_hz + static_cast<int64_t>(ceilf(base_hz + kTonesWide * tone_spacing_hz));
     // The low-pass built for there has to be the one already in line for receive: nothing here moves a relay
-    // (docs/architecture/hl2.md, The codec).
+    // (docs/architecture/hl2.md, The codec). The transport says which is in line, from the byte it last sent
+    // the radio, not from the dial: receivers on two bands leave the higher band's low-pass in line.
     const uint8_t filter =
         tx_dial_hz == 0 || low_hz <= 0 || high_hz > UINT32_MAX
             ? 0
             : hl2_n2adr_transmit_filter(static_cast<uint32_t>(low_hz), static_cast<uint32_t>(high_hz));
-    if (filter == 0 || (hl2_n2adr_receive_filters(hl2_transport_dial()) & filter) == 0) {
+    if (filter == 0 || !hl2_transport_may_transmit(static_cast<uint32_t>(low_hz), static_cast<uint32_t>(high_hz))) {
         s_refusal = "no TX filter here";
         ESP_LOGW(TAG, "refused: %lld to %lld Hz is not under the low-pass in line", (long long)low_hz, (long long)high_hz);
         return ESP_ERR_INVALID_ARG;
