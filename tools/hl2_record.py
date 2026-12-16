@@ -127,14 +127,15 @@ def stop_packet():
 
 
 def n2adr_receive_filters(hz):
-    """The N2ADR byte for receiving at hz: its low-pass, and b6 (the receive high-pass bypassed) on 160 m only.
-    For several receivers pass the highest dial: its low-pass passes every lower band."""
+    """The N2ADR byte for receiving at hz: its low-pass, and b6 (the receive high-pass in line) on every band but
+    160 m, as components/hl2_proto has it. For several receivers pass the highest dial: its low-pass passes every
+    lower band, and its high-pass is then in line for a 160 m receiver among them too."""
     bit = 5
     for limit, b in ((2500000, 0), (4500000, 1), (8000000, 2), (15000000, 3), (22000000, 4)):
         if hz < limit:
             bit = b
             break
-    return (1 << bit) | ((1 << 6) if hz < 2500000 else 0)
+    return (1 << bit) | (0 if hz < 2500000 else (1 << 6))
 
 
 def config_register(n2adr, receivers=1):

@@ -41,10 +41,10 @@ def test_control_packet():
 
 
 def test_registers():
-    assert h.n2adr_receive_filters(7074000) == 0x04, "40 m: the 60/40 m low-pass, the high-pass in line"
-    assert h.n2adr_receive_filters(14074000) == 0x08 and h.n2adr_receive_filters(28074000) == 0x20
-    assert h.n2adr_receive_filters(1840000) == 0x41, "160 m: its low-pass and the high-pass bypassed"
-    assert h.n2adr_receive_filters(3573000) == 0x02 and h.n2adr_receive_filters(21074000) == 0x10
+    assert h.n2adr_receive_filters(7074000) == 0x44, "40 m: the 60/40 m low-pass, and b6 for the high-pass"
+    assert h.n2adr_receive_filters(14074000) == 0x48 and h.n2adr_receive_filters(28074000) == 0x60
+    assert h.n2adr_receive_filters(1840000) == 0x01, "160 m: its low-pass alone, the high-pass out of line"
+    assert h.n2adr_receive_filters(3573000) == 0x42 and h.n2adr_receive_filters(21074000) == 0x50
     assert h.lna_register(20) == (h.REG_LNA, 0x40 | 32) and h.lna_register(-12) == (h.REG_LNA, 0x40)
     for bad in (-13, 49):
         try:
@@ -100,12 +100,12 @@ def test_four_receivers():
         assert v[0:2] == [1000 * r, -1000 * r] and v[74:76] == [1000 * r + 37, -(1000 * r + 37)]
     sock = FakeSock()
     s = h.Hl2Stream(sock, ("169.254.0.2", h.PORT), [28074000, 21074000, 14074000, 7074000], log=lambda *_: None)
-    assert s.n2adr == 0x20, "four bands share the highest band's low-pass, the high-pass in line"
+    assert s.n2adr == 0x60, "four bands share the highest band's low-pass, the high-pass in line"
     for i in range(8):
         s.handle(four_rx_packet(i), i * 0.01)
     ncos = {struct.unpack(">I", p[8 + h.FRAME_LEN + 4:8 + h.FRAME_LEN + 8])[0] for p in sock.sent}
     assert ncos == {28074000, 21074000, 14074000, 7074000}, "every receiver's NCO goes out in turn"
-    assert h.Hl2Stream(FakeSock(), ("x", 1), [1840000, 3573000], log=lambda *_: None).n2adr == 0x02, \
+    assert h.Hl2Stream(FakeSock(), ("x", 1), [1840000, 3573000], log=lambda *_: None).n2adr == 0x42, \
         "160 and 80 m: 80 m's low-pass, and the high-pass in line, since not every band is 160 m"
 
 
@@ -152,7 +152,7 @@ def test_stream():
     st = s.slot_stats(0, rec)
     assert st["lost_packets"] == 2 and st["late_packets"] == 1, "no false gap after the late packet"
     assert st["clipped_status_words"] == 20 and st["status_words"] == 22 and st["receiver"] == 1
-    assert st["lna_db_start"] == 20 and st["lna_db_end"] == 17 and st["radio"] == "HL2" and st["n2adr"] == 0x04
+    assert st["lna_db_start"] == 20 and st["lna_db_end"] == 17 and st["radio"] == "HL2" and st["n2adr"] == 0x44
     s.handle(packet(40), 15.5)
     rec.writer.index = 1
     assert s.slot_stats(0, rec)["status_words"] == 1, "the next slot counts from zero"

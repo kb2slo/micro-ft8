@@ -127,9 +127,11 @@ project either firmware image links ([`tools/licences.py`](tools/licences.py) ch
   License 1.1), sets the app's wordmark; `webapp/app/wordmark.css` embeds two weights cut down to its letters.
 - **[Hermes-Lite 2](https://github.com/softerhardware/Hermes-Lite2)**, by Steve Haynal KF7O and contributors.
   Its gateware was the reference for the HL2's Protocol 1 fields in `components/hl2_proto`.
+- **[Quisk](https://github.com/jimahlstrom/quisk)**, by James Ahlstrom N2ADR, who also designed the HL2's
+  filter board, is the reference for how a client drives the HL2.
 
-WSJT-X and qmx-panadapter are GPL-3.0 projects, and parts of the Hermes-Lite 2 gateware are GPL; all three
-were read as references. No code from any of them is in this repository.
+WSJT-X and qmx-panadapter are GPL-3.0 projects, Quisk is GPL, and parts of the Hermes-Lite 2 gateware are
+GPL; all four were read as references. No code from any of them is in this repository.
 
 ## License
 
