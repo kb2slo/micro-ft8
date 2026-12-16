@@ -85,8 +85,8 @@ struct Ft8Channel {
     bool beside_other;                         // the source carries another channel too
     const char* tag;
     // Port A log names: "SLOT", "BDRY", ... for the station's channel, which tools/ parse as they always
-    // have; "SLOT/FT4", "BDRY/FT4", ... for a channel that only listens.
-    char suffix[8];
+    // have; "SLOT/FT4", "BDRY/FT4", ... for a channel that only listens, and "SLOT/FT8-80m" on another band.
+    char suffix[16];
     monitor_config_t mon_cfg;
     monitor_t mon;      // capture's: its wf.mag is the waterfall being filled, mag[filling]
     float* block;       // the block being filled, in the channel's ChannelBuffers
@@ -157,7 +157,8 @@ static bool decode_task_start(const char* tag)
 {
     if (s_decode_queue) return true;
     static StaticQueue_t queue_buffer;
-    static uint8_t queue_storage[kWaterfalls * RX_MAX_CHANNELS * sizeof(DecodeJob)];
+    // In PSRAM with the channels' buffers: it grows with RX_MAX_CHANNELS, and no interrupt touches the queue.
+    static DECODE_PSRAM_BSS uint8_t queue_storage[kWaterfalls * RX_MAX_CHANNELS * sizeof(DecodeJob)];
     s_decode_queue = xQueueCreateStatic(kWaterfalls * RX_MAX_CHANNELS, sizeof(DecodeJob), queue_storage, &queue_buffer);
     if (xTaskCreatePinnedToCore(decode_task, "ft8_decode", kDecodeStack, nullptr, kDecodePriority, nullptr, 1) != pdPASS) {
         ESP_LOGE(tag, "decode task create failed");
@@ -187,7 +188,8 @@ static bool channel_start(Ft8Channel* ch, const ft8_audio_pipeline_config_t* cfg
     if (chan->station) {
         ch->suffix[0] = '\0';
     } else {
-        snprintf(ch->suffix, sizeof(ch->suffix), "/%s", chan->mode->name);
+        snprintf(ch->suffix, sizeof(ch->suffix), chan->band_label ? "/%s-%s" : "/%s", chan->mode->name,
+                 chan->band_label ? chan->band_label : "");
     }
     ChannelBuffers* buffers = &s_channel_buffers[chan->channel];
     ch->mon_cfg = {
@@ -328,7 +330,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         monitor_process(&mon, block);
         ch->slot_monitor_us += esp_timer_get_time() - monitor_t0;
         // The slot bar shows every channel, a bar each (docs/architecture/webapp.md, Operate's pinned regions).
-        if (cfg->on_activity && !decode_tx_state_get_tx_active() &&
+        if (cfg->on_activity && !chan->band_label && !decode_tx_state_get_tx_active() &&
             !decode_tx_state_get_was_txing()) {
             activity_level = ft8_block_activity(
                 mon.wf.mag + (mon.wf.num_blocks - 1) * mon.wf.block_stride,
@@ -408,7 +410,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         ESP_LOGD(ch->tag, "Triggering decode at slot %lld blocks=%d wf=%d",
                  (long long)ch->slot_idx, ch->slot_blocks, mon.wf.num_blocks);
         // The slot's last blocks close its activity at the trigger, as its decodes follow.
-        if (cfg->on_activity && ft8_activity_batch_take(&ch->activity, &ch->activity_out)) {
+        if (cfg->on_activity && !chan->band_label && ft8_activity_batch_take(&ch->activity, &ch->activity_out)) {
             send_activity(ch, ch->activity_out);
         }
         // tx_slot_idx outlives was_txing. The slot loop clears that
@@ -438,6 +440,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
                     .mode = chan->mode,
                     .station = chan->station,
                     .dial_offset_hz = chan->dial_offset_hz,
+                    .band_label = chan->band_label,
                     .beside_other = ch->beside_other,
                     .monitor = &ch->decode_mon[w],
                     .block_gain = ch->block_gain[w],

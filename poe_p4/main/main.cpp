@@ -181,8 +181,15 @@ static void decode_audio_task(void * /*arg*/) {
                     .freq_osr = kRxFreqOsr,
                     .dial_offset_hz = (int32_t)((int64_t)plan.channels[c].dial_hz - (int64_t)plan.channels[0].dial_hz),
                     .station = c == 0,
+                    // A channel on another stream than the first is on another band (rx_placement.h).
+                    .band_label = placement.placed[c].stream != placement.placed[0].stream
+                                      ? adif_band_for_hz(plan.channels[c].dial_hz)
+                                      : nullptr,
                 };
-                if (c > 0) {
+                if (cfg.channels[c].band_label) {
+                    ESP_LOGI(TAG, "%s on %s too, at %lu Hz", cfg.channels[c].mode->name, cfg.channels[c].band_label,
+                             (unsigned long)plan.channels[c].dial_hz);
+                } else if (c > 0) {
                     ESP_LOGI(TAG, "%s beside %s, its dial %+ld Hz from %s's", cfg.channels[c].mode->name,
                              cfg.channels[0].mode->name, (long)cfg.channels[c].dial_offset_hz,
                              cfg.channels[0].mode->name);

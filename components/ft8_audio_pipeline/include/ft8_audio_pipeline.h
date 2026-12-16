@@ -54,6 +54,10 @@ typedef struct {
     // autoseq; any other channel only listens: it skips what our transmission covers and touches no TX
     // state (row an8x).
     bool station;
+    // Null for a channel on the station's band. On another band, that band's name ("80m"), which must outlive
+    // the run: the console's lines name the channel by it ("SLOT/FT8-80m"), and its activity is not
+    // reported, since on_activity tells channels apart by mode alone.
+    const char* band_label;
 } ft8_audio_channel_config_t;
 
 typedef struct {
@@ -78,6 +82,7 @@ typedef struct {
     const ProtocolConfig* mode;
     bool station;             // ft8_audio_channel_config_t's
     int32_t dial_offset_hz;   // ft8_audio_channel_config_t's
+    const char* band_label;   // ft8_audio_channel_config_t's
     bool beside_other;        // the source carries another channel too, so decodes share a window
     monitor_t* monitor;
     const float* block_gain;  // the AGC gain per waterfall block (decode_snr.h)

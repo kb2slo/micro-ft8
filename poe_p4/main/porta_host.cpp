@@ -157,7 +157,9 @@ static int32_t station_ft4_minus_ft8_hz(void) {
 
 // The radio's receive source places FT8 and FT4 together on this band (rx_source.h): a QMX's I/Q while FT4's
 // channel fits it (qmx_iq_channel.h), an HL2's receiver while the two dials are close enough (hl2_rx_frontend.h).
-// Placing depends on how far apart the dials are, not on where the band is.
+// Placing depends on how far apart the dials are, not on where the band is. Together means on one stream: an HL2
+// would place a pair too far apart on a receiver each, and a band's two channels do not take the second receiver
+// that another band could have.
 static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
     const rx_source_ops_t *source = rx_source_for_radio(radio);
     if (!source) {
@@ -167,7 +169,7 @@ static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
     const RxChannel pair[2] = {{ft8_hz, RxMode::FT8}, {(uint32_t)((int64_t)ft8_hz + ft4_minus_ft8_hz), RxMode::FT4}};
     RxPlacement placement;
     source->place(pair, 2, &placement);
-    return placement.refusal == nullptr;
+    return placement.refusal == nullptr && placement.placed[1].stream == placement.placed[0].stream;
 }
 
 // The operating band's plan: the radio's dial and the channels heard there (station_channel.h).
@@ -472,9 +474,51 @@ StationPlan porta_p4_station_plan(void) {
     return station_current_plan();
 }
 
+// Band `band`'s plan in `st`, as if it were the operating band: its dials, its modes.
+static StationPlan band_plan(const StationSettings &st, int band) {
+    const double ft8_khz = st.band_freq_set[band] ? st.band_freq[band] : kStationFt8DefaultKhz[band];
+    const int32_t apart_hz = band_ft4_minus_ft8_hz(st, band);
+    return station_plan((uint32_t)lround(ft8_khz * 1000.0), apart_hz, station_listen(st, band),
+                        station_both_fit(st.radio, apart_hz));
+}
+
+// Every channel `st` wants: the operating band's first, then each other band listened to (rx_bands), in band
+// order. Returns how many there are, which may be more than the `max` written.
+static int rx_plan_wanted(const StationSettings &st, const StationPlan &operating, RxChannel *out, int max) {
+    RxChannel one[2];
+    int n = 0;
+    const auto add = [&](const StationPlan &plan) {
+        const int k = station_rx_channels(plan, one, 2);
+        for (int i = 0; i < k; ++i, ++n) {
+            if (n < max) {
+                out[n] = one[i];
+            }
+        }
+    };
+    add(operating);
+    for (int band = 0; n > 0 && band < kStationBandCount; ++band) {
+        if (band != st.band_sel && station_rx_band(st, band)) {
+            add(band_plan(st, band));
+        }
+    }
+    return n;
+}
+
 int porta_p4_rx_plan(RxChannel *out, int max) {
     ensure_seeded();
-    return station_rx_channels(station_current_plan(), out, max);
+    int n = rx_plan_wanted(s_station, station_current_plan(), out, max);
+    n = n > max ? max : n;
+    // Only what the radio places: CONFIG refuses a band the radio cannot carry (below), so what is cut here is a
+    // choice made for another radio, or before a band's channels changed.
+    const rx_source_ops_t *source = rx_source_for_radio(s_station.radio);
+    RxPlacement placement;
+    if (source && n > 0) {
+        source->place(out, n, &placement);
+        if (placement.refusal && placement.refused > 0 && placement.refused < n) {
+            n = placement.refused;
+        }
+    }
+    return n;
 }
 
 int32_t porta_p4_station_ft4_dial_offset_hz(void) {
@@ -1071,6 +1115,30 @@ const char *porta_host_config_set(const char *key, const char *value) {
         }
     }
 
+    // The bands listened to beside the operating band: refused where the radio cannot carry them all.
+    if (strcmp(key, "rx_bands") == 0) {
+        StationSettings after = s_station;
+        station_parse(std::string(key) + "=" + value + "\n", &after);
+        RxChannel wanted[RX_MAX_CHANNELS];
+        const int n = rx_plan_wanted(after, station_current_plan(), wanted, RX_MAX_CHANNELS);
+        static char s_why[112];
+        if (n > RX_MAX_CHANNELS) {
+            snprintf(s_why, sizeof s_why, "that is %d channels, and the station decodes %d at once", n,
+                     RX_MAX_CHANNELS);
+            return s_why;
+        }
+        const rx_source_ops_t *source = rx_source_for_radio(after.radio);
+        RxPlacement placement;
+        if (source && n > 0) {
+            source->place(wanted, n, &placement);
+            if (placement.refusal) {
+                snprintf(s_why, sizeof s_why, "%.3f MHz: %s", wanted[placement.refused].dial_hz / 1e6,
+                         placement.refusal);
+                return s_why;
+            }
+        }
+    }
+
     if (station_key_names_operating_band(key, s_station.band_sel)) {
         if (s_tune) {
             return "Tune is on";
@@ -1167,11 +1235,18 @@ const char *porta_host_connect(void) {
     return nullptr;
 }
 
+static const char *rx_only_refusal(void);
+
 const char *porta_host_tune(bool on) {
     if (porta_link_test_active()) {
         return "link test";
     }
     ensure_seeded();
+    if (on) {
+        if (const char *why = rx_only_refusal()) {
+            return why;
+        }
+    }
     if (on && swr_sweep_busy()) {
         return "a sweep is running";
     }
@@ -1265,11 +1340,20 @@ const char *porta_host_radio_read(void) {
     return nullptr;
 }
 
+// An HL2 with a receiver on each of two bands is receive only: its stream sends no transmit packet and its radio
+// is never ready to key (hl2_transport.h, hl2_transport_receivers()). This is the reason the operator reads.
+static const char *rx_only_refusal(void) {
+    return radio_select_hl2_feeds_decode() && hl2_transport_receivers() > 1 ? "Receive only on two bands" : nullptr;
+}
+
 // Call CQ and a reply are refused unless the radio is ready (tx_ready.h): a
 // queue entry with no radio is skipped slot after slot without using a try, so
 // it would key by itself when a radio was plugged in, however much later.
 // Then the radio must be on the station's dial: one moved by hand belongs to no channel (station_channel.h).
 static const char *tx_refusal(void) {
+    if (const char *why = rx_only_refusal()) {
+        return why;
+    }
     if (const char *why = tx_ready_refusal(porta_p4_station_call_ok(), radio_control_ready(),
                                            radio_select_audio_ready(), s_decode_failed)) {
         return why;

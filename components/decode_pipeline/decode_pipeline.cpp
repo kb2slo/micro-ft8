@@ -343,10 +343,13 @@ static void log_slot_summary(const ft8_slot_t* slot, const decode_core_t* core, 
   // The work counted: units, searches run, and '!' when the budget cut the slot short.
   const char* cut = core->cut ? "!" : "";
   // "SLOT" for the station's channel, which tools/ parse from the console (tools/p4_console.py);
-  // "SLOT/FT4" for one that only listens. Not Port A: a line a slot took the sidekick's event ring
+  // "SLOT/FT4" for one that only listens, "SLOT/FT8-80m" for one on another band. Not Port A: a line a slot took the sidekick's event ring
   // from decodes (docs/architecture/decode.md, Slot lines).
-  char suffix[8] = "";
-  if (!slot->station) snprintf(suffix, sizeof(suffix), "/%s", slot->mode->name);
+  char suffix[16] = "";
+  if (!slot->station) {
+    snprintf(suffix, sizeof(suffix), slot->band_label ? "/%s-%s" : "/%s", slot->mode->name,
+             slot->band_label ? slot->band_label : "");
+  }
   const int searches = core->pass + 1;
   // 128 covers a full int64 print. The y field is left out past 64 characters, as when this was a
   // Port A log line (64 at most), so the line keeps one shape for the tools that parse it.
