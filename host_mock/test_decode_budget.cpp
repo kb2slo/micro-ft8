@@ -110,6 +110,9 @@ int main()
         expect_int(decode_order_pick(waiting, 2, 0, 1001, 1000), 0, "not due soon: the others go, as they came");
         expect_int(decode_order_pick(waiting, 2, 0, 14699, 1000), 0, "its slot never came (we transmitted in it): released after the grace");
         expect_int(decode_order_pick(waiting, 2, 5, 14699, 1000), 0, "a channel the run does not hold delays nothing once past");
+        expect_int(decode_order_reply_units(5500), DECODE_REPLY_UNITS, "the reply's channel spends no more than fits before the boundary");
+        expect_int(decode_order_reply_units(2750), 2750, "a share under that is kept");
+        expect_int(decode_order_reply_units(0), 0, "and one band's own budget is not a share");
         const int twice[] = {2, 0, 1, 0};
         expect_int(decode_order_pick(twice, 4, 0, 0, 1000), 1, "two of the reply's channel: the older");
         // FT4 comes due 20 ms before FT8 on the same receiver: with a reply waited on in FT8 it is held, not started.

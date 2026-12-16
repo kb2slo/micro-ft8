@@ -44,6 +44,11 @@ int32_t decode_order_due_ms(int64_t now_ms, int32_t period_ms, int32_t trigger_m
 // above), since a decode started now would still be running when it came. Past that, the first.
 int decode_order_pick(const int* channels, int n, int reply_channel, int32_t reply_due_ms, int32_t hold_ms);
 
+// The units a slot of the channel a reply waits on may spend, of its share of a shared budget: no more than
+// DECODE_REPLY_UNITS, so the decode ends before the transmission it decides. A share of 0 (the mode's own
+// budget, one band) stays 0.
+int decode_order_reply_units(int share_units);
+
 #ifdef __cplusplus
 }
 #endif

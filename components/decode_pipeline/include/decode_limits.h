@@ -49,3 +49,11 @@
 #define DECODE_SHARED_UNITS 22000
 #define DECODE_SHARE_FLOOR_FT8 1500
 #define DECODE_SHARE_FLOOR_FT4 500
+
+// The most the channel a reply waits on spends of a shared budget in a period (decode_order_reply_units()): its
+// decode starts about 70 ms after its trigger, 1.65 s before FT8's boundary, and with two receivers and four
+// front ends a unit takes about 0.33 ms after 0.11 s (the SLOT lines of 2026-12-16: 1.92 s at 5,480 units, 0.29 s
+// past the boundary in 75 slots of 78; at 4,180, 1.37 s and 0.27 s before it, 25 ms at the least of 80). 4,000
+// leaves about 0.1 s more, and finds 985 of the corpora's 1,006 messages against 1,005 at 5,500
+// (tools/decode_recall/budget.py). Sized on FT8 at four channels; FT4's share is under it there.
+#define DECODE_REPLY_UNITS 4000

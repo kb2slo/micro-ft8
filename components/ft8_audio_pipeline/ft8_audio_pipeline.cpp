@@ -32,6 +32,7 @@ void decode_slot(const ft8_slot_t* slot);
 extern "C" int decode_trigger_blocks(int ft4, int64_t period_idx, int beside_other);
 extern "C" int32_t decode_order_due_ms(int64_t now_ms, int32_t period_ms, int32_t trigger_ms, int32_t grace_ms);
 extern "C" int decode_order_pick(const int* channels, int n, int reply_channel, int32_t reply_due_ms, int32_t hold_ms);
+extern "C" int decode_order_reply_units(int share_units);
 int64_t rtc_now_ms();
 
 #ifndef FT8_SAMPLE_RATE
@@ -180,7 +181,8 @@ static void decode_task(void*)
             vTaskDelay(1);
             continue;
         }
-        const DecodeJob job = waiting[pick];
+        DecodeJob job = waiting[pick];
+        if (job.slot.channel == reply) job.slot.budget_units = decode_order_reply_units(job.slot.budget_units);
         for (int i = pick + 1; i < n; ++i) waiting[i - 1] = waiting[i];
         --n;
         decode_slot(&job.slot);

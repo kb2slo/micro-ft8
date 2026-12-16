@@ -94,3 +94,8 @@ int decode_order_pick(const int* channels, int n, int reply_channel, int32_t rep
     }
     return reply_due_ms <= hold_ms ? -1 : 0;
 }
+
+int decode_order_reply_units(int share_units)
+{
+    return share_units > DECODE_REPLY_UNITS ? DECODE_REPLY_UNITS : share_units;
+}
