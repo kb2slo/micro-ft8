@@ -95,6 +95,13 @@ function cqRefLinkText(cfg, program) {
   return refs[0].ref + (refs.length > 1 ? ' +' + (refs.length - 1) : '') + ' \u203a';
 }
 
+// A call button's label: "CQ FT8", and with its band, "CQ 40m FT8", while the station listens to another band
+// too, so the row says where the CQ goes (webapp.md, The CQ row).
+function cqCallLabel(cfg, mode) {
+  var band = BANDS[operatingBandIdx(cfg)];
+  return 'CQ ' + (band && rxBandsListened(cfg).length ? band.name + ' ' : '') + mode;
+}
+
 // POST /api/cq's body: "<mode> <dial_hz>" (porta_proto_parse_cq_body(), porta_proto.h).
 function cqCallBody(chan) {
   return chan.mode + ' ' + chan.dial_hz;
@@ -108,6 +115,7 @@ function renderCqRow() {
   var shown = cqCallShown(lastCfg, !!cq);
   Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
     document.getElementById(CQ_CALL_BUTTONS[mode]).hidden = !shown[mode];
+    document.getElementById(CQ_CALL_BUTTONS[mode]).textContent = cqCallLabel(lastCfg, mode);
   });
   ['cqParityBtn', 'cqTriesBtn', 'cqCancelBtn'].forEach(function (b) {
     document.getElementById(b).hidden = !cq;

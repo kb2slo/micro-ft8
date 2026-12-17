@@ -34,6 +34,9 @@ int porta_p4_rx_plan(RxChannel *out, int max);
 // The station's dials now: the FT8 dial set for the band, the one the radio reports, and FT4's beside it
 // (station_channel.h). Main loop.
 StationDials porta_p4_station_dials(void);
+// Why the station does not key on the band `dial_hz` is in: "20m is receive only" (the operator's rx_only_bands),
+// or null when it may. Every transmission asks: a CQ, a reply, Tune, a sweep, a prime, and tx_start() itself.
+const char *porta_p4_station_rx_only_refusal(uint32_t dial_hz);
 // A transmission is due: prime the amplifier first when its band was never primed (set at boot or while CAT
 // was down; docs/architecture/radio.md, Prime an RF-sensing amplifier). True while that prime runs.
 bool porta_p4_amp_prime_before_tx(void);

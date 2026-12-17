@@ -398,7 +398,7 @@ function utcDayLeft(nowMs) {
 
 // The operating band's name ("20m"), from band_sel, else what the main board calls it.
 function operatingBandName(cfg) {
-  var b = BANDS[parseInt(cfg.band_sel, 10)];
+  var b = BANDS[operatingBandIdx(cfg)];
   if (b) return b.name;
   return cfg.band_name && cfg.band_name !== '?' ? cfg.band_name : '';
 }
@@ -457,13 +457,15 @@ function renderRadioBar() {
   mainEl.className = split ? 'split' : '';
   mainEl.textContent = split ? '' : st.main;
   if (split) {
-    var b = document.createElement('span');
-    b.textContent = split.band;
-    var lines = document.createElement('span');
-    lines.className = 'rbchans';
-    split.lines.forEach(function (t) { var l = document.createElement('span'); l.textContent = t; lines.appendChild(l); });
-    mainEl.appendChild(b);
-    mainEl.appendChild(lines);
+    split.groups.forEach(function (g) {
+      var b = document.createElement('span');
+      b.textContent = g.band;
+      var lines = document.createElement('span');
+      lines.className = 'rbchans';
+      g.lines.forEach(function (t) { var l = document.createElement('span'); l.textContent = t; lines.appendChild(l); });
+      mainEl.appendChild(b);
+      mainEl.appendChild(lines);
+    });
   }
   bar.querySelector('#rbSub .glyph').textContent = st.glyph;
   document.getElementById('rbSubText').textContent = st.sub;
@@ -798,7 +800,7 @@ function opRadioInitBar() {
     var khz = Math.round(rs.hz / 100) / 10;
     var band = bandForKhz(khz);
     if (!band) { failMsg(khzToMhzLabel(khz) + ' MHz is outside every amateur band.'); return; }
-    var curIdx = parseInt(lastCfg.band_sel, 10);
+    var curIdx = radioBandIdx(lastCfg);
     // The radio's dial is FT8's channel's, or FT4's while the band listens to FT4 alone.
     var mode = listenedChannels(lastCfg).some(function (c) { return c.mode === 'FT8'; }) ? 'FT8' : 'FT4';
     if (band.i === curIdx) setOperatingBandFreq(khz, mode); else switchToBandWithFreq(band, khz, mode);

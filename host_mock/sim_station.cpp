@@ -732,6 +732,17 @@ static std::string handle(const std::string& method, const std::string& url,
     if (method == "GET" && path == "/api/pairing-token") {
         return std::string("{\"token\":\"") + kToken + "\"}";
     }
+    if (method == "POST" && (path == "/api/queue/reply" || path == "/api/cq")) {
+        // A band set receive only is never keyed, refused as the main board refuses it (station_rx_only_refusal()).
+        // The simulated station's one channel is on its operating band.
+        StationSettings held;
+        station_settings_init(&held);
+        station_parse("band_sel=" + g_cfg["band_sel"] + "\nrx_only_bands=" + g_cfg["rx_only_bands"] + "\n", &held);
+        if (const char* why = station_rx_only_refusal(held, kStationBandNames[held.band_sel])) {
+            *status = 400;
+            return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
+        }
+    }
     if (method == "POST" && path == "/api/queue/reply") {
         const unsigned long id = std::strtoul(body.c_str(), nullptr, 10);
         if (id == 0 || !scenario_reply(g_scenario, (uint32_t)id)) {

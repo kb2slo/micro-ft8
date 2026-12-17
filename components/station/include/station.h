@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // The station's settings as key=value lines, the form a CONFIG message carries: parse and serialize.
@@ -66,6 +67,17 @@ struct StationSettings {
     // Empty: the operating band alone. Which of them a radio can carry is its receive source's to say
     // (docs/architecture/decode.md, Channels); kept normalized by station_parse().
     std::string rx_bands;
+    // The bands the station never keys on, a bit for each band index; on the wire and in the station file a list
+    // like rx_bands, "80 30" (station_rx_only_bands_text()). A band here is receive only whether it is the
+    // operating band, one listened to beside it, or neither: it is how the operator keeps the transmitter off a
+    // band the antenna does not suit. 0: none. A mask and not a string, for the static RAM a string costs
+    // (docs/architecture/memory.md).
+    std::uint16_t rx_only_bands = 0;
+    // The CQ band: the band index Call CQ, Tune and the amplifier prime are on, one of the bands listened to.
+    // -1, or a band no longer listened to: the operating band (read it through station_cq_band()). On a radio
+    // with a receiver for another band it is chosen apart from band_sel, where the radio's dial sits, so that
+    // changing it retunes nothing and drops no decode (docs/architecture/autoseq.md, The CQ band).
+    std::int8_t cq_band = -1;
     // An amplifier is in use. Off, the four settings below are kept but not in force: read them
     // through station_tx_min_delay_ms(), station_amp_swr_guard() and station_amp_prime_on_band_change().
     bool amp = false;
@@ -126,6 +138,25 @@ int station_listen(const StationSettings& s, int band);
 
 // True if `band` is one of rx_bands, the bands listened to beside the operating band.
 bool station_rx_band(const StationSettings& s, int band);
+
+// The CQ band in force: cq_band while the station listens to it (the operating band, or one of rx_bands), else
+// the operating band.
+int station_cq_band(const StationSettings& s);
+
+// Forgets a cq_band the station no longer listens to, after any change: a band dropped and listened to again
+// later is not the CQ band by an old choice.
+void station_cq_band_settle(StationSettings* io);
+
+// True if `band` is one of rx_only_bands, the bands the station never keys on.
+bool station_rx_only_band(const StationSettings& s, int band);
+
+// rx_only_bands as its list, in band order: "80 30"; empty for none.
+std::string station_rx_only_bands_text(const StationSettings& s);
+
+// Why a transmission on the band named `band_name` ("20m", as kStationBandNames and ADIF spell it) is refused:
+// "20m is receive only", a constant, or null when the station may key there. A name that is no band's is
+// refused by nothing here.
+const char* station_rx_only_refusal(const StationSettings& s, const char* band_name);
 
 // rx_bands as it is kept: every band named in `value`, with or without its "m", separated by spaces or commas,
 // in band order and once each; a name that is no band is dropped.
