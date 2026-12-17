@@ -456,6 +456,26 @@ int main()
     expect_true(!station_key_names_operating_band("call", 5), "an unrelated key is never the operating band");
     expect_true(!station_key_names_operating_band(nullptr, 5), "a null key is never the operating band");
     expect_true(!station_key_known("protocol_mode"), "protocol_mode is no longer a key");
+
+    // rx_bands: the bands listened to beside the operating band, kept in band order, once each.
+    {
+        StationSettings r;
+        station_settings_init(&r);
+        expect_str(r.rx_bands, "", "no band is listened to beside the operating band until one is set");
+        expect_true(station_key_known("rx_bands"), "rx_bands is a key CONFIG may set");
+        station_parse("rx_bands=40, 80m 30M 80 11 bogus\n", &r);
+        expect_str(r.rx_bands, "80 40 30", "names with or without the m, in band order, once each, no stranger");
+        expect_true(station_rx_band(r, 1) && station_rx_band(r, 3) && station_rx_band(r, 4), "80, 40 and 30 m are listed");
+        expect_true(!station_rx_band(r, 0) && !station_rx_band(r, 5) && !station_rx_band(r, 8) &&
+                        !station_rx_band(r, -1) && !station_rx_band(r, kStationBandCount),
+                    "160 m is not 60 m's, 20 m is not listed, and no band is out of range");
+        StationSettings back;
+        station_settings_init(&back);
+        station_parse(station_serialize(r), &back);
+        expect_str(back.rx_bands, "80 40 30", "it survives the settings' own lines");
+        station_parse("rx_bands=\n", &r);
+        expect_str(r.rx_bands, "", "and empties");
+    }
     expect_true(!station_key_known("ft4_band5"), "nor ft4_band<N>");
 
     // station_vfo_refusal: a refused band change says "band", a refused

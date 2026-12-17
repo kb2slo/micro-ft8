@@ -207,6 +207,7 @@ enum class StationKey {
     SkipTx1,
     ActiveBand,
     ActiveBands,
+    RxBands,
     Tries,
     CqTries,
     TxMinDelay,
@@ -243,6 +244,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "skiptx1") return StationKey::SkipTx1;
     if (name == "active_band") return StationKey::ActiveBand;
     if (name == "active_bands") return StationKey::ActiveBands;
+    if (name == "rx_bands") return StationKey::RxBands;
     if (name == "tries") return StationKey::Tries;
     if (name == "cq_tries") return StationKey::CqTries;
     if (name == "tx_min_delay_ms") return StationKey::TxMinDelay;
@@ -386,6 +388,9 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
         case StationKey::ActiveBands:
             io->active_bands = trim_upper_copy(value);
             break;
+        case StationKey::RxBands:
+            io->rx_bands = station_rx_bands_normalized(value);
+            break;
         case StationKey::Tries:
             if (sscanf(value.c_str(), "%d", &val) == 1 && val >= 1) {
                 io->tries = val;
@@ -516,6 +521,55 @@ void station_settings_init(StationSettings* out)
     }
 }
 
+// The band a token names, "80" or "80m" in either case, or -1.
+static int rx_band_of(const std::string& token)
+{
+    for (int band = 0; band < kStationBandCount; ++band) {
+        const std::string name = kStationBandNames[band];  // "80m"
+        const std::string digits = name.substr(0, name.size() - 1);
+        if (token == digits || token == digits + "m" || token == digits + "M") {
+            return band;
+        }
+    }
+    return -1;
+}
+
+std::string station_rx_bands_normalized(const std::string& value)
+{
+    bool listed[kStationBandCount] = {};
+    std::string token;
+    for (size_t i = 0; i <= value.size(); ++i) {
+        const char c = i < value.size() ? value[i] : ' ';
+        if (c == ' ' || c == ',' || c == '\t' || c == '\r' || c == '\n') {
+            const int band = rx_band_of(token);
+            if (band >= 0) {
+                listed[band] = true;
+            }
+            token.clear();
+        } else {
+            token += c;
+        }
+    }
+    std::string out;
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (listed[band]) {
+            const std::string name = kStationBandNames[band];
+            out += (out.empty() ? "" : " ") + name.substr(0, name.size() - 1);
+        }
+    }
+    return out;
+}
+
+bool station_rx_band(const StationSettings& s, int band)
+{
+    if (band < 0 || band >= kStationBandCount) {
+        return false;
+    }
+    const std::string name = kStationBandNames[band];
+    const std::string padded = " " + s.rx_bands + " ";
+    return padded.find(" " + name.substr(0, name.size() - 1) + " ") != std::string::npos;
+}
+
 int station_listen(const StationSettings& s, int band)
 {
     if (band < 0 || band >= kStationBandCount) {
@@ -584,6 +638,7 @@ std::string station_serialize(const StationSettings& in)
     put_int(out, "gps_baud", normalize_gps_baud(in.gps_baud));
     put_str(out, "comment1", in.comment1);
     put_str(out, "active_bands", in.active_bands);
+    put_str(out, "rx_bands", in.rx_bands);
     put_int(out, "tries", in.tries);
     put_int(out, "cq_tries", in.cq_tries);
     put_int(out, "amp", in.amp ? 1 : 0);

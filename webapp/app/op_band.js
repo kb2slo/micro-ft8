@@ -78,6 +78,54 @@ function listenChipTap(cfg, idx, mode) {
            ' kHz apart, and the radio hears one at a time: ' + mode + ' replaces ' + other.mode + ', and the dial moves to ' +
            khzToMhzLabel(mine.khz) + ' MHz.' };
 }
+// ===================== Other bands listened to (webapp.md, Band and frequency; decode.md, Channels) =====================
+// An HL2 has a receiver to spare, so it can listen to a band beside the operating one: Station's rx_bands, a set of
+// bands by their metres ("80", "80 30"), which the operating band is never part of while it is the operating band.
+// While a second receiver streams the station is receive only (hl2.md, Safety), so turning a band on asks first.
+// The main board decides what the radio carries and refuses the rest with the reason; HL2_RECEIVERS only saves a
+// tap that would be refused, by making a tap on a second band a switch to it.
+var HL2_RECEIVERS = 2;
+function rxBandsOffered(cfg) { return String(cfg.radio) === '6'; }
+// The bands of rx_bands other than the operating one, as BANDS entries in band order.
+function rxBandsListened(cfg) {
+  if (!rxBandsOffered(cfg)) return [];
+  var want = {};
+  String(cfg.rx_bands || '').split(/[ ,]+/).forEach(function (t) { if (t) want[t.replace(/m$/i, '')] = true; });
+  var cur = operatingBandIdx(cfg);
+  return BANDS.filter(function (b) { return b.i !== cur && want[String(b.n)]; });
+}
+// The drawer's chips: every band Operate offers but the operating one, each { band, on, modes }; modes is what that
+// band listens to, from its own listen<N>, as the main board plans it. A band listened to that Operate does not
+// offer, one no longer active, keeps its chip, so it can be turned off (bench, 2026-12-16: 30m listened to and not
+// active had none). [] on a radio with one receiver.
+function rxBandChips(cfg) {
+  if (!rxBandsOffered(cfg) || operatingBandIdx(cfg) < 0) return [];
+  var cur = operatingBandIdx(cfg);
+  var on = rxBandsListened(cfg);
+  var offered = dockBands(cfg);
+  return BANDS.filter(function (b) { return b.i !== cur && (offered.indexOf(b) >= 0 || on.indexOf(b) >= 0); }).map(function (b) {
+    var modes = bandChannels(cfg, b.i).filter(function (c) { return c.on; }).map(function (c) { return c.mode; });
+    return { band: b, on: on.indexOf(b) >= 0, modes: modes.join(' + ') };
+  });
+}
+// A tap on band `n`'s chip: { value, adds }. value is the rx_bands to write; adds the band turned on, or null when the
+// tap turns one off. With every receiver in use a tap on another band switches to it.
+function rxBandTap(cfg, n) {
+  var on = rxBandsListened(cfg);
+  var band = BANDS.filter(function (b) { return b.n === n; })[0];
+  var was = on.indexOf(band) >= 0;
+  var next = was ? on.filter(function (b) { return b !== band; })
+    : (on.length >= HL2_RECEIVERS - 1 ? [] : on).concat([band]);
+  next.sort(function (a, b) { return a.i - b.i; });
+  return { value: next.map(function (b) { return b.n; }).join(' '), adds: was ? null : band };
+}
+// Why a decode heard on another band listened to cannot be replied to: null when `khz` is the operating band's, or
+// not a band the station is listening to beside it.
+function rxBandOnlyHeard(cfg, khz) {
+  var band = khzToBand(khz);
+  if (!band || band.i === operatingBandIdx(cfg) || rxBandsListened(cfg).indexOf(band) < 0) return null;
+  return band;
+}
 // The radio bar's first line in two parts while two channels are listened to and it names them, so FT4's frequency
 // is not cut off on a phone (bench, 2026-11-21): the band, and the channels as lines of their own, stacked in a
 // smaller font. Null for one channel, or a line that is not the band's (a state of its own, such as a trip).
@@ -186,6 +234,34 @@ function renderListenChips(cfg) {
     (idx < 0 ? '' : chans.length > 1 ? 'Both fit in the radio\u2019s window on ' + BANDS[idx].name + '.' :
       bandBothFit(cfg, idx) ? 'Tap the other to listen to both.' : 'On ' + BANDS[idx].name + ' the radio hears one channel at a time.');
   syncFreqInput(cfg);
+  renderRxBandChips(cfg);
+}
+// The other bands' chips (#opRxBands), under the channel chips: hidden on a radio with one receiver.
+var rxBandNote = '';
+function renderRxBandChips(cfg) {
+  var chips = rxBandChips(cfg);
+  document.getElementById('opRxBands').hidden = !chips.length;
+  var box = document.getElementById('opRxBandChips');
+  box.innerHTML = '';
+  chips.forEach(function (c) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lsnchip' + (c.on ? ' on' : '');
+    btn.setAttribute('aria-pressed', c.on ? 'true' : 'false');
+    btn.dataset.n = c.band.n;
+    btn.disabled = !writesEnabled;
+    var b = document.createElement('b');
+    b.textContent = c.band.name;
+    var f = document.createElement('span');
+    f.textContent = c.modes;
+    btn.appendChild(b);
+    btn.appendChild(f);
+    box.appendChild(btn);
+  });
+  var on = rxBandsListened(cfg);
+  document.getElementById('opRxBandNote').textContent = rxBandNote || (on.length
+    ? 'Receive only while ' + on.map(function (b) { return b.name; }).join(' and ') + ' is listened to too: turn it off to transmit.'
+    : 'The radio’s second receiver can listen to another band. The station is receive only while it does.');
 }
 // The queue entries and transmission a change of channels ends: those on a channel it stops listening to.
 function listenChangeEnds(cfg, mask) {
@@ -567,6 +643,30 @@ function opBandInit() {
       });
     }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); })
       .then(function () { renderListenChips(lastCfg); });
+  };
+
+  // Another band on or off. Turning one on makes the station receive only, so it always asks, and ends what a band
+  // change ends; turning one off asks nothing.
+  document.getElementById('opRxBandChips').onclick = function (ev) {
+    var btn = ev.target.closest('.lsnchip');
+    if (!btn || btn.disabled) return;
+    var tap = rxBandTap(lastCfg, parseInt(btn.dataset.n, 10));
+    rxBandNote = '';
+    var go = !tap.adds ? Promise.resolve(true) : askConfirm({
+      title: 'Listen to ' + tap.adds.name + ' too?',
+      text: ['The station is receive only while it listens to two bands: it transmits again once ' + tap.adds.name +
+             ' is turned off.', endsSentence(retuneEnds())],
+      ok: 'Listen to ' + tap.adds.name,
+    });
+    go.then(function (yes) {
+      if (!yes) return;
+      return (tap.adds && retuneEnds().length ? endQueueAndTx() : Promise.resolve()).then(function () {
+        var w = ConfigUi.putConfigLine('rx_bands=' + tap.value, 'Changing bands…', true);
+        renderRxBandChips(lastCfg);  // the write is laid over the config now (beginConfigWrite())
+        return w;
+      });
+    }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); })
+      .then(function () { renderRxBandChips(lastCfg); });
   };
 
   // A band is two taps: open the drawer, tap the band. The drawer closes once

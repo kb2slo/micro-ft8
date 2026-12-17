@@ -129,7 +129,12 @@ static bool arp_call(uint32_t addr, bool clear)
 // copies to and from them and no DMA touches them (docs/architecture/memory.md).
 static EXT_RAM_BSS_ATTR uint8_t s_rx[HL2_PACKET_LEN + 16];
 static EXT_RAM_BSS_ATTR uint8_t s_tx[HL2_PACKET_LEN];
-static EXT_RAM_BSS_ATTR int32_t s_iq[2 * 2 * 63];
+// One packet's samples, every receiver's: two frames of N receivers, I and Q, 63 samples a frame for one receiver
+// and 36 for two (hl2_samples_per_frame()).
+constexpr int kMaxReceivers = kHl2RxReceivers;
+constexpr int kPacketValuesMax = 2 * 2 * 2 * 36;
+static_assert(kMaxReceivers == 2 && kPacketValuesMax >= 2 * 2 * 63, "sized for one receiver's packet and two's");
+static EXT_RAM_BSS_ATTR int32_t s_iq[kPacketValuesMax];
 static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a keyed packet's samples
 
 // ---- Samples to decode -----------------------------------------------------------------------------------------
@@ -139,25 +144,36 @@ static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a ke
 // Only whole packets are written, so the buffer always holds whole frames, and a packet with no room is dropped and
 // counted. A sequence gap is written as that many packets of zeros (docs/roadmap/hl2-support.md, Receive), so the slot's timeline holds.
 // Half a second of stream, in PSRAM; so is the front end, since internal RAM is the budget (memory.md).
-constexpr int kFramesPerPacket = 2 * 63;
-constexpr size_t kFrameBytes = 2 * sizeof(float);
-constexpr size_t kRingBytes = 24000 * kFrameBytes;
+// With more than one receiver a frame holds each receiver's I and Q in turn, as the packet does, so every
+// receiver's samples stay in step; the reader takes them apart (hl2_audio_read_ft8_samples()).
+constexpr int kFramesPerPacketMax = 2 * 63;  // one receiver's; two receivers send 72 frames a packet
+constexpr size_t kFrameBytesMax = kMaxReceivers * 2 * sizeof(float);
+constexpr size_t kRingBytes = 24000 * kFrameBytesMax;
 static EXT_RAM_BSS_ATTR uint8_t s_ring_storage[kRingBytes + 1];
 static StaticStreamBuffer_t s_ring_struct;
 static StreamBufferHandle_t s_ring;
-static EXT_RAM_BSS_ATTR float s_frames[2 * kFramesPerPacket];        // the HL2 task's packet, as floats
-static EXT_RAM_BSS_ATTR float s_zero_frames[2 * kFramesPerPacket];   // a lost packet
-// One front end per channel placed on the one stream (hl2_rx_frontend.h; docs/architecture/hl2.md, Receive).
+static EXT_RAM_BSS_ATTR float s_frames[kPacketValuesMax];        // the HL2 task's packet, as floats
+static EXT_RAM_BSS_ATTR float s_zero_frames[kPacketValuesMax];   // a lost packet
+// One front end per channel placed, each on its receiver's I/Q (hl2_rx_frontend.h; docs/architecture/hl2.md,
+// Receive).
 static EXT_RAM_BSS_ATTR iq_frontend_t s_frontends[RX_MAX_CHANNELS];
-static EXT_RAM_BSS_ATTR float s_read_frames[2 * 8 * kFramesPerPacket];  // the reader's chunk
+constexpr int kReadFrames = 8 * kFramesPerPacketMax;
+static EXT_RAM_BSS_ATTR float s_read_frames[kMaxReceivers * 2 * kReadFrames];  // the reader's chunk, every receiver's
+static EXT_RAM_BSS_ATTR float s_one_frames[2 * kReadFrames];                   // one receiver's of it
 static std::atomic<bool> s_streaming{false};   // samples are arriving; the reader may run
 static std::atomic<uint32_t> s_stream_gen{0};  // bumped at each stream start, so the reader resets the front end
 static uint32_t s_reader_gen = 0;              // ingest task only
-// The placement the pipeline's run asks for (hl2_audio_set_placement()): each channel's centre from the NCO, and
-// the NCO's place against the dial that goes with them, which the HL2 task tunes to.
+// The placement the pipeline's run asks for (hl2_audio_set_placement()): each channel's receiver and its centre
+// from that receiver's NCO; receiver 0's NCO against the dial, which the HL2 task tunes to as the dial moves; and
+// the other receivers' NCOs, which are where the placement put them.
+static std::atomic<int> s_receiver_of[RX_MAX_CHANNELS];
 static std::atomic<int32_t> s_center_hz[RX_MAX_CHANNELS];
 static std::atomic<int> s_placed{0};
 static std::atomic<int32_t> s_nco_shift_hz{0};
+static std::atomic<int> s_want_receivers{1};
+static std::atomic<uint32_t> s_want_nco_hz[kMaxReceivers];  // receivers past 0
+static std::atomic<int> s_stream_receivers{0};       // the receivers of the stream in the ring; 0 with no stream
+static std::atomic<uint8_t> s_filters_in_line{0};    // the N2ADR byte last sent; 0 with no stream
 static std::atomic<uint32_t> s_channels_request{0};  // bumped by each run
 static uint32_t s_reader_request = UINT32_MAX;       // ingest task only: the request the front ends are set up for
 static int s_ready = 0;                              // ingest task only: front ends set up, the first that many
@@ -167,9 +183,9 @@ static std::atomic<uint32_t> s_dial_hz{0};     // the station's dial: the receiv
 static std::atomic<uint32_t> s_applied_dial_hz{0};  // the dial the stream's NCO and filters are set for now
 
 
-static void ring_write_packet(const float* frames)
+static void ring_write_packet(const float* frames, int values)
 {
-    const size_t bytes = kFramesPerPacket * kFrameBytes;
+    const size_t bytes = static_cast<size_t>(values) * sizeof(float);
     if (xStreamBufferSpacesAvailable(s_ring) < bytes ||
         xStreamBufferSend(s_ring, frames, bytes, 0) != bytes) {
         s_ring_drops.fetch_add(1, std::memory_order_relaxed);
@@ -346,13 +362,40 @@ static void log_status(const Hl2SequenceTracker& seq, uint32_t packets, uint32_t
     }
 }
 
-// Starts one receiver and runs until the stream stops arriving. Returns after sending stop.
+// Starts the receivers the placement uses and runs until the stream stops arriving, or the placement wants another
+// number of them. Returns after sending stop.
 static void stream(int sock, const sockaddr_in& hl2)
 {
     Hl2Register config{}, nco{}, lna{};
     uint32_t dial = s_dial_hz.load();
     int32_t shift = s_nco_shift_hz.load();  // the NCO against the dial: off it while FT4 beside FT8 needs it
-    hl2_config_register(Hl2RxRate::Rate48k, 1, &config, hl2_n2adr_receive_filters(dial));
+    int receivers = s_want_receivers.load();
+    if (receivers < 1 || receivers > kMaxReceivers) {
+        receivers = 1;
+    }
+    const int packet_values = 2 * receivers * 2 * hl2_samples_per_frame(receivers);
+    // The receivers past the first, each where the placement put it; and the filters for all of them at once:
+    // the low-pass for the highest, the high-pass only while the lowest is above it.
+    Hl2Register nco_more[kMaxReceivers] = {};
+    uint32_t more_hz[kMaxReceivers] = {};
+    const auto set_filters = [&] {
+        uint32_t low = dial, high = dial;
+        for (int r = 1; r < receivers; ++r) {
+            low = more_hz[r] < low ? more_hz[r] : low;
+            high = more_hz[r] > high ? more_hz[r] : high;
+        }
+        hl2_config_register(Hl2RxRate::Rate48k, receivers, &config, hl2_n2adr_receive_filters_span(low, high));
+        s_filters_in_line.store(static_cast<uint8_t>((config.value >> 17) & 0x7F));
+    };
+    for (int r = 1; r < receivers; ++r) {
+        more_hz[r] = s_want_nco_hz[r].load();
+        if (!hl2_nco_register(r, more_hz[r], &nco_more[r])) {
+            ESP_LOGE(TAG, "receiver %d's %lu Hz is outside the HL2's range; not streaming", r, (unsigned long)more_hz[r]);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            return;
+        }
+    }
+    set_filters();
     int lna_db = kLnaStartDb;
     hl2_lna_register(lna_db, &lna);
     if (!hl2_nco_register(0, static_cast<uint32_t>(static_cast<int64_t>(dial) + shift), &nco)) {
@@ -361,17 +404,35 @@ static void stream(int sock, const sockaddr_in& hl2)
         return;
     }
     uint32_t tx_seq = 0;
-    for (int i = 0; i < 4; ++i) {
-        if (hl2_encode_control_packet(tx_seq++, (i & 1) ? lna : config, nco, s_tx, sizeof s_tx)) {
+    // Receive's packet: one receiver's NCO and, in turn, the config (filters) and the LNA; each receiver's NCO
+    // for two packets running, so the config and the LNA go out beside every one. No MOX, no transmit register.
+    const auto send_receive_packet = [&] {
+        const int which = static_cast<int>((tx_seq / 2) % static_cast<uint32_t>(receivers));
+        if (hl2_encode_control_packet(tx_seq, (tx_seq & 1) ? lna : config, which == 0 ? nco : nco_more[which], s_tx,
+                                      sizeof s_tx)) {
             send_to(sock, hl2, s_tx, sizeof s_tx);
         }
+        ++tx_seq;
+    };
+    for (int i = 0; i < 4 * receivers; ++i) {
+        send_receive_packet();
     }
     uint8_t start[HL2_START_STOP_LEN];
     hl2_encode_start(start, sizeof start);
     send_to(sock, hl2, start, sizeof start);
-    ESP_LOGI(TAG, "streaming one receiver at 48 kHz, NCO %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
-             (unsigned long)nco.value, (unsigned)((config.value >> 17) & 0x7F), lna_db);
+    if (receivers == 1) {
+        ESP_LOGI(TAG, "streaming one receiver at 48 kHz, NCO %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
+                 (unsigned long)nco.value, (unsigned)((config.value >> 17) & 0x7F), lna_db);
+    } else {
+        ESP_LOGI(TAG, "streaming %d receivers at 48 kHz, NCOs %lu and %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
+                 receivers, (unsigned long)nco.value, (unsigned long)more_hz[1],
+                 (unsigned)((config.value >> 17) & 0x7F), lna_db);
+    }
     debug_log_line("HL2 streaming");
+    // Transmit needs one receiver: the filter in line is then the one built for the band, and the transmit
+    // packets, which carry receiver 0's NCO alone, are the only ones sent (docs/architecture/hl2.md, Safety).
+    // With more, this stream sends receive's packets only and the radio is never ready to key.
+    const bool may_key = kHl2TransmitBuilt && receivers == 1;
 
     Hl2SequenceTracker seq{};
     Hl2Telemetry tel{};
@@ -381,17 +442,19 @@ static void stream(int sock, const sockaddr_in& hl2)
     int64_t last_keyed_us = -kTxRfHoldUs;
     s_applied_dial_hz.store(dial);
     bool tx_broken = false;  // a packet the codec refused: this stream sends receive's packets from then on
+    int tx_carried = 0;      // receive samples no transmit packet has answered yet (hl2_tx_packets_due())
     if (kHl2TransmitBuilt) {
-        hl2_radio_stream(true);
+        hl2_radio_stream(may_key);
     }
     xStreamBufferReset(s_ring);  // nothing of an earlier stream; the reader is not running yet
+    s_stream_receivers.store(receivers);  // after the reset: the count is what lets the reader at the ring
     s_ring_drops.store(0);
     s_stream_gen.fetch_add(1);
     s_streaming = true;
     set_state(Hl2State::Streaming);
     int64_t last_rx = esp_timer_get_time();
     int64_t next_status = last_rx + kStatusEveryUs;
-    bool lost = false;
+    bool lost = false, replaced = false;
     uint32_t window_status0 = 0, window_clipped = 0;
     int64_t next_lna_check = last_rx + kLnaCheckUs;
     while (true) {
@@ -404,13 +467,20 @@ static void stream(int sock, const sockaddr_in& hl2)
             lost = true;
             break;
         }
+        // The packet's layout changes with the number of receivers: a new stream, which sets the filters for
+        // its bands. So not under a transmission, nor while the HL2 is still playing one out (kTxRfHoldUs).
+        if (s_want_receivers.load(std::memory_order_relaxed) != receivers && !keyed &&
+            !(kHl2TransmitBuilt && last_rx - last_keyed_us < kTxRfHoldUs)) {
+            replaced = true;
+            break;
+        }
         if (now >= next_status) {
             log_status(seq, packets, clipped, tel);
             next_status = now + kStatusEveryUs;
         }
         const int n = recv(sock, s_rx, sizeof s_rx, 0);
         Hl2RxPacket pkt;
-        if (n <= 0 || !hl2_parse_rx_packet(s_rx, static_cast<size_t>(n), 1, &pkt, s_iq, sizeof s_iq / sizeof s_iq[0])) {
+        if (n <= 0 || !hl2_parse_rx_packet(s_rx, static_cast<size_t>(n), receivers, &pkt, s_iq, sizeof s_iq / sizeof s_iq[0])) {
             continue;
         }
         last_rx = esp_timer_get_time();
@@ -423,18 +493,33 @@ static void stream(int sock, const sockaddr_in& hl2)
             continue;
         }
         for (uint32_t i = 0; i < missing && i < 400; ++i) {  // past ~1 s of loss the stream is lost anyway
-            ring_write_packet(s_zero_frames);
+            ring_write_packet(s_zero_frames, packet_values);
         }
-        for (int i = 0; i < 2 * kFramesPerPacket; ++i) {
+        for (int i = 0; i < packet_values; ++i) {
             s_frames[i] = static_cast<float>(s_iq[i]) / 8388608.0f;
         }
-        ring_write_packet(s_frames);
+        ring_write_packet(s_frames, packet_values);
         const uint32_t want = s_dial_hz.load(std::memory_order_relaxed);
         const int32_t want_shift = s_nco_shift_hz.load(std::memory_order_relaxed);
         // The band or its channels changed: retune and refilter from the next control packet on. Not under a
         // transmission, nor while the HL2 is still playing one out: a filter relay is never moved under RF. The
         // change waits; hl2_transport_dial() says the old dial until it is made.
         const bool rf_up = kHl2TransmitBuilt && (keyed || last_rx - last_keyed_us < kTxRfHoldUs);
+        bool more_moved = false;
+        for (int r = 1; r < receivers && !rf_up; ++r) {
+            const uint32_t want_hz = s_want_nco_hz[r].load(std::memory_order_relaxed);
+            Hl2Register moved{};
+            if (want_hz != more_hz[r] && hl2_nco_register(r, want_hz, &moved)) {
+                more_hz[r] = want_hz;
+                nco_more[r] = moved;
+                more_moved = true;
+            }
+        }
+        if (more_moved && want == dial && want_shift == shift) {
+            set_filters();
+            ESP_LOGI(TAG, "receiver 1's NCO %lu Hz, N2ADR filters 0x%02x", (unsigned long)more_hz[1],
+                     (unsigned)((config.value >> 17) & 0x7F));
+        }
         if ((want != dial || want_shift != shift) && !rf_up) {
             dial = want;
             s_applied_dial_hz.store(dial);
@@ -442,7 +527,7 @@ static void stream(int sock, const sockaddr_in& hl2)
             if (!hl2_nco_register(0, static_cast<uint32_t>(static_cast<int64_t>(want) + shift), &nco)) {
                 ESP_LOGE(TAG, "dial %lu Hz is outside the HL2's range; NCO kept", (unsigned long)want);
             }
-            hl2_config_register(Hl2RxRate::Rate48k, 1, &config, hl2_n2adr_receive_filters(want));
+            set_filters();
             ESP_LOGI(TAG, "NCO %lu Hz, N2ADR filters 0x%02x for %lu Hz", (unsigned long)nco.value,
                      (unsigned)((config.value >> 17) & 0x7F), (unsigned long)want);
         }
@@ -471,19 +556,13 @@ static void stream(int sock, const sockaddr_in& hl2)
             window_status0 = window_clipped = 0;
             next_lna_check = last_rx + kLnaCheckUs;
         }
-        // Receive's packet: the NCO and, in turn, the config (filters) and the LNA. No MOX, no transmit register.
-        const auto send_receive_packet = [&] {
-            if (hl2_encode_control_packet(tx_seq, (tx_seq & 1) ? lna : config, nco, s_tx, sizeof s_tx)) {
-                send_to(sock, hl2, s_tx, sizeof s_tx);
-            }
-            ++tx_seq;
-        };
-        if (!kHl2TransmitBuilt || tx_broken) {
+        if (!may_key || tx_broken) {
             send_receive_packet();
             continue;
         }
-        // One packet down for each the HL2 sent up, the ones that never arrived included while keyed: its
-        // transmit FIFO empties at the rate its receiver fills packets, so that keeps the FIFO's depth.
+        // A packet down for each 126 samples the HL2 sent up, those of packets that never arrived included
+        // while keyed: its transmit FIFO empties at 48 kHz, the rate each receiver's samples arrive at, so that
+        // keeps the FIFO's depth. With one receiver that is a packet down for each one up.
         Hl2TxRegisters registers{};
         registers.config = config;
         registers.lna = lna;
@@ -498,7 +577,8 @@ static void stream(int sock, const sockaddr_in& hl2)
         }
         const uint32_t most = static_cast<uint32_t>(kHl2TxMaxCatchUpPackets);
         const uint32_t made_up = !keyed ? 0 : missing < most ? missing : most;
-        for (uint32_t i = 0; i <= made_up && (i == 0 || keyed); ++i) {  // one that ended needs no making up
+        const int due = hl2_tx_packets_due(&tx_carried, receivers, 1 + made_up);  // 1 + made_up with one receiver
+        for (int i = 0; i < due && (i == 0 || keyed); ++i) {  // one that ended needs no making up
             const int64_t send_us = esp_timer_get_time();
             keyed = hl2_radio_packet(send_us, tel, s_tx_iq);
             if (keyed) {
@@ -527,11 +607,21 @@ static void stream(int sock, const sockaddr_in& hl2)
         hl2_radio_stream(false);  // a transmission under way ends here: no more packets
     }
     s_streaming = false;  // the pipeline's run ends on its next should_stop
+    s_stream_receivers.store(0);
+    s_filters_in_line.store(0);
     uint8_t stop[HL2_START_STOP_LEN];
     hl2_encode_stop(stop, sizeof stop);
     send_to(sock, hl2, stop, sizeof stop);
     log_status(seq, packets, clipped, tel);
     s_overload_until_us = 0;
+    if (replaced) {
+        // Still the chosen radio: straight back to discovery, which finds it and starts the stream now wanted.
+        ESP_LOGI(TAG, "stream stopped after %lu packets: the placement wants %d receiver(s)", (unsigned long)packets,
+                 s_want_receivers.load());
+        debug_log_line("HL2 stream restarting with another number of receivers");
+        set_state(Hl2State::Found);
+        return;
+    }
     set_state(lost ? Hl2State::Lost : Hl2State::Off);
     if (lost) {
         ESP_LOGW(TAG, "stream lost after %lu packets; back to discovery", (unsigned long)packets);
@@ -620,7 +710,7 @@ bool hl2_transport_set_active(bool active)
             s_events = xEventGroupCreate();
         }
         if (!s_ring) {
-            s_ring = xStreamBufferCreateStatic(kRingBytes, kFrameBytes, s_ring_storage, &s_ring_struct);
+            s_ring = xStreamBufferCreateStatic(kRingBytes, 2 * sizeof(float), s_ring_storage, &s_ring_struct);
         }
         // Core 0, with the main loop; core 1 is decode's (docs/architecture/main_board.md, Tasks). The task starts
         // Ethernet, off this loop (hl2_task()).
@@ -686,6 +776,16 @@ bool hl2_audio_ready(void)
     return s_streaming;
 }
 
+int hl2_transport_receivers(void)
+{
+    return s_stream_receivers.load();
+}
+
+bool hl2_transport_may_transmit(uint32_t low_hz, uint32_t high_hz)
+{
+    return s_stream_receivers.load() == 1 && hl2_n2adr_may_transmit(s_filters_in_line.load(), low_hz, high_hz);
+}
+
 bool hl2_audio_should_stop(void* /*ctx*/)
 {
     return !s_streaming;
@@ -699,12 +799,23 @@ uint32_t hl2_audio_take_frontend_us(void* /*ctx*/)
 void hl2_audio_set_placement(const RxPlacement* placement)
 {
     const int n = placement && placement->n <= RX_MAX_CHANNELS ? placement->n : 0;
+    int receivers = 1;
     for (int c = 0; c < n; ++c) {
+        const int r = placement->placed[c].stream;
+        if (r < 0 || r >= kMaxReceivers) {
+            continue;  // hl2_rx_place() never places one there
+        }
+        s_receiver_of[c].store(r);
         s_center_hz[c].store(placement->placed[c].center_hz);
+        if (r > 0) {
+            s_want_nco_hz[r].store(placement->placed[c].stream_hz);
+        }
+        receivers = r + 1 > receivers ? r + 1 : receivers;
     }
     s_placed.store(n);
-    // One receiver: every channel is on the stream the first is on.
+    // Receiver 0 carries the first channel: its NCO follows the dial, this far from it.
     s_nco_shift_hz.store(n > 0 ? static_cast<int32_t>(placement->placed[0].stream_hz - placement->radio_dial_hz) : 0);
+    s_want_receivers.store(receivers);
     s_channels_request.fetch_add(1);
 }
 
@@ -745,7 +856,7 @@ static void ensure_frontends(void)
     s_reader_gen = gen;
 }
 
-// One receiver, every channel placed on it from the same I/Q.
+// Every channel placed, each from its receiver's I/Q.
 int hl2_audio_read_ft8_samples(void* /*ctx*/, float* const* outs, int n_channels, int max_samples)
 {
     if (!s_ring || !outs || n_channels < 1 || n_channels > RX_MAX_CHANNELS || max_samples <= 0) {
@@ -756,21 +867,45 @@ int hl2_audio_read_ft8_samples(void* /*ctx*/, float* const* outs, int n_channels
     if (s_ready == 0) {
         return 0;
     }
-    size_t frames = sizeof s_read_frames / kFrameBytes;
+    const int receivers = s_stream_receivers.load();
+    for (int c = 0; c < n_channels && c < s_ready; ++c) {
+        if (receivers < 1 || s_receiver_of[c].load() >= receivers) {
+            vTaskDelay(pdMS_TO_TICKS(20));  // the stream has not restarted with the receivers this run placed yet
+            return 0;
+        }
+    }
+    const size_t frame_bytes = static_cast<size_t>(receivers) * 2 * sizeof(float);
+    size_t frames = kReadFrames;
     while (frames > 1 && iq_frontend_output_capacity(&s_frontends[0], frames) > static_cast<size_t>(max_samples)) {
         frames /= 2;
     }
-    const size_t got = xStreamBufferReceive(s_ring, s_read_frames, frames * kFrameBytes, pdMS_TO_TICKS(200));
-    if (got < kFrameBytes) {
-        return 0;
+    const size_t got = xStreamBufferReceive(s_ring, s_read_frames, frames * frame_bytes, pdMS_TO_TICKS(200));
+    if (got < frame_bytes || receivers != s_stream_receivers.load()) {
+        return 0;  // nothing yet, or the stream was replaced under the read: its frames are another size
     }
+    const size_t n_frames = got / frame_bytes;
     const int64_t t0 = esp_timer_get_time();
-    int n = iq_frontend_process(&s_frontends[0], s_read_frames, got / kFrameBytes, out,
+    // One receiver's frames out of the chunk: the chunk itself when there is one receiver.
+    int loaded = receivers == 1 ? 0 : -1;
+    const auto frames_of = [&](int r) -> const float* {
+        if (receivers == 1) {
+            return s_read_frames;
+        }
+        if (loaded != r) {
+            for (size_t i = 0; i < n_frames; ++i) {
+                s_one_frames[2 * i] = s_read_frames[(i * receivers + r) * 2];
+                s_one_frames[2 * i + 1] = s_read_frames[(i * receivers + r) * 2 + 1];
+            }
+            loaded = r;
+        }
+        return s_one_frames;
+    };
+    int n = iq_frontend_process(&s_frontends[0], frames_of(s_receiver_of[0].load()), n_frames, out,
                                 static_cast<size_t>(max_samples));
     for (int c = 1; c < n_channels; ++c) {
         const bool ready = c < s_ready;
-        const int nc = ready ? iq_frontend_process(&s_frontends[c], s_read_frames, got / kFrameBytes, outs[c],
-                                                   static_cast<size_t>(max_samples))
+        const int nc = ready ? iq_frontend_process(&s_frontends[c], frames_of(s_receiver_of[c].load()), n_frames,
+                                                   outs[c], static_cast<size_t>(max_samples))
                              : 0;
         if (!ready && n > 0) {
             memset(outs[c], 0, static_cast<size_t>(n) * sizeof(float));  // silence, in step with the first channel

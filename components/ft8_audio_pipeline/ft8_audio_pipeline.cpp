@@ -30,6 +30,9 @@ extern "C" {
 // Defined by decode_pipeline (decode_pipeline.h, decode_budget.h), which this component does not depend on.
 void decode_slot(const ft8_slot_t* slot);
 extern "C" int decode_trigger_blocks(int ft4, int64_t period_idx, int beside_other);
+extern "C" int32_t decode_order_due_ms(int64_t now_ms, int32_t period_ms, int32_t trigger_ms, int32_t grace_ms);
+extern "C" int decode_order_pick(const int* channels, int n, int reply_channel, int32_t reply_due_ms, int32_t hold_ms);
+extern "C" int decode_order_reply_units(int share_units);
 int64_t rtc_now_ms();
 
 #ifndef FT8_SAMPLE_RATE
@@ -85,8 +88,8 @@ struct Ft8Channel {
     bool beside_other;                         // the source carries another channel too
     const char* tag;
     // Port A log names: "SLOT", "BDRY", ... for the station's channel, which tools/ parse as they always
-    // have; "SLOT/FT4", "BDRY/FT4", ... for a channel that only listens.
-    char suffix[8];
+    // have; "SLOT/FT4", "BDRY/FT4", ... for a channel that only listens, and "SLOT/FT8-80m" on another band.
+    char suffix[16];
     monitor_config_t mon_cfg;
     monitor_t mon;      // capture's: its wf.mag is the waterfall being filled, mag[filling]
     float* block;       // the block being filled, in the channel's ChannelBuffers
@@ -138,11 +141,50 @@ struct DecodeJob {
 };
 static QueueHandle_t s_decode_queue;
 
+
+// The order slots are decoded in, where a run's channels share a budget: the channel a reply waits on first
+// (decode_order_pick(), decode_budget.h; docs/architecture/decode.md, The work budget). Set by a run as it
+// starts and cleared as it ends; any other run decodes in the order slots came, as one channel always has.
+static constexpr int kDecodeJobs = kWaterfalls * RX_MAX_CHANNELS;
+// A slot of another channel is not started this long before the reply's is due: longer than an FT4 period's
+// decode at any share, so FT4's, due 20 ms before FT8's on the same receiver, does not go first.
+static constexpr int32_t kOrderHoldMs = 1000;
+// The reply's slot reaches the queue after its trigger by the audio still in the radio's path and the ring.
+static constexpr int32_t kOrderGraceMs = 300;
+static std::atomic<int (*)(void*)> s_order_reply{nullptr};
+static std::atomic<void*> s_order_ctx{nullptr};
+static std::atomic<int32_t> s_order_period_ms[RX_MAX_CHANNELS];
+static std::atomic<int32_t> s_order_trigger_ms[RX_MAX_CHANNELS];
+static std::atomic<int> s_order_channels{0};
+
 static void decode_task(void*)
 {
+    static DECODE_PSRAM_BSS DecodeJob waiting[kDecodeJobs];
+    int n = 0;
     for (;;) {
-        DecodeJob job;
-        if (xQueueReceive(s_decode_queue, &job, portMAX_DELAY) != pdTRUE) continue;
+        // Everything handed over so far. With none in hand, wait for one; with some held back, look again.
+        while (n < kDecodeJobs && xQueueReceive(s_decode_queue, &waiting[n], n == 0 ? portMAX_DELAY : 0) == pdTRUE) ++n;
+        int channels[kDecodeJobs];
+        for (int i = 0; i < n; ++i) channels[i] = waiting[i].slot.channel;
+        int reply = -1;
+        int32_t due_ms = INT32_MAX;
+        if (auto asked = s_order_reply.load(std::memory_order_acquire)) {
+            reply = asked(s_order_ctx.load(std::memory_order_relaxed));
+            if (reply >= s_order_channels.load(std::memory_order_relaxed)) reply = -1;
+            if (reply >= 0) {
+                due_ms = decode_order_due_ms(rtc_now_ms(), s_order_period_ms[reply].load(std::memory_order_relaxed),
+                                             s_order_trigger_ms[reply].load(std::memory_order_relaxed), kOrderGraceMs);
+            }
+        }
+        const int pick = decode_order_pick(channels, n, reply, due_ms, kOrderHoldMs);
+        if (pick < 0) {
+            vTaskDelay(1);
+            continue;
+        }
+        DecodeJob job = waiting[pick];
+        if (job.slot.channel == reply) job.slot.budget_units = decode_order_reply_units(job.slot.budget_units);
+        for (int i = pick + 1; i < n; ++i) waiting[i - 1] = waiting[i];
+        --n;
         decode_slot(&job.slot);
         job.done->store(false, std::memory_order_release);
     }
@@ -151,13 +193,15 @@ static void decode_task(void*)
 // Below the capture task's priority on the same core (main.cpp pins that to core 1 at 4), so a block
 // is processed as it arrives while a decode runs; the stack decode_slot() had on the capture task.
 static constexpr UBaseType_t kDecodePriority = 3;
-static constexpr uint32_t kDecodeStack = 8192;
+// 8,192 left 1,036 bytes free at the deepest decode seen, on two channels and on four (2026-12-16).
+static constexpr uint32_t kDecodeStack = 12288;
 
 static bool decode_task_start(const char* tag)
 {
     if (s_decode_queue) return true;
     static StaticQueue_t queue_buffer;
-    static uint8_t queue_storage[kWaterfalls * RX_MAX_CHANNELS * sizeof(DecodeJob)];
+    // In PSRAM with the channels' buffers: it grows with RX_MAX_CHANNELS, and no interrupt touches the queue.
+    static DECODE_PSRAM_BSS uint8_t queue_storage[kWaterfalls * RX_MAX_CHANNELS * sizeof(DecodeJob)];
     s_decode_queue = xQueueCreateStatic(kWaterfalls * RX_MAX_CHANNELS, sizeof(DecodeJob), queue_storage, &queue_buffer);
     if (xTaskCreatePinnedToCore(decode_task, "ft8_decode", kDecodeStack, nullptr, kDecodePriority, nullptr, 1) != pdPASS) {
         ESP_LOGE(tag, "decode task create failed");
@@ -177,7 +221,9 @@ static bool channel_start(Ft8Channel* ch, const ft8_audio_pipeline_config_t* cfg
     ch->handed_slot_idx = -1;
     ch->cfg = cfg;
     ch->chan = chan;
-    ch->beside_other = cfg->n_channels > 1;
+    // Sharing a window with another channel moves a decode's start and its budget (decode_budget.h); a channel
+    // with a share of a shared budget starts as its mode does alone.
+    ch->beside_other = cfg->n_channels > 1 && chan->shared_units == 0;
     ch->tag = tag;
     if (chan->channel < 0 || chan->channel >= RX_MAX_CHANNELS || chan->mode == nullptr) {
         ESP_LOGE(tag, "channel %d refused: %d channels, mode %s", chan->channel, RX_MAX_CHANNELS,
@@ -187,7 +233,8 @@ static bool channel_start(Ft8Channel* ch, const ft8_audio_pipeline_config_t* cfg
     if (chan->station) {
         ch->suffix[0] = '\0';
     } else {
-        snprintf(ch->suffix, sizeof(ch->suffix), "/%s", chan->mode->name);
+        snprintf(ch->suffix, sizeof(ch->suffix), chan->band_label ? "/%s-%s" : "/%s", chan->mode->name,
+                 chan->band_label ? chan->band_label : "");
     }
     ChannelBuffers* buffers = &s_channel_buffers[chan->channel];
     ch->mon_cfg = {
@@ -252,30 +299,29 @@ static bool channel_start(Ft8Channel* ch, const ft8_audio_pipeline_config_t* cfg
 
 static void send_activity(const Ft8Channel* ch, const ft8_activity_batch_t& b)
 {
-    ch->cfg->on_activity(ch->cfg->ctx, ch->chan->mode->protocol_id == FTX_PROTOCOL_FT4 ? 1 : 0, b.slot_idx,
-                         ch->activity_ms, b.first, b.level, &b.mask[0][0], b.n, ch->activity_lo_hz,
+    ch->cfg->on_activity(ch->cfg->ctx, ch->chan->channel, ch->chan->mode->protocol_id == FTX_PROTOCOL_FT4 ? 1 : 0,
+                         b.slot_idx, ch->activity_ms, b.first, b.level, &b.mask[0][0], b.n, ch->activity_lo_hz,
                          ch->activity_hi_hz);
 }
 
-static bool is_ft4(const Ft8Channel* ch)
-{
-    return ch->chan->mode->protocol_id == FTX_PROTOCOL_FT4;
-}
+// The transmission's slot, skipped and then cleared, and the applied mark for the TX gate, each this channel's
+// own (ft8_tx_slot.h): a channel is deaf in the slot we transmitted in whatever its band, and opens the gate
+// only for a transmission on itself.
+static_assert(DECODE_TX_CHANNELS >= RX_MAX_CHANNELS, "every channel of a run has its TX marks");
 
-// The transmission's slot, skipped and then cleared, and the applied marks for the TX gate (ft8_tx_slot.h).
 static bool is_tx_slot(const Ft8Channel* ch)
 {
-    return ft8_tx_slot_is_tx(is_ft4(ch), ch->chan->station, ch->slot_idx);
+    return ft8_tx_slot_is_tx(ch->chan->channel, ch->slot_idx);
 }
 
 static void clear_tx_slot(const Ft8Channel* ch)
 {
-    ft8_tx_slot_clear(is_ft4(ch), ch->chan->station, ch->slot_idx);
+    ft8_tx_slot_clear(ch->chan->channel, ch->slot_idx);
 }
 
 static void mark_applied(const Ft8Channel* ch, int64_t slot_idx)
 {
-    ft8_tx_slot_mark_applied(is_ft4(ch), ch->chan->station, slot_idx);
+    ft8_tx_slot_mark_applied(ch->chan->channel, slot_idx);
 }
 
 // Blocks this slot's decode starts after: its mode's, and for FT4's second period beside FT8 an earlier one
@@ -328,7 +374,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         monitor_process(&mon, block);
         ch->slot_monitor_us += esp_timer_get_time() - monitor_t0;
         // The slot bar shows every channel, a bar each (docs/architecture/webapp.md, Operate's pinned regions).
-        if (cfg->on_activity && !decode_tx_state_get_tx_active() &&
+        if (cfg->on_activity && !chan->band_label && !decode_tx_state_get_tx_active() &&
             !decode_tx_state_get_was_txing()) {
             activity_level = ft8_block_activity(
                 mon.wf.mag + (mon.wf.num_blocks - 1) * mon.wf.block_stride,
@@ -408,7 +454,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         ESP_LOGD(ch->tag, "Triggering decode at slot %lld blocks=%d wf=%d",
                  (long long)ch->slot_idx, ch->slot_blocks, mon.wf.num_blocks);
         // The slot's last blocks close its activity at the trigger, as its decodes follow.
-        if (cfg->on_activity && ft8_activity_batch_take(&ch->activity, &ch->activity_out)) {
+        if (cfg->on_activity && !chan->band_label && ft8_activity_batch_take(&ch->activity, &ch->activity_out)) {
             send_activity(ch, ch->activity_out);
         }
         // tx_slot_idx outlives was_txing. The slot loop clears that
@@ -417,7 +463,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         // (docs/roadmap/several-channels.md): an FT8 transmission keys from 0.5 to
         // 13.14 s, over both FT4 periods' triggers (5.76 and 12.54 s), so each sees
         // tx_active; an FT4 one ends at 5.6 s into its period, before its own trigger,
-        // so it names its period (tx_ft4_period_idx) and the FT8 slot it falls in.
+        // so each channel is told its own slot the transmission began in (ft8_tx_slot_transmit()).
         if (decode_tx_state_get_tx_active() || decode_tx_state_get_was_txing() || is_tx_slot(ch)) {
             mark_applied(ch, ch->slot_idx);
             slot_undecoded(ch, "SKIP", ch->slot_idx, FT8_SLOT_UNDECODED_TX);
@@ -438,6 +484,8 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
                     .mode = chan->mode,
                     .station = chan->station,
                     .dial_offset_hz = chan->dial_offset_hz,
+                    .band_label = chan->band_label,
+                    .budget_units = chan->shared_units,
                     .beside_other = ch->beside_other,
                     .monitor = &ch->decode_mon[w],
                     .block_gain = ch->block_gain[w],
@@ -535,6 +583,7 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
     }
 
     if (!decode_task_start(tag)) return false;
+    decode_tx_state_reset_channels();  // this run's channels are not the last run's
     // On this task's stack: pointers, counters and two monitor copies a channel, about 1 KB each; the
     // buffers are each channel's statics.
     Ft8Channel ch[RX_MAX_CHANNELS];
@@ -582,9 +631,25 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
 
     for (int c = 0; c < n_channels; ++c) ch[c].slot_idx = rtc_now_ms() / ch[c].slot_ms;
 
+    if (cfg->reply_channel && cfg->channels[0].shared_units > 0) {
+        for (int c = 0; c < n_channels; ++c) {
+            s_order_period_ms[c].store((int32_t)ch[c].slot_ms);
+            // Sharing a budget, a channel's decode starts where its mode's does alone, in every period.
+            const int ft4 = cfg->channels[c].mode->protocol_id == FTX_PROTOCOL_FT4;
+            s_order_trigger_ms[c].store(decode_trigger_blocks(ft4, 0, 0) * ch[c].block_ms);
+        }
+        s_order_channels.store(n_channels);
+        s_order_ctx.store(cfg->ctx);
+        s_order_reply.store(cfg->reply_channel, std::memory_order_release);
+    }
+
     while (!cfg->should_stop(cfg->ctx)) {
         bool any = false;
-        for (int c = 0; c < n_channels; ++c) {
+        // Channels due together are handed to decode in this order, and decode takes them first come, first
+        // served. Sharing a budget, the order turns by one each 15 s, so no channel is always the last decoded.
+        const int first = cfg->channels[0].shared_units > 0 ? (int)((rtc_now_ms() / 15000) % n_channels) : 0;
+        for (int k = 0; k < n_channels; ++k) {
+            const int c = (first + k) % n_channels;
             any = channel_drain(&ch[c], s_drain_tmp, cfg->should_stop, cfg->ctx) || any;
         }
         if (!any) {
@@ -594,6 +659,7 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
         }
     }
 
+    s_order_reply.store(nullptr, std::memory_order_release);
     ingest.stop = true;
     for (int i = 0; i < 50 && !ingest.done; ++i) {
         vTaskDelay(pdMS_TO_TICKS(10));

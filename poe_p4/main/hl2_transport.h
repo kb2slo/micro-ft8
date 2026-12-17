@@ -25,12 +25,22 @@ void hl2_transport_set_dial(uint32_t hz);
 // relays are not moved under RF. Any task.
 uint32_t hl2_transport_dial(void);
 
+// How many receivers the stream carries now: 0 with no stream. More than one, a receiver per band, and nothing
+// is keyed: the stream then sends receive's packets only (docs/architecture/hl2.md, Safety). Any task.
+int hl2_transport_receivers(void);
+
+// May a signal from low_hz to high_hz be transmitted now? Answered from the N2ADR filter byte last sent to the
+// radio, never from a dial: true only while one receiver streams and the low-pass in line is the one built for
+// the signal (hl2_n2adr_may_transmit()). The one place that knows which filter is in line. Any task.
+bool hl2_transport_may_transmit(uint32_t low_hz, uint32_t high_hz);
+
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.
 // Ready while a stream is arriving; read and the front ends run on the pipeline's ingest task.
 bool hl2_audio_ready(void);
-// The placement the next pipeline run reads (hl2_rx_place(), hl2_rx_frontend.h): each channel's centre in the one
-// receiver's I/Q, and where its NCO sits against the dial (docs/architecture/hl2.md, Receive). Called before
-// every run; it moves the receiver's NCO off the dial where the placement needs it.
+// The placement the next pipeline run reads (hl2_rx_place(), hl2_rx_frontend.h): each channel's receiver and its
+// centre in that receiver's I/Q, where receiver 0's NCO sits against the dial, and where the others' sit
+// (docs/architecture/hl2.md, Receive). Called before every run; it retunes the receivers, and a placement on
+// another number of receivers restarts the stream.
 void hl2_audio_set_placement(const RxPlacement* placement);
 bool hl2_audio_should_stop(void* ctx);
 int hl2_audio_read_ft8_samples(void* ctx, float* const* out, int n_channels, int max_samples);

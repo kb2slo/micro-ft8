@@ -13,6 +13,8 @@
 #include "app_name.h"
 #include "autoseq.h"
 #include "callsign_hashtable.h"
+#include "decode_budget.h"
+#include "decode_limits.h"
 #include "decode_pipeline.h"
 #include "debug_log.h"
 #include "decode_tx_state.h"
@@ -58,9 +60,9 @@ static void send_undecoded(void * /*ctx*/, int64_t slot_idx, int slot_ms, ft8_sl
     porta_emit_undecoded((uint32_t)slot_idx, (uint8_t)(slot_ms / 100), (uint8_t)why);
 }
 
-static void send_activity(void * /*ctx*/, int ft4, int64_t slot_idx, int block_ms, int first,
+static void send_activity(void * /*ctx*/, int channel, int ft4, int64_t slot_idx, int block_ms, int first,
                           const uint8_t *levels, const uint8_t *masks, int n, int lo_hz, int hi_hz) {
-    porta_emit_activity((uint8_t)(ft4 ? 1 : 0), (uint32_t)slot_idx, (uint8_t)block_ms, (uint8_t)first, levels,
+    porta_emit_activity((uint8_t)channel, (uint8_t)(ft4 ? 1 : 0), (uint32_t)slot_idx, (uint8_t)block_ms, (uint8_t)first, levels,
                         masks, (uint8_t)n, (uint16_t)lo_hz, (uint16_t)hi_hz);
 }
 
@@ -114,6 +116,43 @@ static void rx_plan_tick(void) {
     portEXIT_CRITICAL(&s_rx_plan_mux);
 }
 
+// The channel a reply waits on, as its place in the plan, or -1: the one the station's next transmission goes
+// out on, whose decode decides what that transmission is (a reply to our CQ, the partner's next message).
+// Channels sharing a decode budget give it the first turn (ft8_audio_pipeline.h, reply_channel). Autoseq is the
+// main loop's, so the loop works it out each pass and the decode task reads the answer.
+static std::atomic<int> s_reply_channel{-1};
+
+static void reply_channel_tick(void) {
+    int reply = -1;
+    AutoseqTxEntry pending;
+    if (autoseq_fetch_pending_tx(pending)) {
+        reply = rx_plan_channel_of(pending.channel);
+    }
+    s_reply_channel.store(reply, std::memory_order_relaxed);
+}
+
+// The plan's channels for the transmit trigger (tx_scheduler.h): main loop only, as the plan's writer is.
+int rx_plan_channel_of(const RxChannel &channel) {
+    for (int c = 0; c < s_rx_plan.n; ++c) {
+        if (s_rx_plan.channels[c] == channel) {
+            return c;
+        }
+    }
+    return -1;
+}
+
+int rx_plan_periods_ms(int *out, int max) {
+    const int n = s_rx_plan.n < max ? s_rx_plan.n : max;
+    for (int c = 0; c < n; ++c) {
+        out[c] = s_rx_plan.channels[c].mode == RxMode::FT4 ? 7500 : 15000;
+    }
+    return n;
+}
+
+static int reply_channel(void * /*ctx*/) {
+    return s_reply_channel.load(std::memory_order_relaxed);
+}
+
 // A radio's samples feed decode only while it is the active radio (radio_select.h); choosing another radio ends
 // the pipeline run, as a QMX unplugged does, and the task starts one on the radio now chosen. So does a change
 // of channels: FT4 turned on or off, or a band where its channel sits elsewhere.
@@ -137,6 +176,7 @@ static void decode_audio_task(void * /*arg*/) {
         .on_activity = send_activity,
         .on_undecoded = send_undecoded,
         .take_frontend_us = nullptr,
+        .reply_channel = reply_channel,
         .n_channels = 0,
         .channels = {},
     };
@@ -173,6 +213,32 @@ static void decode_audio_task(void * /*arg*/) {
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }
+            // Channels on more than one stream share a decode budget evenly, and one that would get too little
+            // is refused (decode_plan_shares(); docs/architecture/decode.md, The work budget). On one stream each
+            // keeps its mode's own budget.
+            int shared_units[RX_MAX_CHANNELS] = {};
+            bool streams_differ = false;
+            for (int c = 1; c < plan.n; ++c) {
+                streams_differ = streams_differ || placement.placed[c].stream != placement.placed[0].stream;
+            }
+            if (streams_differ) {
+                int ft4[RX_MAX_CHANNELS];
+                for (int c = 0; c < plan.n; ++c) {
+                    ft4[c] = plan.channels[c].mode == RxMode::FT4 ? 1 : 0;
+                }
+                const int admitted = decode_plan_shares(ft4, plan.n, DECODE_SHARED_UNITS, shared_units);
+                if (admitted < plan.n) {
+                    ESP_LOGW(TAG, "%d of %d channels decoded: the rest would get too little of the shared budget",
+                             admitted, plan.n);
+                    debug_log_line("DECODE channels refused: too little of the shared budget for all");
+                    if (admitted == 0) {
+                        vTaskDelay(pdMS_TO_TICKS(1000));
+                        continue;
+                    }
+                    plan.n = admitted;
+                    source->place(plan.channels, plan.n, &placement);
+                }
+            }
             for (int c = 0; c < plan.n; ++c) {
                 cfg.channels[c] = {
                     .channel = c,
@@ -181,8 +247,20 @@ static void decode_audio_task(void * /*arg*/) {
                     .freq_osr = kRxFreqOsr,
                     .dial_offset_hz = (int32_t)((int64_t)plan.channels[c].dial_hz - (int64_t)plan.channels[0].dial_hz),
                     .station = c == 0,
+                    // A channel on another stream than the first is on another band (rx_placement.h).
+                    .band_label = placement.placed[c].stream != placement.placed[0].stream
+                                      ? adif_band_for_hz(plan.channels[c].dial_hz)
+                                      : nullptr,
+                    .shared_units = shared_units[c],
                 };
-                if (c > 0) {
+                if (shared_units[c] > 0) {
+                    ESP_LOGI(TAG, "channel %d: %s at %lu Hz, %d units a period of the shared budget", c,
+                             cfg.channels[c].mode->name, (unsigned long)plan.channels[c].dial_hz, shared_units[c]);
+                }
+                if (cfg.channels[c].band_label) {
+                    ESP_LOGI(TAG, "%s on %s too, at %lu Hz", cfg.channels[c].mode->name, cfg.channels[c].band_label,
+                             (unsigned long)plan.channels[c].dial_hz);
+                } else if (c > 0) {
                     ESP_LOGI(TAG, "%s beside %s, its dial %+ld Hz from %s's", cfg.channels[c].mode->name,
                              cfg.channels[0].mode->name, (long)cfg.channels[c].dial_offset_hz,
                              cfg.channels[0].mode->name);
@@ -248,6 +326,7 @@ extern "C" void app_main(void) {
         // and the armed TX (docs/architecture/main_board.md, P4).
         decode_pipeline_apply();
         rx_plan_tick();
+        reply_channel_tick();
         tx_scheduler_tick();
         amp_band_prime_tick(esp_timer_get_time() / 1000);
         // A sweep request accepted just before a TX started waits for it to end; one already

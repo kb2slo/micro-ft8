@@ -89,6 +89,18 @@ static void post_ahead(decode_helper_t* h, decode_core_t* core, int found, int i
     }
 }
 
+// The caller's own decode ahead while the helper holds candidate i: the first candidate after i, no more than
+// DECODE_AHEAD_MAX past it, that is neither sent nor skipped as things stand; -1 for none. The further ahead a
+// decode runs, the likelier a commit before it subtracts from what it read and it is decoded again.
+#define DECODE_AHEAD_MAX 3
+static int next_ahead(const decode_core_t* core, int found, int i, const uint8_t* sent)
+{
+    for (int j = i + 1; j < found && j <= i + DECODE_AHEAD_MAX; ++j) {
+        if (!sent[j] && !decode_core_skip(core, j)) return j;
+    }
+    return -1;
+}
+
 int decode_drive_search(decode_core_t* core, int found, decode_helper_t* h, decode_new_fn on_new, void* context,
                         int* wasted)
 {
@@ -111,9 +123,27 @@ int decode_drive_search(decode_core_t* core, int found, decode_helper_t* h, deco
         const decode_core_attempt_t* attempt = &own;
         if (h) {
             pthread_mutex_lock(&h->lock);
+            // Posted and not begun: the helper's core is busy with something else, so decode it here.
+            if (h->job == i) {
+                h->job = -1;
+                sent[i] = 0;
+            }
             post_ahead(h, core, found, i, sent);
             if (sent[i]) {
-                while (!h->finished[i]) pthread_cond_wait(&h->done, &h->lock);
+                // The helper holds candidate i. This thread decodes further ahead meanwhile, and waits only
+                // with nothing left to run ahead: a helper that shares its core then slows no one.
+                while (!h->finished[i]) {
+                    const int j = next_ahead(core, found, i, sent);
+                    if (j < 0) {
+                        pthread_cond_wait(&h->done, &h->lock);
+                        continue;
+                    }
+                    sent[j] = 1;
+                    pthread_mutex_unlock(&h->lock);
+                    decode_core_decode(core, j, &h->attempt[j]);
+                    pthread_mutex_lock(&h->lock);
+                    h->finished[j] = 1;
+                }
                 attempt = &h->attempt[i];
             }
             pthread_mutex_unlock(&h->lock);
@@ -126,6 +156,7 @@ int decode_drive_search(decode_core_t* core, int found, decode_helper_t* h, deco
     if (h) {
         // The next search rewrites the candidates the helper reads: wait out the one it may hold.
         pthread_mutex_lock(&h->lock);
+        if (h->job >= 0) sent[h->job] = 0;  // posted, never decoded
         h->job = -1;
         while (h->running >= 0) pthread_cond_wait(&h->done, &h->lock);
         pthread_mutex_unlock(&h->lock);

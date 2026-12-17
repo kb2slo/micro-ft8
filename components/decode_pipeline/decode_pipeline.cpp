@@ -260,15 +260,10 @@ static bool take_slot_result(int c, DecodeSlotResult* out) {
   return pending;
 }
 
-bool decode_pipeline_result_pending(bool ft4) {
+bool decode_pipeline_result_pending(int channel) {
   xSemaphoreTake(result_mutex(), portMAX_DELAY);
-  bool pending = false;
-  // The channel whose decodes gate this transmission: the one in its mode, the station's or FT4's beside it.
-  for (int c = 0; c < RX_MAX_CHANNELS; ++c) {
-    if (!s_result_pending[c]) continue;
-    const DecodeSlotResult* r = &s_result[c];
-    pending = pending || ((rx_mode_of(r->mode) == RxMode::FT4) == ft4);
-  }
+  // The channel whose decodes gate this transmission: the one it goes out on.
+  const bool pending = channel >= 0 && channel < RX_MAX_CHANNELS && s_result_pending[channel];
   xSemaphoreGive(result_mutex());
   return pending;
 }
@@ -343,10 +338,13 @@ static void log_slot_summary(const ft8_slot_t* slot, const decode_core_t* core, 
   // The work counted: units, searches run, and '!' when the budget cut the slot short.
   const char* cut = core->cut ? "!" : "";
   // "SLOT" for the station's channel, which tools/ parse from the console (tools/p4_console.py);
-  // "SLOT/FT4" for one that only listens. Not Port A: a line a slot took the sidekick's event ring
+  // "SLOT/FT4" for one that only listens, "SLOT/FT8-80m" for one on another band. Not Port A: a line a slot took the sidekick's event ring
   // from decodes (docs/architecture/decode.md, Slot lines).
-  char suffix[8] = "";
-  if (!slot->station) snprintf(suffix, sizeof(suffix), "/%s", slot->mode->name);
+  char suffix[16] = "";
+  if (!slot->station) {
+    snprintf(suffix, sizeof(suffix), slot->band_label ? "/%s-%s" : "/%s", slot->mode->name,
+             slot->band_label ? slot->band_label : "");
+  }
   const int searches = core->pass + 1;
   // 128 covers a full int64 print. The y field is left out past 64 characters, as when this was a
   // Port A log line (64 at most), so the line keeps one shape for the tools that parse it.
@@ -448,20 +446,15 @@ static decode_helper_t* decode_helper() {
   return helper;
 }
 
-// A slot is published: an FT4 one, the station's or beside it, marks its period for FT4's gate; the station's
-// marks it applied for the TX gate, then clears the in-progress flag, in that order (decode_tx_state.h). Any other
-// channel's slots touch neither.
+// A slot is published: it marks its own channel applied for the TX gate, and the station's then clears the
+// in-progress flag, in that order (decode_tx_state.h).
 static void mark_station_slot_done(const ft8_slot_t* slot) {
-  if (rx_mode_of(slot->mode) == RxMode::FT4 && slot->slot_idx > decode_tx_state_get_ft4_applied_period_idx()) {
-    decode_tx_state_set_ft4_applied_period_idx(slot->slot_idx);
+  if (slot->slot_idx > decode_tx_state_get_applied_idx(slot->channel)) {
+    decode_tx_state_set_applied_idx(slot->channel, slot->slot_idx);
   }
-  if (!slot->station) {
-    return;
+  if (slot->station) {
+    decode_tx_state_set_decode_in_progress(false);
   }
-  if (slot->slot_idx > decode_tx_state_get_decode_applied_slot_idx()) {
-    decode_tx_state_set_decode_applied_slot_idx(slot->slot_idx);
-  }
-  decode_tx_state_set_decode_in_progress(false);
 }
 
 void decode_slot(const ft8_slot_t* slot) {
@@ -508,7 +501,9 @@ void decode_slot(const ft8_slot_t* slot) {
       .subtract_neighbors = DECODE_SUBTRACT_NEIGHBORS,
       .subtract_fraction = DECODE_SUBTRACT_FRACTION,
       .hash_if = &hash_if,
-      .budget_units = decode_budget_units(ft4, slot->slot_idx, slot->beside_other ? 1 : 0),
+      .budget_units = slot->budget_units > 0
+                          ? slot->budget_units
+                          : decode_budget_units(ft4, slot->slot_idx, slot->beside_other ? 1 : 0),
       .cost_search = decode_cost_search(ft4),
       .cost_candidate = DECODE_COST_CANDIDATE,
   };

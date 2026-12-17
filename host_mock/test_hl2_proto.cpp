@@ -292,6 +292,40 @@ static void test_tx_packet()
                hl2_n2adr_transmit_filter(7299950, 7300000) == 0x04,
            "a signal with either edge outside has none; one that ends on the edge has");
     expect(hl2_n2adr_transmit_filter(7076000, 7075000) == 0, "and so has a signal given backwards");
+
+    // Receivers on several bands: the low-pass for the highest, the high-pass only while the lowest is above it.
+    expect(hl2_n2adr_receive_filters_span(7074000, 7074000) == hl2_n2adr_receive_filters(7074000) &&
+               hl2_n2adr_receive_filters_span(1840000, 1840000) == hl2_n2adr_receive_filters(1840000),
+           "one frequency: the byte it always had");
+    expect(hl2_n2adr_receive_filters_span(3573000, 7074000) == 0x44 && hl2_n2adr_receive_filters_span(7074000, 3573000) == 0x44,
+           "80 m with 40 m: 40 m's low-pass, which 80 m passes too, either way round");
+    expect(hl2_n2adr_receive_filters_span(7074000, 10136000) == 0x48 && hl2_n2adr_receive_filters_span(7074000, 28074000) == 0x60,
+           "40 m with 30 m: 30/20 m's low-pass; with 10 m, 12/10 m's");
+    expect(hl2_n2adr_receive_filters_span(1840000, 7074000) == 0x04,
+           "160 m with 40 m: 40 m's low-pass and no high-pass, which would cost 160 m 17 dB");
+    // May a signal be transmitted with a filter byte in line? Only under the low-pass built for it. Every pair of
+    // bands received at once, and a transmission on each of the two.
+    const uint32_t dials[] = {1840000, 3573000, 5357000, 7074000, 10136000, 14074000, 18100000, 21074000, 24915000, 28074000};
+    const int n_dials = sizeof dials / sizeof dials[0];
+    for (int a = 0; a < n_dials; ++a) {
+        for (int b = 0; b < n_dials; ++b) {
+            const uint8_t in_line = hl2_n2adr_receive_filters_span(dials[a], dials[b]);
+            const uint32_t low = dials[a] < dials[b] ? dials[a] : dials[b], high = dials[a] < dials[b] ? dials[b] : dials[a];
+            const bool same_filter = hl2_n2adr_transmit_filter(low + 1000, low + 1050) ==
+                                     hl2_n2adr_transmit_filter(high + 1000, high + 1050);
+            expect(hl2_n2adr_may_transmit(in_line, high + 1000, high + 1050),
+                   "the higher of two bands received may be transmitted on: its low-pass is the one in line");
+            expect(hl2_n2adr_may_transmit(in_line, low + 1000, low + 1050) == same_filter,
+                   "the lower may only where the two share a low-pass: else its harmonics would pass");
+        }
+    }
+    expect(!hl2_n2adr_may_transmit(hl2_n2adr_receive_filters_span(7074000, 14074000), 7075000, 7075050),
+           "40 m is not transmitted through 20 m's low-pass");
+    expect(hl2_n2adr_may_transmit(0x04, 7075000, 7075050) && hl2_n2adr_may_transmit(0x44, 7075000, 7075050),
+           "the high-pass bit does not matter");
+    expect(!hl2_n2adr_may_transmit(0x00, 7075000, 7075050) && !hl2_n2adr_may_transmit(0x0C, 7075000, 7075050) &&
+               !hl2_n2adr_may_transmit(0x44, 9000000, 9000050),
+           "no filter in line, two in line, or a signal no filter is built for: refused");
     const uint32_t bands[][2] = {{1800000, 2000000},   {3500000, 4000000},   {5250000, 7300000},
                                  {10100000, 14350000}, {18068000, 21450000}, {24890000, 29700000}};
     bool same = true;
@@ -436,6 +470,93 @@ static void test_link_local()
     expect(ip[2] == 254, "and 169.254.255.x becomes 169.254.254.x");
 }
 
+// The N2ADR's relays read back: the one command to an I2C bus the encoders send, and what an answer says.
+static void test_n2adr_readback()
+{
+    Hl2Register read{};
+    hl2_n2adr_readback_register(&read);
+    expect(read.address == 0x3d && read.value == 0x07200900u && read.request,
+           "the read: register 0x3d, C1 0x07 a read, the chip 0x20, its register 0x09, an answer asked for");
+    Hl2Register cfg{}, nco{};
+    hl2_config_register(Hl2RxRate::Rate48k, 2, &cfg, 0x44);
+    hl2_nco_register(0, 7074000, &nco);
+    uint8_t packet[HL2_PACKET_LEN];
+    expect(hl2_encode_control_packet(7, cfg, read, packet, sizeof packet) == HL2_PACKET_LEN, "receive's encoder sends it");
+    const uint8_t* second = packet + 8 + HL2_FRAME_LEN;
+    expect(second[3] == 0xFA && second[4] == 0x07 && second[5] == 0x20 && second[6] == 0x09 && second[7] == 0x00,
+           "as C0 0xFA (the request bit, register 0x3d, MOX clear) and C1..C4 07 20 09 00");
+    expect(packet[8 + 3] == 0x00, "and the register beside it goes without the request bit");
+    int16_t iq[2 * HL2_TX_SAMPLES_PER_PACKET] = {};
+    expect(hl2_encode_tx_packet(7, nco, read, iq, packet, sizeof packet) == HL2_PACKET_LEN, "and so does transmit's");
+
+    // Nothing else reaches either I2C bus, and no other register is sent as a request.
+    const Hl2Register refused[] = {
+        {0x3d, 0x06200a44u, true},   // a write to the chip
+        {0x3d, 0x06200a44u, false},
+        {0x3d, 0x07200900u, false},  // the read with no answer asked for
+        {0x3d, 0x072c0000u, true},   // a read of another chip on the bus
+        {0x3d, 0x07200a00u, true},   // or of another register
+        {0x3c, 0x07200900u, true},   // the first bus
+        {0x00, cfg.value, true},     // a receive register as a request
+        {nco.address, nco.value, true},
+    };
+    for (const Hl2Register& r : refused) {
+        expect(hl2_encode_control_packet(7, cfg, r, packet, sizeof packet) == 0, "receive's encoder refuses it");
+        expect(hl2_encode_control_packet(7, r, cfg, packet, sizeof packet) == 0, "in either frame");
+        expect(hl2_encode_tx_packet(7, nco, r, iq, packet, sizeof packet) == 0, "and transmit's does");
+    }
+    Hl2Register reused{};
+    hl2_n2adr_readback_register(&reused);
+    hl2_nco_register(0, 7074000, &reused);
+    expect(!reused.request, "a register made over the read asks for no answer");
+
+    // Answers. C1..C4: polarity, direction, latch, pins.
+    const auto answer = [](uint8_t c1, uint8_t c2, uint8_t c3, uint8_t c4) {
+        Hl2Status s{};
+        s.command_response = true;
+        s.address = 0x3d;
+        s.data[0] = c1;
+        s.data[1] = c2;
+        s.data[2] = c3;
+        s.data[3] = c4;
+        return s;
+    };
+    expect(hl2_n2adr_readback_check(answer(0, 0, 0x44, 0x44), 0x44) == Hl2Readback::Matches, "pins and latch are the byte");
+    expect(hl2_n2adr_readback_check(answer(0, 0, 0x44, 0x44), 0x48) == Hl2Readback::Differs, "the byte before a change");
+    expect(hl2_n2adr_readback_check(answer(0, 0, 0x48, 0x44), 0x48) == Hl2Readback::Differs, "a latch the pins do not follow");
+    expect(hl2_n2adr_readback_check(answer(0, 0, 0x44, 0x48), 0x48) == Hl2Readback::Differs, "or pins the latch does not hold");
+    expect(hl2_n2adr_readback_check(answer(0, 0x80, 0x44, 0x44), 0x44) == Hl2Readback::Differs, "a pin that is an input");
+    expect(hl2_n2adr_readback_check(answer(0xFF, 0xFF, 0xFF, 0xFF), 0x7F) == Hl2Readback::Differs, "a bus with no chip on it");
+    expect(hl2_n2adr_readback_check(answer(0x07, 0x20, 0x09, 0x00), 0x44) == Hl2Readback::Dropped,
+           "the request's own bytes: the read met a filter write");
+    expect(hl2_n2adr_readback_check(answer(0x07, 0x20, 0x09, 0x00), 0x00) == Hl2Readback::Dropped,
+           "which is never taken for relays all open");
+    Hl2Status other = answer(0, 0, 0x44, 0x44);
+    other.address = 0x3c;
+    expect(hl2_n2adr_readback_check(other, 0x44) == Hl2Readback::NotAnAnswer, "an answer to another command");
+    Hl2Status word = answer(0, 0, 0x44, 0x44);
+    word.command_response = false;
+    expect(hl2_n2adr_readback_check(word, 0x44) == Hl2Readback::NotAnAnswer, "a status word");
+
+    // An answer in an upstream packet is parsed as one.
+    uint8_t up[HL2_PACKET_LEN] = {0xEF, 0xFE, 0x01, 0x06, 0, 0, 0, 1};
+    for (int f = 0; f < 2; ++f) {
+        uint8_t* frame = up + 8 + f * HL2_FRAME_LEN;
+        frame[0] = frame[1] = frame[2] = 0x7F;
+    }
+    up[8 + 3] = 0xFA;  // C0: an answer, register 0x3d
+    up[8 + 6] = 0x44;
+    up[8 + 7] = 0x44;
+    Hl2RxPacket pkt{};
+    std::vector<int32_t> samples(4 * 2 * 38);
+    expect(hl2_parse_rx_packet(up, sizeof up, 2, &pkt, samples.data(), samples.size()), "an upstream packet with an answer");
+    expect(hl2_n2adr_readback_check(pkt.status[0], 0x44) == Hl2Readback::Matches, "its first frame matches");
+    expect(hl2_n2adr_readback_check(pkt.status[1], 0x44) == Hl2Readback::NotAnAnswer, "its second is a status word");
+    Hl2Telemetry telemetry{};
+    hl2_apply_status(pkt.status[0], &telemetry);
+    expect(telemetry.seen == 0, "and an answer is not read as telemetry");
+}
+
 int main()
 {
     test_discovery();
@@ -444,6 +565,7 @@ int main()
     test_tx_packet();
     test_tx_telemetry();
     test_rx_packet();
+    test_n2adr_readback();
     test_sequence();
     test_link_local();
     if (g_fails) {

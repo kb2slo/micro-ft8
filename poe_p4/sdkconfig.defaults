@@ -64,7 +64,13 @@ CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 
 # The HL2's UDP socket (poe_p4/main/hl2_transport.cpp): it receives 383 packets/s for one receiver at 48 kHz, and
 # 1,263 for four. The default mailbox of 6 is about 16 ms of stream, so a short stall in the task drops packets.
-CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+# A settings save to flash stalls every task for tens of milliseconds. The packets of that time wait in the
+# Ethernet driver's receive buffers and then reach the mailbox in one burst, so both are sized for it: 30 buffers
+# (the most IDF allows) of 1,600 bytes hold 30 packets where the default 20 of 512 held six, and the mailbox
+# holds more than that. About 54 KB of internal heap.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
+CONFIG_ETH_DMA_RX_BUFFER_NUM=30
+CONFIG_ETH_DMA_BUFFER_SIZE=1600
 
 # The console is PROG's USB-Serial-JTAG alone, not UART0 as well (docs/architecture/main_board.md, Two USB-C
 # ports). UART0's pins go nowhere on this board, and a UART write waits on its 128-byte FIFO at 115200 baud,

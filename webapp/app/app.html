@@ -329,14 +329,14 @@ button:disabled{opacity:.45}
 #opFreqRow,#opFt4FreqRow{display:flex;gap:.4rem;align-items:center;margin-top:.5rem}
 #opFreqRow[hidden],#opFt4FreqRow[hidden]{display:none}
 .frqrow .frqmode{flex:none;width:2.2rem;font-size:.75rem;font-weight:700;color:GrayText}
-#opListen{margin-top:.6rem}
-#opListen .lsnlbl{display:block;font-size:.75rem;color:GrayText;margin-bottom:.3rem}
-#opListenChips{display:flex;gap:.5rem;flex-wrap:wrap}
+#opListen,#opRxBands{margin-top:.6rem}
+.lsnlbl{display:block;font-size:.75rem;color:GrayText;margin-bottom:.3rem}
+#opListenChips,#opRxBandChips{display:flex;gap:.5rem;flex-wrap:wrap}
 .lsnchip{min-width:7rem;min-height:48px;text-align:left;padding:.3rem .7rem;border-radius:.6rem;border:2px solid GrayText;background:ButtonFace;color:ButtonText;font:inherit}
 .lsnchip b{display:block;font-size:.9rem}
 .lsnchip span{display:block;font-size:.75rem}
 .lsnchip.on{background:var(--accent);border-color:var(--accent);color:Canvas}
-#opListenNote{margin:.4rem 0 0;min-height:1em}
+#opListenNote,#opRxBandNote{margin:.4rem 0 0;min-height:1em}
 #opVfoLine{margin:.5rem 0 0}
 #opVfoLine b{font-family:ui-monospace,monospace}
 #opFreqRow button{flex:none;min-width:44px;min-height:44px;font-size:1rem;padding:.2rem .6rem}
@@ -1668,6 +1668,12 @@ function bootDone() {
             <span class=lsnlbl>Listening to</span>
             <div id=opListenChips role=group aria-label="Listening to"></div>
             <p id=opListenNote class=setnote></p>
+          </div>
+          <!-- An HL2's other band (webapp.md, Band and frequency): a chip per band, pressed while it is listened to too. -->
+          <div id=opRxBands hidden>
+            <span class=lsnlbl>Also listening on</span>
+            <div id=opRxBandChips role=group aria-label="Also listening on"></div>
+            <p id=opRxBandNote class=setnote></p>
           </div>
           <!-- A frequency row per channel listened to (webapp.md, Band and frequency): FT8's dial, band<N>, and FT4's,
                ft4band<N>. One set of handlers serves both (FREQ_ROWS). -->
