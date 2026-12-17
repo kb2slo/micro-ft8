@@ -31,7 +31,7 @@ run(async (st) => {
   await A.click('#opRxBandChips .lsnchip[data-n="' + first + '"]');
   check('turning a band on asks first', await until(() => A.isVisible('#askSheet'), 3000));
   const asked = await A.textContent('#askSheet');
-  check('and says whether the station still transmits', /cannot transmit on|goes on transmitting on/.test(asked), asked);
+  check('and says the station still transmits', /goes on transmitting on/.test(asked), asked);
   await A.click('#askNo');
   await sleep(300);
   check('a no writes nothing', !(await rxBands(st)) && (await chips(A)) === none, [await rxBands(st), await chips(A)]);

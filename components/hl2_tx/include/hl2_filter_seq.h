@@ -5,10 +5,9 @@
 // the key (docs/roadmap/several-channels.md, Later: a reply on any band an HL2 listens to moves the low-pass for
 // the transmission).
 //
-// NOT RUN ON A RADIO, AND NOTHING CALLS IT YET. Host-tested against a model of the gateware's I2C bus
-// (host_test_hl2_filter_seq), which is written from the same reading of the gateware as this file: the test holds
-// the sequence to its rules, not the rules to the radio. An HL2 with two receivers stays receive only until the
-// bench has run this (docs/architecture/hl2.md, Safety, 12).
+// Host-tested against a model of the gateware's I2C bus (host_test_hl2_filter_seq), which is written from the same
+// reading of the gateware as this file: the test holds the sequence to its rules, not the rules to the radio. Run
+// on a radio by stream() in poe_p4/main/hl2_transport.cpp (docs/architecture/hl2.md, Safety, 12).
 //
 // With a receiver on each of two bands the low-pass in line is the higher band's, so a transmission on the lower
 // one needs its own low-pass in line first, or its second harmonic goes out. The sequence, one at a time:

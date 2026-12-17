@@ -1046,6 +1046,23 @@ void test_stop()
     hl2_tx_stream_lost(&lost.tx);
     hl2_tx_stop(&lost.tx);
     expect(lost.tx.report.fault == Hl2TxFault::Stream, "and an idle session ignores a stop");
+
+    // The low-pass built for it: asked only when it is due to key, and then it keys or never does.
+    Bench filt;
+    int16_t iq[2 * HL2_TX_SAMPLES_PER_PACKET] = {};
+    hl2_tx_begin(&filt.tx, ft8_at(ticks_of_ms(500)), filt.hl2.telemetry(), 0);
+    const int64_t due_us = filt.tx.first_tone_us - kHl2TxLatencyMs * 1000 - filt.tx.lead_in_us;
+    expect(!hl2_tx_packet(&filt.tx, due_us - 1000, filt.hl2.telemetry(), iq, false) && filt.tx.state == Hl2TxState::Armed,
+           "an armed transmission is not asked about its low-pass before it is due to key");
+    expect(!hl2_tx_packet(&filt.tx, due_us, filt.hl2.telemetry(), iq, false) && filt.tx.state == Hl2TxState::Idle &&
+               filt.tx.report.fault == Hl2TxFault::Filter && filt.tx.report.keyed_packets == 0,
+           "due to key with its low-pass not in line, it never keys");
+    Bench filt2;
+    hl2_tx_begin(&filt2.tx, ft8_at(ticks_of_ms(500)), filt2.hl2.telemetry(), 0);
+    expect(hl2_tx_packet(&filt2.tx, due_us, filt2.hl2.telemetry(), iq, true) && filt2.tx.state == Hl2TxState::Keyed,
+           "with it in line it keys");
+    expect(hl2_tx_packet(&filt2.tx, due_us + 2625, filt2.hl2.telemetry(), iq, false) && filt2.tx.state == Hl2TxState::Keyed,
+           "and once keyed it is not asked again");
 }
 
 void test_registers()

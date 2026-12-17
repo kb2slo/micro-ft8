@@ -25,14 +25,12 @@ void hl2_transport_set_dial(uint32_t hz);
 // relays are not moved under RF. Any task.
 uint32_t hl2_transport_dial(void);
 
-// How many receivers the stream carries now: 0 with no stream. More than one is a receiver per band, and the
-// low-pass in line is then the highest band's (docs/architecture/hl2.md, Safety). Any task.
-int hl2_transport_receivers(void);
-
-// May a signal from low_hz to high_hz be transmitted now? Answered from the N2ADR filter byte last sent to the
-// radio, never from a dial: true only while a stream runs and the low-pass in line is the one built for
-// the signal, which with receivers on two bands is the higher band's (hl2_n2adr_may_transmit()). The one place that knows which filter is in line. Any task.
-bool hl2_transport_may_transmit(uint32_t low_hz, uint32_t high_hz);
+// A transmission was begun that needs the N2ADR low-pass `tx_filter` (hl2_n2adr_transmit_filter()) in line within
+// deadline_ms, when it is due to key. Where that is not receive's, the stream writes it, reads the relays back,
+// and after the transmission holds, puts receive's back and reads that (hl2_filter_seq.h); the transmission's
+// session is told at each packet which filter is known to be in line. Any task; the HL2's task acts on it at
+// its next packet.
+void hl2_transport_tx_filter(uint8_t tx_filter, int deadline_ms);
 
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.
 // Ready while a stream is arriving; read and the front ends run on the pipeline's ingest task.

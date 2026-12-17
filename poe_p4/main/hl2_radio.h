@@ -33,9 +33,10 @@ void hl2_radio_start(void);
 bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Register* drive, Hl2Register* buffer,
                          Hl2Register* tx_lna);
 
-// Once for every downstream packet, with the telemetry as it stands. True: the packet is keyed, and iq holds its
-// HL2_TX_SAMPLES_PER_PACKET samples.
-bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq);
+// Once for every downstream packet, with the telemetry as it stands and the N2ADR filter byte known to be in line
+// (0 while it is moving: hl2_filter_seq_in_line()). True: the packet is keyed, and iq holds its
+// HL2_TX_SAMPLES_PER_PACKET samples. `busy`: a transmission is armed or keyed after this packet.
+bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, uint8_t filters_in_line, int16_t* iq, bool* busy);
 
 // The stream started, or stopped, or can carry no transmission just now: one under way ends with it, and the
 // radio is not ready until hl2_radio_packet() is next given a temperature.

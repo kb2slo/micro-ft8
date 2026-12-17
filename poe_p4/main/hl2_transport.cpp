@@ -42,6 +42,7 @@
 
 #include "hl2_radio.h"
 #include "hl2_transport.h"
+#include "hl2_filter_seq.h"
 #include "hl2_tx.h"
 #include "porta_host.h"
 
@@ -173,7 +174,10 @@ static std::atomic<int32_t> s_nco_shift_hz{0};
 static std::atomic<int> s_want_receivers{1};
 static std::atomic<uint32_t> s_want_nco_hz[kMaxReceivers];  // receivers past 0
 static std::atomic<int> s_stream_receivers{0};       // the receivers of the stream in the ring; 0 with no stream
-static std::atomic<uint8_t> s_filters_in_line{0};    // the N2ADR byte last sent; 0 with no stream
+// A transmission's low-pass, asked for by the radio's side (hl2_transport_tx_filter()) and taken by the stream.
+static std::atomic<bool> s_tx_filter_asked{false};
+static std::atomic<uint8_t> s_tx_filter{0};
+static std::atomic<int64_t> s_tx_filter_by_us{0};
 static std::atomic<uint32_t> s_channels_request{0};  // bumped by each run
 static uint32_t s_reader_request = UINT32_MAX;       // ingest task only: the request the front ends are set up for
 static int s_ready = 0;                              // ingest task only: front ends set up, the first that many
@@ -385,7 +389,6 @@ static void stream(int sock, const sockaddr_in& hl2)
             high = more_hz[r] > high ? more_hz[r] : high;
         }
         hl2_config_register(Hl2RxRate::Rate48k, receivers, &config, hl2_n2adr_receive_filters_span(low, high));
-        s_filters_in_line.store(static_cast<uint8_t>((config.value >> 17) & 0x7F));
     };
     for (int r = 1; r < receivers; ++r) {
         more_hz[r] = s_want_nco_hz[r].load();
@@ -430,9 +433,17 @@ static void stream(int sock, const sockaddr_in& hl2)
     }
     debug_log_line("HL2 streaming");
     // Transmit runs whatever the receivers: its packets carry every receiver's NCO in turn, and a transmission
-    // is taken only where the low-pass in line is the one built for it (hl2_transport_may_transmit()), which
-    // with receivers on two bands is the higher band (docs/architecture/hl2.md, Safety).
+    // keys only once the low-pass built for it is in line. Receive's is the highest band's; for a transmission
+    // on a lower one the sequence below writes its low-pass, reads the relays back, and puts receive's back
+    // after it (hl2_filter_seq.h; docs/architecture/hl2.md, Safety).
     const bool may_key = kHl2TransmitBuilt;
+    const auto filter_byte = [&] { return static_cast<uint8_t>((config.value >> 17) & 0x7F); };
+    Hl2FilterSeq fseq{};
+    hl2_filter_seq_init(&fseq, filter_byte(), 48000 / HL2_TX_SAMPLES_PER_PACKET);  // a packet down for 126 samples
+    Hl2Register config_tx = config, filter_read{};  // config with the byte the sequence wants in line
+    hl2_n2adr_readback_register(&filter_read);
+    uint8_t moved_to = 0;  // the byte of the sequence under way, for its log line
+    s_tx_filter_asked.store(false);
 
     Hl2SequenceTracker seq{};
     Hl2Telemetry tel{};
@@ -470,7 +481,7 @@ static void stream(int sock, const sockaddr_in& hl2)
         // The packet's layout changes with the number of receivers: a new stream, which sets the filters for
         // its bands. So not under a transmission, nor while the HL2 is still playing one out (kTxRfHoldUs).
         if (s_want_receivers.load(std::memory_order_relaxed) != receivers && !keyed &&
-            !(kHl2TransmitBuilt && last_rx - last_keyed_us < kTxRfHoldUs)) {
+            !(kHl2TransmitBuilt && last_rx - last_keyed_us < kTxRfHoldUs) && fseq.phase == Hl2FilterPhase::Idle) {
             replaced = true;
             break;
         }
@@ -504,7 +515,9 @@ static void stream(int sock, const sockaddr_in& hl2)
         // The band or its channels changed: retune and refilter from the next control packet on. Not under a
         // transmission, nor while the HL2 is still playing one out: a filter relay is never moved under RF. The
         // change waits; hl2_transport_dial() says the old dial until it is made.
-        const bool rf_up = kHl2TransmitBuilt && (keyed || last_rx - last_keyed_us < kTxRfHoldUs);
+        // Nor while the low-pass is away for a transmission, or on its way there or back.
+        const bool rf_up = kHl2TransmitBuilt && (keyed || last_rx - last_keyed_us < kTxRfHoldUs ||
+                                                 fseq.phase != Hl2FilterPhase::Idle);
         bool more_moved = false;
         for (int r = 1; r < receivers && !rf_up; ++r) {
             const uint32_t want_hz = s_want_nco_hz[r].load(std::memory_order_relaxed);
@@ -517,6 +530,7 @@ static void stream(int sock, const sockaddr_in& hl2)
         }
         if (more_moved && want == dial && want_shift == shift) {
             set_filters();
+            hl2_filter_seq_set_rest(&fseq, filter_byte());  // Idle: rf_up is false
             ESP_LOGI(TAG, "receiver 1's NCO %lu Hz, N2ADR filters 0x%02x", (unsigned long)more_hz[1],
                      (unsigned)((config.value >> 17) & 0x7F));
         }
@@ -528,11 +542,15 @@ static void stream(int sock, const sockaddr_in& hl2)
                 ESP_LOGE(TAG, "dial %lu Hz is outside the HL2's range; NCO kept", (unsigned long)want);
             }
             set_filters();
+            hl2_filter_seq_set_rest(&fseq, filter_byte());
             ESP_LOGI(TAG, "NCO %lu Hz, N2ADR filters 0x%02x for %lu Hz", (unsigned long)nco.value,
                      (unsigned)((config.value >> 17) & 0x7F), (unsigned long)want);
         }
         const bool hears_itself = last_rx - last_keyed_us < kTxRfHoldUs;
         for (const Hl2Status& s : pkt.status) {
+            if (may_key) {
+                hl2_filter_seq_status(&fseq, s);
+            }
             hl2_apply_status(s, &tel);
             if (!s.command_response && s.address == 0 && !hears_itself) {
                 ++window_status0;
@@ -563,6 +581,17 @@ static void stream(int sock, const sockaddr_in& hl2)
         // A packet down for each 126 samples the HL2 sent up, those of packets that never arrived included
         // while keyed: its transmit FIFO empties at 48 kHz, the rate each receiver's samples arrive at, so that
         // keeps the FIFO's depth. With one receiver that is a packet down for each one up.
+        // A transmission begun since the last packet, and the low-pass it needs: receive's high-pass bit beside
+        // it, so only the low-pass relays move. Where that is receive's own byte, read back when it was last put
+        // in line, nothing moves and the sequence is not run.
+        if (fseq.phase == Hl2FilterPhase::Idle && s_tx_filter_asked.exchange(false)) {
+            const uint8_t tx_byte = static_cast<uint8_t>((filter_byte() & 0x40) | (s_tx_filter.load() & 0x3F));
+            if (tx_byte != filter_byte() || fseq.rest_unread) {
+                const int64_t left_us = s_tx_filter_by_us.load() - esp_timer_get_time();
+                hl2_filter_seq_begin(&fseq, tx_byte, left_us > 0 ? static_cast<int>(left_us / 1000) : 0);
+                moved_to = tx_byte;
+            }
+        }
         Hl2TxRegisters registers{};
         registers.config = config;
         registers.lna = lna;
@@ -584,12 +613,43 @@ static void stream(int sock, const sockaddr_in& hl2)
         const int due = hl2_tx_packets_due(&tx_carried, receivers, 1 + made_up);  // 1 + made_up with one receiver
         for (int i = 0; i < due && (i == 0 || keyed); ++i) {  // one that ended needs no making up
             const int64_t send_us = esp_timer_get_time();
-            keyed = hl2_radio_packet(send_us, tel, s_tx_iq);
+            const Hl2FilterPacket fp = hl2_filter_seq_packet(&fseq);
+            bool busy = false;
+            keyed = hl2_radio_packet(send_us, tel, hl2_filter_seq_in_line(&fseq), s_tx_iq, &busy);
             if (keyed) {
                 last_keyed_us = send_us;
             }
+            // The transmission is over, or never keyed: hold, then receive's low-pass back.
+            if (!busy && (fseq.phase == Hl2FilterPhase::Ready || fseq.phase == Hl2FilterPhase::Moving ||
+                          fseq.phase == Hl2FilterPhase::Settling)) {
+                hl2_filter_seq_end(&fseq);
+            }
+            // The sequence is over: its last step is as often a read's answer (above) as a packet counted here.
+            if (fseq.phase == Hl2FilterPhase::Idle && moved_to != 0) {
+                const Hl2FilterReport& fr = fseq.report;
+                char line[200];
+                snprintf(line, sizeof line,
+                         "HL2 low-pass 0x%02x for a transmission, 0x%02x back: %s after %u packets, %u reads (%u differed, %u dropped, %u unanswered)%s",
+                         (unsigned)moved_to, (unsigned)filter_byte(), fr.refused ? "not in line in time" : "in line",
+                         (unsigned)fr.ready_packets, (unsigned)fr.reads, (unsigned)fr.differed, (unsigned)fr.dropped,
+                         (unsigned)fr.unanswered, fr.restore_failed ? ", RECEIVE'S DID NOT READ BACK" : "");
+                ESP_LOGI(TAG, "%s", line);
+                if (fr.refused || fr.restore_failed) {
+                    debug_log_line(line);
+                }
+                moved_to = 0;
+            }
+            if (((config_tx.value >> 17) & 0x7F) != fp.n2adr) {
+                hl2_config_register(Hl2RxRate::Rate48k, receivers, &config_tx, fp.n2adr);
+            }
+            registers.config = fp.n2adr == filter_byte() ? config : config_tx;
             Hl2Register first{}, second{};
             hl2_tx_register_pair(registers, tx_seq, &first, &second);
+            if (fp.read) {
+                first = filter_read;
+            } else if (fp.config) {
+                first = registers.config;
+            }
             if (hl2_encode_tx_packet(tx_seq, first, second, keyed ? s_tx_iq : nullptr, s_tx, sizeof s_tx)) {
                 send_to(sock, hl2, s_tx, sizeof s_tx);
                 ++tx_seq;
@@ -612,7 +672,6 @@ static void stream(int sock, const sockaddr_in& hl2)
     }
     s_streaming = false;  // the pipeline's run ends on its next should_stop
     s_stream_receivers.store(0);
-    s_filters_in_line.store(0);
     uint8_t stop[HL2_START_STOP_LEN];
     hl2_encode_stop(stop, sizeof stop);
     send_to(sock, hl2, stop, sizeof stop);
@@ -780,14 +839,11 @@ bool hl2_audio_ready(void)
     return s_streaming;
 }
 
-int hl2_transport_receivers(void)
+void hl2_transport_tx_filter(uint8_t tx_filter, int deadline_ms)
 {
-    return s_stream_receivers.load();
-}
-
-bool hl2_transport_may_transmit(uint32_t low_hz, uint32_t high_hz)
-{
-    return s_stream_receivers.load() >= 1 && hl2_n2adr_may_transmit(s_filters_in_line.load(), low_hz, high_hz);
+    s_tx_filter.store(tx_filter);
+    s_tx_filter_by_us.store(esp_timer_get_time() + static_cast<int64_t>(deadline_ms) * 1000);
+    s_tx_filter_asked.store(true);
 }
 
 bool hl2_audio_should_stop(void* /*ctx*/)

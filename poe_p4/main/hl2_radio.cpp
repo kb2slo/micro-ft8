@@ -31,9 +31,10 @@ static const char* TAG = "HL2TX";
 
 // Keyed this long before its first RF at the least: the HL2's buffer latency and its own keyed lead-in before
 // the tone (hl2_tx.h). And from being handed a transmission to keying: a main-loop pass and a packet or two for
-// the session to be asked in.
+// the session to be asked in, and, for a transmission the low-pass is moved for, the write, its read-back (13 ms
+// on a radio, 2026-12-17) and the contacts' settling (hl2_filter_seq.h, 20 ms).
 constexpr int kKeyToRfMs = kHl2TxLatencyMs + kHl2TxLeadInMs;
-constexpr int kHandoverMs = 20;
+constexpr int kHandoverMs = 60;
 constexpr int kTonesWide = 8;  // FT8's eight tones; FT4's four are taken as wide, which only refuses sooner
 
 // A Tune carrier (hl2_tx.h) has to outlast the TX watchdog's cap on Tune, so that it is its caller or the
@@ -53,6 +54,7 @@ static int s_tx_band;                 // under s_lock: the band of the transmiss
 static Hl2Telemetry s_telemetry;      // under s_lock: as the HL2's task last saw it
 static bool s_begun;                  // under s_lock: a transmission was begun and not yet ended by end_tx()
 static bool s_carrier;                // under s_lock: the transmission begun last is a Tune carrier
+static uint8_t s_tx_filter;           // under s_lock: the low-pass built for the transmission begun last
 static const char* s_refusal;         // under s_lock: why the last begin was refused
 static std::atomic<bool> s_ready{false};
 static std::atomic<uint32_t> s_tx_dial_hz{0};  // the dial of the transmission begun last; 0 before any
@@ -84,6 +86,8 @@ const char* hud_reason(Hl2TxFault fault)
             return "HL2 too hot";
         case Hl2TxFault::Inhibited:
             return "TX inhibit input on";
+        case Hl2TxFault::Filter:
+            return "TX filter not ready";
         case Hl2TxFault::Gap:
             return "samples fell behind";
         case Hl2TxFault::FifoDry:
@@ -171,16 +175,18 @@ esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_co
     const int64_t tx_dial_hz = s_tx_dial_hz.load();
     const int64_t low_hz = tx_dial_hz + static_cast<int64_t>(floorf(base_hz));
     const int64_t high_hz = tx_dial_hz + static_cast<int64_t>(ceilf(base_hz + kTonesWide * tone_spacing_hz));
-    // The low-pass built for there has to be the one already in line for receive: nothing here moves a relay
-    // (docs/architecture/hl2.md, The codec). The transport says which is in line, from the byte it last sent
-    // the radio, not from the dial: receivers on two bands leave the higher band's low-pass in line.
+    // The low-pass built for there has to be in line before it keys. Receive's is, for a transmission on the band
+    // it was chosen for; with receivers on two bands that is the higher band's, and for the lower the transport
+    // moves the low-pass, reads the relays back and moves it back afterwards (hl2_filter_seq.h). It is asked
+    // here and answers at each packet (hl2_radio_packet()): a transmission whose low-pass is not in line when it
+    // is due to key never keys (hl2_tx.h, Hl2TxFault::Filter).
     const uint8_t filter =
         tx_dial_hz == 0 || low_hz <= 0 || high_hz > UINT32_MAX
             ? 0
             : hl2_n2adr_transmit_filter(static_cast<uint32_t>(low_hz), static_cast<uint32_t>(high_hz));
-    if (filter == 0 || !hl2_transport_may_transmit(static_cast<uint32_t>(low_hz), static_cast<uint32_t>(high_hz))) {
+    if (filter == 0) {
         s_refusal = "no TX filter here";
-        ESP_LOGW(TAG, "refused: %lld to %lld Hz is not under the low-pass in line", (long long)low_hz, (long long)high_hz);
+        ESP_LOGW(TAG, "refused: no low-pass is built for %lld to %lld Hz", (long long)low_hz, (long long)high_hz);
         return ESP_ERR_INVALID_ARG;
     }
     Hl2TxRequest request{};
@@ -208,6 +214,9 @@ esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_co
     }
     s_begun = true;
     s_carrier = carrier;
+    s_tx_filter = filter;
+    // In line by the time it keys: the first tone less the keyed time ahead of it.
+    hl2_transport_tx_filter(filter, start_in_ms - key_to_rf_ms);
     s_tx_band = band;
     s_tx_milliwatts.store(milliwatts);
     return ESP_OK;
@@ -379,8 +388,9 @@ bool hl2_radio_registers(uint32_t station_dial_hz, Hl2Register* tx_nco, Hl2Regis
            hl2_tx_lna_register(kHl2TxReceiveGainDb, tx_lna);
 }
 
-bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq)
+bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, uint8_t filters_in_line, int16_t* iq, bool* busy)
 {
+    *busy = false;
     if (!s_lock) {
         return false;
     }
@@ -392,7 +402,8 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq
         Lock lock;
         s_telemetry = telemetry;
         const Hl2TxState before = s_tx.state;
-        keyed = hl2_tx_packet(&s_tx, now_us, telemetry, iq);
+        keyed = hl2_tx_packet(&s_tx, now_us, telemetry, iq, (filters_in_line & 0x3F) == s_tx_filter);
+        *busy = s_tx.state != Hl2TxState::Idle;
         ended = before != Hl2TxState::Idle && s_tx.state == Hl2TxState::Idle;  // sent whole, or ended by a fault
         if (ended) {
             report = s_tx.report;

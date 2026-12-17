@@ -116,6 +116,7 @@ enum class Hl2TxFault : uint8_t {
     Gap,          // keyed packets came more than kHl2TxGapMs apart, or it would have keyed over kHl2TxMaxLateMs late
     FifoDry,      // the HL2 reported its transmit FIFO ran empty, or overflowed, while keyed
     Stream,       // the stream stopped
+    Filter,       // the low-pass built for it was not in line when it was due to key: never keyed
 };
 
 const char* hl2_tx_fault_name(Hl2TxFault fault);
@@ -198,7 +199,11 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
 
 // Once for every downstream packet, in order. True: the packet is keyed and iq holds its
 // HL2_TX_SAMPLES_PER_PACKET samples (I then Q). False: it is not, and iq is untouched.
-bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq);
+// `filter_in_line`: the low-pass built for this transmission is in line, read back from the radio where it was
+// moved for it (hl2_filter_seq.h). Asked only when an armed transmission is due to key: false then, and it ends
+// with Hl2TxFault::Filter and never keys. Once keyed it is not asked again, since nothing moves a relay until
+// the transmission has ended.
+bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq, bool filter_in_line = true);
 
 // Ends the transmission early: an armed one never keys; a keyed one ramps down and tails off, and the session is
 // Idle within a few packets. One stopped before its first tone sample sends no tone at all, only zeros. The HL2
