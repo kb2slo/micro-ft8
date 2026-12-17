@@ -7,6 +7,8 @@
 
 #include <stdint.h>
 
+#include "rx_placement.h"
+
 // The station's FT8 channel against the LO (iq_frontend.h, center_hz).
 static constexpr double kQmxIqFt8CenterHz = 13500.0;
 
@@ -22,3 +24,11 @@ double qmx_iq_channel_center_hz(int32_t dial_offset_hz);
 
 // Null if that channel fits the window; else why not, for the radio bar and the log.
 const char* qmx_iq_channel_refusal(int32_t dial_offset_hz);
+
+// The QMX's LO against the dial it is set to: 12 kHz below (QMX operating manual, 5.22).
+static constexpr int32_t kQmxIqLoBelowDialHz = (int32_t)kQmxIqFt8CenterHz - kRxChannelAudioCenterHz;
+
+// Places a plan on the QMX's one stream (rx_placement.h): the radio's dial is the first channel's, the LO 12 kHz
+// below it, and every other channel sits where its dial puts it in the window, or the plan is refused with that
+// channel's reason. Pure.
+void qmx_rx_place(const RxChannel* want, int n, RxPlacement* out);

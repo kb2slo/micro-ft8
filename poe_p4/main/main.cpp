@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 
 #include "amp_band_prime.h"
+#include "adif.h"
 #include "app_name.h"
 #include "autoseq.h"
 #include "callsign_hashtable.h"
@@ -22,13 +23,13 @@
 #include "porta.h"
 #include "porta_host.h"
 #include "protocol.h"
-#include "qmx_iq_channel.h"
 #include "qso_log_store.h"
 #include "station.h"
 #include "qmx_transport.h"
 #include "radio_control.h"
 #include "radio_identity.h"
 #include "radio_select.h"
+#include "rx_source.h"
 #include "storage_service.h"
 #include "swr_sweep.h"
 #include "tx_scheduler.h"
@@ -63,121 +64,143 @@ static void send_activity(void * /*ctx*/, int ft4, int64_t slot_idx, int block_m
                         masks, (uint8_t)n, (uint16_t)lo_hz, (uint16_t)hi_hz);
 }
 
-// Which channels the radio feeds (docs/architecture/decode.md, Channels): the operating band's plan
-// (porta_p4_station_plan(), station_channel.h). FT8 alone, the station's channel in FT8; FT4 alone, the station's
-// channel in FT4 at FT4's dial; or FT8 and FT4 beside it, from the one I/Q stream, FT4's dial this far from
-// FT8's. Either radio feeds any of the three. The main loop works it out each pass; a run of the pipeline is built for one plan and ends when the
-// plan changes.
-static constexpr int32_t kNoFt4 = INT32_MIN;          // FT8 alone
-static constexpr int32_t kFt4Alone = INT32_MIN + 1;   // FT4 alone, as the station's channel
-static std::atomic<int32_t> s_rx_plan{kNoFt4};
-static int32_t s_run_plan = kNoFt4;  // decode_audio task only
+// Which channels the radio feeds (docs/architecture/decode.md, Channels): the operating band's plan as a list
+// (porta_p4_rx_plan(); station_channel.h), each a dial and a mode. The main loop works it out each pass; the
+// chosen radio's source places it (rx_source.h), and a run of the pipeline is built for one plan on one source
+// and ends when either changes.
+struct RxPlan {
+    int n = 0;
+    RxChannel channels[RX_MAX_CHANNELS];
+};
+static portMUX_TYPE s_rx_plan_mux = portMUX_INITIALIZER_UNLOCKED;
+static RxPlan s_rx_plan;                         // written by the main loop, under s_rx_plan_mux
+static std::atomic<uint32_t> s_rx_plan_gen{0};   // bumped at each change
+static std::atomic<uint32_t> s_run_plan_gen{0};  // the plan the pipeline's run was built for
+static std::atomic<const rx_source_ops_t *> s_run_source{nullptr};  // and its source
 
 static void rx_plan_tick(void) {
-    const StationPlan p = porta_p4_station_plan();
-    int32_t plan = kNoFt4;
-    if (p.listen == kListenFt4) {
-        plan = kFt4Alone;
-    } else if (p.listen == kListenBoth) {
-        plan = p.ft4_offset_hz;
+    RxPlan plan;
+    plan.n = porta_p4_rx_plan(plan.channels, RX_MAX_CHANNELS);
+    // A run is placed by each channel's mode and its dial's distance from the first's, so a plan on one band
+    // that moved whole (a band change with FT8 alone, or to a band where FT4 sits as far from FT8) keeps its
+    // run: the radio follows the dial, and the slot in flight is not cut short. Channels on two bands are
+    // placed by their dials themselves.
+    bool same = plan.n == s_rx_plan.n;
+    bool moved = false;
+    const char *band = plan.n > 0 ? adif_band_for_hz(plan.channels[0].dial_hz) : nullptr;
+    const char *band_was = same && plan.n > 0 ? adif_band_for_hz(s_rx_plan.channels[0].dial_hz) : nullptr;
+    for (int c = 0; same && c < plan.n; ++c) {
+        const RxChannel &now = plan.channels[c], &was = s_rx_plan.channels[c];
+        if (now == was) {
+            continue;
+        }
+        moved = true;
+        same = now.mode == was.mode &&
+               (int64_t)now.dial_hz - (int64_t)plan.channels[0].dial_hz ==
+                   (int64_t)was.dial_hz - (int64_t)s_rx_plan.channels[0].dial_hz &&
+               band[0] && band_was && adif_band_for_hz(now.dial_hz) == band && adif_band_for_hz(was.dial_hz) == band_was;
     }
-    s_rx_plan.store(plan);
+    if (same && s_rx_plan_gen.load() != 0) {
+        if (moved) {
+            portENTER_CRITICAL(&s_rx_plan_mux);
+            s_rx_plan = plan;
+            portEXIT_CRITICAL(&s_rx_plan_mux);
+        }
+        return;
+    }
+    portENTER_CRITICAL(&s_rx_plan_mux);
+    s_rx_plan = plan;
+    s_rx_plan_gen.fetch_add(1);
+    portEXIT_CRITICAL(&s_rx_plan_mux);
 }
 
 // A radio's samples feed decode only while it is the active radio (radio_select.h); choosing another radio ends
 // the pipeline run, as a QMX unplugged does, and the task starts one on the radio now chosen. So does a change
 // of channels: FT4 turned on or off, or a band where its channel sits elsewhere.
-static bool qmx_decode_should_stop(void *ctx) {
-    return qmx_audio_should_stop(ctx) || !radio_select_qmx_feeds_decode() || s_rx_plan.load() != s_run_plan;
+static bool decode_should_stop(void *ctx) {
+    const rx_source_ops_t *source = s_run_source.load();
+    return !source || source->should_stop(ctx) || rx_source_active() != source ||
+           s_rx_plan_gen.load() != s_run_plan_gen.load();
 }
 
-static bool hl2_decode_should_stop(void *ctx) {
-    return hl2_audio_should_stop(ctx) || !radio_select_hl2_feeds_decode() || s_rx_plan.load() != s_run_plan;
-}
-
-// The station's channel (docs/architecture/decode.md, Channels): the plan's first mode, at t2/f2.
-// The QMX's and the HL2's run on it in turn, never together.
-constexpr int kRxChannel = 0;
+// Every channel decodes at t2/f2. The plan's first is the station's (docs/architecture/decode.md, Channels).
 constexpr int kRxTimeOsr = 2;
 constexpr int kRxFreqOsr = 2;
 
 static void decode_audio_task(void * /*arg*/) {
-    ft8_audio_channel_config_t station_channel = {
-        .channel = kRxChannel,
-        .mode = g_protocol,
-        .time_osr = kRxTimeOsr,
-        .freq_osr = kRxFreqOsr,
-        .dial_offset_hz = 0,
-        .station = true,
-    };
-    ft8_audio_pipeline_config_t hl2_cfg = {
+    ft8_audio_pipeline_config_t cfg = {
         .tag = TAG,
         .ctx = nullptr,
-        .read = hl2_audio_read_ft8_samples,
-        .should_stop = hl2_decode_should_stop,
+        .read = nullptr,
+        .should_stop = decode_should_stop,
         .on_block_processed = nullptr,
         .on_activity = send_activity,
         .on_undecoded = send_undecoded,
-        .take_frontend_us = hl2_audio_take_frontend_us,
-        .n_channels = 1,
-        .channels = {station_channel},
-    };
-    ft8_audio_pipeline_config_t pipe_cfg = {
-        .tag = TAG,
-        .ctx = nullptr,
-        .read = qmx_audio_read_ft8_samples,
-        .should_stop = qmx_decode_should_stop,
-        .on_block_processed = nullptr,
-        .on_activity = send_activity,
-        .on_undecoded = send_undecoded,
-        .take_frontend_us = qmx_audio_take_frontend_us,
-        .n_channels = 1,
-        .channels = {station_channel},
+        .take_frontend_us = nullptr,
+        .n_channels = 0,
+        .channels = {},
     };
     // QMX CAT/UAC comes back only after a radio power cycle (QMX quirk);
     // keep this task alive so a replug restarts decode without resetting P4.
     while (true) {
-        const ft8_audio_pipeline_config_t *cfg = nullptr;
-        while (!cfg) {
-            // The station's channel in the plan's mode: FT4's when it listens to FT4 alone (rx_plan_tick()).
-            s_run_plan = s_rx_plan.load();
-            g_protocol = s_run_plan == kFt4Alone ? &kProtocolFT4 : &kProtocolFT8;
-            station_channel.mode = g_protocol;
-            pipe_cfg.channels[0] = station_channel;
-            hl2_cfg.channels[0] = station_channel;
-            // FT4 beside FT8 if the plan has it.
-            const bool ft4_beside = s_run_plan != kNoFt4 && s_run_plan != kFt4Alone;
-            const ft8_audio_channel_config_t ft4_channel = {
-                .channel = kRxChannel + 1,
-                .mode = &kProtocolFT4,
-                .time_osr = kRxTimeOsr,
-                .freq_osr = kRxFreqOsr,
-                .dial_offset_hz = ft4_beside ? s_run_plan : 0,
-                .station = false,
-            };
-            pipe_cfg.channels[1] = ft4_channel;
-            hl2_cfg.channels[1] = ft4_channel;
-            pipe_cfg.n_channels = hl2_cfg.n_channels = ft4_beside ? 2 : 1;
-            if (radio_select_qmx_feeds_decode() && qmx_audio_ready()) {
-                if (ft4_beside) {
-                    qmx_audio_set_ft4_dial_offset_hz(s_run_plan);
-                    ESP_LOGI(TAG, "FT4 beside FT8, its dial %+ld Hz from FT8's", (long)s_run_plan);
-                }
-                cfg = &pipe_cfg;
-                ESP_LOGI(TAG, "QMX UAC streaming; starting decode pipeline in %s", g_protocol->name);
-            } else if (radio_select_hl2_feeds_decode() && hl2_audio_ready()) {
-                hl2_audio_set_channels(hl2_cfg.n_channels, ft4_channel.dial_offset_hz);
-                if (ft4_beside) {
-                    ESP_LOGI(TAG, "FT4 beside FT8, its dial %+ld Hz from FT8's", (long)s_run_plan);
-                }
-                cfg = &hl2_cfg;
-                ESP_LOGI(TAG, "HL2 streaming; starting decode pipeline in %s", g_protocol->name);
-            } else {
+        while (true) {
+            const rx_source_ops_t *source = rx_source_active();
+            if (!source || !source->ready() || s_rx_plan_gen.load() == 0) {  // 0: no plan worked out yet
                 vTaskDelay(pdMS_TO_TICKS(200));
+                continue;
             }
+            RxPlan plan;
+            portENTER_CRITICAL(&s_rx_plan_mux);
+            plan = s_rx_plan;
+            const uint32_t gen = s_rx_plan_gen.load();
+            portEXIT_CRITICAL(&s_rx_plan_mux);
+            if (plan.n == 0) {
+                // No band frequency set: FT8 wherever the radio is tuned, its dial unknown.
+                plan.n = 1;
+                plan.channels[0] = RxChannel{0, RxMode::FT8};
+            }
+            // The settings refuse a plan the source cannot place (porta_host.cpp), so a refusal here is a plan
+            // made for another radio in the pass before it is remade: the channels ahead of the refused one.
+            RxPlacement placement;
+            source->place(plan.channels, plan.n, &placement);
+            if (placement.refusal && placement.refused > 0) {
+                ESP_LOGW(TAG, "channel %d not placed on the %s: %s", placement.refused, source->name,
+                         placement.refusal);
+                plan.n = placement.refused;
+                source->place(plan.channels, plan.n, &placement);
+            }
+            if (placement.refusal) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+                continue;
+            }
+            for (int c = 0; c < plan.n; ++c) {
+                cfg.channels[c] = {
+                    .channel = c,
+                    .mode = plan.channels[c].mode == RxMode::FT4 ? &kProtocolFT4 : &kProtocolFT8,
+                    .time_osr = kRxTimeOsr,
+                    .freq_osr = kRxFreqOsr,
+                    .dial_offset_hz = (int32_t)((int64_t)plan.channels[c].dial_hz - (int64_t)plan.channels[0].dial_hz),
+                    .station = c == 0,
+                };
+                if (c > 0) {
+                    ESP_LOGI(TAG, "%s beside %s, its dial %+ld Hz from %s's", cfg.channels[c].mode->name,
+                             cfg.channels[0].mode->name, (long)cfg.channels[c].dial_offset_hz,
+                             cfg.channels[0].mode->name);
+                }
+            }
+            cfg.n_channels = plan.n;
+            cfg.read = source->read;
+            cfg.take_frontend_us = source->take_frontend_us;
+            // The station's mode: the plan's first channel's, FT4's when the band listens to FT4 alone.
+            g_protocol = cfg.channels[0].mode;
+            source->set_placement(&placement);
+            s_run_plan_gen.store(gen);
+            s_run_source.store(source);
+            ESP_LOGI(TAG, "%s streaming; starting decode pipeline in %s", source->name, g_protocol->name);
+            break;
         }
         porta_p4_set_decode_failed(false);
-        if (!ft8_audio_pipeline_run(cfg)) {
+        if (!ft8_audio_pipeline_run(&cfg)) {
             // Could not start (RAM, a task), so nothing will decode until it can. Say so once, on
             // the phone as well as here, and wait before trying again rather than every 60 ms.
             ESP_LOGE(TAG, "decode pipeline could not start: the radio is up but nothing will decode");

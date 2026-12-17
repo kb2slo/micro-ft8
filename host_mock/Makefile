@@ -269,7 +269,8 @@ $(QMX_MENU_WRITE_TARGET): $(QMX_MENU_WRITE_OBJ)
 
 HL2_FRONTEND_OBJ = iq_frontend.o test_hl2_frontend.o
 test_hl2_frontend.o: test_hl2_frontend.cpp
-	$(CXX) $(CXXFLAGS) -I../components/hl2_proto/include -I../components/iq_frontend/include -c $< -o $@
+	$(CXX) $(CXXFLAGS) -I../components/hl2_proto/include -I../components/iq_frontend/include \
+	      -I../components/decode_types/include -I../components/protocol/include -c $< -o $@
 $(HL2_FRONTEND_TARGET): $(HL2_FRONTEND_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lm
 

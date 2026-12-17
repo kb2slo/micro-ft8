@@ -2,5 +2,5 @@
 idf_component_register(
     SRCS "hl2_proto.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES iq_frontend  # hl2_rx_frontend.h, header only
+    REQUIRES iq_frontend decode_types protocol  # hl2_rx_frontend.h and what it places, headers only
 )

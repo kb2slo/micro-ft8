@@ -28,6 +28,9 @@ bool porta_p4_station_amp_swr_guard(void);  // handle the QMX's SWR-protection t
 // The operating band's plan: the radio's dial, the channels heard there and FT4's dial beside FT8's
 // (station_plan(), station_channel.h). Main loop.
 StationPlan porta_p4_station_plan(void);
+// The same plan as the list of channels the radio's source places (station_rx_channels()); returns how many.
+// Main loop.
+int porta_p4_rx_plan(RxChannel *out, int max);
 // FT4's dial minus the radio's while FT4 is heard beside FT8, in Hz; 0 otherwise, FT4 alone included (its dial
 // is the radio's). Main loop.
 int32_t porta_p4_station_ft4_dial_offset_hz(void);

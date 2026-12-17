@@ -147,23 +147,20 @@ static StaticStreamBuffer_t s_ring_struct;
 static StreamBufferHandle_t s_ring;
 static EXT_RAM_BSS_ATTR float s_frames[2 * kFramesPerPacket];        // the HL2 task's packet, as floats
 static EXT_RAM_BSS_ATTR float s_zero_frames[2 * kFramesPerPacket];   // a lost packet
-// One front end per channel on the one stream: FT8's, or the station's alone, and FT4's beside it
-// (hl2_rx_frontend.h; docs/architecture/hl2.md, Receive).
-static EXT_RAM_BSS_ATTR iq_frontend_t s_frontend;
-static EXT_RAM_BSS_ATTR iq_frontend_t s_frontend_ft4;
+// One front end per channel placed on the one stream (hl2_rx_frontend.h; docs/architecture/hl2.md, Receive).
+static EXT_RAM_BSS_ATTR iq_frontend_t s_frontends[RX_MAX_CHANNELS];
 static EXT_RAM_BSS_ATTR float s_read_frames[2 * 8 * kFramesPerPacket];  // the reader's chunk
 static std::atomic<bool> s_streaming{false};   // samples are arriving; the reader may run
 static std::atomic<uint32_t> s_stream_gen{0};  // bumped at each stream start, so the reader resets the front end
 static uint32_t s_reader_gen = 0;              // ingest task only
-// The channels the pipeline's run asks for (hl2_audio_set_channels()): FT4's dial minus FT8's while FT4 is heard
-// beside it, and the NCO's place against the dial that goes with it, which the HL2 task tunes to.
-constexpr int32_t kNoFt4Beside = INT32_MIN;
-static std::atomic<int32_t> s_ft4_offset_hz{kNoFt4Beside};
+// The placement the pipeline's run asks for (hl2_audio_set_placement()): each channel's centre from the NCO, and
+// the NCO's place against the dial that goes with them, which the HL2 task tunes to.
+static std::atomic<int32_t> s_center_hz[RX_MAX_CHANNELS];
+static std::atomic<int> s_placed{0};
 static std::atomic<int32_t> s_nco_shift_hz{0};
 static std::atomic<uint32_t> s_channels_request{0};  // bumped by each run
 static uint32_t s_reader_request = UINT32_MAX;       // ingest task only: the request the front ends are set up for
-static bool s_ft8_ready = false;
-static bool s_ft4_ready = false;
+static int s_ready = 0;                              // ingest task only: front ends set up, the first that many
 static std::atomic<uint32_t> s_frontend_us{0};
 static std::atomic<uint32_t> s_ring_drops{0};  // packets with no room in the ring
 static std::atomic<uint32_t> s_dial_hz{0};     // the station's dial: the receiver's NCO
@@ -699,62 +696,68 @@ uint32_t hl2_audio_take_frontend_us(void* /*ctx*/)
     return s_frontend_us.exchange(0, std::memory_order_relaxed);
 }
 
-void hl2_audio_set_channels(int n_channels, int32_t ft4_dial_offset_hz)
+void hl2_audio_set_placement(const RxPlacement* placement)
 {
-    const bool beside = n_channels > 1 && hl2_iq_channel_refusal(ft4_dial_offset_hz) == nullptr;
-    s_ft4_offset_hz.store(beside ? ft4_dial_offset_hz : kNoFt4Beside);
-    s_nco_shift_hz.store(beside ? hl2_iq_nco_shift_hz(ft4_dial_offset_hz) : 0);
+    const int n = placement && placement->n <= RX_MAX_CHANNELS ? placement->n : 0;
+    for (int c = 0; c < n; ++c) {
+        s_center_hz[c].store(placement->placed[c].center_hz);
+    }
+    s_placed.store(n);
+    // One receiver: every channel is on the stream the first is on.
+    s_nco_shift_hz.store(n > 0 ? static_cast<int32_t>(placement->placed[0].stream_hz - placement->radio_dial_hz) : 0);
     s_channels_request.fetch_add(1);
 }
 
-// Sets the front ends up for the channels the run asked for, if they are not already, and empties them for a new
-// stream. Both are set up together, so they decimate in step and each read gives each channel the same count.
+// Sets the front ends up for the channels the run placed, if they are not already, and empties them for a new
+// stream. All are set up together, so they decimate in step and each read gives each channel the same count.
 // Ingest task.
 static void ensure_frontends(void)
 {
     const uint32_t gen = s_stream_gen.load();
     const uint32_t request = s_channels_request.load();
     if (request != s_reader_request) {
-        const int32_t ft4_offset = s_ft4_offset_hz.load();
+        const int placed = s_placed.load();
         const int32_t shift = s_nco_shift_hz.load();
-        iq_frontend_config_t config = kHl2RxFrontendConfig;
-        config.center_hz = hl2_iq_channel_center_hz(0, shift);
-        s_ft8_ready = iq_frontend_init(&s_frontend, &config) == IQ_FRONTEND_OK;
-        s_ft4_ready = false;
-        if (ft4_offset != kNoFt4Beside) {
-            config.center_hz = hl2_iq_channel_center_hz(ft4_offset, shift);
-            s_ft4_ready = iq_frontend_init(&s_frontend_ft4, &config) == IQ_FRONTEND_OK;
-            ESP_LOGI(TAG, "front ends %.0f Hz (the dial's) and %.0f Hz (FT4's) from the NCO, the NCO %+ld Hz from the dial: %s",
-                     hl2_iq_channel_center_hz(0, shift), config.center_hz, (long)shift,
-                     s_ft8_ready && s_ft4_ready ? "ok" : "init failed");
+        s_ready = 0;
+        for (int c = 0; c < placed; ++c) {
+            iq_frontend_config_t config = kHl2RxFrontendConfig;
+            config.center_hz = static_cast<double>(s_center_hz[c].load());
+            if (iq_frontend_init(&s_frontends[c], &config) != IQ_FRONTEND_OK) {
+                break;
+            }
+            s_ready = c + 1;
         }
-        if (!s_ft8_ready) {
+        if (placed == 2) {
+            ESP_LOGI(TAG, "front ends %ld Hz and %ld Hz from the NCO, the NCO %+ld Hz from the dial: %s",
+                     (long)s_center_hz[0].load(), (long)s_center_hz[1].load(), (long)shift,
+                     s_ready == placed ? "ok" : "init failed");
+        }
+        if (s_ready == 0) {
             ESP_LOGE(TAG, "I/Q front end init failed: the HL2 cannot be decoded");
             debug_log_line("HL2 I/Q front end init failed; no HL2 decode");
         }
     } else if (gen != s_reader_gen) {
-        iq_frontend_reset(&s_frontend);  // a new stream: no filter history from the last one
-        if (s_ft4_ready) {
-            iq_frontend_reset(&s_frontend_ft4);
+        for (int c = 0; c < s_ready; ++c) {
+            iq_frontend_reset(&s_frontends[c]);  // a new stream: no filter history from the last one
         }
     }
     s_reader_request = request;
     s_reader_gen = gen;
 }
 
-// One receiver, one or two channels: the dial's, and FT4's beside FT8 from the same I/Q.
+// One receiver, every channel placed on it from the same I/Q.
 int hl2_audio_read_ft8_samples(void* /*ctx*/, float* const* outs, int n_channels, int max_samples)
 {
-    if (!s_ring || !outs || n_channels < 1 || n_channels > 2 || max_samples <= 0) {
+    if (!s_ring || !outs || n_channels < 1 || n_channels > RX_MAX_CHANNELS || max_samples <= 0) {
         return 0;
     }
     float* out = outs[0];
     ensure_frontends();
-    if (!s_ft8_ready) {
+    if (s_ready == 0) {
         return 0;
     }
     size_t frames = sizeof s_read_frames / kFrameBytes;
-    while (frames > 1 && iq_frontend_output_capacity(&s_frontend, frames) > static_cast<size_t>(max_samples)) {
+    while (frames > 1 && iq_frontend_output_capacity(&s_frontends[0], frames) > static_cast<size_t>(max_samples)) {
         frames /= 2;
     }
     const size_t got = xStreamBufferReceive(s_ring, s_read_frames, frames * kFrameBytes, pdMS_TO_TICKS(200));
@@ -762,22 +765,23 @@ int hl2_audio_read_ft8_samples(void* /*ctx*/, float* const* outs, int n_channels
         return 0;
     }
     const int64_t t0 = esp_timer_get_time();
-    int n = iq_frontend_process(&s_frontend, s_read_frames, got / kFrameBytes, out,
+    int n = iq_frontend_process(&s_frontends[0], s_read_frames, got / kFrameBytes, out,
                                 static_cast<size_t>(max_samples));
-    if (n_channels > 1) {
-        const int n4 = s_ft4_ready ? iq_frontend_process(&s_frontend_ft4, s_read_frames, got / kFrameBytes, outs[1],
-                                                         static_cast<size_t>(max_samples))
-                                   : 0;
-        if (!s_ft4_ready && n > 0) {
-            memset(outs[1], 0, static_cast<size_t>(n) * sizeof(float));  // silence, in step with the dial's channel
-        } else if (n4 != n) {
+    for (int c = 1; c < n_channels; ++c) {
+        const bool ready = c < s_ready;
+        const int nc = ready ? iq_frontend_process(&s_frontends[c], s_read_frames, got / kFrameBytes, outs[c],
+                                                   static_cast<size_t>(max_samples))
+                             : 0;
+        if (!ready && n > 0) {
+            memset(outs[c], 0, static_cast<size_t>(n) * sizeof(float));  // silence, in step with the first channel
+        } else if (nc != n) {
             // Set up together, they decimate in step; a mismatch would slide one channel against the other.
             static bool logged = false;
             if (!logged) {
                 logged = true;
-                ESP_LOGE(TAG, "FT4 channel gave %d samples to the dial's %d", n4, n);
+                ESP_LOGE(TAG, "channel %d gave %d samples to the first's %d", c, nc, n);
             }
-            if (n4 < n) n = n4;
+            if (nc < n) n = nc;
         }
     }
     s_frontend_us.fetch_add(static_cast<uint32_t>(esp_timer_get_time() - t0), std::memory_order_relaxed);

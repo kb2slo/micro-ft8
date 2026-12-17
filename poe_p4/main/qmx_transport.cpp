@@ -152,19 +152,20 @@ static constexpr int kUacStartMaxAttempts = 8;
 // calls qmx_audio_read_ft8_samples(); initialised on the UAC task before a stream is published.
 static constexpr double kIqChannelHz = kQmxIqFt8CenterHz;
 static iq_frontend_t s_iq_frontend;
-// The second channel, FT4 beside FT8 (docs/architecture/decode.md, FT4): PSRAM, since internal RAM is the
-// budget (memory.md), as the HL2's front end is. Set up by the reader, the ingest task, afresh for every
-// pipeline run that asks for it (qmx_audio_set_ft4_dial_offset_hz()) and for every stream, and the FT8
-// instance reset with it, so both decimate in step and every read gives each channel the same count.
-// Not merely when the offset changes: a run of FT8 alone between two FT4 runs leaves FT4's filters stale
-// and FT8's decimator wherever the reads left it.
-static EXT_RAM_BSS_ATTR iq_frontend_t s_iq_frontend_ft4;
-static std::atomic<int32_t> s_ft4_dial_offset_hz{0};
-static std::atomic<uint32_t> s_ft4_request{0};  // bumped by each run that asks for FT4
+// The channels past the first, such as FT4 beside FT8 (docs/architecture/decode.md, FT4): PSRAM, since
+// internal RAM is the budget (memory.md), as the HL2's front ends are. Set up by the reader, the ingest task,
+// afresh for every pipeline run that places more than one channel (qmx_audio_set_placement()) and for every
+// stream, and the first channel's instance reset with them, so all decimate in step and every read gives each
+// channel the same count. Not merely when a centre changes: a run of one channel between two runs of two
+// leaves the second's filters stale and the first's decimator wherever the reads left it.
+static EXT_RAM_BSS_ATTR iq_frontend_t s_iq_frontend_more[RX_MAX_CHANNELS - 1];
+static std::atomic<int32_t> s_more_center_hz[RX_MAX_CHANNELS - 1];  // each one's centre in the I/Q
+static std::atomic<int> s_more_placed{0};         // how many of them the placement holds
+static std::atomic<uint32_t> s_more_request{0};   // bumped by each run that places more than one channel
 static std::atomic<uint32_t> s_stream_gen{0};  // bumped at each stream publish
-static uint32_t s_ft4_gen = 0;                 // ingest task only: the stream and request FT4 was set up for
-static uint32_t s_ft4_request_applied = 0;
-static bool s_ft4_ready = false;
+static uint32_t s_more_gen = 0;                // ingest task only: the stream and request they were set up for
+static uint32_t s_more_request_applied = 0;
+static bool s_more_ready = false;
 static float s_iq_frames[2 * (UAC_READ_BUFFER_SIZE / 6)];  // one read's frames, I then Q, ±1
 static std::atomic<uint32_t> s_frontend_us;  // the front end's time, for BDRY's fe
 static DMA_ATTR uint8_t s_usb_buffer[UAC_READ_BUFFER_SIZE];
@@ -794,39 +795,51 @@ bool qmx_audio_ready(void) {
     return s_uac_handle != nullptr;
 }
 
-void qmx_audio_set_ft4_dial_offset_hz(int32_t dial_offset_hz) {
-    s_ft4_dial_offset_hz.store(dial_offset_hz);
-    s_ft4_request.fetch_add(1);
+void qmx_audio_set_placement(const RxPlacement *placement) {
+    // The first channel is the dial's (qmx_rx_place()), which is where its front end already sits.
+    const int more = placement && placement->n > 1 ? placement->n - 1 : 0;
+    for (int c = 0; c < more && c < RX_MAX_CHANNELS - 1; ++c) {
+        s_more_center_hz[c].store(placement->placed[c + 1].center_hz);
+    }
+    s_more_placed.store(more);
+    if (more > 0) {
+        s_more_request.fetch_add(1);
+    }
 }
 
-// Sets the FT4 channel's front end up for the stream and offset now current, if it is not already, and
-// resets FT8's with it. Ingest task.
-static bool ensure_ft4_frontend(void) {
+// Sets the front ends of the channels past the first up for the stream and placement now current, if they
+// are not already, and resets the first's with them. Ingest task.
+static bool ensure_more_frontends(int more) {
     const uint32_t gen = s_stream_gen.load();
-    const uint32_t request = s_ft4_request.load();
-    const int32_t offset = s_ft4_dial_offset_hz.load();
-    if (s_ft4_ready && gen == s_ft4_gen && request == s_ft4_request_applied) {
+    const uint32_t request = s_more_request.load();
+    if (s_more_ready && gen == s_more_gen && request == s_more_request_applied) {
         return true;
     }
-    const iq_frontend_config_t config = {
-        .input_rate_hz = kUacSampleRate,
-        .output_rate_hz = 6000,
-        .center_hz = qmx_iq_channel_center_hz(offset),
-        .if_trim_hz = 0.0,
-        .swap_iq = false,
-        .negate_q = false,
-    };
-    s_ft4_ready = iq_frontend_init(&s_iq_frontend_ft4, &config) == IQ_FRONTEND_OK;
+    if (more > s_more_placed.load()) {
+        return false;  // a read for more channels than were placed: the first alone
+    }
+    s_more_ready = true;
+    for (int c = 0; c < more && s_more_ready; ++c) {
+        const iq_frontend_config_t config = {
+            .input_rate_hz = kUacSampleRate,
+            .output_rate_hz = 6000,
+            .center_hz = (double)s_more_center_hz[c].load(),
+            .if_trim_hz = 0.0,
+            .swap_iq = false,
+            .negate_q = false,
+        };
+        s_more_ready = iq_frontend_init(&s_iq_frontend_more[c], &config) == IQ_FRONTEND_OK;
+        ESP_LOGI(TAG, "channel %d front end at %.0f Hz above the LO: %s", c + 1, config.center_hz,
+                 s_more_ready ? "ok" : "init failed");
+    }
     iq_frontend_reset(&s_iq_frontend);
-    s_ft4_gen = gen;
-    s_ft4_request_applied = request;
-    ESP_LOGI(TAG, "FT4 channel front end at %.0f Hz above the LO: %s", config.center_hz,
-             s_ft4_ready ? "ok" : "init failed");
-    return s_ft4_ready;
+    s_more_gen = gen;
+    s_more_request_applied = request;
+    return s_more_ready;
 }
 
 // The 24-bit stereo frames in s_usb_buffer as I/Q, through each channel's front end into out[] at 6 kHz:
-// FT8 first, then FT4 if asked for.
+// the dial's first, then the others placed.
 static int read_iq_samples(int frames, float *const *out, int n_channels, int max_samples) {
     static_assert(kUacBitResolution == 24 && kUacChannels == 2, "the I/Q path reads 24-bit stereo");
     if (frames <= 0 || frames > (int)(sizeof(s_iq_frames) / sizeof(s_iq_frames[0]) / 2)) {
@@ -841,21 +854,21 @@ static int read_iq_samples(int frames, float *const *out, int n_channels, int ma
         }
         s_iq_frames[i] = (float)v / 8388608.0f;
     }
-    if (n_channels > 1 && !ensure_ft4_frontend()) {
+    if (n_channels > RX_MAX_CHANNELS || (n_channels > 1 && !ensure_more_frontends(n_channels - 1))) {
         n_channels = 1;
     }
     int n = iq_frontend_process(&s_iq_frontend, s_iq_frames, (size_t)frames, out[0], (size_t)max_samples);
-    if (n_channels > 1) {
-        const int n4 = iq_frontend_process(&s_iq_frontend_ft4, s_iq_frames, (size_t)frames, out[1],
+    for (int c = 1; c < n_channels; ++c) {
+        const int nc = iq_frontend_process(&s_iq_frontend_more[c - 1], s_iq_frames, (size_t)frames, out[c],
                                            (size_t)max_samples);
-        if (n4 != n) {
+        if (nc != n) {
             // Reset together, they decimate in step; a mismatch would slide one channel against the other.
             static bool logged = false;
             if (!logged) {
                 logged = true;
-                ESP_LOGE(TAG, "FT4 channel gave %d samples to FT8's %d", n4, n);
+                ESP_LOGE(TAG, "channel %d gave %d samples to the dial's %d", c, nc, n);
             }
-            if (n4 < n) n = n4;
+            if (nc < n) n = nc;
         }
     }
     s_frontend_us.fetch_add((uint32_t)(esp_timer_get_time() - t0), std::memory_order_relaxed);

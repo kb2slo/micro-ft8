@@ -270,6 +270,23 @@ static void test_station_plan() {
     check(p.radio_dial_hz == 7047500u, "FT4 alone on 40 m: the dial at 7.0475");
     p = station_plan(0, 6000, kListenFt4, true);
     check(p.radio_dial_hz == 0, "no dial set: none");
+
+    // The plan as the list a radio places (station_rx_channels()).
+    RxChannel list[2];
+    check(station_rx_channels(station_plan(14074000u, 6000, kListenFt8, true), list, 2) == 1 &&
+              list[0] == (RxChannel{14074000u, RxMode::FT8}),
+          "FT8 alone is one channel, FT8 at its dial");
+    check(station_rx_channels(station_plan(14074000u, 6000, kListenFt4, true), list, 2) == 1 &&
+              list[0] == (RxChannel{14080000u, RxMode::FT4}),
+          "FT4 alone is one channel, FT4 at its dial");
+    check(station_rx_channels(station_plan(7074000u, -26500, kListenBoth, true), list, 2) == 2 &&
+              list[0] == (RxChannel{7074000u, RxMode::FT8}) && list[1] == (RxChannel{7047500u, RxMode::FT4}),
+          "both are two, FT8 first, each at its own dial");
+    check(station_rx_channels(station_plan(21074000u, 66000, kListenBoth, false), list, 2) == 1 &&
+              list[0].mode == RxMode::FT8,
+          "both where they do not fit is FT8 alone");
+    check(station_rx_channels(station_plan(0, 6000, kListenBoth, true), list, 2) == 0, "no dial, no channel");
+    check(station_rx_channels(station_plan(14074000u, 6000, kListenBoth, true), list, 1) == 1, "never more than asked for");
 }
 
 static void test_station_channels() {
