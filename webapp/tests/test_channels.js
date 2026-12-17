@@ -140,17 +140,11 @@ assert.strictEqual(ctx.rxBandTap(two, 80).adds, null);
 assert.strictEqual(ctx.rxBandTap(two, 30).value, '30', 'with both receivers in use, a tap on another band switches to it');
 assert.strictEqual(ctx.rxBandTap(two, 30).adds.name, '30m');
 assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).value, '20', 'and a tap with none turns one on');
-// Transmit beside another band: the radio's low-pass is the highest band's, so a band listened to with a higher
-// low-pass stops transmit on the operating band, and one that shares it or sits below does not.
+// Transmit beside another band: the main board moves the radio's low-pass for a transmission, so the station goes
+// on transmitting on the operating band whichever band it adds.
 const band = (n) => ctx.BANDS.filter((b) => b.n === n)[0];
 const opOn = (n, rx) => Object.assign({}, two, { band_sel: String(band(n).i), rx_bands: rx });
-assert.strictEqual(ctx.rxBandBlocksTx(opOn(40, '80')), null, '40 m transmits beside 80 m');
-assert.strictEqual(ctx.rxBandBlocksTx(opOn(80, '40')).name, '40m', '80 m does not beside 40 m');
-assert.strictEqual(ctx.rxBandBlocksTx(opOn(30, '20')), null, '30 m and 20 m share a low-pass');
-assert.strictEqual(ctx.rxBandBlocksTx(opOn(20, '30')), null);
-assert.strictEqual(ctx.rxBandBlocksTx(opOn(40, ''), band(20)).name, '20m', 'a band about to be turned on counts');
-assert.strictEqual(ctx.rxBandBlocksTx(Object.assign(opOn(80, '40'), { radio: '2' })), null, 'a QMX has no such band');
-assert(/cannot transmit on 80m while it listens to 40m/.test(ctx.rxBandAddText(opOn(80, ''), band(40))), ctx.rxBandAddText(opOn(80, ''), band(40)));
+assert(/goes on transmitting on 80m and only listens to 40m/.test(ctx.rxBandAddText(opOn(80, ''), band(40))), ctx.rxBandAddText(opOn(80, ''), band(40)));
 assert(/goes on transmitting on 40m and only listens to 80m/.test(ctx.rxBandAddText(opOn(40, ''), band(80))));
 assert.strictEqual(ctx.rxBandOnlyHeard(two, 3573.0).name, '80m', 'a decode on the other band is only heard');
 assert.strictEqual(ctx.rxBandOnlyHeard(two, 7074.0), null, 'one on the operating band is not');

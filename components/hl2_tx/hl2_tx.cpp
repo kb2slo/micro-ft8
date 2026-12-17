@@ -190,6 +190,8 @@ const char* hl2_tx_fault_name(Hl2TxFault fault)
             return "the HL2 is too hot, or has not reported its temperature";
         case Hl2TxFault::Inhibited:
             return "the HL2's TX inhibit input is on";
+        case Hl2TxFault::Filter:
+            return "its low-pass was not in line in time";
         case Hl2TxFault::Gap:
             return "transmit samples fell behind";
         case Hl2TxFault::FifoDry:
@@ -252,7 +254,7 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     return Hl2TxFault::None;
 }
 
-bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq)
+bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int16_t* iq, bool filter_in_line)
 {
     switch (tx->state) {
         case Hl2TxState::Idle:
@@ -268,6 +270,10 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
             if (now_us > tone_sent_at_us + kHl2TxMaxLateMs * kUsPerMs) {
                 tx->report.start_late_us = static_cast<int32_t>(now_us - tone_sent_at_us);
                 end(tx, Hl2TxFault::Gap);
+                return false;
+            }
+            if (!filter_in_line) {
+                end(tx, Hl2TxFault::Filter);
                 return false;
             }
             const Hl2TxFault refused = radio_refuses(telemetry);
