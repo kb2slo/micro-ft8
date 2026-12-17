@@ -79,6 +79,7 @@ static uint32_t s_known_hl2 = 0;  // the HL2's address once found this boot, net
 // What the transport knows of the HL2, for the app's radio chip and slot bar (hl2_transport_state_name()).
 enum class Hl2State : int { Off, NoLink, Silent, Busy, Found, Streaming, Lost };
 static std::atomic<int> s_state{static_cast<int>(Hl2State::Off)};
+static std::atomic<uint16_t> s_temperature_code{0};  // the stream's last temperature reading; 0 with none
 static std::atomic<int64_t> s_overload_until_us{0};  // the ADC clipped with the LNA at its floor until then
 
 // Ethernet could not start: a half-started EMAC is not installed twice, so the HL2 stays off until the P4
@@ -552,6 +553,11 @@ static void stream(int sock, const sockaddr_in& hl2)
                 hl2_filter_seq_status(&fseq, s);
             }
             hl2_apply_status(s, &tel);
+            // For the radio bar. Not a reading over 100 C: just after it is keyed this unit's word has read 250 C
+            // with nothing wrong (hl2_tx.h), and the last believable one stays until the next.
+            if ((tel.seen & 0x02) && hl2_temperature_c(tel.temperature_code) < 100.0f) {
+                s_temperature_code.store(tel.temperature_code, std::memory_order_relaxed);
+            }
             if (!s.command_response && s.address == 0 && !hears_itself) {
                 ++window_status0;
                 if (tel.adc_clipped) {
@@ -677,6 +683,7 @@ static void stream(int sock, const sockaddr_in& hl2)
     send_to(sock, hl2, stop, sizeof stop);
     log_status(seq, packets, clipped, tel);
     s_overload_until_us = 0;
+    s_temperature_code = 0;
     if (replaced) {
         // Still the chosen radio: straight back to discovery, which finds it and starts the stream now wanted.
         ESP_LOGI(TAG, "stream stopped after %lu packets: the placement wants %d receiver(s)", (unsigned long)packets,
@@ -811,6 +818,12 @@ const char* hl2_transport_state_name(void)
             return "lost";
     }
     return "off";
+}
+
+float hl2_transport_temperature_c(void)
+{
+    const uint16_t code = s_temperature_code.load(std::memory_order_relaxed);
+    return code ? hl2_temperature_c(code) : 0.0f;
 }
 
 bool hl2_transport_overloaded(void)

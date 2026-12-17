@@ -24,6 +24,7 @@
 #include "flash_table_update.h"
 #include "hl2_radio.h"
 #include "hl2_transport.h"
+#include "hl2_tx.h"
 #include "porta.h"
 #include "porta_out_queue.h"
 #include "porta_proto.h"
@@ -959,6 +960,16 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
         char cap[64];
         snprintf(cap, sizeof(cap), "hl2_tx_max_mw=%d\nhl2_tx_low_mw=%d\n", kHl2TxMaxMilliwatts, hl2_radio_tx_low_mw());
         text += cap;
+    }
+    // How warm the HL2 is, for the radio bar, while its stream reports it, and in a build that transmits the
+    // temperature over which it will not (hl2_tx.h): whole degrees, the reading rounded.
+    if (const float temp_c = hl2_transport_temperature_c(); temp_c > 0.0f) {
+        char temp[48];
+        int n = snprintf(temp, sizeof(temp), "hl2_temp_c=%d\n", (int)lroundf(temp_c));
+        if (kHl2TransmitBuilt) {
+            snprintf(temp + n, sizeof(temp) - n, "hl2_temp_max_c=%d\n", (int)kHl2TxMaxTemperatureC);
+        }
+        text += temp;
     }
 
     // The HL2's gateware, as its discovery reply gave it, while it is the radio (docs/architecture/hl2.md, Gateware).
