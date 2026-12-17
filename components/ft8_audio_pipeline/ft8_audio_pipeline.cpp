@@ -193,7 +193,8 @@ static void decode_task(void*)
 // Below the capture task's priority on the same core (main.cpp pins that to core 1 at 4), so a block
 // is processed as it arrives while a decode runs; the stack decode_slot() had on the capture task.
 static constexpr UBaseType_t kDecodePriority = 3;
-static constexpr uint32_t kDecodeStack = 8192;
+// 8,192 left 1,036 bytes free at the deepest decode seen, on two channels and on four (2026-12-16).
+static constexpr uint32_t kDecodeStack = 12288;
 
 static bool decode_task_start(const char* tag)
 {
