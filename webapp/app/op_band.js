@@ -52,9 +52,19 @@ function bandChannels(cfg, idx) {
   return [{ mode: 'FT8', khz: ft8, dial_hz: Math.round(ft8 * 1000), on: !!(mask & LISTEN_FT8) },
           { mode: 'FT4', khz: ft4, dial_hz: Math.round(ft4 * 1000), on: !!(mask & LISTEN_FT4) }];
 }
-function operatingBandIdx(cfg) {
+// The band the radio's dial is on, Station's band_sel; -1 before the config is read.
+function radioBandIdx(cfg) {
   var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
   return BANDS[idx] ? idx : -1;
+}
+// The operating band: the one the drawer, the CQ row and Tune are on. It is the radio's band, but on an HL2 it is
+// the CQ band, Station's cq_band, any band the station listens to (webapp.md, Band and frequency; station.h,
+// station_cq_band()): choosing another band already listened to changes this and nothing the radio receives.
+function operatingBandIdx(cfg) {
+  var cur = radioBandIdx(cfg);
+  var cq = parseInt(cfg.cq_band, 10);
+  if (cur < 0 || !rxBandsOffered(cfg) || !BANDS[cq] || cq === cur) return cur;
+  return rxBandsBesideRadio(cfg).indexOf(BANDS[cq]) >= 0 ? cq : cur;
 }
 // The operating band's channels listened to now.
 function listenedChannels(cfg) {
@@ -87,13 +97,47 @@ function listenChipTap(cfg, idx, mode) {
 // tap that would be refused, by making a tap on a second band a switch to it.
 var HL2_RECEIVERS = 2;
 function rxBandsOffered(cfg) { return String(cfg.radio) === '6'; }
-// The bands of rx_bands other than the operating one, as BANDS entries in band order.
-function rxBandsListened(cfg) {
-  if (!rxBandsOffered(cfg)) return [];
+// A band list of Station's ("80 30", rx_bands or rx_only_bands) as a set by metres.
+function bandListSet(text) {
   var want = {};
-  String(cfg.rx_bands || '').split(/[ ,]+/).forEach(function (t) { if (t) want[t.replace(/m$/i, '')] = true; });
-  var cur = operatingBandIdx(cfg);
+  String(text || '').split(/[ ,]+/).forEach(function (t) { if (t) want[t.replace(/m$/i, '')] = true; });
+  return want;
+}
+// The bands of rx_bands other than the radio's own, as BANDS entries in band order: what the main board listens
+// to beside band_sel.
+function rxBandsBesideRadio(cfg) {
+  if (!rxBandsOffered(cfg)) return [];
+  var want = bandListSet(cfg.rx_bands);
+  var cur = radioBandIdx(cfg);
   return BANDS.filter(function (b) { return b.i !== cur && want[String(b.n)]; });
+}
+// Every band the station listens to but the operating one, in band order: the drawer's other bands.
+function rxBandsListened(cfg) {
+  var cur = operatingBandIdx(cfg);
+  var radio = BANDS[radioBandIdx(cfg)];
+  var all = rxBandsBesideRadio(cfg).concat(radio && rxBandsOffered(cfg) ? [radio] : []);
+  return all.filter(function (b) { return b.i !== cur; }).sort(function (a, b) { return a.i - b.i; });
+}
+// Whether the station never keys on band idx (Station's rx_only_bands).
+function bandRxOnly(cfg, idx) {
+  return !!BANDS[idx] && !!bandListSet(cfg.rx_only_bands)[String(BANDS[idx].n)];
+}
+// The rx_only_bands to write for band `n` (its metres) set receive only or not.
+function rxOnlyValue(cfg, n, on) {
+  var want = bandListSet(cfg.rx_only_bands);
+  return BANDS.filter(function (b) { return b.n === n ? on : want[String(b.n)]; }).map(function (b) { return b.n; }).join(' ');
+}
+// The config lines that make band idx the operating band, in the order they are applied. One already listened to
+// becomes the CQ band and nothing else changes; any other replaces the operating band, and the other bands stay.
+function operatingBandLines(cfg, idx) {
+  var cur = radioBandIdx(cfg);
+  if (!rxBandsOffered(cfg)) return 'band_sel=' + idx;
+  var beside = rxBandsBesideRadio(cfg);
+  if (idx === cur || beside.indexOf(BANDS[idx]) >= 0) return 'cq_band=' + idx;
+  var cq = operatingBandIdx(cfg);
+  if (cq === cur) return 'band_sel=' + idx;
+  var next = beside.filter(function (b) { return b.i !== cq; }).concat([BANDS[idx]]).sort(function (a, b) { return a.i - b.i; });
+  return 'rx_bands=' + next.map(function (b) { return b.n; }).join(' ') + '\ncq_band=' + idx;
 }
 // The drawer's chips: every band Operate offers but the operating one, each { band, on, modes }; modes is what that
 // band listens to, from its own listen<N>, as the main board plans it. A band listened to that Operate does not
@@ -106,11 +150,13 @@ function rxBandChips(cfg) {
   var offered = dockBands(cfg);
   return BANDS.filter(function (b) { return b.i !== cur && (offered.indexOf(b) >= 0 || on.indexOf(b) >= 0); }).map(function (b) {
     var modes = bandChannels(cfg, b.i).filter(function (c) { return c.on; }).map(function (c) { return c.mode; });
-    return { band: b, on: on.indexOf(b) >= 0, modes: modes.join(' + ') };
+    return { band: b, on: on.indexOf(b) >= 0, modes: modes.join(' + '), rxOnly: bandRxOnly(cfg, b.i) };
   });
 }
-// A tap on band `n`'s chip: { value, adds }. value is the rx_bands to write; adds the band turned on, or null when the
-// tap turns one off. With every receiver in use a tap on another band switches to it.
+// A tap on band `n`'s chip: { lines, adds }. lines is the config to write, in order; adds the band turned on, or
+// null when the tap turns one off. With every receiver in use a tap on another band switches to it. The other
+// bands are every band listened to but the operating one, and one of them may be the radio's own (band_sel) while
+// the CQ band is another: dropping or replacing that one moves the radio's band, the CQ band staying where it is.
 function rxBandTap(cfg, n) {
   var on = rxBandsListened(cfg);
   var band = BANDS.filter(function (b) { return b.n === n; })[0];
@@ -118,7 +164,24 @@ function rxBandTap(cfg, n) {
   var next = was ? on.filter(function (b) { return b !== band; })
     : (on.length >= HL2_RECEIVERS - 1 ? [] : on).concat([band]);
   next.sort(function (a, b) { return a.i - b.i; });
-  return { value: next.map(function (b) { return b.n; }).join(' '), adds: was ? null : band };
+  var names = function (list) { return list.map(function (b) { return b.n; }).join(' '); };
+  var radio = radioBandIdx(cfg);
+  var cq = operatingBandIdx(cfg);
+  var lines;
+  if (cq === radio) {
+    lines = 'rx_bands=' + names(next);
+  } else if (next.some(function (b) { return b.i === radio; })) {
+    // The radio's band stays: rx_bands is every other band kept, with the CQ band.
+    lines = 'rx_bands=' + names(next.filter(function (b) { return b.i !== radio; }).concat([BANDS[cq]])
+      .sort(function (a, b) { return a.i - b.i; }));
+  } else if (next.length) {
+    // The radio's band goes and another comes: the first of them takes the radio's place.
+    lines = 'band_sel=' + next[0].i + '\nrx_bands=' + names(next.slice(1).concat([BANDS[cq]]).sort(function (a, b) { return a.i - b.i; }));
+  } else {
+    // The radio's band goes and none comes: the CQ band is the radio's band from here.
+    lines = 'band_sel=' + cq + '\nrx_bands=';
+  }
+  return { lines: lines, adds: was ? null : band };
 }
 // What turning band `adds` on does to transmit, for the question asked first.
 function rxBandAddText(cfg, adds) {
@@ -164,7 +227,9 @@ function radioBarSplit(main, bandName, cfg) {
 function vfoLine(cfg, rs) {
   var hz = rs ? (rs.hz || rs.want) : 0;
   if (!(hz > 0)) return null;
-  var notes = listenedChannels(cfg).filter(function (c) { return Math.abs(c.dial_hz - hz) >= 50; })
+  // Only the channels on the radio's own band: on an HL2 the CQ band may be another receiver's.
+  var notes = (operatingBandIdx(cfg) === radioBandIdx(cfg) ? listenedChannels(cfg) : [])
+    .filter(function (c) { return Math.abs(c.dial_hz - hz) >= 50; })
     .map(function (c) {
       var d = (c.dial_hz - hz) / 1000;
       return c.mode + ' is heard ' + (Math.round(Math.abs(d) * 10) / 10) + ' kHz ' + (d > 0 ? 'above' : 'below') + ' it';
@@ -202,7 +267,7 @@ function buildDockBandGrid(cfg) {
   var active = dockBands(cfg);
   var grid = document.getElementById('opBandGrid');
   grid.style.gridTemplateColumns = 'repeat(' + Math.min(active.length, 7) + ', 1fr)';
-  var cur = String(cfg.band_sel !== undefined && cfg.band_sel !== null ? cfg.band_sel : '');
+  var cur = String(operatingBandIdx(cfg) >= 0 ? operatingBandIdx(cfg) : '');
   grid.innerHTML = '';
   active.forEach(function (b) {
     var btn = document.createElement('button');
@@ -219,7 +284,7 @@ function buildDockBandGrid(cfg) {
 // buildDockBandGrid() so a band changed elsewhere (MENU, another browser
 // tab) shows up here without disturbing a tap in progress.
 function syncDockBandGrid(cfg) {
-  var cur = String(cfg.band_sel !== undefined && cfg.band_sel !== null ? cfg.band_sel : '');
+  var cur = String(operatingBandIdx(cfg) >= 0 ? operatingBandIdx(cfg) : '');
   document.querySelectorAll('#opBandGrid .bandbtn').forEach(function (btn) {
     btn.classList.toggle('on', btn.dataset.i === cur);
   });
@@ -276,17 +341,47 @@ function renderRxBandChips(cfg) {
     var b = document.createElement('b');
     b.textContent = c.band.name;
     var f = document.createElement('span');
-    f.textContent = c.modes;
+    f.textContent = c.modes + (c.on ? (c.rxOnly ? ' \u00b7 RX' : ' \u00b7 RX/TX') : '');
     btn.appendChild(b);
     btn.appendChild(f);
     box.appendChild(btn);
   });
+  // Each other band listened to is RX/TX or RX: a pair of buttons a band, the one in force pressed.
+  var states = document.getElementById('opRxBandStates');
+  states.innerHTML = '';
+  chips.filter(function (c) { return c.on; }).forEach(function (c) {
+    var row = document.createElement('div');
+    row.className = 'rxstate';
+    row.dataset.n = c.band.n;
+    var name = document.createElement('span');
+    name.textContent = c.band.name;
+    row.appendChild(name);
+    [['RX/TX', false], ['RX', true]].forEach(function (s) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rxstatebtn' + (c.rxOnly === s[1] ? ' on' : '');
+      btn.setAttribute('aria-pressed', c.rxOnly === s[1] ? 'true' : 'false');
+      btn.dataset.rxonly = s[1] ? '1' : '0';
+      btn.disabled = !writesEnabled;
+      btn.textContent = s[0];
+      row.appendChild(btn);
+    });
+    states.appendChild(row);
+  });
+  document.getElementById('opBandGridLbl').hidden = !rxBandsOffered(cfg);
+  document.getElementById('opRxBandNote').textContent = rxBandNote || rxBandNoteText(cfg);
+}
+// The note under the other bands: where the station calls, where it replies, and where it only listens.
+function rxBandNoteText(cfg) {
   var on = rxBandsListened(cfg);
   var cur = BANDS[operatingBandIdx(cfg)];
-  document.getElementById('opRxBandNote').textContent = rxBandNote || (on.length
-    ? 'The station calls CQ on ' + (cur ? cur.name : 'its band') + ', and replies there and on ' +
-      on.map(function (b) { return b.name; }).join(' and ') + '.'
-    : 'The radio’s second receiver can listen to another band.');
+  if (!on.length) return 'The radio’s second receiver can listen to another band.';
+  var names = function (list) { return list.map(function (b) { return b.name; }).join(' and '); };
+  var tx = on.filter(function (b) { return !bandRxOnly(cfg, b.i); });
+  var rx = on.filter(function (b) { return bandRxOnly(cfg, b.i); });
+  return 'The station calls CQ on ' + (cur ? cur.name : 'its band') +
+    (tx.length ? ', and replies there and on ' + names(tx) : '') + '.' +
+    (rx.length ? ' It listens to ' + names(rx) + ' and never transmits there.' : '');
 }
 // The queue entries and transmission a change of channels ends: those on a channel it stops listening to.
 function listenChangeEnds(cfg, mask) {
@@ -450,13 +545,26 @@ async function changeBand(idx) {
   var band = BANDS[parseInt(idx, 10)];
   if (!band) return false;
   var std = band.ft8;
-  if (String(band.i) === String(lastCfg.band_sel) && currentDockFreqKhz(lastCfg) === std &&
+  if (band.i === operatingBandIdx(lastCfg) && currentDockFreqKhz(lastCfg) === std &&
       bandFt4Khz(lastCfg, band.i) === band.ft4) return true;
+  if (bandRxOnly(lastCfg, band.i) && band.i !== operatingBandIdx(lastCfg)) {
+    failMsg(band.name + ' is receive only. Set it to RX/TX under Other bands to call CQ there.');
+    return false;
+  }
+  // A band the station already listens to becomes the CQ band: one write, nothing retuned, no decode lost, and
+  // what is queued stays where it is (maintainer, 2026-12-17). Its frequencies stay as they are.
+  var lines = operatingBandLines(lastCfg, band.i);
+  if (band.i !== operatingBandIdx(lastCfg) && lines === 'cq_band=' + band.i) {
+    clearFreqDirty();
+    ConfigUi.putConfigLine(lines, 'Changing CQ band…', true)
+      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+    return true;
+  }
   if (!(await confirmRetune('Change band'))) return false;
   clearFreqDirty();
   // Both channels back to the band's standard dials, FT4's first so the band's channels never sit apart.
   endQueueAndTx().then(function () {
-    return ConfigUi.putConfigLine('ft4band' + band.i + '=' + band.ft4 + '\nband' + band.i + '=' + std + '\nband_sel=' + band.i,
+    return ConfigUi.putConfigLine('ft4band' + band.i + '=' + band.ft4 + '\nband' + band.i + '=' + std + '\n' + lines,
                          'Changing band…', true);
   }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
   return true;
@@ -475,8 +583,8 @@ async function changeBand(idx) {
 // Resolves false when the operator declined the confirmation, so a typed value
 // stays in the open editor.
 async function setOperatingBandFreq(khz, mode) {
-  var idx = parseInt(lastCfg.band_sel, 10);
-  if (isNaN(idx)) return false;
+  var idx = operatingBandIdx(lastCfg);
+  if (idx < 0) return false;
   var stopping = retuneEnds().length > 0;
   if (!(await confirmRetune('Change frequency'))) return false;
   var key = FREQ_ROWS[mode || 'FT8'].key + idx;
@@ -510,7 +618,7 @@ async function switchToBandWithFreq(band, khz, mode) {
   if (!yes) return false;
   var key = FREQ_ROWS[mode || 'FT8'].key + band.i;
   endQueueAndTx().then(function () {
-    return ConfigUi.putConfigLine(key + '=' + khz + '\nband_sel=' + band.i, 'Changing band…', true);
+    return ConfigUi.putConfigLine(key + '=' + khz + '\n' + operatingBandLines(lastCfg, band.i), 'Changing band…', true);
   }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
   return true;
 }
@@ -545,7 +653,7 @@ function applyDockFreqInput(mode) {
                    ', which is not an active band. Add it in Settings > Radio & bands.');
     return;
   }
-  var curIdx = parseInt(lastCfg.band_sel, 10);
+  var curIdx = operatingBandIdx(lastCfg);
   ((band.i === curIdx) ? setOperatingBandFreq(khz, mode) : switchToBandWithFreq(band, khz, mode)).then(function (went) {
     if (!went) return;
     r.dirty = false;
@@ -627,7 +735,7 @@ function bandForKhz(khz) {
 // The operating band's FT4 dial in kHz, where an FT4 channel beside FT8 listens: BANDS[i]'s.
 // Null when band_sel is unknown.
 function currentFt4DialKhz(cfg) {
-  var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
+  var idx = operatingBandIdx(cfg);
   var band = BANDS[idx];
   return band ? band.ft4 : null;
 }
@@ -635,7 +743,7 @@ function currentFt4DialKhz(cfg) {
 // The operating band's current frequency in kHz: an explicit bandN= override when CONFIG carries
 // one, else BANDS[i]'s FT8 default. Null when band_sel itself is unknown (no config yet).
 function currentDockFreqKhz(cfg) {
-  var idx = (cfg.band_sel !== undefined && cfg.band_sel !== null) ? parseInt(cfg.band_sel, 10) : NaN;
+  var idx = operatingBandIdx(cfg);
   var band = BANDS[idx];
   if (!band) return null;
   return parseFloat(bandFreq(cfg, idx) || band.ft8);
@@ -692,8 +800,31 @@ function opBandInit() {
       var ended = tap.adds ? (retuneEnds().length ? endQueueAndTx() : Promise.resolve())
         : Promise.all(off.ids.map(function (id) { return authPostQuiet('/api/queue/cancel', id); }));
       return ended.then(function () {
-        var w = ConfigUi.putConfigLine('rx_bands=' + tap.value, 'Changing bands…', true);
+        var w = ConfigUi.putConfigLine(tap.lines, 'Changing bands…', true);
         renderRxBandChips(lastCfg);  // the write is laid over the config now (beginConfigWrite())
+        return w;
+      });
+    }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); })
+      .then(function () { renderRxBandChips(lastCfg); });
+  };
+
+  // An other band RX/TX or RX. Making it receive only ends what is queued there, so that asks first.
+  document.getElementById('opRxBandStates').onclick = function (ev) {
+    var btn = ev.target.closest('.rxstatebtn');
+    if (!btn || btn.disabled) return;
+    var n = parseInt(btn.closest('.rxstate').dataset.n, 10);
+    var rxOnly = btn.dataset.rxonly === '1';
+    var band = BANDS.filter(function (b) { return b.n === n; })[0];
+    if (!band || bandRxOnly(lastCfg, band.i) === rxOnly) return;
+    var off = rxOnly ? rxBandOffEnds(queue, n) : { ids: [], ends: [] };
+    var go = !off.ids.length ? Promise.resolve(true) : askConfirm({
+      title: 'Make ' + band.name + ' receive only?', text: [endsSentence(off.ends)], ok: 'Receive only',
+    });
+    go.then(function (yes) {
+      if (!yes) return;
+      return Promise.all(off.ids.map(function (id) { return authPostQuiet('/api/queue/cancel', id); })).then(function () {
+        var w = ConfigUi.putConfigLine('rx_only_bands=' + rxOnlyValue(lastCfg, n, rxOnly), 'Changing bands…', true);
+        renderRxBandChips(lastCfg);
         return w;
       });
     }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); })

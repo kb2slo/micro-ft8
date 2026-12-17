@@ -140,11 +140,42 @@ assert.deepStrictEqual(plain(ctx.rxBandChips(Object.assign({}, two, { active_ban
 assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { rx_bands: '40 80m' }))).map((b) => b.name), ['80m'],
   'the operating band is not listened to beside itself');
 assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { radio: '2' }))), [], 'and a QMX listens to none');
-assert.strictEqual(ctx.rxBandTap(two, 80).value, '', 'a tap on the band listened to turns it off');
+assert.strictEqual(ctx.rxBandTap(two, 80).lines, 'rx_bands=', 'a tap on the band listened to turns it off');
 assert.strictEqual(ctx.rxBandTap(two, 80).adds, null);
-assert.strictEqual(ctx.rxBandTap(two, 30).value, '30', 'with both receivers in use, a tap on another band switches to it');
+assert.strictEqual(ctx.rxBandTap(two, 30).lines, 'rx_bands=30', 'with both receivers in use, a tap on another band switches to it');
 assert.strictEqual(ctx.rxBandTap(two, 30).adds.name, '30m');
-assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).value, '20', 'and a tap with none turns one on');
+assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).lines, 'rx_bands=20', 'and a tap with none turns one on');
+// The CQ band (cq_band): any band the station listens to, chosen without moving the radio or what it receives.
+{
+  const cq80 = Object.assign({}, two, { cq_band: '1' });  // the radio on 40 m, 80 m beside it and the CQ band
+  assert.strictEqual(ctx.operatingBandIdx(two), 3, 'the radio\'s band until one is chosen');
+  assert.strictEqual(ctx.operatingBandIdx(cq80), 1, 'another band listened to is the operating band');
+  assert.strictEqual(ctx.radioBandIdx(cq80), 3, 'and the radio stays where it is');
+  assert.strictEqual(ctx.operatingBandIdx(Object.assign({}, cq80, { rx_bands: '' })), 3, 'not a band no longer listened to');
+  assert.strictEqual(ctx.operatingBandIdx(Object.assign({}, cq80, { radio: '2' })), 3, 'and never on a QMX');
+  assert.deepStrictEqual(plain(ctx.rxBandsListened(cq80)).map((b) => b.name), ['40m'], 'the radio\'s own band is then the other band');
+  assert.strictEqual(ctx.operatingBandLines(two, 1), 'cq_band=1', 'a band already listened to: one line, nothing retuned');
+  assert.strictEqual(ctx.operatingBandLines(cq80, 3), 'cq_band=3', 'and back to the radio\'s band the same way');
+  assert.strictEqual(ctx.operatingBandLines(two, 5), 'band_sel=5', 'a band not listened to replaces the operating band');
+  assert.strictEqual(ctx.operatingBandLines(cq80, 5), 'rx_bands=20\ncq_band=5', 'and where the CQ band is the second receiver\'s, replaces that');
+  assert.strictEqual(ctx.operatingBandLines(Object.assign({}, two, { radio: '2' }), 5), 'band_sel=5', 'a QMX changes band as ever');
+  assert.strictEqual(ctx.rxBandTap(cq80, 40).lines, 'band_sel=1\nrx_bands=', 'turning the radio\'s band off leaves the CQ band as the radio\'s');
+  assert.strictEqual(ctx.rxBandTap(cq80, 30).lines, 'band_sel=4\nrx_bands=80', 'and a tap on another band puts it in the radio\'s place');
+  const split = ctx.radioBarSplit('80m \u00b7 FT8 3.573 \u00b7 FT4 3.575', '80m', cq80);
+  assert.deepStrictEqual(plain(split).groups.map((g) => g.band), ['80m', '40m'], 'the bar names the CQ band first');
+}
+// Receive only (rx_only_bands): a band the station never keys on.
+{
+  const rx = Object.assign({}, two, { rx_only_bands: '80' });
+  assert.strictEqual(ctx.bandRxOnly(rx, 1), true);
+  assert.strictEqual(ctx.bandRxOnly(rx, 3), false);
+  assert.strictEqual(ctx.rxOnlyValue(rx, 80, false), '', 'RX/TX again');
+  assert.strictEqual(ctx.rxOnlyValue(two, 80, true), '80');
+  assert.strictEqual(ctx.rxOnlyValue(rx, 30, true), '80 30', 'in band order');
+  assert.strictEqual(plain(ctx.rxBandChips(rx))[0].rxOnly, true, 'its chip says so');
+  assert.strictEqual(ctx.rxBandNoteText(rx), 'The station calls CQ on 40m. It listens to 80m and never transmits there.');
+  assert.strictEqual(ctx.rxBandNoteText(two), 'The station calls CQ on 40m, and replies there and on 80m.');
+}
 // Transmit beside another band: the main board moves the radio's low-pass for a transmission, so the station goes
 // on transmitting on the operating band whichever band it adds.
 const band = (n) => ctx.BANDS.filter((b) => b.n === n)[0];

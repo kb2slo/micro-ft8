@@ -265,7 +265,9 @@ esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz)
         return op_end_tx();
     }
     Lock lock;
-    const esp_err_t err = take_tx_dial(freq_hz, freq_hz);
+    // The carrier's dial may be another band's than the receivers' first (the CQ band, station.h), as a reply's
+    // is: its low-pass is moved for it the same way (begin_waveform()).
+    const esp_err_t err = take_tx_dial(freq_hz, porta_p4_station_freq_hz());
     if (err != ESP_OK) {
         return err;
     }

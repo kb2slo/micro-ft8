@@ -476,6 +476,34 @@ int main()
         station_parse("rx_bands=\n", &r);
         expect_str(r.rx_bands, "", "and empties");
     }
+    // cq_band: where Call CQ and Tune go, among the bands listened to; the operating band otherwise.
+    {
+        StationSettings r;
+        station_settings_init(&r);
+        expect_true(station_key_known("cq_band"), "cq_band is a key CONFIG may set");
+        station_parse("band_sel=3\nrx_bands=20\n", &r);
+        expect_true(station_cq_band(r) == 3, "the operating band until one is chosen");
+        station_parse("cq_band=5\n", &r);
+        expect_true(station_cq_band(r) == 5, "another band listened to may be the CQ band");
+        expect_true(r.band_sel == 3 && r.rx_bands == "20", "and choosing it moves neither the dial nor what is heard");
+        StationSettings back;
+        station_settings_init(&back);
+        station_parse(station_serialize(r), &back);
+        expect_true(station_cq_band(back) == 5, "it survives the settings' own lines");
+        station_parse("rx_bands=\n", &r);
+        expect_true(station_cq_band(r) == 3, "a band no longer listened to is not the CQ band");
+        station_parse("rx_bands=20\ncq_band=99\n", &r);
+        expect_true(station_cq_band(r) == 5, "a band that is none keeps the old");
+        station_parse("cq_band=-1\n", &r);
+        expect_true(station_cq_band(r) == 3, "and -1 is the operating band again");
+        station_parse("cq_band=5\nrx_bands=30\n", &r);
+        station_cq_band_settle(&r);
+        station_parse("rx_bands=20\n", &r);
+        expect_true(station_cq_band(r) == 3, "a band dropped and listened to again is not the CQ band by an old choice");
+        station_parse("cq_band=5\n", &r);
+        station_cq_band_settle(&r);
+        expect_true(station_cq_band(r) == 5, "settling keeps one the station listens to");
+    }
     // rx_only_bands: the bands the station never keys on, kept the same way, whatever else the band is.
     {
         StationSettings r;

@@ -220,6 +220,7 @@ enum class StationKey {
     ActiveBands,
     RxBands,
     RxOnlyBands,
+    CqBand,
     Tries,
     CqTries,
     TxMinDelay,
@@ -258,6 +259,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "active_bands") return StationKey::ActiveBands;
     if (name == "rx_bands") return StationKey::RxBands;
     if (name == "rx_only_bands") return StationKey::RxOnlyBands;
+    if (name == "cq_band") return StationKey::CqBand;
     if (name == "tries") return StationKey::Tries;
     if (name == "cq_tries") return StationKey::CqTries;
     if (name == "tx_min_delay_ms") return StationKey::TxMinDelay;
@@ -403,6 +405,11 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
             break;
         case StationKey::RxBands:
             io->rx_bands = station_rx_bands_normalized(value);
+            break;
+        case StationKey::CqBand:
+            if (sscanf(value.c_str(), "%d", &val) == 1 && val >= -1 && val < kStationBandCount) {
+                io->cq_band = static_cast<std::int8_t>(val);
+            }
             break;
         case StationKey::RxOnlyBands:
             io->rx_only_bands = 0;
@@ -586,6 +593,18 @@ bool station_rx_band(const StationSettings& s, int band)
     return band_listed(s.rx_bands, band);
 }
 
+int station_cq_band(const StationSettings& s)
+{
+    return s.cq_band >= 0 && s.cq_band != s.band_sel && station_rx_band(s, s.cq_band) ? s.cq_band : s.band_sel;
+}
+
+void station_cq_band_settle(StationSettings* io)
+{
+    if (io->cq_band >= 0 && station_cq_band(*io) != io->cq_band) {
+        io->cq_band = -1;
+    }
+}
+
 bool station_rx_only_band(const StationSettings& s, int band)
 {
     return band >= 0 && band < kStationBandCount && (s.rx_only_bands >> band & 1u) != 0;
@@ -694,6 +713,7 @@ std::string station_serialize(const StationSettings& in)
     put_str(out, "active_bands", in.active_bands);
     put_str(out, "rx_bands", in.rx_bands);
     put_str(out, "rx_only_bands", station_rx_only_bands_text(in));
+    put_int(out, "cq_band", in.cq_band);
     put_int(out, "tries", in.tries);
     put_int(out, "cq_tries", in.cq_tries);
     put_int(out, "amp", in.amp ? 1 : 0);
