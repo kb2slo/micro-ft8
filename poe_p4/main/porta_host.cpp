@@ -237,6 +237,11 @@ static void request_amp_band_prime() {
     if (!station_amp_prime_on_band_change(s_station)) {
         return;
     }
+    if (station_rx_only_band(s_station, s_station.band_sel)) {
+        ESP_LOGI(TAG, "amplifier band prime skipped: the band is receive only");
+        s_primed_band.store(s_station.band_sel);  // never asked again for this band, as where the radio cannot
+        return;
+    }
     if (!porta_p4_station_call_ok()) {
         ESP_LOGW(TAG, "amplifier band prime skipped: no callsign set");
         return;
@@ -441,9 +446,15 @@ static uint8_t station_worked(const char *call, uint32_t dial_hz) {
     return qso_log_store_worked(call, band, today, s_station.act_refs.c_str());
 }
 
+const char *porta_p4_station_rx_only_refusal(uint32_t dial_hz) {
+    return station_rx_only_refusal(s_station, adif_band_for_hz(dial_hz));
+}
+
 // The channels of the receive plan in force (main.cpp), any band's, while the radio is on the station's dial.
+// Not one on a receive-only band: a call to us there is decoded and shown, and starts no QSO.
 static bool station_listens_now(RxChannel channel) {
-    return station_on_dial(porta_p4_station_dials()) && rx_plan_channel_of(channel) >= 0;
+    return station_on_dial(porta_p4_station_dials()) && rx_plan_channel_of(channel) >= 0 &&
+           !porta_p4_station_rx_only_refusal(channel.dial_hz);
 }
 
 void porta_p4_adif_register(void) {
@@ -909,6 +920,13 @@ const char *porta_host_sweep_start(const porta_sweep_range_t *ranges, size_t cou
         return "too many ranges";
     }
     for (size_t i = 0; i < count; ++i) {
+        // A sweep keys the radio at each point, so a range reaching into a receive-only band is refused whole.
+        const uint32_t step_khz = ranges[i].step_khz ? ranges[i].step_khz : 1;
+        for (uint32_t khz = ranges[i].lo_khz; khz <= ranges[i].hi_khz; khz += step_khz) {
+            if (const char *why = porta_p4_station_rx_only_refusal(khz * 1000u)) {
+                return why;
+            }
+        }
         plan[i].lo_khz = ranges[i].lo_khz;
         plan[i].hi_khz = ranges[i].hi_khz;
         plan[i].step_khz = ranges[i].step_khz;
@@ -1269,6 +1287,11 @@ const char *porta_host_tune(bool on) {
         return "This radio has no Tune";  // an HL2 on firmware that does not transmit: never set for no carrier
     }
     if (on) {
+        if (const char *why = porta_p4_station_rx_only_refusal((uint32_t)station_freq_hz())) {
+            return why;
+        }
+    }
+    if (on) {
         tx_scheduler_swr_operator_start(true);
         s_tune_stop_reason[0] = '\0';  // a new Tune is not the one stopped
     }
@@ -1375,6 +1398,9 @@ const char *porta_host_cq_call(uint32_t dial_hz, uint8_t mode) {
     if (channel.dial_hz != dial_hz) {
         return "not a channel the station listens to";  // a page behind a band change
     }
+    if (const char *why = porta_p4_station_rx_only_refusal(channel.dial_hz)) {
+        return why;
+    }
     if (autoseq_cq_entry_id() != 0) {
         return "a CQ is already queued";
     }
@@ -1468,6 +1494,9 @@ const char *porta_host_queue_reply(uint32_t decode_id) {
     UiRxLine msg;
     if (!find_decode_for_reply(decode_id, &msg)) {
         return "unknown decode";
+    }
+    if (const char *why = porta_p4_station_rx_only_refusal(msg.channel.dial_hz)) {
+        return why;
     }
     tx_scheduler_swr_operator_start(false);
     const char *why = apply_reply_touch(msg);

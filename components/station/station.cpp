@@ -17,6 +17,17 @@ const float kStationFt4DefaultKhz[kStationBandCount] = {
     1843.f, 3575.f, 5357.f, 7047.5f, 10140.f, 14080.f, 18104.f, 21140.f, 24919.f, 28180.f, 50318.f, 144170.f,
 };
 
+// True if the band list `list` ("80 30") names band index `band`.
+static bool band_listed(const std::string& list, int band)
+{
+    if (band < 0 || band >= kStationBandCount) {
+        return false;
+    }
+    const std::string name = kStationBandNames[band];
+    const std::string padded = " " + list + " ";
+    return padded.find(" " + name.substr(0, name.size() - 1) + " ") != std::string::npos;
+}
+
 namespace {
 
 std::string trim_copy(const std::string& s)
@@ -208,6 +219,7 @@ enum class StationKey {
     ActiveBand,
     ActiveBands,
     RxBands,
+    RxOnlyBands,
     Tries,
     CqTries,
     TxMinDelay,
@@ -245,6 +257,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "active_band") return StationKey::ActiveBand;
     if (name == "active_bands") return StationKey::ActiveBands;
     if (name == "rx_bands") return StationKey::RxBands;
+    if (name == "rx_only_bands") return StationKey::RxOnlyBands;
     if (name == "tries") return StationKey::Tries;
     if (name == "cq_tries") return StationKey::CqTries;
     if (name == "tx_min_delay_ms") return StationKey::TxMinDelay;
@@ -390,6 +403,14 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
             break;
         case StationKey::RxBands:
             io->rx_bands = station_rx_bands_normalized(value);
+            break;
+        case StationKey::RxOnlyBands:
+            io->rx_only_bands = 0;
+            for (int band = 0; band < kStationBandCount; ++band) {
+                if (band_listed(station_rx_bands_normalized(value), band)) {
+                    io->rx_only_bands |= static_cast<std::uint16_t>(1u << band);
+                }
+            }
             break;
         case StationKey::Tries:
             if (sscanf(value.c_str(), "%d", &val) == 1 && val >= 1) {
@@ -562,12 +583,45 @@ std::string station_rx_bands_normalized(const std::string& value)
 
 bool station_rx_band(const StationSettings& s, int band)
 {
-    if (band < 0 || band >= kStationBandCount) {
-        return false;
+    return band_listed(s.rx_bands, band);
+}
+
+bool station_rx_only_band(const StationSettings& s, int band)
+{
+    return band >= 0 && band < kStationBandCount && (s.rx_only_bands >> band & 1u) != 0;
+}
+
+std::string station_rx_only_bands_text(const StationSettings& s)
+{
+    std::string out;
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (station_rx_only_band(s, band)) {
+            const std::string name = kStationBandNames[band];
+            out += (out.empty() ? "" : " ") + name.substr(0, name.size() - 1);
+        }
     }
-    const std::string name = kStationBandNames[band];
-    const std::string padded = " " + s.rx_bands + " ";
-    return padded.find(" " + name.substr(0, name.size() - 1) + " ") != std::string::npos;
+    return out;
+}
+
+// One constant for each band, in kStationBandNames' order: a refusal is handed back as a pointer that outlives
+// the call, and a buffer for it would be static RAM.
+static const char* const kRxOnlyRefusal[kStationBandCount] = {
+    "160m is receive only", "80m is receive only", "60m is receive only", "40m is receive only",
+    "30m is receive only",  "20m is receive only", "17m is receive only", "15m is receive only",
+    "12m is receive only",  "10m is receive only", "6m is receive only",  "2m is receive only",
+};
+
+const char* station_rx_only_refusal(const StationSettings& s, const char* band_name)
+{
+    if (!band_name || s.rx_only_bands == 0) {
+        return nullptr;
+    }
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (std::strcmp(band_name, kStationBandNames[band]) == 0) {
+            return station_rx_only_band(s, band) ? kRxOnlyRefusal[band] : nullptr;
+        }
+    }
+    return nullptr;
 }
 
 int station_listen(const StationSettings& s, int band)
@@ -639,6 +693,7 @@ std::string station_serialize(const StationSettings& in)
     put_str(out, "comment1", in.comment1);
     put_str(out, "active_bands", in.active_bands);
     put_str(out, "rx_bands", in.rx_bands);
+    put_str(out, "rx_only_bands", station_rx_only_bands_text(in));
     put_int(out, "tries", in.tries);
     put_int(out, "cq_tries", in.cq_tries);
     put_int(out, "amp", in.amp ? 1 : 0);

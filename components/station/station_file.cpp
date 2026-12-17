@@ -302,6 +302,9 @@ void station_file_get(const StationFile* file, const char* radio, StationSetting
         if (const char* rx = string_of(section, "rx_bands")) {
             line(text, "rx_bands", rx);
         }
+        if (const char* rx_only = string_of(section, "rx_only_bands")) {
+            line(text, "rx_only_bands", rx_only);
+        }
         const cJSON* bands = member(section, "bands");
         const cJSON* channels = nullptr;
         cJSON_ArrayForEach(channels, bands)
@@ -374,6 +377,7 @@ void station_file_put(StationFile* file, const char* radio, const StationSetting
     }
     set_string(section, "active_bands", in.active_bands);
     set_string(section, "rx_bands", in.rx_bands);
+    set_string(section, "rx_only_bands", station_rx_only_bands_text(in));
     cJSON* bands = object_in(section, "bands");
     for (int band = 0; band < kStationBandCount; ++band) {
         put_band(bands, band, in);

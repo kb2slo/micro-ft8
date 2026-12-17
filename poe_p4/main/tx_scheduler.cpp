@@ -292,6 +292,11 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
         skip_reason = "no pending TX";
         return TxStart::Skipped;
     }
+    if (const char *rx_only = porta_p4_station_rx_only_refusal(s_pending_tx.channel.dial_hz)) {
+        // The last guard: an entry queued before its band was made receive only. channel_gone_tick() ends it.
+        skip_reason = rx_only;
+        return TxStart::Skipped;
+    }
 
     const int64_t now_ms = rtc_now_ms();
     const ProtocolConfig *proto = proto_of(s_pending_tx.channel.mode);
@@ -880,6 +885,7 @@ static void radio_lost_tick(void) {
 // An entry on a channel the station no longer listens to has nothing to go out on (docs/architecture/autoseq.md,
 // The queue): the radio's dial was moved by hand or refused, or FT4 stopped being decoded. It ends as the row's
 // x ends it: the CQ removed, a QSO parked, so its station's next decode revives it once the channel is back.
+// So does an entry on a band the operator has since made receive only (station.h, rx_only_bands).
 // Not while the station itself moves the dial (a transmission, an amplifier prime, an SWR sweep), and only once
 // it has held for kChannelGoneMs, so the moment between setting a dial and the radio reporting it ends nothing.
 static constexpr int64_t kChannelGoneMs = 2000;
@@ -896,10 +902,17 @@ static void channel_gone_tick(void) {
     int n_gone = 0;
     bool cq = false;
     int qsos = 0;
+    char rx_only[32] = "";  // the refusal of an entry on a band made receive only, if any is
     const int n = autoseq_active_count();
     for (int i = 0; i < n && n_gone < AUTOSEQ_MAX_QUEUE; ++i) {
         QsoContext c;
-        if (!autoseq_get_active_context(i, &c) || (station_on_dial(dials) && rx_plan_channel_of(c.channel) >= 0)) continue;
+        if (!autoseq_get_active_context(i, &c)) continue;
+        const char *this_rx_only = porta_p4_station_rx_only_refusal(c.channel.dial_hz);
+        if (this_rx_only) {
+            snprintf(rx_only, sizeof rx_only, "%s", this_rx_only);
+        } else if (station_on_dial(dials) && rx_plan_channel_of(c.channel) >= 0) {
+            continue;
+        }
         gone[n_gone++] = c.entry_id;
         if (c.state == AutoseqState::CALLING) {
             cq = true;
@@ -925,7 +938,7 @@ static void channel_gone_tick(void) {
     char why[40];
     const char *off = station_off_dial_refusal(dials, why, sizeof why);
     char line[96];
-    snprintf(line, sizeof line, "%s: %s%d queued QSO(s) parked", off ? off : "Channel no longer listened to",
+    snprintf(line, sizeof line, "%s: %s%d queued QSO(s) parked", off ? off : rx_only[0] ? rx_only : "Channel no longer listened to",
              cq ? "CQ ended, " : "", qsos);
     ESP_LOGW(TAG, "%s", line);
     debug_log_line(line);
