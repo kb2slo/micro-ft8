@@ -61,8 +61,8 @@ void porta_emit_decode(uint32_t decode_id, const char* text, int snr, int offset
 AdifLoggerDedupe s_adif_logger_dedupe;
 
 // What the log knows of a decode's sender (decode_pipeline_set_worked()); unset, nothing.
-static uint8_t (*s_worked_fn)(const char* call) = nullptr;
-void decode_pipeline_set_worked(uint8_t (*fn)(const char* call)) { s_worked_fn = fn; }
+static uint8_t (*s_worked_fn)(const char* call, uint32_t dial_hz) = nullptr;
+void decode_pipeline_set_worked(uint8_t (*fn)(const char* call, uint32_t dial_hz)) { s_worked_fn = fn; }
 
 // autoseq refuses a recently logged call a new QSO for this long, and expires
 // its parked entry after the same span; unequal, one outlives the other.
@@ -727,7 +727,7 @@ static void apply_slot_result(DecodeSlotResult& r) {
                         e.is_cq, e.is_to_me, e.is_recent_qso,
                         (uint32_t)emit_slot_idx, (uint8_t)(emit_slot_ms / 100),
                         dial_hz,
-                        s_worked_fn ? s_worked_fn(e.field2) : 0);
+                        s_worked_fn ? s_worked_fn(e.field2, dial_hz) : 0);
       // What the sidekick was sent, kept (docs/architecture/decode.md, The heard ring): DT and SNR as porta_emit_decode() puts them on DECODE.
       const int64_t t0 = esp_timer_get_time();
       HeardDecode h{};

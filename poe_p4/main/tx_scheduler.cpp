@@ -318,9 +318,11 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     // FT4 beside FT8 goes out at FT8's dial plus FT4's offset plus its audio offset as a far TA tone, or, below
     // the dial (40 m), from FT4's own dial by a retune (tx_timing.h, tx_plan()).
     const float tones_span_hz = proto->tone_spacing * (proto->protocol_id == FTX_PROTOCOL_FT4 ? 3 : 7);
+    // A channel on another band the radio listens to (an HL2's second receiver) is no tone's reach away, so it
+    // goes out on its own dial the same way, and the radio puts its low-pass in line (hl2.md, Safety, 12).
+    const int rx_dial_hz = porta_p4_station_freq_hz();
     const TxPlan plan = tx_plan(s_pending_tx.offset_hz,
-                                proto->protocol_id == FTX_PROTOCOL_FT4 ? porta_p4_station_ft4_dial_offset_hz() : 0,
-                                tones_span_hz);
+                                station_tx_dial_offset_hz(s_pending_tx.channel, (uint32_t)rx_dial_hz), tones_span_hz);
     const int tx_base_hz = plan.base_hz;
     if (!tx_tones_in_range(tx_base_hz, tx_base_hz + tones_span_hz)) {
         // A wild offset: never keyed. Not counted, so the entry waits to be cancelled rather than spending tries.
@@ -337,7 +339,6 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
         skip_reason = "CAT not ready";
         return TxStart::Skipped;
     }
-    const int rx_dial_hz = porta_p4_station_freq_hz();
     const esp_err_t err = radio_control_begin_tx(rx_dial_hz + (int)plan.dial_shift_hz, tx_base_hz, rx_dial_hz);
     if (err != ESP_OK) {
         skip_reason = radio_refusal(std::string("radio TX begin failed: ") + esp_err_to_name(err));
@@ -789,13 +790,17 @@ static void check_slot_boundary(void) {
     // order: the decode task publishes before it marks (decode_pipeline.cpp).
     // A transmission is gated by its own channel's previous slot, in that channel's units: FT4's by its
     // previous period. An entry on no channel of the plan (-1) is never keyed: we transmit where we listen.
+    // The station's own decode in progress holds only a transmission on the station's channel (the plan's first):
+    // a reply on another channel has its decode first (ft8_audio_pipeline.h, reply_channel) and the station's
+    // after it, past the boundary when the channels share a budget, and would key seconds late waiting for it
+    // (bench, 2026-12-17: 18 tones late on 20 m beside 40 m).
     const int gate_channel = (s_qso_xmit && s_pending_tx_valid) ? rx_plan_channel_of(s_pending_tx.channel) : -1;
     const int64_t applied = decode_tx_state_get_applied_idx(gate_channel);
     if (s_qso_xmit && s_target_slot_parity == slot_parity && now_ms >= s_tx_cancel_until_ms &&
         now_ms >= s_tx_skip_until_ms &&
         slot_ms < (slot_period * 4 / 15) && !decode_tx_state_get_tx_active() &&
         !amp_band_prime_busy() &&
-        !decode_tx_state_get_decode_in_progress() &&
+        !(gate_channel == 0 && decode_tx_state_get_decode_in_progress()) &&
         applied >= slot_idx - 1 &&
         !decode_pipeline_result_pending(gate_channel)) {
 
@@ -894,7 +899,7 @@ static void channel_gone_tick(void) {
     const int n = autoseq_active_count();
     for (int i = 0; i < n && n_gone < AUTOSEQ_MAX_QUEUE; ++i) {
         QsoContext c;
-        if (!autoseq_get_active_context(i, &c) || station_listens(dials, c.channel)) continue;
+        if (!autoseq_get_active_context(i, &c) || (station_on_dial(dials) && rx_plan_channel_of(c.channel) >= 0)) continue;
         gone[n_gone++] = c.entry_id;
         if (c.state == AutoseqState::CALLING) {
             cq = true;

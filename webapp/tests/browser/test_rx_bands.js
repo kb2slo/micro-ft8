@@ -3,8 +3,9 @@
 // browsers on one simulated station: a QMX has no such row; an HL2 has a chip for each active band but the
 // operating one; turning one on asks first, saying whether the station can still transmit on its band and
 // what the change ends, and a "no" writes nothing; a "yes" writes rx_bands and the other browser shows it; a tap
-// on another band switches to it, the HL2 having two receivers; turning one off asks nothing; and a refusal from
-// the station shows its reason and leaves the chips as the station holds them.
+// on another band switches to it, the HL2 having two receivers; a decode heard on the band listened to is
+// replied to with no question, one from a band not listened to is not; turning one off asks nothing with no QSO
+// queued there; and a refusal from the station shows its reason and leaves the chips as the station holds them.
 // node webapp/tests/test_channels.js holds the model; this holds the wiring.
 'use strict';
 const { run, check, until, sleep } = require('./harness');
@@ -31,7 +32,7 @@ run(async (st) => {
   await A.click('#opRxBandChips .lsnchip[data-n="' + first + '"]');
   check('turning a band on asks first', await until(() => A.isVisible('#askSheet'), 3000));
   const asked = await A.textContent('#askSheet');
-  check('and says the station still transmits', /goes on transmitting on/.test(asked), asked);
+  check('and says the station still transmits', /replies to stations on .* too, and goes on calling CQ on/.test(asked), asked);
   await A.click('#askNo');
   await sleep(300);
   check('a no writes nothing', !(await rxBands(st)) && (await chips(A)) === none, [await rxBands(st), await chips(A)]);
@@ -44,8 +45,22 @@ run(async (st) => {
   check('its chip is on', await until(async () => (await chips(A)) === one, 5000), await chips(A));
   await B.evaluate(() => ConfigUi.loadConfig());
   check('and on in the other browser', await until(async () => (await chips(B)) === one, 5000), await chips(B));
-  check('whose note says where the station transmits',
-    /No transmit on|The station transmits on/.test(await B.textContent('#opRxBandNote')), await B.textContent('#opRxBandNote'));
+  check('whose note says where the station calls and replies',
+    /The station calls CQ on .*, and replies there and on /.test(await B.textContent('#opRxBandNote')), await B.textContent('#opRxBandNote'));
+
+  // A tap on a decode asks before replying to one heard where the radio no longer is (tryReply()): not for a band
+  // the station listens to beside its own, where the reply goes out.
+  const asks = (n) => B.evaluate((metres) => {
+    const khz = BAND_EDGES_KHZ[metres][0] + 36;
+    const slot = [{ id: 987000 + metres, x: 'CQ K1ABC FN42', fq: khz }];
+    slot.freqKhz = String(khz);
+    decodeSlots.unshift(slot);
+    const why = replyFrequencyMismatch(987000 + metres);
+    decodeSlots.shift();
+    return why;
+  }, n);
+  check('a decode from the band listened to is replied to with no question', (await asks(first)) === null, await asks(first));
+  check('one from a band not listened to still asks', /Tune back to/.test(await asks(second) || ''), await asks(second));
 
   await A.click('#opRxBandChips .lsnchip[data-n="' + second + '"]');
   await until(() => A.isVisible('#askSheet'), 3000);

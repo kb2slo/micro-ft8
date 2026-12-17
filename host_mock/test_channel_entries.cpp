@@ -25,6 +25,7 @@
 #include "host_mocks.h"
 #include "queue_event.h"
 #include "station_channel.h"
+#include "tx_timing.h"
 
 static int s_failed = 0;
 static void check(bool ok, const char* what) {
@@ -289,6 +290,32 @@ static void test_station_plan() {
     check(station_rx_channels(station_plan(14074000u, 6000, kListenBoth, true), list, 1) == 1, "never more than asked for");
 }
 
+// The station's own channels as the radio's receive side carries them, and `more` beside them (another band's).
+static bool listens(const StationDials& d, RxChannel channel, const RxChannel* more = nullptr, int n_more = 0) {
+    RxChannel rx[4];
+    int n = station_rx_channels(d.plan, rx, 2);
+    for (int i = 0; i < n_more; ++i) rx[n++] = more[i];
+    return station_listens(d, rx, n, channel);
+}
+
+static void test_other_band() {
+    const RxChannel k40{7074000u, RxMode::FT8}, k40ft4{7047500u, RxMode::FT4};
+    StationDials d = dials_on(14074000u, kListenFt8, 0);
+    check(!listens(d, k40), "another band is not listened to by itself");
+    check(listens(d, k40, &k40, 1) && listens(d, kFt8, &k40, 1), "with a receiver on it, it is, beside the station's own");
+    check(!listens(d, k40ft4, &k40, 1), "but only the channels received there");
+    d.reported_dial_hz = 14074500u;
+    check(!listens(d, k40, &k40, 1), "and none while the radio is off the station's dial");
+    // Where a transmission on a channel goes (tx_timing.h, tx_plan()): another band's on its own dial.
+    check(station_tx_dial_offset_hz(kFt8, 14074000u) == 0 && station_tx_dial_offset_hz(kFt4, 14074000u) == 6000,
+          "the station's own channels sit where they did from the dial");
+    const TxPlan there = tx_plan(1500, station_tx_dial_offset_hz(k40, 14074000u), 50.0f);
+    check(there.dial_shift_hz == -7000000 && there.base_hz == 1500, "a channel on 40 m from 20 m goes out on 40 m's dial");
+    const TxPlan up = tx_plan(900, station_tx_dial_offset_hz(kFt8, 7074000u), 50.0f);
+    check(up.dial_shift_hz == 7000000 && up.base_hz == 900, "and one on 20 m from 40 m on 20 m's");
+    check(station_tx_dial_offset_hz(RxChannel{0, RxMode::FT8}, 14074000u) == 0, "an unknown dial is no distance");
+}
+
 static void test_station_channels() {
     StationDials d = dials_on(14074000u, kListenFt8, 0);
     RxChannel c;
@@ -296,20 +323,20 @@ static void test_station_channels() {
     check(!station_channel(d, RxMode::FT4, &c), "FT4's is not listened to while FT8 is alone");
     d = dials_on(14074000u, kListenBoth, 6000);
     check(station_channel(d, RxMode::FT4, &c) && c == kFt4, "beside FT8, FT4's is FT8's dial plus its offset");
-    check(station_listens(d, kFt8) && station_listens(d, kFt4), "both listened to");
-    check(!station_listens(d, kFt8b), "a channel the station does not run is not");
-    check(!station_listens(d, RxChannel{14080000u, RxMode::FT8}), "nor FT8 on FT4's dial");
+    check(listens(d, kFt8) && listens(d, kFt4), "both listened to");
+    check(!listens(d, kFt8b), "a channel the station does not run is not");
+    check(!listens(d, RxChannel{14080000u, RxMode::FT8}), "nor FT8 on FT4's dial");
     d = dials_on(14080000u, kListenFt4, 0);
     check(station_channel(d, RxMode::FT4, &c) && c == kFt4, "FT4 alone: its channel is the radio's dial");
-    check(!station_listens(d, kFt8), "and FT8's is not listened to");
+    check(!listens(d, kFt8), "and FT8's is not listened to");
     d = dials_on(21140000u, kListenFt4, 0);
-    check(station_listens(d, RxChannel{21140000u, RxMode::FT4}), "FT4 alone on 15 m is a channel like any other");
+    check(listens(d, RxChannel{21140000u, RxMode::FT4}), "FT4 alone on 15 m is a channel like any other");
     char buf[40];
     d = dials_on(14074000u, kListenBoth, 6000);
     check(station_off_dial_refusal(d, buf, sizeof buf) == nullptr, "on its dial, nothing refuses");
 
     d.reported_dial_hz = 14074500u;  // the knob turned
-    check(!station_on_dial(d) && !station_listens(d, kFt8) && !station_listens(d, kFt4),
+    check(!station_on_dial(d) && !listens(d, kFt8) && !listens(d, kFt4),
           "a dial moved by hand belongs to no channel");
     const char* why = station_off_dial_refusal(d, buf, sizeof buf);
     check(why && std::string(why) == "Radio not on 14.074 MHz", "and says why in the bar's words");
@@ -344,6 +371,7 @@ static void test_station_channels() {
 int main() {
     test_station_plan();
     test_station_channels();
+    test_other_band();
     test_queue_event_carries_channel();
     test_touch_ft4_queues_ft4();
     test_decode_continues_own_channel_only();

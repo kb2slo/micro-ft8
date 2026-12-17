@@ -85,10 +85,24 @@ inline bool station_channel(const StationDials& d, RxMode mode, RxChannel* out) 
     return true;
 }
 
-// Whether the station listens to `channel` now: a queue entry on any other has nothing to transmit on.
-inline bool station_listens(const StationDials& d, RxChannel channel) {
-    RxChannel mine;
-    return station_channel(d, channel.mode, &mine) && mine == channel;
+// Whether the station listens to `channel` now: one of the `n` channels the radio's receive side carries (`rx`,
+// the operating band's and, on a radio with a receiver to spare, another band's), while the radio is on the
+// station's dial. A queue entry on any other has nothing to transmit on; one on any of these is replied to where
+// it was heard, on whichever band.
+inline bool station_listens(const StationDials& d, const RxChannel* rx, int n, RxChannel channel) {
+    if (!station_on_dial(d)) return false;
+    for (int i = 0; i < n; ++i) {
+        if (rx[i] == channel) return true;
+    }
+    return false;
+}
+
+// How far a transmission on `channel` sits from the dial the radio is set to, for tx_plan() (tx_timing.h): FT4
+// beside FT8 by the band's FT4 offset, a channel on another band by the whole distance, which no tone reaches,
+// so the transmission is on the channel's own dial. An unknown dial is no distance.
+inline int32_t station_tx_dial_offset_hz(RxChannel channel, uint32_t radio_dial_hz) {
+    if (channel.dial_hz == 0 || radio_dial_hz == 0) return 0;
+    return (int32_t)((int64_t)channel.dial_hz - (int64_t)radio_dial_hz);
 }
 
 // The reason nothing may transmit while the radio is off the station's dial, in the radio bar's words, or

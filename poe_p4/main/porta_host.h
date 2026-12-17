@@ -31,9 +31,6 @@ StationPlan porta_p4_station_plan(void);
 // The same plan as the list of channels the radio's source places (station_rx_channels()); returns how many.
 // Main loop.
 int porta_p4_rx_plan(RxChannel *out, int max);
-// FT4's dial minus the radio's while FT4 is heard beside FT8, in Hz; 0 otherwise, FT4 alone included (its dial
-// is the radio's). Main loop.
-int32_t porta_p4_station_ft4_dial_offset_hz(void);
 // The station's dials now: the FT8 dial set for the band, the one the radio reports, and FT4's beside it
 // (station_channel.h). Main loop.
 StationDials porta_p4_station_dials(void);

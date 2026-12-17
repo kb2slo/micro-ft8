@@ -158,8 +158,8 @@ function applyEvent(e) {
     } else {
       queue[e.eid] = { dxcall: e.x, state: e.st, tries_sent: e.ts, try_limit: e.tl,
                        parity: e.p | 0, custom: !!e.cu, lastSeenMs: Date.now(),
-                       // The mode it transmits in (0 FT8, 1 FT4), and its dial and held TX offset, which
-                       // nothing reads yet (webapp.md, Operate's pinned regions).
+                       // The mode it transmits in (0 FT8, 1 FT4), its dial, which names its band
+                       // (rxBandOffEnds()), and its held TX offset, which nothing reads yet.
                        mode: e.md | 0, dial_hz: e.fq || 0, offset_hz: e.off | 0,
                        since: queue[e.eid] && queue[e.eid].dxcall === e.x ? queue[e.eid].since : Date.now() };
     }

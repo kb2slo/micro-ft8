@@ -144,11 +144,18 @@ assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).v
 // on transmitting on the operating band whichever band it adds.
 const band = (n) => ctx.BANDS.filter((b) => b.n === n)[0];
 const opOn = (n, rx) => Object.assign({}, two, { band_sel: String(band(n).i), rx_bands: rx });
-assert(/goes on transmitting on 80m and only listens to 40m/.test(ctx.rxBandAddText(opOn(80, ''), band(40))), ctx.rxBandAddText(opOn(80, ''), band(40)));
-assert(/goes on transmitting on 40m and only listens to 80m/.test(ctx.rxBandAddText(opOn(40, ''), band(80))));
-assert.strictEqual(ctx.rxBandOnlyHeard(two, 3573.0).name, '80m', 'a decode on the other band is only heard');
-assert.strictEqual(ctx.rxBandOnlyHeard(two, 7074.0), null, 'one on the operating band is not');
-assert.strictEqual(ctx.rxBandOnlyHeard(two, 14074.0), null, 'nor one on a band not listened to');
+assert.strictEqual(ctx.rxBandAddText(opOn(80, ''), band(40)), 'The station replies to stations on 40m too, and goes on calling CQ on 80m.');
+// Turning a band off ends the QSOs on it, and no others.
+{
+  const q = { 3: { dxcall: 'K1ABC', dial_hz: 3573000, mode: 0 }, 4: { dxcall: 'W9XYZ', dial_hz: 7074000, mode: 0 }, 5: { dxcall: 'CQ', dial_hz: 7074000, mode: 0 } };
+  const off = ctx.rxBandOffEnds(q, 80);
+  assert.deepStrictEqual(Array.from(off.ids), ['3'], 'the entry on 80 m');
+  assert(/K1ABC/.test(off.ends.join(' ')) && !/W9XYZ|CQ/.test(off.ends.join(' ')), off.ends.join(' '));
+  assert.strictEqual(ctx.rxBandOffEnds(q, 20).ids.length, 0, 'none on a band with no entry');
+}
+assert.strictEqual(ctx.rxBandHeard(two, 3573.0).name, '80m', 'a decode on the other band is replied to there');
+assert.strictEqual(ctx.rxBandHeard(two, 7074.0), null, 'one on the operating band is not');
+assert.strictEqual(ctx.rxBandHeard(two, 14074.0), null, 'nor one on a band not listened to');
 const rxRow = src.indexOf('id=opRxBandChips');
 assert(rxRow > src.indexOf('id=opListenChips') && rxRow < r8, "the other bands' chips, under the channel chips");
 console.log('PASS: channels');
