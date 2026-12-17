@@ -76,7 +76,7 @@ What 1.0 ships of this epic (maintainer, 2026-11-13): built, the FT4 CQ and the 
 ### An HL2's bands
 
 * **Each band is off, RX or RX/TX** (maintainer, 2026-12-16). Off: not listened to. RX: listened to and never keyed, a tap on its decodes saying the band is receive only. RX/TX: replied on and called on. It is how the operator keeps the transmitter off a band the antenna does not suit.
-* **The setting refuses** more bands than the receivers or the decode budget carry, and RX/TX on a band the filter board cannot transmit on, each with its reason.
+* **The setting refuses** more bands than the receivers or the decode budget carry, with its reason. Every band an HL2 tunes has a low-pass on the filter board, so no band is refused RX/TX for want of one.
 * **A tap on any decode of an RX/TX band replies on that band,** and the CQ row names the band and mode it calls on, choosing among the RX/TX channels. The drawer has a **CQ band**, always RX/TX, and the **other bands**, each off, RX or RX/TX (maintainer, 2026-12-17).
 * **A transmission takes its frequency and its low-pass from its queue entry's channel.** The transmit session owns one sequence under its lock: write the filter; read it back; key and send; unkey and wait out the hold; restore the filter. No matching read-back by the key deadline means no key, and the transmission goes in its next slot, so no relay moves under RF.
 
