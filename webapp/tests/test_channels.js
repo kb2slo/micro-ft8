@@ -164,6 +164,14 @@ assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).l
   const split = ctx.radioBarSplit('80m \u00b7 FT8 3.573 \u00b7 FT4 3.575', '80m', cq80);
   assert.deepStrictEqual(plain(split).groups.map((g) => g.band), ['80m', '40m'], 'the bar names the CQ band first');
 }
+// An other band's channels change from its own row: what ends is what is queued on that band alone.
+{
+  ctx.txHud = null;
+  ctx.queue = { 3: { dxcall: 'K1ABC', dial_hz: 3575000, mode: 1 }, 4: { dxcall: 'W9XYZ', dial_hz: 7047500, mode: 1 } };
+  const ends = ctx.listenChangeEnds(two, 1, 1);  // 80 m from both to FT8 alone
+  assert.deepStrictEqual(Array.from(ends.ids), ['3'], 'the FT4 entry on 80 m, not the one on 40 m');
+  ctx.queue = {};
+}
 // Receive only (rx_only_bands): a band the station never keys on.
 {
   const rx = Object.assign({}, two, { rx_only_bands: '80' });

@@ -346,7 +346,9 @@ function renderRxBandChips(cfg) {
     btn.appendChild(f);
     box.appendChild(btn);
   });
-  // Each other band listened to is RX/TX or RX: a pair of buttons a band, the one in force pressed.
+  // Each other band listened to has a row: its channels, FT8 and FT4, chosen as the operating band's chips choose
+  // them, then RX/TX or RX, the one in force pressed (bench, 2026-12-17: 15m beside 20m was on FT4 alone, and the
+  // drawer had no way to put it on FT8 without making it the CQ band).
   var states = document.getElementById('opRxBandStates');
   states.innerHTML = '';
   chips.filter(function (c) { return c.on; }).forEach(function (c) {
@@ -356,10 +358,23 @@ function renderRxBandChips(cfg) {
     var name = document.createElement('span');
     name.textContent = c.band.name;
     row.appendChild(name);
+    bandChannels(cfg, c.band.i).forEach(function (ch) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rxstatebtn rxmodebtn' + (ch.on ? ' on' : '');
+      btn.setAttribute('aria-pressed', ch.on ? 'true' : 'false');
+      btn.dataset.mode = ch.mode;
+      btn.title = khzToMhzLabel(ch.khz) + ' MHz';
+      btn.disabled = !writesEnabled;
+      btn.textContent = ch.mode;
+      row.appendChild(btn);
+    });
+    var gap = document.createElement('i');
+    row.appendChild(gap);
     [['RX/TX', false], ['RX', true]].forEach(function (s) {
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'rxstatebtn' + (c.rxOnly === s[1] ? ' on' : '');
+      btn.className = 'rxstatebtn rxtxbtn' + (c.rxOnly === s[1] ? ' on' : '');
       btn.setAttribute('aria-pressed', c.rxOnly === s[1] ? 'true' : 'false');
       btn.dataset.rxonly = s[1] ? '1' : '0';
       btn.disabled = !writesEnabled;
@@ -370,6 +385,25 @@ function renderRxBandChips(cfg) {
   });
   document.getElementById('opBandGridLbl').hidden = !rxBandsOffered(cfg);
   document.getElementById('opRxBandNote').textContent = rxBandNote || rxBandNoteText(cfg);
+}
+// A tap on an other band's FT8 or FT4 button: that band's listen<N>, as a chip of the operating band's writes its
+// own, asking first what a dropped channel ends there.
+function otherBandChannelTap(band, mode) {
+  var tap = listenChipTap(lastCfg, band.i, mode);
+  rxBandNote = tap.note;
+  if (tap.mask === listenMask(lastCfg, band.i)) { renderRxBandChips(lastCfg); return; }
+  var change = listenChangeEnds(lastCfg, tap.mask, band.i);
+  var go = change.ends.length ? askConfirm({ title: 'Change channels on ' + band.name + '?', text: [endsSentence(change.ends)], ok: 'Change channels' })
+    : Promise.resolve(true);
+  go.then(function (yes) {
+    if (!yes) { rxBandNote = ''; return; }
+    return Promise.all(change.ids.map(function (id) { return authPostQuiet('/api/queue/cancel', id); })).then(function () {
+      var w = ConfigUi.putConfigLine('listen' + band.i + '=' + tap.mask, 'Changing channels…', true);
+      renderRxBandChips(lastCfg);
+      return w;
+    });
+  }).catch(function (e) { failMsg(String(e && e.message ? e.message : e)); })
+    .then(function () { renderRxBandChips(lastCfg); });
 }
 // The note under the other bands: where the station calls, where it replies, and where it only listens.
 function rxBandNoteText(cfg) {
@@ -383,17 +417,19 @@ function rxBandNoteText(cfg) {
     (tx.length ? ', and replies there and on ' + names(tx) : '') + '.' +
     (rx.length ? ' It listens to ' + names(rx) + ' and never transmits there.' : '');
 }
-// The queue entries and transmission a change of channels ends: those on a channel it stops listening to.
-function listenChangeEnds(cfg, mask) {
-  var idx = operatingBandIdx(cfg);
-  var before = listenedChannels(cfg);
+// The queue entries and transmission a change of band idx's channels ends (the operating band's when idx is not
+// given): those on a channel it stops listening to, in that band.
+function listenChangeEnds(cfg, mask, idx) {
+  if (idx === undefined) idx = operatingBandIdx(cfg);
+  var before = bandChannels(cfg, idx).filter(function (c) { return c.on; });
   var after = bandChannels(Object.assign({}, cfg, (function () { var o = {}; o['listen' + idx] = String(mask); return o; })()), idx)
     .filter(function (c) { return c.on; });
   var dropped = before.filter(function (c) {
     return !after.some(function (a) { return a.mode === c.mode && a.dial_hz === c.dial_hz; });
   });
   var onDropped = function (q) {
-    return dropped.some(function (c) { return (q.mode === 1 ? 'FT4' : 'FT8') === c.mode; });
+    var band = q.dial_hz ? khzToBand(q.dial_hz / 1000) : null;
+    return (!band || band.i === idx) && dropped.some(function (c) { return (q.mode === 1 ? 'FT4' : 'FT8') === c.mode; });
   };
   var ids = Object.keys(queue).filter(function (id) { return onDropped(queue[id]); });
   var calls = ids.filter(function (id) { return queue[id].dxcall !== 'CQ'; }).map(function (id) { return queue[id].dxcall; });
@@ -813,9 +849,11 @@ function opBandInit() {
     var btn = ev.target.closest('.rxstatebtn');
     if (!btn || btn.disabled) return;
     var n = parseInt(btn.closest('.rxstate').dataset.n, 10);
-    var rxOnly = btn.dataset.rxonly === '1';
     var band = BANDS.filter(function (b) { return b.n === n; })[0];
-    if (!band || bandRxOnly(lastCfg, band.i) === rxOnly) return;
+    if (!band) return;
+    if (btn.dataset.mode) { otherBandChannelTap(band, btn.dataset.mode); return; }
+    var rxOnly = btn.dataset.rxonly === '1';
+    if (bandRxOnly(lastCfg, band.i) === rxOnly) return;
     var off = rxOnly ? rxBandOffEnds(queue, n) : { ids: [], ends: [] };
     var go = !off.ids.length ? Promise.resolve(true) : askConfirm({
       title: 'Make ' + band.name + ' receive only?', text: [endsSentence(off.ends)], ok: 'Receive only',
