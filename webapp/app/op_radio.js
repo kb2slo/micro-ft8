@@ -216,10 +216,19 @@ function hl2GatewareRow(cfg) {
 // row, noteTxHud()), swrLatched (the stop was a radio's own latch, at its first trip), act (" · 3 refs · 0000Z 3h12m" or ''), wantMHz (the drift's reading),
 // linkLost (linkLost()), unpaired (!paired()), noMain (mainBoardAway()), held (noteHeldStop()'s stop, or
 // null), powerLow (an HL2's output is under its setting: SettingsUi.hl2PowerLowText()'s "reads 2.1 W, set 5 W",
-// or '')}. A firmware update has no state here: the page following one
+// or ''), temp (an HL2's temperature against the one it will not transmit over, hl2TempText()'s "34C/50C", or
+// '')}. A firmware update has no state here: the page following one
 // shows its progress sheet over every tab, the bar included (webapp.md, Settings › Software update).
 // Returns {state, tone: 'red'|'amber'|'grey'|'quiet', main, sub, glyph, label, stop}; stop is the
 // Stop button's text, '' when there is nothing on the air to stop.
+// An HL2's temperature for the radio bar, from the config reply: "34C/50C", the reading against the temperature
+// over which the firmware will not transmit (hl2_temp_c, hl2_temp_max_c; hl2.md, Safety), "34C" on firmware that
+// does not transmit, '' with no reading or another radio. Pure: webapp/tests/test_radio_bar.js runs it.
+function hl2TempText(cfg) {
+  var t = parseInt(cfg.hl2_temp_c, 10), max = parseInt(cfg.hl2_temp_max_c, 10);
+  if (String(cfg.radio) !== '6' || !(t > 0)) return '';
+  return t + 'C' + (max > 0 ? '/' + max + 'C' : '');
+}
 function radioBarState(chip, hud, ctx) {
   // The band, then each channel listened to with its frequency (listenedLabel()); the frequency alone without them.
   var where = (ctx.band || '—') + ' · ' + (ctx.chans || (ctx.freq ? ctx.freq + ' MHz' : '—'));
@@ -233,6 +242,7 @@ function radioBarState(chip, hud, ctx) {
     if (hud.batt > -1) bits.push(hud.batt + '%' + (hud.batt <= 20 ? ' battery low' : ' battery'));
     if (chip === 'lost') bits.push('CAT lost');
     if (ctx.powerLow) bits.push('power low');
+    if (ctx.temp) bits.push(ctx.temp);
     return { state: tuning ? 'tune' : 'tx', tone: 'red', main: where, sub: bits.join(' · '), glyph: '●',
              label: '', stop: tuning ? 'Stop Tune' : (ctx.ourCq ? 'Stop CQ' : 'Stop TX') };
   }
@@ -313,10 +323,10 @@ function radioBarState(chip, hud, ctx) {
   // An HL2 whose last transmission here read under its setting, and is not driven harder after a meter that may
   // be wrong (hl2.md, Transmit): the station works, so it is said where Ready would be, until one reads right.
   if (ctx.powerLow) {
-    return { state: 'powerlow', tone: 'amber', main: where, sub: 'TX power low \u00b7 ' + ctx.powerLow, glyph: '!',
+    return { state: 'powerlow', tone: 'amber', main: where, sub: 'TX power low \u00b7 ' + ctx.powerLow + (ctx.temp ? ' \u00b7 ' + ctx.temp : ''), glyph: '!',
              label: 'Radio \u203a', stop: '' };
   }
-  return { state: 'ready', tone: 'quiet', main: where, sub: radio + ' ready' + (ctx.act || ''), glyph: '✓',
+  return { state: 'ready', tone: 'quiet', main: where, sub: radio + ' ready' + (ctx.temp ? ' \u00b7 ' + ctx.temp : '') + (ctx.act || ''), glyph: '✓',
            label: 'Band & radio', stop: '' };
 }
 
@@ -430,7 +440,8 @@ function renderRadioBar() {
     freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
     act: refs.length ? ' · ' + refs.length + (refs.length === 1 ? ' ref' : ' refs') + ' · 0000Z ' + utcDayLeft(Date.now()) : '',
     wantMHz: rs ? fmtHzMHz(rs.hz) : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
-    sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg)
+    sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg),
+    temp: hl2TempText(cfg)
   };
   var live = radioBarState(chip, hud, ctx);
   heldStop = noteHeldStop(heldStop, live, radioBarLive, lastTxHudEventMs > 0);

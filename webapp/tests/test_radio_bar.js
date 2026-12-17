@@ -57,6 +57,23 @@ s = bar('ready', null, { radio: 'HL2', powerLow: 'reads 2.1 W, set 5 W' });
 assert.deepStrictEqual([s.state, s.tone, s.main, s.sub, s.glyph, s.label, s.stop],
   ['powerlow', 'amber', '20m · 14.074 MHz', 'TX power low · reads 2.1 W, set 5 W', '!', 'Radio ›', '']);
 assert.strictEqual(bar('ready', null, { powerLow: '' }).state, 'ready', 'nothing to say: Ready');
+// An HL2's temperature against the one it will not transmit over (hl2.md, Safety): beside Ready, on the air, and
+// beside low power; from the config reply, for an HL2 alone.
+{
+  const hl2 = (o) => Object.assign({ radio: '6', hl2_temp_c: '34', hl2_temp_max_c: '50' }, o || {});
+  assert.strictEqual(sb.hl2TempText(hl2()), '34C/50C');
+  assert.strictEqual(sb.hl2TempText(hl2({ hl2_temp_max_c: undefined })), '34C', 'firmware that does not transmit has no limit to show');
+  assert.strictEqual(sb.hl2TempText(hl2({ hl2_temp_c: undefined })), '', 'no reading yet');
+  assert.strictEqual(sb.hl2TempText(hl2({ hl2_temp_c: '0' })), '');
+  assert.strictEqual(sb.hl2TempText(hl2({ radio: '2' })), '', 'not an HL2');
+  assert.strictEqual(bar('ready', null, { radio: 'HL2', temp: '34C/50C' }).sub, 'HL2 ready · 34C/50C');
+  assert.strictEqual(bar('ready', null, { radio: 'HL2', temp: '34C/50C', act: ' · 3 refs · 0000Z 3h12m' }).sub,
+    'HL2 ready · 34C/50C · 3 refs · 0000Z 3h12m');
+  assert(/ · 34C\/50C$/.test(bar('ready', tx(), { radio: 'HL2', temp: '34C/50C' }).sub), bar('ready', tx(), { temp: '34C/50C' }).sub);
+  assert.strictEqual(bar('ready', null, { radio: 'HL2', powerLow: 'reads 2.1 W, set 5 W', temp: '41C/50C' }).sub,
+    'TX power low · reads 2.1 W, set 5 W · 41C/50C');
+  assert.strictEqual(bar('ready', null, { radio: 'QMX', temp: '' }).sub, 'QMX ready', 'a QMX reads as before');
+}
 for (const chip of ['found', 'busy', 'streamlost', 'nodecode', 'none']) {
   assert.strictEqual(bar(chip, null, { powerLow: 'reads 2.1 W, set 5 W' }).state, chip, chip + ' outranks low power');
 }

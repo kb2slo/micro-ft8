@@ -112,5 +112,11 @@ run(async (st) => {
   await reload(A);
   await reload(B);
   check('and it goes when a transmission reads right', await barIs(A, 't-quiet', /ready/), await bar(A));
+  // The HL2's temperature beside Ready, against the one it will not transmit over.
+  await st.put('hl2_temp_c=34\nhl2_temp_max_c=50\n');
+  await reload(A);
+  await reload(B);
+  check('the radio bar shows the HL2\'s temperature and its limit', await barIs(A, 't-quiet', /ready · 34C\/50C/), await bar(A));
+  check('in the other browser too', await barIs(B, 't-quiet', /ready · 34C\/50C/), await bar(B));
   check('in both', await barIs(B, 't-quiet', /ready/), await bar(B));
 });

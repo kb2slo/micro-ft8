@@ -52,6 +52,8 @@ const char* hl2_transport_state_name(void);
 
 // The ADC clipped with the LNA already at its floor, within the last 15 s: the slot bar's Overload cue. Any task.
 bool hl2_transport_overloaded(void);
+// The HL2's own temperature as its stream last reported it, in degrees C; 0 with no stream or no reading yet.
+float hl2_transport_temperature_c(void);
 
 // The MAC address the HL2 last answered discovery with this boot, as twelve hex digits: what tells it from another
 // HL2, so the station's settings are kept by it (docs/architecture/radio.md, The radio's identity). False until an
