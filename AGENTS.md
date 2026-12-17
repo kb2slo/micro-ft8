@@ -183,6 +183,15 @@ the only place every agent and every person can see them — see "Memory lives i
   under `webapp/app/` needs no extra step. Before pushing one, run `tools/check.sh --changed`: it runs that
   build, as CI does.
 
+- **A merged branch is deleted, here as on GitHub.** GitHub deletes a pull request's branch when it merges. When
+  you learn a pull request has merged, delete its local branch in the same turn: `git fetch --prune origin`,
+  switch off the branch, then `git branch -D <branch>`, but only after
+  `gh pr view <branch> --json state,headRefOid` reads `MERGED` with the local tip as its head. A squash merge
+  leaves the branch unmerged by ancestry, so `-d` refuses and that check stands in for it. A local tip that is
+  not the pull request's head holds commits that never merged: say so and leave it. A branch pushed straight to
+  `main` (roadmap, test-plan, agent-only) is deleted with `git branch -d` once `origin/main` holds it. Any other
+  branch (a spike, a backup, work with no merged pull request) is deleted only on the maintainer's word.
+
 - **Link every roadmap row you name, in chat and in any `.md` file.** A row's anchor is its ID: a row in an
   epic links to its entry in the epic file, any other row to its row in the index, a declined one to
   `declined.md`, and an epic to its file. In a doc the link is relative (`[u4dw](../ROADMAP.md#u4dw)`). In chat
