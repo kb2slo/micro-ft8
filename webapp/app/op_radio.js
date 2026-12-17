@@ -457,13 +457,15 @@ function renderRadioBar() {
   mainEl.className = split ? 'split' : '';
   mainEl.textContent = split ? '' : st.main;
   if (split) {
-    var b = document.createElement('span');
-    b.textContent = split.band;
-    var lines = document.createElement('span');
-    lines.className = 'rbchans';
-    split.lines.forEach(function (t) { var l = document.createElement('span'); l.textContent = t; lines.appendChild(l); });
-    mainEl.appendChild(b);
-    mainEl.appendChild(lines);
+    split.groups.forEach(function (g) {
+      var b = document.createElement('span');
+      b.textContent = g.band;
+      var lines = document.createElement('span');
+      lines.className = 'rbchans';
+      g.lines.forEach(function (t) { var l = document.createElement('span'); l.textContent = t; lines.appendChild(l); });
+      mainEl.appendChild(b);
+      mainEl.appendChild(lines);
+    });
   }
   bar.querySelector('#rbSub .glyph').textContent = st.glyph;
   document.getElementById('rbSubText').textContent = st.sub;

@@ -98,7 +98,12 @@ assert.strictEqual(ctx.listenedLabel({}), '', 'no config yet');
 
 // The radio bar's first line, split while two channels are listened to.
 assert.deepStrictEqual(plain(ctx.radioBarSplit('20m \u00b7 FT8 14.074 \u00b7 FT4 14.080', '20m', { band_sel: '5', listen5: '3' })),
-                       { band: '20m', lines: ['FT8 14.074', 'FT4 14.080'] }, 'both: the band, then a line a channel');
+                       { groups: [{ band: '20m', lines: ['FT8 14.074', 'FT4 14.080'] }] }, 'both: the band, then a line a channel');
+// An HL2 listening to another band names it too, with its own channels.
+assert.deepStrictEqual(plain(ctx.radioBarSplit('40m \u00b7 FT8 7.074 MHz', '40m', { radio: '6', band_sel: '3', rx_bands: '20', listen5: '3' })),
+                       { groups: [{ band: '40m', lines: ['FT8 7.074'] }, { band: '20m', lines: ['FT8 14.074', 'FT4 14.080'] }] },
+                       'every band the station works, the operating band first');
+assert.strictEqual(ctx.radioBarSplit('40m \u00b7 FT8 7.074 MHz', '40m', { radio: '2', band_sel: '3', rx_bands: '20' }), null, 'a QMX has no other band');
 assert.strictEqual(ctx.radioBarSplit('20m \u00b7 FT8 14.074 MHz', '20m', { band_sel: '5' }), null, 'one channel: one line');
 assert.strictEqual(ctx.radioBarSplit('SWR protection tripped', '20m', { band_sel: '5', listen5: '3' }), null,
                    "a state's own line is left whole");

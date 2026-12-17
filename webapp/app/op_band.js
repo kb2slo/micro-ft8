@@ -142,13 +142,20 @@ function rxBandOffEnds(q, n) {
   var calls = ids.filter(function (id) { return q[id].dxcall !== 'CQ'; }).map(function (id) { return q[id].dxcall; });
   return { ids: ids, ends: endsClauses(calls, false, calls.length < ids.length) };
 }
-// The radio bar's first line in two parts while two channels are listened to and it names them, so FT4's frequency
-// is not cut off on a phone (bench, 2026-11-21): the band, and the channels as lines of their own, stacked in a
-// smaller font. Null for one channel, or a line that is not the band's (a state of its own, such as a trip).
+// The radio bar's first line in parts while it names more than one channel, so FT4's frequency is not cut off on a
+// phone (bench, 2026-11-21): each band the station works, the operating band first and then every other band
+// listened to (maintainer, 2026-12-17: the bar shows all of them, not the CQ's band alone), each a band and its
+// channels as lines of their own, stacked in a smaller font. Null for one channel on one band, or a line that is
+// not the band's (a state of its own, such as a trip).
 function radioBarSplit(main, bandName, cfg) {
   var chans = listenedChannels(cfg);
-  if (chans.length < 2 || main !== (bandName || '\u2014') + ' \u00b7 ' + listenedLabel(cfg)) return null;
-  return { band: bandName, lines: chans.map(function (c) { return c.mode + ' ' + khzToMhzLabel(c.khz); }) };
+  if (main !== (bandName || '\u2014') + ' \u00b7 ' + listenedLabel(cfg)) return null;
+  var line = function (c) { return c.mode + ' ' + khzToMhzLabel(c.khz); };
+  var groups = [{ band: bandName, lines: chans.map(line) }].concat(rxBandsListened(cfg).map(function (b) {
+    return { band: b.name, lines: bandChannels(cfg, b.i).filter(function (c) { return c.on; }).map(line) };
+  }).filter(function (g) { return g.lines.length > 0; }));
+  if (groups.length < 2 && chans.length < 2) return null;
+  return { groups: groups };
 }
 
 // The drawer's VFO line (webapp.md, Band and frequency): the radio's own dial, as it reports it (else as the main
