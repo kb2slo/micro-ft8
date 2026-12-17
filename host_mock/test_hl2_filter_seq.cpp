@@ -315,7 +315,7 @@ static void test_cancel()
     expect(r.seq.phase == Hl2FilterPhase::Idle && hl2_filter_seq_in_line(&r.seq) == kRest, "and init starts over");
 }
 
-// A queue entry on the second band an HL2 listens to, from its channel to the key (several-channels.md, xyx4): its
+// A queue entry on the second band an HL2 listens to, from its channel to the key (autoseq.md, The station's channels): its
 // dial is the channel's (station_channel.h, tx_timing.h), its low-pass is the one built for that dial, and the
 // session is told it is in line only once the relays read back so (hl2_radio_packet() passes this comparison to
 // hl2_tx_packet(), which never keys without it: test_hl2_tx).
