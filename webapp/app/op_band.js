@@ -81,7 +81,8 @@ function listenChipTap(cfg, idx, mode) {
 // ===================== Other bands listened to (webapp.md, Band and frequency; decode.md, Channels) =====================
 // An HL2 has a receiver to spare, so it can listen to a band beside the operating one: Station's rx_bands, a set of
 // bands by their metres ("80", "80 30"), which the operating band is never part of while it is the operating band.
-// While a second receiver streams the station is receive only (hl2.md, Safety), so turning a band on asks first.
+// The radio's low-pass is then the highest band's, and nothing moves it for a transmission, so the station transmits
+// on the operating band only while no band listened to needs a higher low-pass (hl2.md, Safety; rxBandBlocksTx()).
 // The main board decides what the radio carries and refuses the rest with the reason; HL2_RECEIVERS only saves a
 // tap that would be refused, by making a tap on a second band a switch to it.
 var HL2_RECEIVERS = 2;
@@ -118,6 +119,31 @@ function rxBandTap(cfg, n) {
     : (on.length >= HL2_RECEIVERS - 1 ? [] : on).concat([band]);
   next.sort(function (a, b) { return a.i - b.i; });
   return { value: next.map(function (b) { return b.n; }).join(' '), adds: was ? null : band };
+}
+// The N2ADR low-pass a band transmits through, numbered up the bands (hl2.md, The codec: 160 m, 80 m, 60 and 40 m,
+// 30 and 20 m, 17 and 15 m, 12 and 10 m); 0 for a band it has none for.
+function hl2LowPass(n) {
+  return { 160: 1, 80: 2, 60: 3, 40: 3, 30: 4, 20: 4, 17: 5, 15: 5, 12: 6, 10: 6 }[n] || 0;
+}
+// The band listened to that keeps the operating band from transmitting, or null: one whose low-pass is above the
+// operating band's, the highest such. `adding` is a band about to be turned on, counted with those listened to.
+function rxBandBlocksTx(cfg, adding) {
+  var cur = BANDS[operatingBandIdx(cfg)];
+  if (!cur || !rxBandsOffered(cfg)) return null;
+  var worst = null;
+  rxBandsListened(cfg).concat(adding ? [adding] : []).forEach(function (b) {
+    if (hl2LowPass(b.n) > hl2LowPass(cur.n) && (!worst || hl2LowPass(b.n) > hl2LowPass(worst.n))) worst = b;
+  });
+  return worst;
+}
+// What turning band `adds` on does to transmit, for the question asked first.
+function rxBandAddText(cfg, adds) {
+  var cur = BANDS[operatingBandIdx(cfg)], blocks = rxBandBlocksTx(cfg, adds);
+  var here = cur ? cur.name : 'this band';
+  return blocks
+    ? 'The station cannot transmit on ' + here + ' while it listens to ' + blocks.name + ', whose filter the radio then uses: it transmits again once ' +
+      blocks.name + ' is turned off.'
+    : 'The station goes on transmitting on ' + here + ' and only listens to ' + adds.name + '.';
 }
 // Why a decode heard on another band listened to cannot be replied to: null when `khz` is the operating band's, or
 // not a band the station is listening to beside it.
@@ -259,9 +285,13 @@ function renderRxBandChips(cfg) {
     box.appendChild(btn);
   });
   var on = rxBandsListened(cfg);
-  document.getElementById('opRxBandNote').textContent = rxBandNote || (on.length
-    ? 'Receive only while ' + on.map(function (b) { return b.name; }).join(' and ') + ' is listened to too: turn it off to transmit.'
-    : 'The radio’s second receiver can listen to another band. The station is receive only while it does.');
+  var blocks = rxBandBlocksTx(cfg), cur = BANDS[operatingBandIdx(cfg)];
+  document.getElementById('opRxBandNote').textContent = rxBandNote || (blocks
+    ? 'No transmit on ' + (cur ? cur.name : 'this band') + ' while ' + blocks.name + ' is listened to: the radio’s filter is ' +
+      blocks.name + '’s. Turn it off to transmit.'
+    : on.length ? 'The station transmits on ' + (cur ? cur.name : 'its band') + ' and only listens to ' +
+      on.map(function (b) { return b.name; }).join(' and ') + '.'
+    : 'The radio’s second receiver can listen to another band. Listening to a higher band stops transmit on this one.');
 }
 // The queue entries and transmission a change of channels ends: those on a channel it stops listening to.
 function listenChangeEnds(cfg, mask) {
@@ -645,8 +675,8 @@ function opBandInit() {
       .then(function () { renderListenChips(lastCfg); });
   };
 
-  // Another band on or off. Turning one on makes the station receive only, so it always asks, and ends what a band
-  // change ends; turning one off asks nothing.
+  // Another band on or off. Turning one on restarts the radio's stream, so it always asks, saying whether the
+  // station can still transmit, and ends what a band change ends; turning one off asks nothing.
   document.getElementById('opRxBandChips').onclick = function (ev) {
     var btn = ev.target.closest('.lsnchip');
     if (!btn || btn.disabled) return;
@@ -654,8 +684,7 @@ function opBandInit() {
     rxBandNote = '';
     var go = !tap.adds ? Promise.resolve(true) : askConfirm({
       title: 'Listen to ' + tap.adds.name + ' too?',
-      text: ['The station is receive only while it listens to two bands: it transmits again once ' + tap.adds.name +
-             ' is turned off.', endsSentence(retuneEnds())],
+      text: [rxBandAddText(lastCfg, tap.adds), endsSentence(retuneEnds())],
       ok: 'Listen to ' + tap.adds.name,
     });
     go.then(function (yes) {

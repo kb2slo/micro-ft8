@@ -458,5 +458,7 @@ void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl
             *first = registers.tx_lna;
             break;
     }
-    *second = (sequence & 1u) ? registers.tx_nco : registers.rx_nco;
+    const uint32_t more = registers.more < 0 ? 0u : registers.more > kHl2TxMoreNcos ? kHl2TxMoreNcos : registers.more;
+    const uint32_t turn = sequence % (2u + more);
+    *second = turn == 0 ? registers.rx_nco : turn == 1 ? registers.tx_nco : registers.more_nco[turn - 2];
 }

@@ -299,7 +299,7 @@ function radioBarState(chip, hud, ctx) {
     found: { tone: 'amber', sub: radio + ' found · syncing', glyph: '…', label: 'Band & radio' },
     drift: { tone: 'amber', sub: 'Radio is on ' + (ctx.wantMHz || 'another frequency') + ' · tap to fix', glyph: '!', label: 'Review ›' },
     lost: { tone: 'red', sub: 'CAT lost · cannot retune', glyph: '✕', label: 'Radio ›' },
-    rxonly: { tone: 'amber', sub: ctx.twoBands ? 'Receive only · listening to two bands' : 'Receive only · no transmit yet', glyph: '·', label: 'Radio ›' },
+    rxonly: { tone: 'amber', sub: 'Receive only · no transmit yet', glyph: '·', label: 'Radio ›' },
     busy: { tone: 'amber', sub: radio + ' busy · another program has it', glyph: '…', label: 'Radio ›' },
     streamlost: { tone: 'red', sub: 'Stream lost', glyph: '✕', label: 'Radio ›' },
     nodecode: { tone: 'red', sub: 'Not decoding · the decoder could not start', glyph: '✕', label: 'Radio ›' },
@@ -429,7 +429,7 @@ function renderRadioBar() {
     band: operatingBandName(cfg),
     freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
     act: refs.length ? ' · ' + refs.length + (refs.length === 1 ? ' ref' : ' refs') + ' · 0000Z ' + utcDayLeft(Date.now()) : '',
-    wantMHz: rs ? fmtHzMHz(rs.hz) : '', twoBands: rxBandsListened(cfg).length > 0, linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
+    wantMHz: rs ? fmtHzMHz(rs.hz) : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
     sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg)
   };
   var live = radioBarState(chip, hud, ctx);

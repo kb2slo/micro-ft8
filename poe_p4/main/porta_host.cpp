@@ -1235,7 +1235,7 @@ const char *porta_host_connect(void) {
     return nullptr;
 }
 
-static const char *rx_only_refusal(void);
+static const char *hl2_band_refusal(void);
 
 const char *porta_host_tune(bool on) {
     if (porta_link_test_active()) {
@@ -1243,7 +1243,7 @@ const char *porta_host_tune(bool on) {
     }
     ensure_seeded();
     if (on) {
-        if (const char *why = rx_only_refusal()) {
+        if (const char *why = hl2_band_refusal()) {
             return why;
         }
     }
@@ -1340,10 +1340,16 @@ const char *porta_host_radio_read(void) {
     return nullptr;
 }
 
-// An HL2 with a receiver on each of two bands is receive only: its stream sends no transmit packet and its radio
-// is never ready to key (hl2_transport.h, hl2_transport_receivers()). This is the reason the operator reads.
-static const char *rx_only_refusal(void) {
-    return radio_select_hl2_feeds_decode() && hl2_transport_receivers() > 1 ? "Receive only on two bands" : nullptr;
+// An HL2 with a receiver on each of two bands has the higher band's low-pass in line, and nothing moves a relay
+// for a transmission, so it transmits on that band alone (hl2_transport.h, hl2_transport_may_transmit()). On the
+// lower band this is the reason the operator reads, in place of a queue entry refused at each slot's key.
+static const char *hl2_band_refusal(void) {
+    if (!radio_select_hl2_feeds_decode() || hl2_transport_receivers() < 2) {
+        return nullptr;
+    }
+    const uint32_t dial = hl2_transport_dial();
+    return hl2_transport_may_transmit(dial + 200u, dial + 3000u) ? nullptr
+                                                                 : "No transmit here while a higher band is listened to";
 }
 
 // Call CQ and a reply are refused unless the radio is ready (tx_ready.h): a
@@ -1351,11 +1357,11 @@ static const char *rx_only_refusal(void) {
 // it would key by itself when a radio was plugged in, however much later.
 // Then the radio must be on the station's dial: one moved by hand belongs to no channel (station_channel.h).
 static const char *tx_refusal(void) {
-    if (const char *why = rx_only_refusal()) {
-        return why;
-    }
     if (const char *why = tx_ready_refusal(porta_p4_station_call_ok(), radio_control_ready(),
                                            radio_select_audio_ready(), s_decode_failed)) {
+        return why;
+    }
+    if (const char *why = hl2_band_refusal()) {
         return why;
     }
     static char s_off_dial[40];
