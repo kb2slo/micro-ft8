@@ -115,7 +115,7 @@ In order. Only the next is a row in the index. None is in 1.0: nothing 1.0 keeps
 
 ## The night of 2026-12-15
 
-[gq5u](#gq5u) and [xhk6](#xhk6) built in one unattended session, on the HL2 with nothing able to key it. This section is the plan the session works from, and comes out when the work is cut into pull requests.
+The receive source (shipped) and [xhk6](#xhk6) built in one unattended session, on the HL2 with nothing able to key it. This section is the plan the session works from, and comes out when the work is cut into pull requests.
 
 **Target:** two bands, FT8 and FT4 on each, four channels: 40 m with 80 m (busy FT8 all night, thin FT4, the low-pass 40 m's own), and 40 m with 30 m around 3 am CST if time allows. `RX_MAX_CHANNELS` 4.
 
@@ -123,7 +123,7 @@ In order. Only the next is a row in the index. None is in 1.0: nothing 1.0 keeps
 
 1. Baseline: `main`, receive-only, 40 m with FT8 and FT4 for ten minutes (measured on the radio).
 2. A throwaway spike, never merged: two receivers streaming, for core 0's load, packet loss and decode margins (measured).
-3. [gq5u](#gq5u) (host tests, recall floors, `tx_e2e` goldens; ten minutes on the HL2 against step 1; on a QMX neither: a Pending row).
+3. The receive source (host tests, recall floors, `tx_e2e` goldens; ten minutes on the HL2 against step 1; on a QMX neither: a Pending row).
 4. Channels on a second receiver, the transport's transmit question, the receive-only guard, memory for four (host tests; two FT8 bands for an hour on the radio: the night's minimum).
 5. The shared budget: even split, earliest deadline first, the late channel rotating, admission with a reason (host replay byte for byte; the recall curve down to about 1,500 units; four channels for an hour on the radio).
 6. The web app: the bands listened to as a set, a tap on a decode saying why nothing is queued (browser test; installed on the sidekick, not seen on a phone).
