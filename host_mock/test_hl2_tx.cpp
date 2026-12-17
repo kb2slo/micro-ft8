@@ -1073,10 +1073,42 @@ void test_registers()
     expect(encodes, "and each pair encodes, keyed or not");
 }
 
+// The pacer: a transmit packet for each 126 samples received a receiver, so the HL2's FIFO, which empties at
+// 48 kHz, keeps its depth whatever the receive packets hold.
+static void test_packets_due()
+{
+    // One receiver: one down for each one up, and each one made up, nothing carried.
+    int carried = 0;
+    expect(hl2_tx_packets_due(&carried, 1, 1) == 1 && carried == 0, "one receiver: a packet down for a packet up");
+    expect(hl2_tx_packets_due(&carried, 1, 17) == 17 && carried == 0, "one receiver: one down for each made up");
+    // Two to four receivers hold 72, 50 and 38 samples a packet: over a second of each stream, as many transmit
+    // packets as 48,000 samples fill, and never two for one receive packet.
+    for (int receivers = 2; receivers <= 4; ++receivers) {
+        const int per_packet = 2 * hl2_samples_per_frame(receivers);
+        const int rx_packets = 48000 / per_packet;
+        int sent = 0, most = 0;
+        carried = 0;
+        for (int i = 0; i < rx_packets; ++i) {
+            const int due = hl2_tx_packets_due(&carried, receivers, 1);
+            sent += due;
+            most = due > most ? due : most;
+        }
+        expect(sent == rx_packets * per_packet / 126, "several receivers: a packet down for each 126 samples up");
+        expect(most == 1 && carried < 126, "several receivers: at most one down for one up, the rest carried");
+    }
+    // A gap of 16 packets on two receivers is 1,152 samples made up at once: nine packets, 18 samples carried.
+    carried = 0;
+    expect(hl2_tx_packets_due(&carried, 2, 16) == 9 && carried == 18, "two receivers: a gap made up by its samples");
+    // No such stream: nothing is due and nothing changes.
+    carried = 5;
+    expect(hl2_tx_packets_due(&carried, 0, 3) == 0 && carried == 5, "no receivers: nothing due");
+}
+
 }  // namespace
 
 int main()
 {
+    test_packets_due();
     test_clean_transmission();
     test_lead_in();
     test_begun_late();

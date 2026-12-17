@@ -442,6 +442,7 @@ static void stream(int sock, const sockaddr_in& hl2)
     int64_t last_keyed_us = -kTxRfHoldUs;
     s_applied_dial_hz.store(dial);
     bool tx_broken = false;  // a packet the codec refused: this stream sends receive's packets from then on
+    int tx_carried = 0;      // receive samples no transmit packet has answered yet (hl2_tx_packets_due())
     if (kHl2TransmitBuilt) {
         hl2_radio_stream(may_key);
     }
@@ -559,8 +560,9 @@ static void stream(int sock, const sockaddr_in& hl2)
             send_receive_packet();
             continue;
         }
-        // One packet down for each the HL2 sent up, the ones that never arrived included while keyed: its
-        // transmit FIFO empties at the rate its receiver fills packets, so that keeps the FIFO's depth.
+        // A packet down for each 126 samples the HL2 sent up, those of packets that never arrived included
+        // while keyed: its transmit FIFO empties at 48 kHz, the rate each receiver's samples arrive at, so that
+        // keeps the FIFO's depth. With one receiver that is a packet down for each one up.
         Hl2TxRegisters registers{};
         registers.config = config;
         registers.lna = lna;
@@ -575,7 +577,8 @@ static void stream(int sock, const sockaddr_in& hl2)
         }
         const uint32_t most = static_cast<uint32_t>(kHl2TxMaxCatchUpPackets);
         const uint32_t made_up = !keyed ? 0 : missing < most ? missing : most;
-        for (uint32_t i = 0; i <= made_up && (i == 0 || keyed); ++i) {  // one that ended needs no making up
+        const int due = hl2_tx_packets_due(&tx_carried, receivers, 1 + made_up);  // 1 + made_up with one receiver
+        for (int i = 0; i < due && (i == 0 || keyed); ++i) {  // one that ended needs no making up
             const int64_t send_us = esp_timer_get_time();
             keyed = hl2_radio_packet(send_us, tel, s_tx_iq);
             if (keyed) {

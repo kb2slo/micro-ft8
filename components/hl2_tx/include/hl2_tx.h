@@ -46,6 +46,21 @@ constexpr int kHl2TxMaxLateMs = 30;
 constexpr int kHl2TxFifoGraceMs = 30;
 // A sequence gap upstream is made up with this many extra packets at most, so the FIFO keeps its depth.
 constexpr int kHl2TxMaxCatchUpPackets = 16;
+// The transmit packets that receive packets just arrived call for. A transmit packet holds 126 samples at 48 kHz
+// whatever the receivers, and a receive packet holds fewer the more receivers share it (126, 72, 50, 38 for one to
+// four), so one down for each one up keeps the FIFO's depth with one receiver only. Paced by the samples received a
+// receiver, as Quisk does (microphone.c, quisk_hermes_tx_send(), read at 96c7d12). `carried` is the samples no
+// transmit packet has answered yet: 0 at a stream's start, and the caller's to keep.
+inline int hl2_tx_packets_due(int* carried, int receivers, uint32_t rx_packets)
+{
+    const int per_packet = 2 * hl2_samples_per_frame(receivers);
+    if (per_packet == 0) {
+        return 0;
+    }
+    const int64_t samples = *carried + static_cast<int64_t>(per_packet) * rx_packets;
+    *carried = static_cast<int>(samples % HL2_TX_SAMPLES_PER_PACKET);
+    return static_cast<int>(samples / HL2_TX_SAMPLES_PER_PACKET);
+}
 // The standing-wave latch: this ratio or worse, with at least this much forward power, for this long.
 constexpr float kHl2TxSwrLimit = 3.0f;
 constexpr float kHl2TxSwrMinForwardWatts = 0.05f;
