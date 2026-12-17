@@ -25,21 +25,21 @@ bool decode_tx_state_get_decode_enabled(void);
 void decode_tx_state_set_decode_enabled(bool enabled);
 
 // --- Decode progress (written by the audio task, read by the slot loop) -----
-// decode_applied_slot_idx is the monotonic index of the most recent slot
-// whose decode has been handed to the main loop (or whose audio was never
-// decoded, e.g. paused/skipped) -- written by the decode task on core 1, read
-// by check_slot_boundary on core 0, initialized to -1 so the first TX after
-// boot isn't blocked. With decode_pipeline_result_pending() false, the main
-// loop has also taken it (decode_pipeline_apply()). Enforces the sequential
-// invariant "TX in slot N is blocked until the decode for slot N-1 has been
-// applied." Stored as 32 bits, like tx_slot_idx below, so core 0 never reads
-// it half-written.
-int64_t decode_tx_state_get_decode_applied_slot_idx(void);
-void    decode_tx_state_set_decode_applied_slot_idx(int64_t slot_idx);
-// The same for the FT4 channel beside FT8, counted in FT4's 7.5 s periods: an FT4 transmission in period P
-// waits for period P-1's decode, as FT8's does for its slot (docs/architecture/autoseq.md, The slot cycle).
-int64_t decode_tx_state_get_ft4_applied_period_idx(void);
-void    decode_tx_state_set_ft4_applied_period_idx(int64_t period_idx);
+// The applied index is the monotonic index of the most recent slot whose decode has been handed to the main
+// loop (or whose audio was never decoded, e.g. paused/skipped): written by the decode task on core 1, read by
+// check_slot_boundary on core 0. With decode_pipeline_result_pending() false, the main loop has also taken it
+// (decode_pipeline_apply()). Enforces the sequential invariant "TX in slot N is blocked until the decode for
+// slot N-1 has been applied." Stored as 32 bits, like the deaf index below, so core 0 never reads it
+// half-written.
+//
+// One for each channel, named by its place in the plan the pipeline runs (docs/architecture/decode.md,
+// Channels) and counted in that channel's own slots, FT4's 7.5 s periods for an FT4 channel: a transmission on
+// a channel waits for that channel's previous slot, whatever its mode or band.
+#define DECODE_TX_CHANNELS 4
+int64_t decode_tx_state_get_applied_idx(int channel);
+void    decode_tx_state_set_applied_idx(int channel, int64_t slot_idx);
+// Every channel's marks back to -1: a new run's channels are other channels, counted in other units.
+void    decode_tx_state_reset_channels(void);
 bool    decode_tx_state_get_decode_in_progress(void);
 void    decode_tx_state_set_decode_in_progress(bool in_progress);
 
@@ -51,16 +51,13 @@ bool decode_tx_state_get_tx_active(void);
 void decode_tx_state_set_tx_active(bool active);
 bool decode_tx_state_get_was_txing(void);
 void decode_tx_state_set_was_txing(bool was_txing);
-// Slot a transmission started in. The pipeline skips that slot's decode and
-// clears it. -1 means none. Stored as 32 bits: a slot index fits, and a
-// 32-bit store is one write on the P4.
-int64_t decode_tx_state_get_tx_slot_idx(void);
-void    decode_tx_state_set_tx_slot_idx(int64_t slot_idx);
-// FT4 period a transmission covered, for the FT4 channel beside FT8, skipped and cleared the same way: an
-// FT4 transmission ends before that period's decode starts, so tx_active alone does not cover it. Deaf by
-// overlap (docs/roadmap/several-channels.md): an FT4 transmission sets this and FT8's tx_slot_idx both.
-int64_t decode_tx_state_get_tx_ft4_period_idx(void);
-void    decode_tx_state_set_tx_ft4_period_idx(int64_t period_idx);
+// The slot of each channel a transmission started in, in that channel's own slots. The pipeline skips that
+// slot's decode and clears it. -1 means none. Stored as 32 bits: a slot index fits, and a 32-bit store is one
+// write on the P4. Deaf by overlap (docs/architecture/decode.md): a transmission sets it for every channel of
+// the run (ft8_tx_slot_transmit()), since one that ends before a channel's decode starts is not covered by
+// tx_active alone.
+int64_t decode_tx_state_get_tx_deaf_idx(int channel);
+void    decode_tx_state_set_tx_deaf_idx(int channel, int64_t slot_idx);
 
 // --- Stream state (set by stream_uac.cpp, read by the slot loop) -----------
 bool decode_tx_state_get_streaming(void);

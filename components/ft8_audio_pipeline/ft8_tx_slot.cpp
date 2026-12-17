@@ -2,25 +2,26 @@
 
 #include "decode_tx_state.h"
 
-bool ft8_tx_slot_is_tx(bool ft4, bool station, int64_t slot_idx)
+void ft8_tx_slot_transmit(int64_t tx_slot_start_ms, int tx_period_ms, const int* period_ms, int n)
 {
-    if (ft4) return slot_idx == decode_tx_state_get_tx_ft4_period_idx();
-    return station && slot_idx == decode_tx_state_get_tx_slot_idx();
+    for (int c = 0; c < n; ++c) {
+        if (period_ms[c] > 0 && period_ms[c] >= tx_period_ms) {
+            decode_tx_state_set_tx_deaf_idx(c, tx_slot_start_ms / period_ms[c]);
+        }
+    }
 }
 
-void ft8_tx_slot_clear(bool ft4, bool station, int64_t slot_idx)
+bool ft8_tx_slot_is_tx(int channel, int64_t slot_idx)
 {
-    if (!ft8_tx_slot_is_tx(ft4, station, slot_idx)) return;
-    if (ft4) decode_tx_state_set_tx_ft4_period_idx(-1);
-    else decode_tx_state_set_tx_slot_idx(-1);
+    return slot_idx >= 0 && slot_idx == decode_tx_state_get_tx_deaf_idx(channel);
 }
 
-void ft8_tx_slot_mark_applied(bool ft4, bool station, int64_t slot_idx)
+void ft8_tx_slot_clear(int channel, int64_t slot_idx)
 {
-    if (ft4 && slot_idx > decode_tx_state_get_ft4_applied_period_idx()) {
-        decode_tx_state_set_ft4_applied_period_idx(slot_idx);
-    }
-    if (station && slot_idx > decode_tx_state_get_decode_applied_slot_idx()) {
-        decode_tx_state_set_decode_applied_slot_idx(slot_idx);
-    }
+    if (ft8_tx_slot_is_tx(channel, slot_idx)) decode_tx_state_set_tx_deaf_idx(channel, -1);
+}
+
+void ft8_tx_slot_mark_applied(int channel, int64_t slot_idx)
+{
+    if (slot_idx > decode_tx_state_get_applied_idx(channel)) decode_tx_state_set_applied_idx(channel, slot_idx);
 }

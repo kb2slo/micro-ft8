@@ -164,7 +164,10 @@ extern "C" {
 // HELLO, so the sidekick can tell a restarted main board from one still running: HELLO is frozen and
 // says the same before and after. A v31 sidekick ignores it, and a v31 main board sends none, so the
 // sidekick never sees a restart. Both ends are flashed together.
-#define PORTA_PROTO_VERSION 32u
+// v33 (2026-12-16): ACTIVITY names its channel by its place in the station's channels, beside its mode, so two
+// channels of one mode on two bands are told apart. A v32 peer's shorter frame is refused. Both ends are
+// flashed together.
+#define PORTA_PROTO_VERSION 33u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -483,9 +486,11 @@ bool porta_proto_parse_radio_state(const porta_frame_t *f, porta_radio_state_eve
 #define PORTA_ACTIVITY_CELLS 96u       // FT8_ACTIVITY_CELLS, asserted with it
 #define PORTA_ACTIVITY_MASK_BYTES (PORTA_ACTIVITY_CELLS / 8u)
 
-// `mode` names the channel (PORTA_QUEUE_MODE_*), whose slots slot_idx counts: FT4's are 7.5 s periods.
+// `channel` names the channel, by its place in the channels the main board listens to (decode.md, Channels).
+// `mode` is that channel's (PORTA_QUEUE_MODE_*), whose slots slot_idx counts: FT4's are 7.5 s periods.
 typedef struct {
     uint32_t epoch_secs;
+    uint8_t  channel;
     uint8_t  mode;
     uint32_t slot_idx;
     uint8_t  block_ms;

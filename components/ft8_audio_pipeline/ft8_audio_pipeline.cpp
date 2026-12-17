@@ -299,36 +299,29 @@ static bool channel_start(Ft8Channel* ch, const ft8_audio_pipeline_config_t* cfg
 
 static void send_activity(const Ft8Channel* ch, const ft8_activity_batch_t& b)
 {
-    ch->cfg->on_activity(ch->cfg->ctx, ch->chan->mode->protocol_id == FTX_PROTOCOL_FT4 ? 1 : 0, b.slot_idx,
-                         ch->activity_ms, b.first, b.level, &b.mask[0][0], b.n, ch->activity_lo_hz,
+    ch->cfg->on_activity(ch->cfg->ctx, ch->chan->channel, ch->chan->mode->protocol_id == FTX_PROTOCOL_FT4 ? 1 : 0,
+                         b.slot_idx, ch->activity_ms, b.first, b.level, &b.mask[0][0], b.n, ch->activity_lo_hz,
                          ch->activity_hi_hz);
 }
 
-static bool is_ft4(const Ft8Channel* ch)
-{
-    return ch->chan->mode->protocol_id == FTX_PROTOCOL_FT4;
-}
+// The transmission's slot, skipped and then cleared, and the applied mark for the TX gate, each this channel's
+// own (ft8_tx_slot.h): a channel is deaf in the slot we transmitted in whatever its band, and opens the gate
+// only for a transmission on itself.
+static_assert(DECODE_TX_CHANNELS >= RX_MAX_CHANNELS, "every channel of a run has its TX marks");
 
-// The transmission's slot, skipped and then cleared, and the applied marks for the TX gate (ft8_tx_slot.h).
 static bool is_tx_slot(const Ft8Channel* ch)
 {
-    return ft8_tx_slot_is_tx(is_ft4(ch), ch->chan->station, ch->slot_idx);
+    return ft8_tx_slot_is_tx(ch->chan->channel, ch->slot_idx);
 }
 
-// A channel on another band (band_label) only listens: the transmission's index and the applied marks are the
-// operating band's channels' to clear and set. The marks tell channels apart by mode alone, so another band's FT4
-// channel would otherwise clear the index before the operating band's FT4 channel had skipped its period, and
-// open the gate on a decode that was not its own. It is still deaf in a period we transmit in (is_tx_slot()).
 static void clear_tx_slot(const Ft8Channel* ch)
 {
-    if (ch->chan->band_label) return;
-    ft8_tx_slot_clear(is_ft4(ch), ch->chan->station, ch->slot_idx);
+    ft8_tx_slot_clear(ch->chan->channel, ch->slot_idx);
 }
 
 static void mark_applied(const Ft8Channel* ch, int64_t slot_idx)
 {
-    if (ch->chan->band_label) return;
-    ft8_tx_slot_mark_applied(is_ft4(ch), ch->chan->station, slot_idx);
+    ft8_tx_slot_mark_applied(ch->chan->channel, slot_idx);
 }
 
 // Blocks this slot's decode starts after: its mode's, and for FT4's second period beside FT8 an earlier one
@@ -470,7 +463,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         // (docs/roadmap/several-channels.md): an FT8 transmission keys from 0.5 to
         // 13.14 s, over both FT4 periods' triggers (5.76 and 12.54 s), so each sees
         // tx_active; an FT4 one ends at 5.6 s into its period, before its own trigger,
-        // so it names its period (tx_ft4_period_idx) and the FT8 slot it falls in.
+        // so each channel is told its own slot the transmission began in (ft8_tx_slot_transmit()).
         if (decode_tx_state_get_tx_active() || decode_tx_state_get_was_txing() || is_tx_slot(ch)) {
             mark_applied(ch, ch->slot_idx);
             slot_undecoded(ch, "SKIP", ch->slot_idx, FT8_SLOT_UNDECODED_TX);
@@ -590,6 +583,7 @@ bool ft8_audio_pipeline_run(const ft8_audio_pipeline_config_t* cfg)
     }
 
     if (!decode_task_start(tag)) return false;
+    decode_tx_state_reset_channels();  // this run's channels are not the last run's
     // On this task's stack: pointers, counters and two monitor copies a channel, about 1 KB each; the
     // buffers are each channel's statics.
     Ft8Channel ch[RX_MAX_CHANNELS];

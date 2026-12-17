@@ -260,15 +260,10 @@ static bool take_slot_result(int c, DecodeSlotResult* out) {
   return pending;
 }
 
-bool decode_pipeline_result_pending(bool ft4) {
+bool decode_pipeline_result_pending(int channel) {
   xSemaphoreTake(result_mutex(), portMAX_DELAY);
-  bool pending = false;
-  // The channel whose decodes gate this transmission: the one in its mode, the station's or FT4's beside it.
-  for (int c = 0; c < RX_MAX_CHANNELS; ++c) {
-    if (!s_result_pending[c]) continue;
-    const DecodeSlotResult* r = &s_result[c];
-    pending = pending || ((rx_mode_of(r->mode) == RxMode::FT4) == ft4);
-  }
+  // The channel whose decodes gate this transmission: the one it goes out on.
+  const bool pending = channel >= 0 && channel < RX_MAX_CHANNELS && s_result_pending[channel];
   xSemaphoreGive(result_mutex());
   return pending;
 }
@@ -451,23 +446,15 @@ static decode_helper_t* decode_helper() {
   return helper;
 }
 
-// A slot is published: an FT4 one, the station's or beside it, marks its period for FT4's gate; the station's
-// marks it applied for the TX gate, then clears the in-progress flag, in that order (decode_tx_state.h). Any other
-// channel's slots touch neither, a channel on another band among them (ft8_audio_pipeline.cpp, clear_tx_slot()).
+// A slot is published: it marks its own channel applied for the TX gate, and the station's then clears the
+// in-progress flag, in that order (decode_tx_state.h).
 static void mark_station_slot_done(const ft8_slot_t* slot) {
-  if (slot->band_label) {
-    return;
+  if (slot->slot_idx > decode_tx_state_get_applied_idx(slot->channel)) {
+    decode_tx_state_set_applied_idx(slot->channel, slot->slot_idx);
   }
-  if (rx_mode_of(slot->mode) == RxMode::FT4 && slot->slot_idx > decode_tx_state_get_ft4_applied_period_idx()) {
-    decode_tx_state_set_ft4_applied_period_idx(slot->slot_idx);
+  if (slot->station) {
+    decode_tx_state_set_decode_in_progress(false);
   }
-  if (!slot->station) {
-    return;
-  }
-  if (slot->slot_idx > decode_tx_state_get_decode_applied_slot_idx()) {
-    decode_tx_state_set_decode_applied_slot_idx(slot->slot_idx);
-  }
-  decode_tx_state_set_decode_in_progress(false);
 }
 
 void decode_slot(const ft8_slot_t* slot) {

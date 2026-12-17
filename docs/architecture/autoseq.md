@@ -97,9 +97,9 @@ Each board runs `check_slot_boundary()` on every pass of its main loop. Its slot
    * the slot parity matches;
    * the slot is under 4/15 elapsed (4 s for FT8, 2 s for FT4);
    * no TX is on the air and no decode is running;
-   * **the previous slot's decode has been applied** (`decode_applied_slot_idx >= slot_idx − 1`, and no decoded slot still waiting for the main loop, `decode_pipeline_result_pending(false)`);
+   * **the previous slot's decode has been applied** (the entry's channel's applied index `>= slot_idx − 1`, and no decoded slot of that channel still waiting for the main loop, `decode_pipeline_result_pending()`);
    * the slot is not the one a TX cancel landed in, and not one `tx_start()` skipped (below). Both are held as the time that slot ends, not its index, so they hold whichever mode is armed next.
-   * For an FT4 entry, "the previous slot's decode" is the FT4 channel's previous period (`ft4_applied_period_idx`, and `decode_pipeline_result_pending(true)`), not FT8's slot.
+   * "The previous slot's decode" is that of the channel the entry goes out on, named by its place in the plan (`rx_plan_channel_of()`, `decode_tx_state_get_applied_idx()`) and counted in its own slots: for an FT4 entry the FT4 channel's previous period, not FT8's slot. An entry on no channel of the plan is not keyed.
 
    Just before the trigger, `autoseq_head_changed_or_refresh()` checks the armed TX against `autoseq_head_entry_id()`. A different entry (any queue change that did not re-arm, such as a Port A `QUEUE_CANCEL` between the decode and the slot) discards the armed TX and re-arms from the queue. The *same* entry gets its snapshot's text re-copied from the live `s_tx_msg_buffer` in place, rather than trusting what was armed — `autoseq_set_cq_type()` re-renders a queued CQ's text without changing its `entry_id`, so a `cq_type` switch made after this slot armed still lands in it instead of keying the stale text.
 

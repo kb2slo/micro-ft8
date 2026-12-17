@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "ft8_tx_slot.h"
 #include "ft8/constants.h"
 #include "ft8/encode.h"
 #include "ft8/message.h"
@@ -386,14 +387,12 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     // the RF s_tx_lead_ms after the slot boundary.
 
     decode_tx_state_set_tx_active(true);
-    // Deaf by overlap: the FT8 slot this transmission is in, and for FT4 its own period too, which its
-    // decode would otherwise start after the tones end (decode_tx_state.h).
-    if (proto->protocol_id == FTX_PROTOCOL_FT4) {
-        decode_tx_state_set_tx_ft4_period_idx(s_tx_slot_idx);
-        decode_tx_state_set_tx_slot_idx(tx_ft8_slot_of_ft4_period(s_tx_slot_idx));
-    } else {
-        decode_tx_state_set_tx_slot_idx(s_tx_slot_idx);
-    }
+    // Deaf by overlap: the slot this transmission begins in, on each channel whose slots are as long as its
+    // own or longer, which for one that ends before that channel's decode starts would otherwise be decoded
+    // (ft8_tx_slot.h).
+    int periods_ms[RX_MAX_CHANNELS];
+    const int n_channels = rx_plan_periods_ms(periods_ms, RX_MAX_CHANNELS);
+    ft8_tx_slot_transmit(s_tx_slot_idx * proto->slot_time_ms, proto->slot_time_ms, periods_ms, n_channels);
     return TxStart::Started;
 }
 
@@ -752,7 +751,6 @@ static void check_slot_boundary(void) {
     const int64_t now_ms = rtc_now_ms();
     // The armed entry's own slots: FT4's 7.5 s periods for an FT4 one, FT8's otherwise.
     const ProtocolConfig *proto = (s_qso_xmit && s_pending_tx_valid) ? proto_of(s_pending_tx.channel.mode) : &kProtocolFT8;
-    const bool ft4 = proto->protocol_id == FTX_PROTOCOL_FT4;
     const int slot_period = proto->slot_time_ms;
     const int64_t slot_idx = now_ms / slot_period;
     const int slot_ms = (int)(now_ms % slot_period);
@@ -789,16 +787,17 @@ static void check_slot_boundary(void) {
     // The previous slot's decode is applied once the decode task has marked it
     // and this loop has taken its result (decode_pipeline_apply()). Read in this
     // order: the decode task publishes before it marks (decode_pipeline.cpp).
-    // FT4 is gated by its own channel's previous period, as FT8 by the station's previous slot.
-    const int64_t applied = ft4 ? decode_tx_state_get_ft4_applied_period_idx()
-                                : decode_tx_state_get_decode_applied_slot_idx();
+    // A transmission is gated by its own channel's previous slot, in that channel's units: FT4's by its
+    // previous period. An entry on no channel of the plan (-1) is never keyed: we transmit where we listen.
+    const int gate_channel = (s_qso_xmit && s_pending_tx_valid) ? rx_plan_channel_of(s_pending_tx.channel) : -1;
+    const int64_t applied = decode_tx_state_get_applied_idx(gate_channel);
     if (s_qso_xmit && s_target_slot_parity == slot_parity && now_ms >= s_tx_cancel_until_ms &&
         now_ms >= s_tx_skip_until_ms &&
         slot_ms < (slot_period * 4 / 15) && !decode_tx_state_get_tx_active() &&
         !amp_band_prime_busy() &&
         !decode_tx_state_get_decode_in_progress() &&
         applied >= slot_idx - 1 &&
-        !decode_pipeline_result_pending(ft4)) {
+        !decode_pipeline_result_pending(gate_channel)) {
 
         // A band never primed (set at boot or while CAT was down) primes now; this TX waits out the pulse and
         // starts late in the same slot (docs/architecture/radio.md, Prime an RF-sensing amplifier).

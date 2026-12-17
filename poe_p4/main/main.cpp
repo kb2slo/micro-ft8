@@ -60,9 +60,9 @@ static void send_undecoded(void * /*ctx*/, int64_t slot_idx, int slot_ms, ft8_sl
     porta_emit_undecoded((uint32_t)slot_idx, (uint8_t)(slot_ms / 100), (uint8_t)why);
 }
 
-static void send_activity(void * /*ctx*/, int ft4, int64_t slot_idx, int block_ms, int first,
+static void send_activity(void * /*ctx*/, int channel, int ft4, int64_t slot_idx, int block_ms, int first,
                           const uint8_t *levels, const uint8_t *masks, int n, int lo_hz, int hi_hz) {
-    porta_emit_activity((uint8_t)(ft4 ? 1 : 0), (uint32_t)slot_idx, (uint8_t)block_ms, (uint8_t)first, levels,
+    porta_emit_activity((uint8_t)channel, (uint8_t)(ft4 ? 1 : 0), (uint32_t)slot_idx, (uint8_t)block_ms, (uint8_t)first, levels,
                         masks, (uint8_t)n, (uint16_t)lo_hz, (uint16_t)hi_hz);
 }
 
@@ -126,13 +126,27 @@ static void reply_channel_tick(void) {
     int reply = -1;
     AutoseqTxEntry pending;
     if (autoseq_fetch_pending_tx(pending)) {
-        for (int c = 0; c < s_rx_plan.n && reply < 0; ++c) {
-            if (s_rx_plan.channels[c] == pending.channel) {
-                reply = c;
-            }
-        }
+        reply = rx_plan_channel_of(pending.channel);
     }
     s_reply_channel.store(reply, std::memory_order_relaxed);
+}
+
+// The plan's channels for the transmit trigger (tx_scheduler.h): main loop only, as the plan's writer is.
+int rx_plan_channel_of(const RxChannel &channel) {
+    for (int c = 0; c < s_rx_plan.n; ++c) {
+        if (s_rx_plan.channels[c] == channel) {
+            return c;
+        }
+    }
+    return -1;
+}
+
+int rx_plan_periods_ms(int *out, int max) {
+    const int n = s_rx_plan.n < max ? s_rx_plan.n : max;
+    for (int c = 0; c < n; ++c) {
+        out[c] = s_rx_plan.channels[c].mode == RxMode::FT4 ? 7500 : 15000;
+    }
+    return n;
 }
 
 static int reply_channel(void * /*ctx*/) {

@@ -23,8 +23,9 @@ typedef uint32_t (*ft8_audio_take_frontend_us_cb_t)(void* ctx);
 // One batch of band activity (ft8_block_activity.h): `n` blocks of `block_ms` each, the first at
 // position `first` in slot `slot_idx`; per block a level and a mask of FT8_ACTIVITY_CELLS cells
 // spanning lo_hz..hi_hz. Called on the capture task; queue, do not block.
-// `ft4`: the channel's mode, 1 for FT4, whose slot_idx counts 7.5 s periods; block_ms is a step's length.
-typedef void (*ft8_audio_activity_cb_t)(void* ctx, int ft4, int64_t slot_idx, int block_ms, int first,
+// `channel`: the channel, by its place in the run's. `ft4`: its mode, 1 for FT4, whose slot_idx counts 7.5 s
+// periods; block_ms is a step's length.
+typedef void (*ft8_audio_activity_cb_t)(void* ctx, int channel, int ft4, int64_t slot_idx, int block_ms, int first,
                                         const uint8_t* levels, const uint8_t* masks, int n,
                                         int lo_hz, int hi_hz);
 
@@ -56,7 +57,7 @@ typedef struct {
     bool station;
     // Null for a channel on the station's band. On another band, that band's name ("80m"), which must outlive
     // the run: the console's lines name the channel by it ("SLOT/FT8-80m"), and its activity is not
-    // reported, since on_activity tells channels apart by mode alone.
+    // reported, since the page has no slot bar for another band and picks a bar's activity by mode.
     const char* band_label;
     // 0: the channel's budget and its decode's start are its mode's, by what shares its window
     // (decode_budget.h). Else its share of a shared budget in units a period (decode_plan_shares()): its decode

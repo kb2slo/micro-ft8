@@ -46,3 +46,9 @@ bool tx_scheduler_hud_active(void);
 bool tx_scheduler_hud_snapshot(const char **text_out, int *offset_hz_out);
 // The mode the armed TX goes out in, whose slots the phone's slot bar counts; FT8 when nothing is armed.
 RxMode tx_scheduler_armed_mode(void);
+
+// The plan's channels, by their place in it, which is how the pipeline and the TX marks name a channel
+// (decode_tx_state.h). Provided by main.cpp, which holds the plan; main loop only.
+struct RxChannel;
+int rx_plan_channel_of(const RxChannel &channel);  // -1: not a channel of the plan
+int rx_plan_periods_ms(int *out, int max);         // each channel's slot length; returns how many
