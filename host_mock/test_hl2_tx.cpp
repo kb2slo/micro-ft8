@@ -1071,6 +1071,27 @@ void test_registers()
     }
     expect(seen == 0x7F, "any five packets carry config, LNA, drive, buffer, the keyed gain and both NCOs, and nothing else");
     expect(encodes, "and each pair encodes, keyed or not");
+
+    // Receivers past the first: their NCOs take turns with the first's and the transmitter's, and with none the
+    // turn is the two it was.
+    Hl2TxRegisters two = r;
+    two.more = 1;
+    expect(hl2_nco_register(1, 3573000, &two.more_nco[0]), "a second receiver's NCO");
+    unsigned turns = 0;
+    bool same = true, two_encode = true;
+    for (uint32_t seq = 200; seq < 215; ++seq) {
+        Hl2Register first{}, second{}, first1{}, second1{};
+        hl2_tx_register_pair(two, seq, &first, &second);
+        hl2_tx_register_pair(r, seq, &first1, &second1);
+        turns |= 1u << (second.address == two.rx_nco.address ? 0 : second.address == two.tx_nco.address ? 1 :
+                        second.address == two.more_nco[0].address && second.value == two.more_nco[0].value ? 2 : 3);
+        same = same && first.address == first1.address && first.value == first1.value &&
+               second1.address == ((seq & 1u) ? r.tx_nco.address : r.rx_nco.address);
+        two_encode = two_encode && hl2_encode_tx_packet(seq, first, second, iq, pkt, sizeof pkt) == HL2_PACKET_LEN;
+    }
+    expect(turns == 0x7, "two receivers: both receive NCOs and the transmit NCO take turns, and nothing else");
+    expect(same, "the first register's turn is unchanged, and one receiver's second is as it was");
+    expect(two_encode, "and each pair encodes");
 }
 
 // The pacer: a transmit packet for each 126 samples received a receiver, so the HL2's FIFO, which empties at

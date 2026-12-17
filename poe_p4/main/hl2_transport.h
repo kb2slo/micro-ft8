@@ -25,13 +25,13 @@ void hl2_transport_set_dial(uint32_t hz);
 // relays are not moved under RF. Any task.
 uint32_t hl2_transport_dial(void);
 
-// How many receivers the stream carries now: 0 with no stream. More than one, a receiver per band, and nothing
-// is keyed: the stream then sends receive's packets only (docs/architecture/hl2.md, Safety). Any task.
+// How many receivers the stream carries now: 0 with no stream. More than one is a receiver per band, and the
+// low-pass in line is then the highest band's (docs/architecture/hl2.md, Safety). Any task.
 int hl2_transport_receivers(void);
 
 // May a signal from low_hz to high_hz be transmitted now? Answered from the N2ADR filter byte last sent to the
-// radio, never from a dial: true only while one receiver streams and the low-pass in line is the one built for
-// the signal (hl2_n2adr_may_transmit()). The one place that knows which filter is in line. Any task.
+// radio, never from a dial: true only while a stream runs and the low-pass in line is the one built for
+// the signal, which with receivers on two bands is the higher band's (hl2_n2adr_may_transmit()). The one place that knows which filter is in line. Any task.
 bool hl2_transport_may_transmit(uint32_t low_hz, uint32_t high_hz);
 
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.

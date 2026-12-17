@@ -281,17 +281,21 @@ int hl2_tx_level_low(const Hl2TxLevels* levels, int band, int milliwatts);
 
 // ---- The registers a station that transmits keeps writing ----------------------------------------------------------
 
+constexpr int kHl2TxMoreNcos = 3;  // receivers past the first: the gateware has four
+
 struct Hl2TxRegisters {
     Hl2Register config;  // rate, receivers, the N2ADR byte
     Hl2Register lna;
     Hl2Register rx_nco;
     Hl2Register tx_nco;
+    Hl2Register more_nco[kHl2TxMoreNcos];  // the NCOs of receivers past the first, `more` of them
+    int more = 0;
     Hl2Register drive;   // hl2_tx_drive_register()
     Hl2Register buffer;  // hl2_tx_buffer_register(kHl2TxLatencyMs, kHl2TxHangMs)
     Hl2Register tx_lna;  // hl2_tx_lna_register(kHl2TxReceiveGainDb)
 };
 
 // The two registers downstream packet `sequence` carries: config, LNA, drive, buffer and the keyed gain in turn,
-// beside the receive and transmit NCOs in turn, so each is written again at least every fifth packet (13 ms)
-// and one lost packet costs nothing.
+// beside the receive and transmit NCOs in turn, every receiver's, so each is written again at least every fifth
+// packet (13 ms) and one lost packet costs nothing.
 void hl2_tx_register_pair(const Hl2TxRegisters& registers, uint32_t sequence, Hl2Register* first, Hl2Register* second);

@@ -429,10 +429,10 @@ static void stream(int sock, const sockaddr_in& hl2)
                  (unsigned)((config.value >> 17) & 0x7F), lna_db);
     }
     debug_log_line("HL2 streaming");
-    // Transmit needs one receiver: the filter in line is then the one built for the band, and the transmit
-    // packets, which carry receiver 0's NCO alone, are the only ones sent (docs/architecture/hl2.md, Safety).
-    // With more, this stream sends receive's packets only and the radio is never ready to key.
-    const bool may_key = kHl2TransmitBuilt && receivers == 1;
+    // Transmit runs whatever the receivers: its packets carry every receiver's NCO in turn, and a transmission
+    // is taken only where the low-pass in line is the one built for it (hl2_transport_may_transmit()), which
+    // with receivers on two bands is the higher band (docs/architecture/hl2.md, Safety).
+    const bool may_key = kHl2TransmitBuilt;
 
     Hl2SequenceTracker seq{};
     Hl2Telemetry tel{};
@@ -567,6 +567,10 @@ static void stream(int sock, const sockaddr_in& hl2)
         registers.config = config;
         registers.lna = lna;
         registers.rx_nco = nco;
+        registers.more = receivers - 1;
+        for (int r = 1; r < receivers; ++r) {
+            registers.more_nco[r - 1] = nco_more[r];
+        }
         if (!hl2_radio_registers(dial, &registers.tx_nco, &registers.drive, &registers.buffer, &registers.tx_lna)) {
             // No transmit NCO for this dial (one above the HL2's range): receive goes on, and the radio is not
             // ready to key until the dial is one it can reach.
@@ -783,7 +787,7 @@ int hl2_transport_receivers(void)
 
 bool hl2_transport_may_transmit(uint32_t low_hz, uint32_t high_hz)
 {
-    return s_stream_receivers.load() == 1 && hl2_n2adr_may_transmit(s_filters_in_line.load(), low_hz, high_hz);
+    return s_stream_receivers.load() >= 1 && hl2_n2adr_may_transmit(s_filters_in_line.load(), low_hz, high_hz);
 }
 
 bool hl2_audio_should_stop(void* /*ctx*/)

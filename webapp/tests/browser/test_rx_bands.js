@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The radio drawer's other bands (docs/architecture/webapp.md, Band and frequency: Also listening on), in two
 // browsers on one simulated station: a QMX has no such row; an HL2 has a chip for each active band but the
-// operating one; turning one on asks first, saying the station is receive only while it listens to two bands and
+// operating one; turning one on asks first, saying whether the station can still transmit on its band and
 // what the change ends, and a "no" writes nothing; a "yes" writes rx_bands and the other browser shows it; a tap
 // on another band switches to it, the HL2 having two receivers; turning one off asks nothing; and a refusal from
 // the station shows its reason and leaves the chips as the station holds them.
@@ -31,7 +31,7 @@ run(async (st) => {
   await A.click('#opRxBandChips .lsnchip[data-n="' + first + '"]');
   check('turning a band on asks first', await until(() => A.isVisible('#askSheet'), 3000));
   const asked = await A.textContent('#askSheet');
-  check('and says the station is receive only meanwhile', /receive only while it listens to two bands/.test(asked), asked);
+  check('and says whether the station still transmits', /cannot transmit on|goes on transmitting on/.test(asked), asked);
   await A.click('#askNo');
   await sleep(300);
   check('a no writes nothing', !(await rxBands(st)) && (await chips(A)) === none, [await rxBands(st), await chips(A)]);
@@ -44,8 +44,8 @@ run(async (st) => {
   check('its chip is on', await until(async () => (await chips(A)) === one, 5000), await chips(A));
   await B.evaluate(() => ConfigUi.loadConfig());
   check('and on in the other browser', await until(async () => (await chips(B)) === one, 5000), await chips(B));
-  check('whose note says how to transmit again',
-    /Receive only while .* is listened to too/.test(await B.textContent('#opRxBandNote')), await B.textContent('#opRxBandNote'));
+  check('whose note says where the station transmits',
+    /No transmit on|The station transmits on/.test(await B.textContent('#opRxBandNote')), await B.textContent('#opRxBandNote'));
 
   await A.click('#opRxBandChips .lsnchip[data-n="' + second + '"]');
   await until(() => A.isVisible('#askSheet'), 3000);
