@@ -972,12 +972,8 @@ function replyFrequencyMismatch(decodeId) {
   var heard = (decode && decode.fq) || (slot ? parseFloat(slot.freqKhz) : NaN);
   // A reply goes out on the channel of the decode's mode, at that channel's frequency; a mode no longer listened
   // to has none (webapp.md, Band and frequency).
-  // Another band the station listens to beside the operating one: heard, never replied to from here.
-  var other = heard ? rxBandOnlyHeard(lastCfg, heard) : null;
-  if (other) {
-    return who + ' was heard on ' + other.name + ', which the station only listens to. Change band to ' + other.name +
-      ' to reply.';
-  }
+  // Another band the station listens to beside the operating one: the reply goes out there, where it was heard.
+  if (heard && rxBandHeard(lastCfg, heard)) return null;
   var mode = slot ? slotMode(slot) : 'FT8';
   var chans = listenedChannels(lastCfg);
   var chan = chans.filter(function (c) { return c.mode === mode; })[0];

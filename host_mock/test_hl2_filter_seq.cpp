@@ -10,6 +10,8 @@
 #include <cstdio>
 
 #include "hl2_filter_seq.h"
+#include "station_channel.h"
+#include "tx_timing.h"
 
 static int g_fails = 0;
 
@@ -313,6 +315,48 @@ static void test_cancel()
     expect(r.seq.phase == Hl2FilterPhase::Idle && hl2_filter_seq_in_line(&r.seq) == kRest, "and init starts over");
 }
 
+// A queue entry on the second band an HL2 listens to, from its channel to the key (several-channels.md, xyx4): its
+// dial is the channel's (station_channel.h, tx_timing.h), its low-pass is the one built for that dial, and the
+// session is told it is in line only once the relays read back so (hl2_radio_packet() passes this comparison to
+// hl2_tx_packet(), which never keys without it: test_hl2_tx).
+static void test_entry_on_second_band()
+{
+    const uint32_t station_hz = 14074000;  // operating on 20 m, a receiver on 40 m
+    const RxChannel heard{7074000, RxMode::FT8};
+    const uint8_t rest = hl2_n2adr_receive_filters_span(heard.dial_hz, station_hz);
+    const TxPlan plan = tx_plan(1500, station_tx_dial_offset_hz(heard, station_hz), 50.0f);
+    const uint32_t tx_dial_hz = station_hz + plan.dial_shift_hz;
+    expect(tx_dial_hz == heard.dial_hz && plan.base_hz == 1500, "the entry goes out on the dial it was heard on");
+    const uint8_t filter = hl2_n2adr_transmit_filter(tx_dial_hz + 1500, tx_dial_hz + 1550);
+    expect(filter == 0x04 && (rest & 0x3F) == 0x08, "40 m's low-pass, with 20 m's in line for receive");
+    const uint8_t tx_byte = static_cast<uint8_t>((rest & 0x40) | filter);
+    const auto in_line = [&](const Rig& r) { return (hl2_filter_seq_in_line(&r.seq) & 0x3F) == filter; };
+    {
+        Rig r;
+        hl2_filter_seq_init(&r.seq, rest, kRate);
+        r.bus.written = r.bus.latch = r.bus.pins = r.last_sent = rest;
+        expect(!in_line(r), "before the sequence its low-pass is not in line: no key");
+        expect(hl2_filter_seq_begin(&r.seq, tx_byte, 60), "the hand-over begins the sequence");
+        const int n = r.run_until([&] { return in_line(r); }, 400);
+        expect(n > 0 && ms(n) < 60 && r.bus.pins == tx_byte, "in line, read back, inside the hand-over: it keys");
+        r.key(4824);
+        r.run_until([&] { return r.seq.phase == Hl2FilterPhase::Idle; }, 2000);
+        expect(r.bus.pins == rest && !r.moved_hot, "and receive's byte is back, nothing moved under RF");
+    }
+    {
+        Rig r;
+        hl2_filter_seq_init(&r.seq, rest, kRate);
+        r.bus.written = r.bus.latch = r.bus.pins = r.last_sent = rest;
+        r.bus.stuck_pins = true;
+        hl2_filter_seq_begin(&r.seq, tx_byte, 60);
+        expect(r.run_until([&] { return in_line(r); }, 2000) < 0 && r.seq.report.refused,
+               "a read-back that does not match: never in line, so never keyed");
+    }
+    // An entry on the higher band, or the station's own, needs the low-pass receive has: nothing to move.
+    const uint8_t up = hl2_n2adr_transmit_filter(station_hz + 1500, station_hz + 1550);
+    expect(static_cast<uint8_t>((rest & 0x40) | up) == rest, "the higher band's entry goes out through receive's byte");
+}
+
 int main()
 {
     test_clean();
@@ -320,6 +364,7 @@ int main()
     test_refusals();
     test_retries();
     test_cancel();
+    test_entry_on_second_band();
     if (g_fails) {
         fprintf(stderr, "test_hl2_filter_seq: %d failure(s)\n", g_fails);
         return 1;

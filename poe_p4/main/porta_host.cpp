@@ -390,7 +390,9 @@ static bool log_adif_entry(const std::string &dxcall, const std::string &dxgrid,
     station.mode = channel.mode == RxMode::FT4 ? "FT4" : "FT8";
     // The QSO's own dial, its channel's, as WSJT-X logs it: FT4's beside FT8 is FT8's plus the band's FT4 offset.
     station.freq_mhz = adif_freq_mhz(channel.dial_hz);
-    {
+    // And its own band: a QSO on another band the station listens to is logged there.
+    station.band_name = adif_band_for_hz(channel.dial_hz);
+    if (station.band_name.empty()) {
         const int idx = s_station.band_sel;
         station.band_name = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
     }
@@ -416,11 +418,15 @@ StationDials porta_p4_station_dials(void) {
 }
 
 // What the log knows of a decode's sender (docs/architecture/webapp.md, Worked and activation cues on decodes):
-// on the station's band, today's UTC date for a dupe, its references at an activation.
-static uint8_t station_worked(const char *call) {
+// on the band it was heard on (the station's, where the dial names none), today's UTC date for a dupe, its
+// references at an activation.
+static uint8_t station_worked(const char *call, uint32_t dial_hz) {
     ensure_seeded();
     const int idx = s_station.band_sel;
-    const char *band = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
+    const char *band = adif_band_for_hz(dial_hz);
+    if (!band[0]) {
+        band = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
+    }
     uint32_t today = 0;
     if (rtc_is_set()) {
         const time_t now = static_cast<time_t>(rtc_now_ms() / 1000);
@@ -434,8 +440,9 @@ static uint8_t station_worked(const char *call) {
     return qso_log_store_worked(call, band, today, s_station.act_refs.c_str());
 }
 
+// The channels of the receive plan in force (main.cpp), any band's, while the radio is on the station's dial.
 static bool station_listens_now(RxChannel channel) {
-    return station_listens(porta_p4_station_dials(), channel);
+    return station_on_dial(porta_p4_station_dials()) && rx_plan_channel_of(channel) >= 0;
 }
 
 void porta_p4_adif_register(void) {
@@ -519,11 +526,6 @@ int porta_p4_rx_plan(RxChannel *out, int max) {
         }
     }
     return n;
-}
-
-int32_t porta_p4_station_ft4_dial_offset_hz(void) {
-    ensure_seeded();
-    return station_current_plan().ft4_offset_hz;
 }
 
 bool porta_p4_station_amp_swr_guard(void) {
@@ -1706,7 +1708,7 @@ const char *porta_host_heard_page(const porta_heard_page_req_t &req) {
         RxDecodeEntry split = {};
         std::snprintf(split.text, sizeof(split.text), "%s", r.text);
         decode_fields_fill(&split);
-        wire.worked = (split.field2[0] && !(r.flags & kHeardTx)) ? station_worked(split.field2) : 0;
+        wire.worked = (split.field2[0] && !(r.flags & kHeardTx)) ? station_worked(split.field2, r.dial_hz) : 0;
         porta_emit_heard_row(wire);
     }
     const HeardSummary sum = heard_ring_summary(ring, call, heard_band_of);

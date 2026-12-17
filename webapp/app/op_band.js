@@ -123,14 +123,24 @@ function rxBandTap(cfg, n) {
 // What turning band `adds` on does to transmit, for the question asked first.
 function rxBandAddText(cfg, adds) {
   var cur = BANDS[operatingBandIdx(cfg)];
-  return 'The station goes on transmitting on ' + (cur ? cur.name : 'this band') + ' and only listens to ' + adds.name + '.';
+  return 'The station replies to stations on ' + adds.name + ' too, and goes on calling CQ on ' + (cur ? cur.name : 'this band') + '.';
 }
-// Why a decode heard on another band listened to cannot be replied to: null when `khz` is the operating band's, or
-// not a band the station is listening to beside it.
-function rxBandOnlyHeard(cfg, khz) {
+// The other band a decode was heard on, where the station listens to it beside the operating one and so replies
+// there (hl2.md, Safety, 12): null when `khz` is the operating band's, or no band the station is listening to.
+function rxBandHeard(cfg, khz) {
   var band = khzToBand(khz);
   if (!band || band.i === operatingBandIdx(cfg) || rxBandsListened(cfg).indexOf(band) < 0) return null;
   return band;
+}
+// The QSOs that turning band `n` (its metres) off ends: the queue entries on a dial in that band, as ids and as
+// clauses (endsClauses()). Pure: webapp/tests/test_channels.js runs it.
+function rxBandOffEnds(q, n) {
+  var ids = Object.keys(q).filter(function (id) {
+    var band = q[id].dial_hz ? khzToBand(q[id].dial_hz / 1000) : null;
+    return !!band && band.n === n;
+  });
+  var calls = ids.filter(function (id) { return q[id].dxcall !== 'CQ'; }).map(function (id) { return q[id].dxcall; });
+  return { ids: ids, ends: endsClauses(calls, false, calls.length < ids.length) };
 }
 // The radio bar's first line in two parts while two channels are listened to and it names them, so FT4's frequency
 // is not cut off on a phone (bench, 2026-11-21): the band, and the channels as lines of their own, stacked in a
@@ -267,7 +277,7 @@ function renderRxBandChips(cfg) {
   var on = rxBandsListened(cfg);
   var cur = BANDS[operatingBandIdx(cfg)];
   document.getElementById('opRxBandNote').textContent = rxBandNote || (on.length
-    ? 'The station transmits on ' + (cur ? cur.name : 'its band') + ' and only listens to ' +
+    ? 'The station calls CQ on ' + (cur ? cur.name : 'its band') + ', and replies there and on ' +
       on.map(function (b) { return b.name; }).join(' and ') + '.'
     : 'The radio’s second receiver can listen to another band.');
 }
@@ -653,21 +663,28 @@ function opBandInit() {
       .then(function () { renderListenChips(lastCfg); });
   };
 
-  // Another band on or off. Turning one on restarts the radio's stream, so it always asks, saying whether the
-  // station can still transmit, and ends what a band change ends; turning one off asks nothing.
+  // Another band on or off. Turning one on restarts the radio's stream, so it always asks, saying where the
+  // station then replies and calls, and ends what a band change ends; turning one off asks only when it ends a
+  // QSO on that band, and ends it.
   document.getElementById('opRxBandChips').onclick = function (ev) {
     var btn = ev.target.closest('.lsnchip');
     if (!btn || btn.disabled) return;
-    var tap = rxBandTap(lastCfg, parseInt(btn.dataset.n, 10));
+    var n = parseInt(btn.dataset.n, 10);
+    var tap = rxBandTap(lastCfg, n);
     rxBandNote = '';
-    var go = !tap.adds ? Promise.resolve(true) : askConfirm({
+    var off = tap.adds ? null : rxBandOffEnds(queue, n);
+    var go = tap.adds ? askConfirm({
       title: 'Listen to ' + tap.adds.name + ' too?',
       text: [rxBandAddText(lastCfg, tap.adds), endsSentence(retuneEnds())],
       ok: 'Listen to ' + tap.adds.name,
+    }) : !off.ids.length ? Promise.resolve(true) : askConfirm({
+      title: 'Stop listening to ' + n + 'm?', text: [endsSentence(off.ends)], ok: 'Stop listening',
     });
     go.then(function (yes) {
       if (!yes) return;
-      return (tap.adds && retuneEnds().length ? endQueueAndTx() : Promise.resolve()).then(function () {
+      var ended = tap.adds ? (retuneEnds().length ? endQueueAndTx() : Promise.resolve())
+        : Promise.all(off.ids.map(function (id) { return authPostQuiet('/api/queue/cancel', id); }));
+      return ended.then(function () {
         var w = ConfigUi.putConfigLine('rx_bands=' + tap.value, 'Changing bands…', true);
         renderRxBandChips(lastCfg);  // the write is laid over the config now (beginConfigWrite())
         return w;
