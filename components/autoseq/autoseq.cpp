@@ -685,8 +685,6 @@ bool autoseq_fetch_pending_tx(AutoseqTxEntry& out) {
     out.is_signoff = (ctx->next_tx == TxMsgType::TX4 ||
                       ctx->next_tx == TxMsgType::TX5);
 
-    ESP_LOGI(TAG, "Fetch TX: %s (state=%s next=%s)",
-             out.text.c_str(), state_name(ctx->state), tx_name(ctx->next_tx));
     return true;
 }
 
@@ -934,7 +932,7 @@ static void retire_used_up() {
 //                            change of modifier, call or grid
 //   queue[0] other state   → derive via format_tx_text from ctx->next_tx
 //                            (the QSO state machine path)
-static void refresh_tx_msg_buffer() {
+static void derive_tx_msg_buffer() {
     s_tx_msg_buffer.clear();
     if (s_active_count == 0) return;
     QsoContext* ctx = &s_queue[0];
@@ -945,6 +943,28 @@ static void refresh_tx_msg_buffer() {
     }
     // QSO ctx: derive from state machine.
     format_tx_text(ctx, ctx->next_tx, s_tx_msg_buffer);
+}
+
+// FNV-1a over a text, to tell a changed one from the last without keeping a copy.
+static uint32_t text_mark(const std::string& text) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : text) {
+        h = (h ^ c) * 16777619u;
+    }
+    return h;
+}
+
+// The pending transmission is logged here, when its text changes, and not where it is read: the main loop reads it
+// every pass to say which channel a reply waits on (reply_channel_tick(), main.cpp), and a line at each read was some
+// 80 a second for as long as anything was queued (bench, 2026-12-18: 12,834 lines in 143 s). No static holds the
+// last text: the main board's static RAM has no byte to spare (docs/architecture/memory.md).
+static void refresh_tx_msg_buffer() {
+    const uint32_t was = text_mark(s_tx_msg_buffer);
+    derive_tx_msg_buffer();
+    if (!s_tx_msg_buffer.empty() && text_mark(s_tx_msg_buffer) != was) {
+        ESP_LOGI(TAG, "Pending TX: %s (state=%s next=%s)", s_tx_msg_buffer.c_str(), state_name(s_queue[0].state),
+                 tx_name(s_queue[0].next_tx));
+    }
 }
 
 // The CQ: "CQ [modifier] call grid", a standard message whatever the modifier
