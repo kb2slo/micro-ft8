@@ -105,9 +105,9 @@ has a low-power carrier on the new band before the next transmission, on that ba
   itself), so the amplifier has its 500 ms of RF either way. Its stream makes a band change at its next packet,
   after the main loop has asked for the prime, so the first ask finds it off the dial: the backend answers
   `ESP_ERR_NOT_FINISHED`, nothing keyed, and the prime asks again each tick, for a second at most
-  (`kBandChangeWaitMs`, `amp_band_prime.cpp`). **No amplifier has sensed it:** whether 0.5 W, or the
-  under-0.5 W a band's first carrier starts at, is enough for one to pick its band is the bench's
-  ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**).
+  (`kBandChangeWaitMs`, `amp_band_prime.cpp`). **A Micro PA100+ senses it** (bench, 2026-12-18, P4
+  `c4a97a1`, Transmit power 3 W): 20 m to 40 m selected the amplifier's 40 m filter. That one change is all
+  that has run on an HL2.
 
 It never keys on
 its own at boot, at reconnect, on a change of channels within the band or on a pushed radio state. **A band set while the
