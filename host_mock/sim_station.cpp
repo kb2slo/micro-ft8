@@ -1405,7 +1405,21 @@ int main(int argc, char** argv)
                 if (last_activity_ms == 0) {
                     last_activity_ms = wall_ms - 1000;
                 }
-                scenario_emit_activity(g_scenario, last_activity_ms, wall_ms);
+                {
+                    // Every channel listened to sends its activity, as the main board's do; and an FT8 channel
+                    // off the script's own gets a slot of made-up decodes at each boundary.
+                    static int64_t filler_slot = 0;
+                    const std::vector<RxChannel> heard = listened_channels(held_settings());
+                    const bool boundary = wall_ms / 15000 != filler_slot;
+                    filler_slot = wall_ms / 15000;
+                    int ch = 0;
+                    for (const RxChannel& h : heard) {
+                        if (boundary && h.mode == RxMode::FT8 && h.dial_hz != (g_scenario.dial_hz ? g_scenario.dial_hz : 14074000u)) {
+                            scenario_emit_band_filler(g_scenario, h.dial_hz, (uint32_t)filler_slot);
+                        }
+                        scenario_emit_activity(g_scenario, last_activity_ms, wall_ms, ch++, h.mode == RxMode::FT4 ? 1 : 0);
+                    }
+                }
                 last_activity_ms = wall_ms;
             }
             scenario_emit_status(g_scenario);

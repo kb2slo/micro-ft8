@@ -66,6 +66,7 @@ function freshSandbox() {
     learnCallsignGrid: function () {},
     band: {},
     noteBandEvent: function () {},
+    barChannels: function () { return {}; },
     SLOT_MS: 15000,
     // Counts the times a slot event said the main board's clock is unset (time.md).
     clockUnsets: 0,

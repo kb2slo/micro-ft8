@@ -620,6 +620,7 @@ function pageInitTabs() {
   });
 
   document.getElementById('opSlotRow').addEventListener('click', slotRowTap);
+  document.getElementById('opColHeads').addEventListener('click', slotRowTap);  // a column's bars are the slot row there
 
   document.getElementById('opSlotRow').addEventListener('keydown', function (ev) {
     if (ev.key !== 'Enter' && ev.key !== ' ') return;

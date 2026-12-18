@@ -80,7 +80,9 @@ void scenario_emit_usb(Scenario& s, bool present);
 // Band activity (ACTIVITY) for the FT8 blocks that ended in (from_ms, now_ms], wall-clock ms: a
 // made-up band of one to seven stations that wake at 0.5 s and go quiet once their signals end, so
 // the slot bar's strip and count draw.
-void scenario_emit_activity(Scenario& s, int64_t from_ms, int64_t now_ms);
+// A slot's made-up decodes on a channel the script does not play on (scenario.cpp).
+void scenario_emit_band_filler(Scenario& s, uint32_t dial_hz, uint32_t wall_slot);
+void scenario_emit_activity(Scenario& s, int64_t from_ms, int64_t now_ms, int channel = 0, int mode = 0);
 
 // One SWR sweep event row (the same JSON the sidekick serves; docs/architecture/radio.md, The SWR sweep).
 void scenario_emit_sweep(Scenario& s, uint8_t kind, uint8_t range_index, uint32_t freq_hz, int swr_c,

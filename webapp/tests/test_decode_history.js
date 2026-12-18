@@ -280,6 +280,7 @@ function heldSlot(box, si, n) {
     const inserted = [];
     box.document = { getElementById: () => ({ insertAdjacentHTML: (where, html) => inserted.push({ where, html }) }) };
     box.decodeDrawCtx = () => ({});
+    box.decodeColsNow = () => null;  // one column: a column per band is test_band_columns.js's
     box.decodeViewKey = () => 'k';
     box.olderViewKey = 'k';
     box.decodeShownSlots = (slots) => ({ slots: slots.map((slot) => ({ slot, shown: slot })) });
