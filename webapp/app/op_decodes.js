@@ -571,16 +571,36 @@ function closeDvPanel(apply) {
   if (!dvOpen) return;
   var o = dvOpen;
   dvOpen = null;
+  var redraw = false;
   if (apply) {
     o.panel.apply(dvRows(o.sheet));
     // A panel with a bar of its own is not the decode list's: it has nothing of decodeView to keep or redraw.
-    if (!o.panel.bar) { saveDecodeView(); renderDecodeControls(); renderDecodes(true); }
+    if (!o.panel.bar) { saveDecodeView(); renderDecodeControls(); redraw = true; }
   }
   o.sheet.hidden = true;
   o.sheet.classList.remove('open');
   o.sheet.classList.remove('lifted');
   o.pill.classList.remove('open');
   if (o.back && o.back.focus && document.contains(o.back)) o.back.focus({ preventScroll: true });
+  // The panel goes first and the list is drawn after that is on the screen: drawn in the tap, a long list held the
+  // panel up for as long as the draw took (0.3 s for 300 rows at a phone's CPU, 2026-12-18), and Apply looked
+  // frozen. Meanwhile the list is dimmed, so the tap is seen to have done something. A redraw held while the
+  // panel was open (decodeRedrawHeld()) is drawn then too.
+  if (redraw || decodesDeferred) {
+    var list = document.getElementById('opDecodes');
+    if (redraw) list.classList.add('applying');
+    afterPaint(function () {
+      if (redraw) renderDecodes(true); else flushDeferredDecodes();
+      list.classList.remove('applying');
+    });
+  }
+}
+// Runs `fn` once the frame now pending is drawn; in a tab not being drawn, where no frame comes, after a moment.
+function afterPaint(fn) {
+  var done = false;
+  var run = function () { if (!done) { done = true; fn(); } };
+  requestAnimationFrame(function () { setTimeout(run, 0); });
+  setTimeout(run, 250);
 }
 
 function renderDecodeControls() {
@@ -613,11 +633,14 @@ function decodeTapAction(onLink, replyable) {
 // a finger is on the list, for DECODE_HOLD_MS after it lifts (the tap's click comes after the
 // lift), and while the list still coasts from a flick, a redraw waits; it runs once the hold
 // ends. force: a redraw the operator's own tap asked for (Sending…), which runs at once.
+// It waits too while a panel is open over the list (Sort, Filter, Call CQ's, Tune's; not Rows, whose switches show
+// in the list as they are touched): a busy list's redraw takes a phone a third of a second, and a tap on Apply or
+// Cancel that landed in one waited it out (2026-12-18). closeDvPanel() draws what waited.
 var DECODE_HOLD_MS = 600;
 var decodeTouch = { down: false, upAt: 0, scrollAt: 0 };
 var decodesDeferred = false;
-function decodeRedrawHeld(nowMs, touch) {
-  return touch.down || nowMs - touch.upAt < DECODE_HOLD_MS || nowMs - touch.scrollAt < DECODE_HOLD_MS;
+function decodeRedrawHeld(nowMs, touch, panelOpen) {
+  return !!panelOpen || touch.down || nowMs - touch.upAt < DECODE_HOLD_MS || nowMs - touch.scrollAt < DECODE_HOLD_MS;
 }
 // The events that change what the decode list shows (renderDecodesNow()): a decode, a queue entry (its marks), a
 // TX HUD (the sent lines).
@@ -658,7 +681,7 @@ function renderDecodes(force, settleMs) {
   var run = function () {
     if (decodeRedraw !== job) return;
     decodeRedraw = null;
-    if (decodeRedrawHeld(Date.now(), decodeTouch)) { decodesDeferred = true; return; }
+    if (decodeRedrawHeld(Date.now(), decodeTouch, dvOpen && !dvOpen.panel.live)) { decodesDeferred = true; return; }
     decodesDeferred = false;
     renderDecodesNow();
   };
@@ -667,7 +690,7 @@ function renderDecodes(force, settleMs) {
   }, 0);
 }
 function flushDeferredDecodes() {
-  if (decodesDeferred && !decodeRedrawHeld(Date.now(), decodeTouch)) renderDecodes();
+  if (decodesDeferred && !decodeRedrawHeld(Date.now(), decodeTouch, dvOpen && !dvOpen.panel.live)) renderDecodes();
 }
 
 // What a draw of the decode list reads, the same for the live two minutes and the history under it.
