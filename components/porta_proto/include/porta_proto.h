@@ -167,7 +167,10 @@ extern "C" {
 // v33 (2026-12-16): ACTIVITY names its channel by its place in the station's channels, beside its mode, so two
 // channels of one mode on two bands are told apart. A v32 peer's shorter frame is refused. Both ends are
 // flashed together.
-#define PORTA_PROTO_VERSION 33u
+// v34 (2026-12-17): TX_HUD names the channel on the air, its mode and its dial, Tune's as a transmission's, so every
+// page shows the same channel rather than working it out from the queue. A v33 peer misreads the longer frame. Both
+// ends are flashed together.
+#define PORTA_PROTO_VERSION 34u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -590,7 +593,9 @@ bool porta_proto_parse_sweep_start(const porta_frame_t *f, porta_sweep_range_t *
 // log_rxtx_line() already treats as "what's actually going on air" -- unlike
 // SLOT_STATE's resolved_offset_hz, which is the armed TX's, before it goes
 // on the air. 0 = unknown,
-// same convention as SLOT_STATE's own offset field.
+// same convention as SLOT_STATE's own offset field. `mode` and `dial_hz` are the channel of what is on the air (a
+// transmission's queue entry's, or Tune's), as QUEUE_ENTRY names a channel; dial_hz 0 = none known (the panel's
+// falling edge, an abort shown after its entry has gone).
 #define PORTA_TX_HUD_TEXT_MAX PORTA_EVENT_TEXT_MAX
 #define PORTA_TX_HUD_REASON_MAX 24u
 
@@ -604,6 +609,8 @@ typedef struct {
     int16_t  swr_c;         // SWR * 100, -1 = unknown
     int8_t   battery_pct;   // -1 = unknown
     uint16_t offset_hz;     // what's actually being transmitted at, 0 = unknown
+    uint8_t  mode;          // the channel's mode, PORTA_QUEUE_MODE_*
+    uint32_t dial_hz;       // the channel's dial in Hz, 0 = unknown
     char     reason[PORTA_TX_HUD_REASON_MAX + 1];  // why `aborted`, e.g. "low battery";
                                                     // empty when not aborted -- sourced from
                                                     // the actual abort site, not guessed
@@ -628,7 +635,7 @@ typedef enum {
     // a flag day (old sidekicks still encode it).
     PORTA_ACT_TX_CANCEL = 0x03,  // abort in-flight / clear armed TX
     PORTA_ACT_CONNECT   = 0x04,  // start UAC + CAT sync (STATUS key 2)
-    PORTA_ACT_TUNE      = 0x05,  // payload: u8 on (STATUS key 4)
+    PORTA_ACT_TUNE      = 0x05,  // payload: u8 on [+ u32 dial_hz] (STATUS key 4)
     // 0x06 was BEACON (Off/Even/Odd); removed in v8 for CQ_CALL. Do not reuse
     // without a flag day.
     PORTA_ACT_QUEUE_CANCEL = 0x07,  // payload: u16 entry_id (not a list index)
@@ -678,9 +685,10 @@ bool porta_proto_parse_tx_cancel(const porta_frame_t *f);
 size_t porta_proto_encode_connect(uint8_t *out, size_t out_cap);
 bool porta_proto_parse_connect(const porta_frame_t *f);
 
-// Tune: verb + u8 on (1 = TX tone, 0 = RX).
-size_t porta_proto_encode_tune(bool on, uint8_t *out, size_t out_cap);
-bool porta_proto_parse_tune(const porta_frame_t *f, bool *on_out);
+// Tune: verb + u8 on (1 = TX tone, 0 = RX) + an optional u32 dial in Hz, little-endian: the channel Tune is on,
+// one the station listens to. Absent, or 0, is the first channel of the list. Encoded without it when 0.
+size_t porta_proto_encode_tune(bool on, uint32_t dial_hz, uint8_t *out, size_t out_cap);
+bool porta_proto_parse_tune(const porta_frame_t *f, bool *on_out, uint32_t *dial_hz_out);
 
 // Call CQ on a channel: verb + u8 mode (PORTA_QUEUE_MODE_*) + u32 dial in Hz, the channel's as
 // QUEUE_ENTRY names it. The host refuses a channel it does not listen to, and picks the parity (an

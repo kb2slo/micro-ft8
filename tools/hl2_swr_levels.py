@@ -5,12 +5,14 @@ the HL2's own SWR reading stop being true?
 Sets the station's Transmit power to each level in turn and lets a CQ go out twice at each, through the
 sidekick, as the web app would. It TRANSMITS, on the air, as the station's licensee: run it only as, or with,
 the control operator at the station, on an antenna the HL2 is known to be safe into (or a dummy load), and pass
---i-am-the-control-operator to say so. It ends its CQ and puts the band and level back however it stops.
+--i-am-the-control-operator to say so. It ends its CQ and puts the channels and level back however it stops.
 
-  python3 tools/hl2_swr_levels.py micro-ft8.local 5:14074000:100,1000 3:7074000:500,5000 \
-      --restore 5:5000 --i-am-the-control-operator
+  python3 tools/hl2_swr_levels.py micro-ft8.local 14074000:100,1000 7074000:500,5000 \
+      --restore 5000 --i-am-the-control-operator
 
-A step is <band_sel>:<FT8 dial in Hz>:<milliwatts>[,<milliwatts>...]; --restore is <band_sel>:<milliwatts>.
+A step is <FT8 dial in Hz>:<milliwatts>[,<milliwatts>...]: the station listens to that one FT8 channel for the
+step (its channels list replaced whole), and the list in force at the start is put back at the end. --restore is
+the level in milliwatts to leave it at.
 
 The readings are not this script's: record the main board's console beside it (tools/p4_console.py). Each
 `HL2 tx` line there has the level the transmission was set to and the mean of both power words over all of it,
@@ -32,6 +34,17 @@ import sidekick  # noqa: E402
 PER_LEVEL = 2          # transmissions counted at each level
 STEP_TIMEOUT_S = 150   # for those two to complete
 DRAIN_TIMEOUT_S = 200  # for a QSO in the queue to end before a band change
+
+
+def dial_of(fq):
+    """A step's dial in Hz as the station holds it: to the 100 Hz a channel names (one decimal of kHz), so the
+    channels list written, the CQ called and the queue entry's fq are one value."""
+    return (int(fq) + 50) // 100 * 100
+
+
+def channel_of(hz):
+    """The channels list of one FT8 channel on a dial in Hz (dial_of()): "FT8@14074", "FT8@21074.3"."""
+    return "FT8@%d" % (hz // 1000) if hz % 1000 == 0 else "FT8@%d.%d" % (hz // 1000, hz % 1000 // 100)
 
 
 class Stop(Exception):
@@ -140,21 +153,24 @@ def main():
     if len(args) == len(sys.argv) - 1 or "--restore" not in args or args.index("--restore") < 2:
         sys.exit(__doc__)
     host = args[0]
-    restore = args[args.index("--restore") + 1].split(":")
+    restore_mw = args[args.index("--restore") + 1]
     plan = [a.split(":") for a in args[1:args.index("--restore")]]
     st = Station(host)
+    restore_channels = st.config().get("channels", "")
     try:
         for _ in range(4):
             st.poll()
             time.sleep(1.0)
-        for band, fq, levels in plan:
+        for step_fq, levels in plan:
             cfg = st.config()
-            if cfg.get("band_sel") != band:
-                print(f"band_sel {cfg.get('band_sel')} -> {band}", flush=True)
+            fq = str(dial_of(step_fq))
+            channels = channel_of(int(fq))
+            if cfg.get("channels") != channels:
+                print(f"channels {cfg.get('channels')} -> {channels}", flush=True)
                 st.end_cq()
-                st.put(f"band_sel={band}")
-                st.wait("the HL2 on the new band",
-                        lambda: (lambda c: c.get("band_sel") == band and c.get("hl2") == "streaming" and c.get("cat_ready") == "1")(st.config()),
+                st.put(f"channels={channels}")
+                st.wait("the HL2 on the new channel",
+                        lambda: (lambda c: c.get("channels") == channels and c.get("hl2") == "streaming" and c.get("cat_ready") == "1")(st.config()),
                         30)
                 time.sleep(3.0)
             for mw in levels.split(","):
@@ -171,7 +187,7 @@ def main():
                     print(f"  CQ called on {fq}: {status} {reply.strip()[:60]}", flush=True)
                     if status != 200:
                         raise Stop(f"CQ refused: {reply.strip()[:120]}")
-                print(f"band {band}, {mw} mW: waiting for {PER_LEVEL} transmissions", flush=True)
+                print(f"{channels}, {mw} mW: waiting for {PER_LEVEL} transmissions", flush=True)
                 had = len(st.done)
                 st.wait(f"{PER_LEVEL} transmissions at {mw} mW", lambda: len(st.done) >= had + PER_LEVEL and not st.active,
                         STEP_TIMEOUT_S)
@@ -185,13 +201,13 @@ def main():
         except (Stop, sidekick.SidekickError) as e:
             print(f"  (ending the CQ: {e})", flush=True)
         try:
-            if st.config().get("band_sel") != restore[0]:
-                st.put(f"band_sel={restore[0]}")
-            st.put(f"hl2_power_mw={restore[1]}")
+            if restore_channels and st.config().get("channels") != restore_channels:
+                st.put(f"channels={restore_channels}")
+            st.put(f"hl2_power_mw={restore_mw}")
         except (Stop, sidekick.SidekickError) as e:
             print(f"  RESTORE FAILED: {e}", flush=True)
         cfg = st.config()
-        print(f"left at band_sel {cfg.get('band_sel')} ({cfg.get('band_name')}), {cfg.get('hl2_power_mw')} mW; queue {list(st.queue)}",
+        print(f"left on {cfg.get('channels')} ({cfg.get('band_name')}), {cfg.get('hl2_power_mw')} mW; queue {list(st.queue)}",
               flush=True)
 
 

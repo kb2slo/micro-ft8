@@ -101,6 +101,10 @@ assert.strictEqual(s.main, '20m · 14.074 MHz', 'the band stays; power and SWR a
 assert.strictEqual(s.sub, 'Sending K9ABC KB2SLO R-09 · 1500 Hz');
 assert.strictEqual(s.stop, 'Stop TX');
 assert.strictEqual(s.label, '', 'Stop takes the label\'s place');
+// With channels on several bands it names the one on the air, whichever band that is (channelBarLabel(), op_band.js).
+assert.strictEqual(bar('ready', tx(), { txWhere: '10m · FT8 28.074 MHz' }).main, '10m · FT8 28.074 MHz',
+                   'the channel transmitting, not the radio\'s band');
+assert.strictEqual(bar('ready', null, { txWhere: '10m · FT8 28.074 MHz' }).main, '20m · 14.074 MHz', 'at rest, the radio\'s band');
 assert.strictEqual(bar('ready', tx({ x: 'CQ KB2SLO FN30' }), { ourCq: true }).stop, 'Stop CQ');
 // The readout inside the slot bar (txReadout()).
 const ro = (hud, tuning, ms, pct) => sb.txReadout(tx(hud), !!tuning, ms === undefined ? 5000 : ms, pct);

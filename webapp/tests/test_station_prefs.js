@@ -25,22 +25,22 @@ assert.deepStrictEqual(plain(f(cfg, { show_bearing: { value: '1', n: 1 } })),
 assert.deepStrictEqual(plain(f(cfg, { show_sent: { value: '0', n: 2 } })).show_sent, '0', 'a key the reply lacks still reads as written');
 assert.strictEqual(cfg.show_bearing, '0', 'the reply itself is not changed');
 
-// A write laid over the config the moment it is sent, a band change's lines at once.
-C.takeConfig({ band_sel: '3', band3: '7074', listen5: '1' });
-const band = C.beginConfigWrite('band3=7076\nband_sel=5');
-assert.deepStrictEqual([sandbox.lastCfg.band_sel, sandbox.lastCfg.band3, sandbox.lastCfg.listen5], ['5', '7076', '1'],
-  'the write shows at once, each of its lines');
+// A write laid over the config the moment it is sent, each of its lines at once.
+C.takeConfig({ channels: 'FT8@7074', rx_only_bands: '', active_bands: '40 20' });
+const band = C.beginConfigWrite('active_bands=40 20 10\nrx_only_bands=40');
+assert.deepStrictEqual([sandbox.lastCfg.channels, sandbox.lastCfg.rx_only_bands, sandbox.lastCfg.active_bands],
+  ['FT8@7074', '40', '40 20 10'], 'the write shows at once, each of its lines');
 // Two quick writes of one key: the newest shows, and it stays until both are answered.
-const w1 = C.beginConfigWrite('listen5=3');
-const w2 = C.beginConfigWrite('listen5=2');
-C.takeConfig({ band_sel: '3', band3: '7074', listen5: '1' });  // a reply from before any of them landed
-assert.strictEqual(sandbox.lastCfg.listen5, '2', 'a late reply does not put the old value back');
+const w1 = C.beginConfigWrite('channels=FT8@14074 FT4@14080');
+const w2 = C.beginConfigWrite('channels=FT4@14080');
+C.takeConfig({ channels: 'FT8@7074', rx_only_bands: '', active_bands: '40 20' });  // a reply from before any of them landed
+assert.strictEqual(sandbox.lastCfg.channels, 'FT4@14080', 'a late reply does not put the old value back');
 C.endConfigWrite(w1);
-assert.strictEqual(sandbox.lastCfg.listen5, '2', 'one answered, the other still on its way');
+assert.strictEqual(sandbox.lastCfg.channels, 'FT4@14080', 'one answered, the other still on its way');
 C.endConfigWrite(w2);
 C.endConfigWrite(w2);
-assert.strictEqual(sandbox.lastCfg.listen5, '1', 'both answered: the station\'s value again (ending twice is once)');
+assert.strictEqual(sandbox.lastCfg.channels, 'FT8@7074', 'all answered: the station\'s value again (ending twice is once)');
 C.endConfigWrite(band);
-assert.strictEqual(sandbox.lastCfg.band_sel, '3', 'a write that did not land: the station\'s value');
+assert.strictEqual(sandbox.lastCfg.rx_only_bands, '', 'a write that did not land: the station\'s value');
 assert.strictEqual(Object.keys(C.prefPending).length, 0, 'nothing left pending');
 console.log('PASS: station prefs');

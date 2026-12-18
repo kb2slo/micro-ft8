@@ -34,10 +34,9 @@ function triesLabel(q) {
 
 // Every live QSO outranks a CQ (autoseq.md), so a real QSO entry's presence
 // is exactly "Waits for the queue" and its absence is exactly "Calling". An FT4
-// CQ's 7.5 s periods are "periods", an FT8 one's 15 s slots "slots". The mode is
-// not named: beside the CQ's own buttons it cut the line off on a phone (bench,
-// 2026-11-21), and the button tapped named it and the CQ's slot bar says it while
-// calling (renderCountdown()).
+// CQ's 7.5 s periods are "periods", an FT8 one's 15 s slots "slots". The line names
+// the CQ's channel, its mode and frequency, as the drop-down's row did: with several
+// bands that is what says where it calls.
 function cqStatusText(cq, queueNow) {
   if (!cq) return 'Not calling';
   var hasQso = Object.keys(queueNow).some(function (id) { return queueNow[id].dxcall !== 'CQ'; });
@@ -46,31 +45,73 @@ function cqStatusText(cq, queueNow) {
   return chan + ' · ' + (hasQso ? 'Waits for the queue' : 'Calling') + ' · ' + (cq.parity ? 'odd' : 'even');
 }
 
-// The channels a CQ can be called on (autoseq.md, The queue): the ones listened to (listenedChannels()), each with
-// a button of its own on the row, CQ FT8 and CQ FT4. A channel is its mode and its dial in Hz, as the main board
-// names it; it refuses one it does not listen to. Empty before the first config.
-function cqChannels(cfg) {
-  return listenedChannels(cfg).map(function (c) { return { mode: c.mode, dial_hz: c.dial_hz }; });
-}
-
-// The channel a mode's button calls on, or null while that mode is not listened to.
-function cqChannelFor(cfg, mode) {
-  var chans = cqChannels(cfg);
-  for (var i = 0; i < chans.length; i++) if (chans[i].mode === mode) return chans[i];
-  return null;
-}
-
-// The row's call buttons, by mode: one for each mode listened to, none once a CQ is queued (a queued CQ keeps
-// its channel: end it and call again to change it). Before the first config there is no channel, and FT8's
-// button stands alone, to say so when tapped.
+// The row's call buttons (webapp.md, The CQ row). While every channel the station may call on (transmitChannels())
+// is on one band and no mode has two of them, a button per mode, CQ FT8 and CQ FT4, as a QMX always has; once they
+// span more than one band, or a mode button would not say which of two channels it calls on, one button, Call CQ ▴,
+// and its drop-down, whose rows give each frequency. The rule is the list's, not the radio's. With no channel that transmits
+// (every band receive only), the buttons of the radio's band's modes, which the main board refuses with its reason;
+// before the first config, FT8's alone, which says so when tapped. A channel is its mode and its dial in Hz, as the
+// main board names it. Pure: { menu, FT8, FT4 }, each mode's channel ({ mode, dial_hz }) or null.
 var CQ_CALL_BUTTONS = { FT8: 'cqCallFt8', FT4: 'cqCallFt4' };
+function cqCallModel(cfg) {
+  var tx = transmitChannels(cfg);
+  var bands = [];
+  tx.forEach(function (c) { if (bands.indexOf(c.band) < 0) bands.push(c.band); });
+  var twice = ['FT8', 'FT4'].some(function (m) { return tx.filter(function (c) { return c.mode === m; }).length > 1; });
+  if (bands.length > 1 || twice) return { menu: true, FT8: null, FT4: null };
+  var list = listenedChannels(cfg);
+  var on = tx.length || !list.length ? tx : list.filter(function (c) { return c.band === list[0].band; });
+  var chanOf = function (mode) {
+    var c = on.filter(function (x) { return x.mode === mode; })[0];
+    return c ? { mode: c.mode, dial_hz: c.dial_hz } : null;
+  };
+  return { menu: false, FT8: chanOf('FT8'), FT4: chanOf('FT4') };
+}
+// Which of the row's call controls show: { menu, FT8, FT4 }. None once a CQ is queued: a queued CQ keeps its
+// channel, and changing it is × and a call again.
 function cqCallShown(cfg, queued) {
-  var chans = cqChannels(cfg);
-  var shown = {};
-  Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
-    shown[mode] = !queued && (chans.length ? !!cqChannelFor(cfg, mode) : mode === 'FT8');
+  var m = cqCallModel(cfg);
+  var none = !m.FT8 && !m.FT4;
+  return { menu: !queued && m.menu, FT8: !queued && !m.menu && (none || !!m.FT8), FT4: !queued && !m.menu && !!m.FT4 };
+}
+
+// Call CQ's drop-down, while the channels that transmit span more than one band: a row for each, its band, mode and
+// frequency (transmitChannels()); a tap on a row calls there. A receive-only band's channels are left out, and a line
+// names those bands. Tune's pick list is the same rows (op_radio.js). Pure: { rows: [{ band, mode, mhz, body, chan }],
+// note }, chan the channel ({ mode, dial_hz }).
+function cqMenuModel(cfg) {
+  var rows = transmitChannels(cfg).map(function (c) {
+    return { band: c.band ? c.band.name : '', mode: c.mode, mhz: khzToMhzLabel(c.khz), body: cqCallBody(c),
+             chan: { mode: c.mode, dial_hz: c.dial_hz } };
   });
-  return shown;
+  return { rows: rows, note: rxOnlyBandsLine(cfg) };
+}
+// Fills a channel drop-down, Call CQ's or Tune's, from cqMenuModel(): a row for each channel, its band, mode and
+// frequency, and the line naming the bands left out. A tap on a row closes the drop-down and acts on its row (act).
+function fillChannelMenu(rowsId, noteId, act) {
+  var model = cqMenuModel(lastCfg);
+  var box = document.getElementById(rowsId);
+  box.textContent = '';
+  model.rows.forEach(function (r) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dvfopt cqchan';
+    b.setAttribute('role', 'menuitem');
+    b.disabled = !writesEnabled;
+    [r.band, r.mode, r.mhz].forEach(function (t) {
+      var s = document.createElement('span');
+      s.textContent = t;
+      b.appendChild(s);
+    });
+    b.onclick = function () {
+      closeDvPanel(false);
+      act(r);
+    };
+    box.appendChild(b);
+  });
+  var note = document.getElementById(noteId);
+  note.textContent = model.note;
+  note.hidden = !model.note;
 }
 
 // The chooser's rows for what the CQ sends (webapp.md, The CQ row): a plain CQ, the modifiers Settings ›
@@ -95,13 +136,6 @@ function cqRefLinkText(cfg, program) {
   return refs[0].ref + (refs.length > 1 ? ' +' + (refs.length - 1) : '') + ' \u203a';
 }
 
-// A call button's label: "CQ FT8", and with its band, "CQ 40m FT8", while the station listens to another band
-// too, so the row says where the CQ goes (webapp.md, The CQ row).
-function cqCallLabel(cfg, mode) {
-  var band = BANDS[operatingBandIdx(cfg)];
-  return 'CQ ' + (band && rxBandsListened(cfg).length ? band.name + ' ' : '') + mode;
-}
-
 // POST /api/cq's body: "<mode> <dial_hz>" (porta_proto_parse_cq_body(), porta_proto.h).
 function cqCallBody(chan) {
   return chan.mode + ' ' + chan.dial_hz;
@@ -115,8 +149,8 @@ function renderCqRow() {
   var shown = cqCallShown(lastCfg, !!cq);
   Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
     document.getElementById(CQ_CALL_BUTTONS[mode]).hidden = !shown[mode];
-    document.getElementById(CQ_CALL_BUTTONS[mode]).textContent = cqCallLabel(lastCfg, mode);
   });
+  document.getElementById('cqCallBtn').hidden = !shown.menu;
   ['cqParityBtn', 'cqTriesBtn', 'cqCancelBtn'].forEach(function (b) {
     document.getElementById(b).hidden = !cq;
   });
@@ -302,6 +336,20 @@ function rebuildQueueOrderFromEvents(events) {
   queueOrder = order.filter(function (id) { return !!queue[id]; });
 }
 
+// A queue row's channel tag: its mode while more than one channel is listened to, its band before the mode while
+// more than one band is ("10m FT8"), so two FT8 bands' QSOs are told apart, and its frequency after the mode where
+// its band has two channels of that mode ("FT8 14.090"). '' with one channel. Pure.
+function queueModeTag(cfg, q) {
+  var chans = listenedChannels(cfg);
+  if (chans.length < 2) return '';
+  var mode = q.mode === 1 ? 'FT4' : 'FT8';
+  var band = q.dial_hz ? khzToBand(q.dial_hz / 1000) : null;
+  var bands = chans.filter(function (c, i) { return chans.findIndex(function (d) { return d.band === c.band; }) === i; });
+  var freq = band && channelAmbiguous(cfg, { mode: mode, dial_hz: q.dial_hz, band: band })
+    ? ' ' + khzToMhzLabel(q.dial_hz / 1000) : '';
+  return '<span class=qmode>' + esc((bands.length > 1 && band ? band.name + ' ' : '') + mode + freq) + '</span>';
+}
+
 function renderQueue() {
   // The CQ is not a station -- it gets its own static row (#opCqRow,
   // webapp.md, The CQ row) instead of one of these.
@@ -323,7 +371,7 @@ function renderQueue() {
     var q = queue[id];
     return '<div class="qrow' + (flashCalls[q.dxcall] ? ' flash' : '') + '">' +
       '<span class="call callink" data-call="' + esc(q.dxcall) + '">' + esc(q.dxcall) + '</span>' +
-      (listenedChannels(lastCfg).length > 1 ? '<span class=qmode>' + (q.mode === 1 ? 'FT4' : 'FT8') + '</span>' : '') +
+      queueModeTag(lastCfg, q) +
       '<button type=button class="qtries' + (q.custom ? ' custom' : '') + '" data-id="' + id + '"' +
       (writesEnabled ? '' : ' disabled') + '>' + esc(triesLabel(q)) + '</button>' +
       '<span class=qcue>' + (showQueueMarks ? esc(queueLastHeard(q.dxcall, nowMs)) : '') + '</span>' +
@@ -378,7 +426,7 @@ function opQueueInit() {
   // once queued.
   Object.keys(CQ_CALL_BUTTONS).forEach(function (mode) {
     document.getElementById(CQ_CALL_BUTTONS[mode]).onclick = function () {
-      var chan = cqChannelFor(lastCfg, mode);
+      var chan = cqCallModel(lastCfg)[mode];
       if (!chan) { failMsg('No band yet'); return; }
       radioPost('/api/cq', cqCallBody(chan), 'Calling CQ in ' + mode + '…')
         .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
@@ -469,6 +517,26 @@ function opQueueInit() {
       SettingsUi.setCqMod(picked.dataset.mod);
       renderCqRow();
     },
+  };
+
+  // Call CQ ▴ (webapp.md, The CQ row), while the channels that transmit span more than one band: a drop-down hung
+  // from the button, as the Sends text opens its own, a row for each channel the station may transmit on
+  // (cqMenuModel()). One tap on a row keys the transmitter there, as
+  // Reply does; the main board picks the parity (an active QSO's, or the slot it can still key) and the tries (the
+  // CQs setting), and both show on the row once queued. A tap outside closes it, sending nothing.
+  DV_PANELS.cqCallBtn = {
+    sheet: 'cqCallSheet',
+    menu: true,
+    bar: 'opCqRow',
+    up: true,
+    fill: function () {
+      fillChannelMenu('cqCallRows', 'cqCallNote', function (r) {
+        radioPost('/api/cq', r.body, 'Calling CQ on ' + r.band + ' ' + r.mode + '…')
+          .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+      });
+    },
+    tap: function () { return false; },
+    apply: function () {},
   };
 
   // Other's box: Set, or the keyboard's Enter, writes it and closes the chooser; a word a CQ cannot carry is

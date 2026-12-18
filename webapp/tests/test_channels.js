@@ -1,205 +1,362 @@
 #!/usr/bin/env node
-// The channels listened to (docs/architecture/webapp.md, Band and frequency): app.html's own listenMask(),
-// bandBothFit(), bandChannels(), listenedChannels(), listenChipTap() and listenedLabel(), against the real
-// bands.js. The same cases as station_plan() in host_mock/test_channel_entries.cpp: FT8 alone by default, FT4
-// beside FT8 where a QMX's window holds both, FT4 alone on any band, 15 m and 10 m included, and both where they
-// do not fit read as FT8 alone, on an HL2 as on a QMX. The app's window bounds are held to qmx_iq_channel.h's
-// numbers and hl2_rx_frontend.h's.
+// The channels listened to (docs/architecture/webapp.md, Band and frequency): Station's `channels`, one list, as
+// op_band.js reads and writes it against the real bands.js. The list parsed and written back; grouped by band in band
+// order; the station's band_room and band_alone read; each change to the list (a band tap's add or replace, +'s add
+// and the Replace it offers after a refusal, a removal, a new frequency); what a change ends, and only that; the
+// channel on the air and Tune's, as the station names them; the channels Call CQ offers; the radio bar's first line,
+// one band and several; the VFO line; a typed frequency; and the drawer, one for every radio: what a band chip does
+// with one band listened to and with several, the chips per band (any number of channels of a mode) and what a tap on
+// one writes, a band's +, a frequency row, and what Tune tunes. No radio test is in it: no receiver count or window,
+// nor how many channels of a mode a band holds: the station's band_room, band_alone and refusals say the rest.
 'use strict';
 const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
-const root = path.join(__dirname, '..', '..');
-const src = fs.readFileSync(path.join(root, 'webapp', 'app', 'app.html'), 'utf8');
+const app = path.join(__dirname, '..', 'app');
+const src = fs.readFileSync(path.join(app, 'app.html'), 'utf8');
 const ctx = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(root, 'webapp', 'app', 'bands.js'), 'utf8'), ctx);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'helpers.js'), 'utf8'), ctx);
-// The channels' own functions and constants, bandFreq() among them: op_band.js, loaded whole.
-const bandSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_band.js'), 'utf8');
+vm.runInContext(fs.readFileSync(path.join(app, 'bands.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(app, 'helpers.js'), 'utf8'), ctx);
+const bandSrc = fs.readFileSync(path.join(app, 'op_band.js'), 'utf8');
 vm.runInContext(bandSrc, ctx);
+const queueSrc = fs.readFileSync(path.join(app, 'op_queue.js'), 'utf8');
+vm.runInContext(queueSrc, ctx);
 const plain = (v) => JSON.parse(JSON.stringify(v));
-const B = { m40: 3, m20: 5, m15: 7, m10: 9 };
-
-// The window: qmx_iq_channel.h puts FT8's channel 13.5 kHz above the LO, a channel 1.5 kHz either side, and the
-// window's edge 21 kHz from the LO. FT4's dial may then sit from 33 kHz below FT8's to 6 kHz above it.
-const hdr = fs.readFileSync(path.join(root, 'components', 'radio_control', 'include', 'qmx_iq_channel.h'), 'utf8');
-const num = (n) => parseFloat(hdr.match(new RegExp(n + ' = ([0-9.]+)'))[1]);
-const centre = num('kQmxIqFt8CenterHz'), edge = num('kQmxIqWindowEdgeHz'), half = num('kQmxIqChannelHalfHz');
-assert.strictEqual(ctx.QMX_FT4_BESIDE_MAX_HZ, edge - half - centre, "the app's upper bound is the header's");
-assert.strictEqual(ctx.QMX_FT4_BESIDE_MIN_HZ, -(edge - half) - centre, "the app's lower bound is the header's");
-
-// Which bands hold both on a QMX: every band but 15 m and 10 m.
-const fits = ctx.BANDS.filter((b) => ctx.bandBothFit({ radio: '2' }, b.i)).map((b) => b.name);
-assert.deepStrictEqual(plain(fits), ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '12m', '6m', '2m'],
-                       'a QMX hears FT8 and FT4 together on every band but 15 m and 10 m');
-// An HL2: the two dials up to 34 kHz apart, hl2_rx_frontend.h's edge less a channel's 3 kHz, twice, its NCO midway.
-const hl2Hdr = fs.readFileSync(path.join(root, 'components', 'hl2_proto', 'include', 'hl2_rx_frontend.h'), 'utf8');
-const hl2Num = (n) => parseFloat(hl2Hdr.match(new RegExp(n + ' = ([0-9.]+)'))[1]);
-assert.strictEqual(ctx.HL2_FT4_BESIDE_MAX_HZ, 2 * (hl2Num('kHl2IqWindowEdgeHz') - 2 * hl2Num('kHl2IqChannelHalfHz')),
-                   "the app's HL2 bound is the header's");
-const hl2Fits = ctx.BANDS.filter((b) => ctx.bandBothFit({ radio: '6' }, b.i)).map((b) => b.name);
-assert.deepStrictEqual(plain(hl2Fits), plain(fits), 'an HL2 hears both on the bands a QMX does');
-assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14108' }, B.m20), true, 'an HL2, FT4 34 kHz above FT8: inside');
-assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14108.1' }, B.m20), false, 'a tenth of a kHz more: outside');
-assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14040' }, B.m20), true, 'and 34 kHz below');
-assert.strictEqual(ctx.bandBothFit({ radio: '6', ft4band5: '14039.9' }, B.m20), false, 'but no further');
-assert.strictEqual(ctx.bandBothFit({ radio: '9' }, B.m20), false, 'a radio not known hears one channel');
-
-// The channels.
-assert.deepStrictEqual(plain(ctx.bandChannels({}, B.m20)),
-  [{ mode: 'FT8', khz: 14074, dial_hz: 14074000, on: true }, { mode: 'FT4', khz: 14080, dial_hz: 14080000, on: false }],
-  'FT8 alone by default');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '3' }, B.m20)).map((c) => c.on), [true, true], 'both on 20 m');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen7: '2' }, B.m15)).map((c) => c.on), [false, true],
-                       'FT4 alone on 15 m');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen7: '3' }, B.m15)).map((c) => c.on), [true, false],
-                       'both where they do not fit read as FT8 alone, as the main board plans it');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '3', radio: '6' }, B.m20)).map((c) => c.on), [true, true],
-                       'both on 20 m on an HL2');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen7: '3', radio: '6' }, B.m15)).map((c) => c.on), [true, false],
-                       'and on 15 m an HL2 too reads both as FT8 alone');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '9' }, B.m20)).map((c) => c.on), [true, false],
-                       'anything but 1, 2 or 3 is FT8 alone');
-assert.deepStrictEqual(plain(ctx.bandChannels({}, 99)), [], 'no band, no channels');
-assert.deepStrictEqual(plain(ctx.listenedChannels({ band_sel: '9', listen9: '2' })),
-                       [{ mode: 'FT4', khz: 28180, dial_hz: 28180000, on: true }], 'FT4 alone on 10 m, at 28.180');
-
-// A tap on a chip.
-const tap = (cfg, idx, mode) => plain(ctx.listenChipTap(cfg, idx, mode));
-assert.deepStrictEqual(tap({}, B.m20, 'FT4'), { mask: 3, note: '' }, 'adding FT4 where it fits listens to both');
-assert.deepStrictEqual(tap({ listen5: '3' }, B.m20, 'FT8'), { mask: 2, note: '' }, 'dropping FT8 leaves FT4 alone');
-assert.strictEqual(tap({}, B.m20, 'FT8').mask, 1, 'the last channel stays on');
-assert.strictEqual(tap({}, B.m20, 'FT8').note, 'The station listens to at least one channel.');
-const sw = tap({}, B.m15, 'FT4');
-assert.strictEqual(sw.mask, 2, 'on 15 m, FT4 replaces FT8');
-assert.strictEqual(sw.note, 'On 15m FT8 and FT4 are 66 kHz apart, and the radio hears one at a time: FT4 replaces FT8, ' +
-                   'and the dial moves to 21.140 MHz.');
-assert.strictEqual(tap({ listen9: '2' }, B.m10, 'FT8').mask, 1, 'on 10 m, FT8 replaces FT4');
-
-// FT4's own dial (ft4band<N>): it moves FT4's channel and decides whether both fit.
-assert.strictEqual(ctx.bandFt4Khz({}, B.m20), 14080, 'unset: the band\'s standard FT4 dial');
-assert.strictEqual(ctx.bandFt4Khz({ ft4band5: '14079.5' }, B.m20), 14079.5, 'set: its own');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '3', ft4band5: '14079.5' }, B.m20))[1],
-                       { mode: 'FT4', khz: 14079.5, dial_hz: 14079500, on: true }, "FT4's channel at its own dial");
-assert.strictEqual(ctx.bandBothFit({ ft4band5: '14080' }, B.m20), true, 'FT4 6 kHz above FT8: the edge, inside');
-assert.strictEqual(ctx.bandBothFit({ ft4band5: '14081' }, B.m20), false, 'FT4 7 kHz above FT8: outside');
-assert.deepStrictEqual(plain(ctx.bandChannels({ listen5: '3', ft4band5: '14090' }, B.m20)).map((c) => c.on), [true, false],
-                       'both with FT4 moved out of the window read as FT8 alone');
-assert.deepStrictEqual(plain(ctx.listenedChannels({ band_sel: '7', listen7: '2', ft4band7: '21142' })),
-                       [{ mode: 'FT4', khz: 21142, dial_hz: 21142000, on: true }], 'FT4 alone on 15 m at a dial of its own');
-
-// The radio bar's channels.
-assert.strictEqual(ctx.listenedLabel({ band_sel: '5' }), 'FT8 14.074 MHz');
-assert.strictEqual(ctx.listenedLabel({ band_sel: '5', listen5: '3' }), 'FT8 14.074 · FT4 14.080');
-assert.strictEqual(ctx.listenedLabel({ band_sel: '3', listen3: '3' }), 'FT8 7.074 · FT4 7.0475');
-assert.strictEqual(ctx.listenedLabel({}), '', 'no config yet');
-
-// The radio bar's first line, split while two channels are listened to.
-assert.deepStrictEqual(plain(ctx.radioBarSplit('20m \u00b7 FT8 14.074 \u00b7 FT4 14.080', '20m', { band_sel: '5', listen5: '3' })),
-                       { groups: [{ band: '20m', lines: ['FT8 14.074', 'FT4 14.080'] }] }, 'both: the band, then a line a channel');
-// An HL2 listening to another band names it too, with its own channels.
-assert.deepStrictEqual(plain(ctx.radioBarSplit('40m \u00b7 FT8 7.074 MHz', '40m', { radio: '6', band_sel: '3', rx_bands: '20', listen5: '3' })),
-                       { groups: [{ band: '40m', lines: ['FT8 7.074'] }, { band: '20m', lines: ['FT8 14.074', 'FT4 14.080'] }] },
-                       'every band the station works, the operating band first');
-assert.strictEqual(ctx.radioBarSplit('40m \u00b7 FT8 7.074 MHz', '40m', { radio: '2', band_sel: '3', rx_bands: '20' }), null, 'a QMX has no other band');
-assert.strictEqual(ctx.radioBarSplit('20m \u00b7 FT8 14.074 MHz', '20m', { band_sel: '5' }), null, 'one channel: one line');
-assert.strictEqual(ctx.radioBarSplit('SWR protection tripped', '20m', { band_sel: '5', listen5: '3' }), null,
-                   "a state's own line is left whole");
-
-// The VFO line: the radio's dial, and where each channel listened to sits from it.
-assert.strictEqual(ctx.vfoLine({ band_sel: '5', listen5: '3' }, null), null, 'nothing reported yet: no line');
-assert.deepStrictEqual(plain(ctx.vfoLine({ band_sel: '5', listen5: '3' }, { hz: 14074000 })),
-                       { vfo: '14.074', notes: ['FT4 is heard 6 kHz above it'] }, 'both on 20 m: FT4 6 kHz above the VFO');
-assert.deepStrictEqual(plain(ctx.vfoLine({ band_sel: '3', listen3: '3' }, { hz: 7074000 })),
-                       { vfo: '7.074', notes: ['FT4 is heard 26.5 kHz below it'] }, "40 m: FT4 below FT8's dial");
-assert.deepStrictEqual(plain(ctx.vfoLine({ band_sel: '5', listen5: '2' }, { hz: 14080000 })),
-                       { vfo: '14.08', notes: [] }, 'FT4 alone: its dial is the VFO, nothing to explain');
-assert.deepStrictEqual(plain(ctx.vfoLine({ band_sel: '5' }, { hz: 0, want: 14074000 })).vfo, '14.074',
-                       'before the radio reports, the dial the main board set');
-
-// The chips sit under the band grid, above the frequency row.
-const grid = src.indexOf('<div id=opBandGrid');
-assert(grid > 0 && src.indexOf('id=opListenChips', grid) < src.indexOf('<div id=opFreqRow class=frqrow>', grid),
-       'the chips, between the band grid and the frequency row');
-// A frequency row per channel: FT8's, then FT4's, each labelled with its mode.
-const r8 = src.indexOf('<div id=opFreqRow class=frqrow>'), r4 = src.indexOf('<div id=opFt4FreqRow class=frqrow hidden>');
-assert(r8 > 0 && r4 > r8, "FT8's row, then FT4's, hidden until FT4 is listened to");
-assert(src.indexOf('<span class=frqmode>FT4</span>', r4) - r4 < 80, "FT4's row names its mode");
-assert(/FT4: \{ row: 'opFt4FreqRow'[^}]*key: 'ft4band'/.test(bandSrc), "FT4's row writes ft4band<N>");
-assert(/FT8: \{ row: 'opFreqRow'[^}]*key: 'band'/.test(bandSrc), "FT8's row writes band<N>");
-// Other bands listened to, an HL2's second receiver (rx_bands): the model behind the drawer's second row of chips.
-assert.strictEqual(ctx.HL2_RECEIVERS, hl2Num('kHl2RxReceivers'), "the app's receiver count is the header's");
-const two = { radio: '6', band_sel: '3', active_bands: '80 40 30 20', rx_bands: '80', listen1: '3' };
-assert.deepStrictEqual(plain(ctx.rxBandChips(two)).map((c) => c.band.name + (c.on ? '+' : '-') + ' ' + c.modes),
-  ['80m+ FT8 + FT4', '30m- FT8', '20m- FT8'], 'a chip per active band but the operating one, with what each listens to');
-assert.deepStrictEqual(plain(ctx.rxBandChips(Object.assign({}, two, { radio: '2' }))), [], 'none on a radio with one receiver');
-assert.deepStrictEqual(plain(ctx.rxBandChips(Object.assign({}, two, { active_bands: '40 20' }))).map((c) => c.band.name + (c.on ? '+' : '-')),
-  ['80m+', '20m-'], 'a band listened to that is no longer active keeps its chip, so it can be turned off');
-assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { rx_bands: '40 80m' }))).map((b) => b.name), ['80m'],
-  'the operating band is not listened to beside itself');
-assert.deepStrictEqual(plain(ctx.rxBandsListened(Object.assign({}, two, { radio: '2' }))), [], 'and a QMX listens to none');
-assert.strictEqual(ctx.rxBandTap(two, 80).lines, 'rx_bands=', 'a tap on the band listened to turns it off');
-assert.strictEqual(ctx.rxBandTap(two, 80).adds, null);
-assert.strictEqual(ctx.rxBandTap(two, 30).lines, 'rx_bands=30', 'with both receivers in use, a tap on another band switches to it');
-assert.strictEqual(ctx.rxBandTap(two, 30).adds.name, '30m');
-assert.strictEqual(ctx.rxBandTap(Object.assign({}, two, { rx_bands: '' }), 20).lines, 'rx_bands=20', 'and a tap with none turns one on');
-// The CQ band (cq_band): any band the station listens to, chosen without moving the radio or what it receives.
-{
-  const cq80 = Object.assign({}, two, { cq_band: '1' });  // the radio on 40 m, 80 m beside it and the CQ band
-  assert.strictEqual(ctx.operatingBandIdx(two), 3, 'the radio\'s band until one is chosen');
-  assert.strictEqual(ctx.operatingBandIdx(cq80), 1, 'another band listened to is the operating band');
-  assert.strictEqual(ctx.radioBandIdx(cq80), 3, 'and the radio stays where it is');
-  assert.strictEqual(ctx.operatingBandIdx(Object.assign({}, cq80, { rx_bands: '' })), 3, 'not a band no longer listened to');
-  assert.strictEqual(ctx.operatingBandIdx(Object.assign({}, cq80, { radio: '2' })), 3, 'and never on a QMX');
-  assert.deepStrictEqual(plain(ctx.rxBandsListened(cq80)).map((b) => b.name), ['40m'], 'the radio\'s own band is then the other band');
-  assert.strictEqual(ctx.operatingBandLines(two, 1), 'cq_band=1', 'a band already listened to: one line, nothing retuned');
-  assert.strictEqual(ctx.operatingBandLines(cq80, 3), 'cq_band=3', 'and back to the radio\'s band the same way');
-  assert.strictEqual(ctx.operatingBandLines(two, 5), 'band_sel=5', 'a band not listened to replaces the operating band');
-  assert.strictEqual(ctx.operatingBandLines(cq80, 5), 'rx_bands=20\ncq_band=5', 'and where the CQ band is the second receiver\'s, replaces that');
-  assert.strictEqual(ctx.operatingBandLines(Object.assign({}, two, { radio: '2' }), 5), 'band_sel=5', 'a QMX changes band as ever');
-  assert.strictEqual(ctx.rxBandTap(cq80, 40).lines, 'band_sel=1\nrx_bands=', 'turning the radio\'s band off leaves the CQ band as the radio\'s');
-  assert.strictEqual(ctx.rxBandTap(cq80, 30).lines, 'band_sel=4\nrx_bands=80', 'and a tap on another band puts it in the radio\'s place');
-  const split = ctx.radioBarSplit('80m \u00b7 FT8 3.573 \u00b7 FT4 3.575', '80m', cq80);
-  assert.deepStrictEqual(plain(split).groups.map((g) => g.band), ['80m', '40m'], 'the bar names the CQ band first');
-}
-// An other band's channels change from its own row: what ends is what is queued on that band alone.
-{
-  ctx.txHud = null;
-  ctx.queue = { 3: { dxcall: 'K1ABC', dial_hz: 3575000, mode: 1 }, 4: { dxcall: 'W9XYZ', dial_hz: 7047500, mode: 1 } };
-  const ends = ctx.listenChangeEnds(two, 1, 1);  // 80 m from both to FT8 alone
-  assert.deepStrictEqual(Array.from(ends.ids), ['3'], 'the FT4 entry on 80 m, not the one on 40 m');
-  ctx.queue = {};
-}
-// Receive only (rx_only_bands): a band the station never keys on.
-{
-  const rx = Object.assign({}, two, { rx_only_bands: '80' });
-  assert.strictEqual(ctx.bandRxOnly(rx, 1), true);
-  assert.strictEqual(ctx.bandRxOnly(rx, 3), false);
-  assert.strictEqual(ctx.rxOnlyValue(rx, 80, false), '', 'RX/TX again');
-  assert.strictEqual(ctx.rxOnlyValue(two, 80, true), '80');
-  assert.strictEqual(ctx.rxOnlyValue(rx, 30, true), '80 30', 'in band order');
-  assert.strictEqual(plain(ctx.rxBandChips(rx))[0].rxOnly, true, 'its chip says so');
-  assert.strictEqual(ctx.rxBandNoteText(rx), 'The station calls CQ on 40m. It listens to 80m and never transmits there.');
-  assert.strictEqual(ctx.rxBandNoteText(two), 'The station calls CQ on 40m, and replies there and on 80m.');
-}
-// Transmit beside another band: the main board moves the radio's low-pass for a transmission, so the station goes
-// on transmitting on the operating band whichever band it adds.
+const toks = (list) => ctx.serializeChannels(list);
+const L = (text) => ctx.parseChannels(text);
 const band = (n) => ctx.BANDS.filter((b) => b.n === n)[0];
-const opOn = (n, rx) => Object.assign({}, two, { band_sel: String(band(n).i), rx_bands: rx });
-assert.strictEqual(ctx.rxBandAddText(opOn(80, ''), band(40)), 'The station replies to stations on 40m too, and goes on calling CQ on 80m.');
-// Turning a band off ends the QSOs on it, and no others.
+
+// ---- The list, read and written ----
+assert.deepStrictEqual(plain(L('FT8@14074 FT4@14080')).map((c) => [c.mode, c.khz, c.dial_hz, c.band.name]),
+  [['FT8', 14074, 14074000, '20m'], ['FT4', 14080, 14080000, '20m']], 'each a mode, a dial and the band it is on');
+assert.deepStrictEqual(plain(L('FT4@7047.5')).map((c) => c.dial_hz), [7047500], 'a tenth of a kHz');
+assert.deepStrictEqual(plain(L('')), [], 'no list yet');
+assert.deepStrictEqual(plain(L('FT8@14074  JT65@14076 FT4@14080.25 FT8@ ft8@7074 FT4@28180')).map((c) => c.mode + c.khz),
+  ['FT814074', 'FT428180'], 'what is not a channel is skipped: another mode, two decimals, no dial, lower case');
+assert.strictEqual(toks(L('FT8@14074 FT4@7047.5 FT8@28074.0')), 'FT8@14074 FT4@7047.5 FT8@28074',
+  'written back with at most one decimal, none for a whole kHz');
+assert.strictEqual(ctx.khzText(14074.04), '14074', 'kept to a tenth');
+assert.strictEqual(ctx.radioBandIdx({ channels: 'FT8@28074 FT8@14074' }), 9, "the radio's band is the first channel's");
+assert.strictEqual(ctx.radioBandIdx({}), -1, 'none before the config');
+assert.strictEqual(ctx.currentDockFreqKhz({ channels: 'FT4@21140 FT8@7074' }), 21140, "the radio's dial: the first channel's");
+assert.strictEqual(ctx.currentDockFreqKhz({}), null);
+assert.strictEqual(ctx.listenedChannels({ channels: 'FT8@14074 FT4@14080 FT8@28074' }).length, 3,
+  'every channel, on every band');
+
+// Normalized as the station keeps it: the radio's band first, FT8 then FT4, then the other bands in band order.
+assert.strictEqual(toks(ctx.normalizeChannels(L('FT8@28074 FT4@7047.5 FT4@28180 FT8@7074 FT8@3573'))),
+  'FT8@28074 FT4@28180 FT8@3573 FT8@7074 FT4@7047.5');
+
+// Grouped by band in band order, whichever band is the radio's, each saying whether it is receive only.
+const groups = (cfg) => plain(ctx.channelGroups(cfg)).map((g) => g.band.name + (g.rxOnly ? '(rx)' : '') + ':' +
+  g.channels.map((c) => c.mode + '@' + c.khz).join(','));
+assert.deepStrictEqual(groups({ channels: 'FT8@28074 FT8@14074 FT4@14080', rx_only_bands: '10' }),
+  ['20m:FT8@14074,FT4@14080', '10m(rx):FT8@28074']);
+assert.deepStrictEqual(groups({}), []);
+
+// ---- band_room: what the station would take beside the list, by band; the page reads it and decides nothing ----
+assert.deepStrictEqual(plain(ctx.bandRoom({ band_room: '80:2 40:2 30:2 20:0 15:1 10:1 bad 6:9' })),
+  { 80: 2, 40: 2, 30: 2, 20: 0, 15: 1, 10: 1 });
+assert.deepStrictEqual(plain(ctx.bandRoom({})), {}, 'none said: undefined for every band');
+assert.deepStrictEqual(plain(ctx.bandAlone({ band_alone: '40:2 20:2 15:1 10:1' })), { 40: 2, 20: 2, 15: 1, 10: 1 },
+  'band_alone: the same format');
+['HL2_RECEIVERS', 'bandBothFit', 'rxBandsOffered', 'QMX_FT4_BESIDE_MIN_HZ', 'HL2_FT4_BESIDE_MAX_HZ', 'operatingBandIdx',
+ 'cq_band', 'band_sel', 'rx_bands', 'ft4band', "'listen'"].forEach((n) => {
+  assert(bandSrc.indexOf(n) < 0, 'op_band.js decides nothing about capacity and names no removed key: ' + n);
+});
+// One drawer for every radio: what it offers follows from the list and band_room, never from which radio it is.
+assert.strictEqual((bandSrc.match(/radio\)? *[!=]={1,2} *'\d'/g) || []).length, 0, 'no radio test in op_band.js');
+['channelListDrawer', 'addChannelModel', 'addChoice', 'replaceBandOptions', 'renderChannelList', 'choices'].forEach((n) => {
+  assert(bandSrc.indexOf(n) < 0, 'the channel list drawer, its Add channel sheet and its "in place of?" are gone: ' + n);
+});
+// What the station says is not worked out here: no second write on a refusal, no channel guessed from the queue, and
+// nothing that knows a band holds one channel of a mode (maintainer, 2026-12-17).
+['fallback', 'plusChoice', 'tuneDial', 'not built yet', 'a second is'].forEach((n) => {
+  assert(bandSrc.indexOf(n) < 0, 'op_band.js does not carry: ' + n);
+});
+
+// ---- Changes to the list, each the whole list to write ----
+const list = L('FT8@14074 FT4@14080 FT8@28074');
+const ft8 = (khz) => ctx.makeChannel('FT8', khz), ft4 = (khz) => ctx.makeChannel('FT4', khz);
+assert.strictEqual(toks(ctx.channelsAdd(list, ft8(7074))), 'FT8@14074 FT4@14080 FT8@7074 FT8@28074', 'a band added, in its place');
+assert.strictEqual(toks(ctx.channelsAdd([], ft8(7074))), 'FT8@7074', 'the first channel');
+assert.strictEqual(toks(ctx.channelsAdd(list, ft4(28180))), 'FT8@14074 FT4@14080 FT8@28074 FT4@28180', 'a mode added on a band');
+assert.strictEqual(toks(ctx.channelsRemove(list, ft4(14080))), 'FT8@14074 FT8@28074');
+assert.strictEqual(toks(ctx.channelsRemove(list, ft8(14074))), 'FT4@14080 FT8@28074', "the radio's band keeps its place while it has one");
+assert.strictEqual(toks(ctx.channelsRemove(L('FT8@14074 FT8@28074'), ft8(14074))), 'FT8@28074', 'and the next band is the radio\'s then');
+assert.strictEqual(toks(ctx.channelsRetune(list, ft4(14080), 14081.5)), 'FT8@14074 FT4@14081.5 FT8@28074', 'a new frequency, in place');
+assert.strictEqual(toks(ctx.channelsReplace(list, ft8(28074), ft4(28180))), 'FT8@14074 FT4@14080 FT4@28180', "+'s replace");
+// A band tap where the station has no room: the new band takes a band's place, first where that was the radio's.
+assert.strictEqual(toks(ctx.channelsReplaceBand(list, band(10), ft8(7074))), 'FT8@14074 FT4@14080 FT8@7074', 'in place of 10m');
+assert.strictEqual(toks(ctx.channelsReplaceBand(list, band(20), ft8(7074))), 'FT8@7074 FT8@28074',
+  "in place of the radio's band: the new band first, so the radio moves to it");
+assert.strictEqual(toks(ctx.channelsReplaceBand(L('FT8@14074 FT4@14080'), band(20), ft8(21074))), 'FT8@21074', 'a QMX\'s one band');
+
+// ---- What a change ends: what is on a channel it removes, by dial and mode, and nothing else ----
 {
-  const q = { 3: { dxcall: 'K1ABC', dial_hz: 3573000, mode: 0 }, 4: { dxcall: 'W9XYZ', dial_hz: 7074000, mode: 0 }, 5: { dxcall: 'CQ', dial_hz: 7074000, mode: 0 } };
-  const off = ctx.rxBandOffEnds(q, 80);
-  assert.deepStrictEqual(Array.from(off.ids), ['3'], 'the entry on 80 m');
-  assert(/K1ABC/.test(off.ends.join(' ')) && !/W9XYZ|CQ/.test(off.ends.join(' ')), off.ends.join(' '));
-  assert.strictEqual(ctx.rxBandOffEnds(q, 20).ids.length, 0, 'none on a band with no entry');
+  const q = { 1: { dxcall: 'K9ABC', dial_hz: 14074000, mode: 0 }, 2: { dxcall: 'W1AW', dial_hz: 14080000, mode: 1 },
+              3: { dxcall: 'CQ', dial_hz: 28074000, mode: 0 }, 4: { dxcall: 'N0CALL', dial_hz: 14074000, mode: 1 } };
+  const ends = (after, air) => plain(ctx.channelChangeEnds(q, list, after, air || null));
+  assert.deepStrictEqual(ends(ctx.channelsRemove(list, ft4(14080))),
+    { ids: ['2'], tx: false, ends: ['ends your QSO with W1AW'] }, 'FT4 dropped: the FT4 entry there, not FT8\'s');
+  assert.deepStrictEqual(ends(ctx.channelsRemove(list, ft8(28074))).ends, ['ends your CQ'], 'the CQ on the channel removed');
+  assert.deepStrictEqual(ends(ctx.channelsAdd(list, ft8(7074))), { ids: [], tx: false, ends: [] }, 'adding ends nothing');
+  assert.deepStrictEqual(ends(ctx.channelsRetune(list, ft8(14074), 14075)).ids, ['1'],
+    'a new frequency drops the old dial: what is on it ends');
+  assert.strictEqual(ends(ctx.channelsRemove(list, ft8(28074)), { mode: 'FT8', dial_hz: 28074000 }).tx, true,
+    'a transmission on the air on the channel dropped is stopped');
+  assert.strictEqual(ends(ctx.channelsRemove(list, ft8(28074)), { mode: 'FT8', dial_hz: 14074000 }).tx, false,
+    'one on another channel is not');
+  assert.deepStrictEqual(plain(ctx.channelChangeEnds({ 5: { dxcall: 'K1ABC', dial_hz: 0, mode: 0 } }, list, [], null)).ids, [],
+    'an entry with no dial is on no channel');
+  // Receive only is the band's: every entry on the band ends.
+  const off = ctx.rxBandOffEnds(q, 20);
+  assert.deepStrictEqual(Array.from(off.ids), ['1', '2', '4']);
+  assert.strictEqual(ctx.rxBandOffEnds(q, 40).ids.length, 0);
 }
-assert.strictEqual(ctx.rxBandHeard(two, 3573.0).name, '80m', 'a decode on the other band is replied to there');
-assert.strictEqual(ctx.rxBandHeard(two, 7074.0), null, 'one on the operating band is not');
-assert.strictEqual(ctx.rxBandHeard(two, 14074.0), null, 'nor one on a band not listened to');
-const rxRow = src.indexOf('id=opRxBandChips');
-assert(rxRow > src.indexOf('id=opListenChips') && rxRow < r8, "the other bands' chips, under the channel chips");
+assert.strictEqual(ctx.rxOnlyValue({ rx_only_bands: '80' }, 30, true), '80 30', 'in band order');
+assert.strictEqual(ctx.rxOnlyValue({ rx_only_bands: '80 30' }, 80, false), '30', 'TX on again');
+assert.strictEqual(ctx.bandRxOnly({ rx_only_bands: '80m 30' }, 1), true);
+
+// ---- The channel on the air, as the station names it: the TX HUD's channel, else Tune's from the config ----
+{
+  const on = (x, mode, dial) => ({ active: true, aborted: false, x: x, mode: mode, dial_hz: dial });
+  assert.deepStrictEqual(plain(ctx.txChannelOf(on('CQ KB2SLO EM10', 0, 28074000), {})), { mode: 'FT8', dial_hz: 28074000 },
+    "the HUD's channel");
+  assert.deepStrictEqual(plain(ctx.txChannelOf(on('K9ABC KB2SLO -12', 1, 14080000), {})), { mode: 'FT4', dial_hz: 14080000 });
+  assert.strictEqual(ctx.txChannelOf(on('W1AW KB2SLO -12', 0, 0), {}), null, 'no dial named: not known');
+  assert.strictEqual(ctx.txChannelOf(Object.assign(on('CQ KB2SLO EM10', 0, 7074000), { aborted: true }), {}), null,
+    'an abort is not on the air');
+  assert.strictEqual(ctx.txChannelOf(null, {}), null);
+  assert.deepStrictEqual(plain(ctx.txChannelOf(null, { tune: '1', tune_channel: 'FT4@7047.5' })), { mode: 'FT4', dial_hz: 7047500 },
+    "Tune, wherever it was started: the station's tune_channel");
+  assert.deepStrictEqual(plain(ctx.txChannelOf(on('TUNE', 0, 14074000), { tune: '1', tune_channel: 'FT8@14074' })),
+    { mode: 'FT8', dial_hz: 14074000 }, 'its HUD names it too');
+  assert.strictEqual(ctx.tuneChannelOn({ tune: '0', tune_channel: '' }), null, 'Tune off: no channel');
+  assert.strictEqual(ctx.channelBarLabel({ mode: 'FT8', dial_hz: 28074000 }), '10m · FT8 28.074 MHz');
+}
+
+// ---- Call CQ's drop-down: every channel on a band that transmits, a line for the bands left out ----
+{
+  const cfg = { channels: 'FT8@14074 FT4@14080 FT8@7074 FT8@28074 FT4@28180', rx_only_bands: '40' };
+  const m = plain(ctx.cqMenuModel(cfg));
+  assert.deepStrictEqual(m.rows.map((r) => [r.band, r.mode, r.mhz, r.body]),
+    [['20m', 'FT8', '14.074', 'FT8 14074000'], ['20m', 'FT4', '14.080', 'FT4 14080000'],
+     ['10m', 'FT8', '28.074', 'FT8 28074000'], ['10m', 'FT4', '28.180', 'FT4 28180000']], 'in band order, 40m left out');
+  assert.strictEqual(m.note, '40m is receive only.');
+  assert.strictEqual(plain(ctx.cqMenuModel(Object.assign({}, cfg, { rx_only_bands: '80 40 10' }))).note,
+    '40m and 10m are receive only.', 'only bands listened to are named');
+  assert.strictEqual(ctx.rxOnlyBandsLine({ channels: 'FT8@3573 FT8@7074 FT8@14074', rx_only_bands: '80 40 20' }),
+    '80m, 40m and 20m are receive only.');
+  assert.deepStrictEqual(plain(ctx.cqMenuModel({})), { rows: [], note: '' });
+  // Two channels of a mode on one band: a CQ FT8 button would not say which, so the drop-down, its rows by frequency.
+  const twice = { channels: 'FT8@14074 FT8@14090 FT4@14080' };
+  assert.strictEqual(ctx.cqCallModel(twice).menu, true, 'two FT8 channels: the drop-down');
+  assert.deepStrictEqual(plain(ctx.cqMenuModel(twice)).rows.map((r) => r.mode + ' ' + r.mhz),
+    ['FT8 14.074', 'FT8 14.090', 'FT4 14.080']);
+  assert.strictEqual(ctx.cqCallModel({ channels: 'FT8@14074 FT4@14080' }).menu, false, 'one of each: the two buttons');
+  // A queue row's tag: the frequency where its band has two channels of its mode.
+  const tag = (cfg, mode, dial) => ctx.queueModeTag(cfg, { mode: mode, dial_hz: dial });
+  assert.strictEqual(tag(twice, 0, 14090000), '<span class=qmode>FT8 14.090</span>', 'two FT8: by its frequency');
+  assert.strictEqual(tag(twice, 1, 14080000), '<span class=qmode>FT4</span>', 'one FT4: its mode');
+  assert.strictEqual(tag({ channels: 'FT8@14074 FT8@14090 FT8@7074' }, 0, 14074000), '<span class=qmode>20m FT8 14.074</span>',
+    'several bands: its band too');
+  assert.strictEqual(tag({ channels: 'FT8@14074' }, 0, 14074000), '', 'one channel: no tag');
+}
+
+// ---- The radio bar's first line ----
+assert.strictEqual(ctx.listenedLabel({ channels: 'FT8@14074' }), 'FT8 14.074 MHz');
+assert.strictEqual(ctx.listenedLabel({ channels: 'FT8@14074 FT4@14080' }), 'FT8 14.074 · FT4 14.080');
+assert.strictEqual(ctx.listenedLabel({ channels: 'FT8@7074 FT4@7047.5' }), 'FT8 7.074 · FT4 7.0475');
+assert.strictEqual(ctx.listenedLabel({ channels: 'FT8@14074 FT8@28074' }), 'FT8 14.074 MHz', "the radio's band's alone");
+assert.strictEqual(ctx.listenedLabel({}), '', 'no config yet');
+// One band: as before, split while it has two channels.
+const one2 = { channels: 'FT8@14074 FT4@14080' };
+assert.deepStrictEqual(plain(ctx.radioBarSplit('20m · FT8 14.074 · FT4 14.080', '20m', one2)),
+  { groups: [{ band: '20m', lines: ['FT8 14.074', 'FT4 14.080'] }] }, 'one band, two channels: the band, then a line a channel');
+assert.strictEqual(ctx.radioBarSplit('20m · FT8 14.074 MHz', '20m', { channels: 'FT8@14074' }), null, 'one channel: one line');
+assert.strictEqual(ctx.radioBarSplit('SWR protection tripped', '20m', one2), null, "a state's own line is left whole");
+// More than one band: each band over its modes, no frequencies, a receive-only band marked.
+const many = { channels: 'FT8@14074 FT4@14080 FT8@3573 FT8@7074 FT8@28074', rx_only_bands: '80' };
+assert.deepStrictEqual(plain(ctx.radioBarSplit('20m · FT8 14.074 · FT4 14.080', '20m', many)),
+  { cols: [{ band: '80m', modes: 'FT8 · rx', rx: true }, { band: '40m', modes: 'FT8', rx: false },
+           { band: '20m', modes: 'FT8 FT4', rx: false }, { band: '10m', modes: 'FT8', rx: false }] },
+  'every band in band order, the receive-only one dimmed');
+assert.strictEqual(ctx.radioBarSplit('10m · FT8 28.074 MHz', '20m', many), null, 'on the air: the channel transmitting, whole');
+// Two channels of a mode: one band's lines give each frequency; several bands' columns count them.
+assert.deepStrictEqual(plain(ctx.radioBarSplit('20m · FT8 14.074 · FT8 14.090', '20m', { channels: 'FT8@14074 FT8@14090' })),
+  { groups: [{ band: '20m', lines: ['FT8 14.074', 'FT8 14.090'] }] });
+assert.deepStrictEqual(plain(ctx.radioBarSplit('20m · FT8 14.074 · FT8 14.090 · FT4 14.080', '20m',
+  { channels: 'FT8@14074 FT8@14090 FT4@14080 FT8@7074' })).cols.map((c) => c.modes), ['FT8', 'FT8\u00d72 FT4']);
+assert.strictEqual(ctx.channelAmbiguous({ channels: 'FT8@14074 FT8@14090 FT8@7074' }, ctx.makeChannel('FT8', 14090)), true);
+assert.strictEqual(ctx.channelAmbiguous({ channels: 'FT8@14074 FT8@14090 FT8@7074' }, ctx.makeChannel('FT8', 7074)), false);
+
+// ---- The VFO line: the radio's dial, and where each channel on its band sits from it ----
+assert.strictEqual(ctx.vfoLine(one2, null), null, 'nothing reported yet: no line');
+assert.deepStrictEqual(plain(ctx.vfoLine(one2, { hz: 14074000 })), { vfo: '14.074', notes: ['FT4 is heard 6 kHz above it'] });
+assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@7074 FT4@7047.5' }, { hz: 7074000 })),
+  { vfo: '7.074', notes: ['FT4 is heard 26.5 kHz below it'] }, "40 m: FT4 below FT8's dial");
+assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074 FT8@28074' }, { hz: 14074000 })).notes, [],
+  "another band's channel is not the VFO's to explain");
+assert.strictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074' }, { hz: 0, want: 14074000 })).vfo, '14.074',
+  'before the radio reports, the dial the main board set');
+assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074 FT8@14090' }, { hz: 14074000 })).notes,
+  ['FT8 14.090 is heard 16 kHz above it'], 'two of a mode: the one meant, by its frequency');
+
+// ---- A typed frequency, in either drawer: a plain number, MHz under 1000, on an active amateur band ----
+{
+  const t = (raw, cfg) => plain(ctx.typedFreq(raw, cfg || {}));
+  assert.deepStrictEqual(Object.keys(t('14.0755')), ['khz', 'band']);
+  assert.strictEqual(t('14.0755').khz, 14075.5, 'MHz, kept to a tenth of a kHz');
+  assert.strictEqual(t('7047.5').khz, 7047.5, 'kHz from 1000 up');
+  assert.strictEqual(t('7047.5').band.name, '40m', 'and its band');
+  assert.deepStrictEqual(t('14,074'), { why: 'Enter a frequency.' }, 'not a plain number');
+  assert.deepStrictEqual(t(''), { why: 'Enter a frequency.' });
+  assert.deepStrictEqual(t('13.9'), { why: '13.900 MHz is outside every amateur band.' });
+  assert.deepStrictEqual(t('14.080', { active_bands: '40 15' }),
+    { why: '14.080 MHz is on 20m, which is not an active band. Add it in Settings > Radio & bands.' });
+}
+
+// ---- The drawer: the band chips ----
+{
+  const chipsOf = (cfg) => { const m = plain(ctx.bandChipsModel(cfg)); return [m.chips.map((c) => c.band.name + (c.lit ? '*' : '') + ':' + c.act).join(' '), m.why]; };
+  // One band listened to, no room beside it (a QMX: band_room 0 on every other band): a tap changes band.
+  assert.deepStrictEqual(chipsOf({ channels: 'FT8@14074 FT4@14080', active_bands: '40 20 15', band_room: '40:0 20:0 15:0' }),
+    ['40m:change 20m*:standard 15m:change', ''], 'one band: a band change, the lit one back to standard');
+  assert.deepStrictEqual(chipsOf({ channels: 'FT8@14074', active_bands: '40 20', band_room: '40:2 20:1' }),
+    ['40m:add 20m*:standard', ''], 'one band, room for another (an HL2): added');
+  assert.deepStrictEqual(chipsOf({ channels: 'FT8@14074', active_bands: '40 20' }),
+    ['40m:change 20m*:standard', ''], 'band_room not said, one band: a band change, as before band_room');
+  // Several: a lit band turns off; one with room is added; one without is dimmed, and why says so.
+  const many = { channels: 'FT8@14074 FT8@7074', active_bands: '80 40 20 10', band_room: '80:0 40:1 20:1 10:1' };
+  assert.deepStrictEqual(chipsOf(many), ['80m:none 40m*:off 20m*:off 10m:add',
+    'The station has no room for another band: turn a band off to add one.'], 'several: a toggle, or dimmed with why');
+  assert.deepStrictEqual(chipsOf({ channels: 'FT8@14074 FT8@7074', active_bands: '40 20 10' }),
+    ['40m*:off 20m*:off 10m:add', ''], 'band_room not said, several: added, the station answering');
+  assert.deepStrictEqual(chipsOf({ active_bands: '40 20' }), ['40m:change 20m:change', ''], 'before the config: a band each');
+
+  const plan = (cfg, n) => { const p = ctx.bandTapPlan(cfg, band(n)); return [p.act, p.after ? toks(p.after) : null]; };
+  // A band change is one write: both modes carried across only where band_alone says the station takes both there.
+  const qmx = { channels: 'FT8@14074 FT4@14080', active_bands: '40 20 15', band_room: '40:0 20:0 15:0',
+                band_alone: '40:2 20:2 15:1' };
+  assert.deepStrictEqual(plan(qmx, 40), ['change', 'FT8@7074 FT4@7047.5'], 'band_alone 2: the modes on now, on their standard dials');
+  assert.deepStrictEqual(plan(qmx, 15), ['change', 'FT8@21074'], 'band_alone 1: FT8 alone, in one write');
+  assert.deepStrictEqual(plan(Object.assign({}, qmx, { band_alone: '' }), 40), ['change', 'FT8@7074'], 'band_alone not said: FT8 alone');
+  assert.deepStrictEqual(plan(Object.assign({}, qmx, { channels: 'FT4@14080' }), 15), ['change', 'FT4@21140'], 'FT4 alone stays FT4');
+  assert.deepStrictEqual(plan(Object.assign({}, qmx, { channels: 'FT8@14090' }), 40), ['change', 'FT8@7074'], 'one channel');
+  assert.deepStrictEqual(plan(Object.assign({}, qmx, { channels: 'FT8@14090 FT4@14081' }), 20), ['standard', 'FT8@14074 FT4@14080'],
+    'the band it is on: back to its standard dials');
+  assert.deepStrictEqual(plan(qmx, 20), ['standard', null], 'already there: nothing to write');
+  assert.deepStrictEqual(plan({ active_bands: '40 20' }, 20), ['change', 'FT8@14074'], 'before the config: the band');
+  assert.deepStrictEqual(plan(many, 10), ['add', 'FT8@14074 FT8@7074 FT8@28074'], 'room: its standard FT8 added');
+  assert.deepStrictEqual(plan(many, 20), ['off', 'FT8@7074'], 'a lit band of several: off, the next the radio\'s');
+  assert.deepStrictEqual(plan(many, 80), ['none', null], 'dimmed: nothing');
+}
+
+// ---- The drawer: Listening to's chips, and what a tap on one writes ----
+{
+  const lines = (cfg) => plain(ctx.listenLines(cfg)).map((l) => l.band.name + (l.rxOnly ? '(rx)' : '') + ': ' +
+    l.chips.map((c) => c.mode + ' ' + c.khz + (c.on ? '*' : '')).join(', '));
+  assert.deepStrictEqual(lines({ channels: 'FT8@14074 FT8@7074 FT4@7047.5', rx_only_bands: '40' }),
+    ['40m(rx): FT8 7074*, FT4 7047.5*', '20m: FT8 14074*, FT4 14080'], 'a line per band, in band order, its standard chips');
+  assert.deepStrictEqual(lines({ channels: 'FT8@14090.5 FT8@7074' }), ['40m: FT8 7074*, FT4 7047.5', '20m: FT8 14074, FT8 14090.5*, FT4 14080'],
+    "a channel off its standard dial beside that mode's standard chip");
+  // Any number of channels of a mode: each a lit chip, by dial after its mode's standard one.
+  assert.deepStrictEqual(lines({ channels: 'FT8@14074 FT8@14095 FT8@14090 FT4@14080 FT4@14082 FT8@7074' }),
+    ['40m: FT8 7074*, FT4 7047.5', '20m: FT8 14074*, FT8 14090*, FT8 14095*, FT4 14080*, FT4 14082*']);
+  assert.strictEqual(toks(ctx.normalizeChannels(L('FT8@14095 FT4@14080 FT8@14074 FT8@7074 FT8@14090'))),
+    'FT8@14074 FT8@14090 FT8@14095 FT4@14080 FT8@7074', 'normalized: the radio\'s band first, each mode by dial');
+  assert.strictEqual(toks(ctx.channelsRemove(L('FT8@14074 FT8@14090 FT4@14080'), ft8(14090))), 'FT8@14074 FT4@14080',
+    'a tap on the second takes that one alone');
+
+  const chips = (cfg) => { const m = plain(ctx.radioBandChips(cfg)); return [m.band && m.band.name, m.chips.map((c) => c.mode + ' ' + c.khz + (c.on ? '*' : '')).join(', '), m.note]; };
+  assert.deepStrictEqual(chips({ channels: 'FT8@14074', band_room: '20:1' }),
+    ['20m', 'FT8 14074*, FT4 14080', 'Tap the other to listen to both.'], "one band: its two channels, FT8 listened to");
+  assert.deepStrictEqual(chips({ channels: 'FT8@14074 FT4@14080' }), ['20m', 'FT8 14074*, FT4 14080*', 'Both fit in the radio\u2019s window on 20m.']);
+  assert.deepStrictEqual(chips({ channels: 'FT4@21140', band_room: '15:0' }),
+    ['15m', 'FT8 21074, FT4 21140*', 'On 15m the radio hears one channel at a time.'], 'no room for both: one at a time');
+  assert.deepStrictEqual(chips({ channels: 'FT8@14090.5' }), ['20m', 'FT8 14074, FT8 14090.5*, FT4 14080', 'Tap the other to listen to both.'],
+    "a channel at its own dial, beside its mode's standard chip");
+  assert.deepStrictEqual(chips({ channels: 'FT8@14074 FT8@14090' }), ['20m', 'FT8 14074*, FT8 14090*, FT4 14080', 'Tap the other to listen to both.'],
+    'two FT8 channels, a QMX on one band: both chips lit');
+  assert.strictEqual(chips({ channels: 'FT8@7074', rx_only_bands: '40' })[2], 'Listened to and never keyed: a tap on a 40m decode is refused.');
+  assert.deepStrictEqual(chips({}), [null, '', ''], 'nothing before the config');
+
+  const tap = (cfg, n, mode, khz, on) => { const r = ctx.chipTap(cfg, band(n), mode, khz, on); return [r.after ? toks(r.after) : null, r.note]; };
+  assert.deepStrictEqual(tap({ channels: 'FT8@14074', band_room: '20:1' }, 20, 'FT4', 14080, false), ['FT8@14074 FT4@14080', ''], 'FT4 added beside FT8');
+  assert.deepStrictEqual(tap({ channels: 'FT8@14074 FT4@14080' }, 20, 'FT8', 14074, true), ['FT4@14080', ''], 'FT8 dropped, FT4 stays');
+  assert.deepStrictEqual(tap({ channels: 'FT8@14074' }, 20, 'FT8', 14074, true), [null, 'The station listens to at least one channel.'], 'the last stays');
+  assert.deepStrictEqual(tap({ channels: 'FT8@21074', band_room: '15:0' }, 15, 'FT4', 21140, false), ['FT4@21140',
+    'On 15m FT8 and FT4 are 66 kHz apart, and the radio hears one at a time: FT4 replaces FT8, and the dial moves to 21.140 MHz.'],
+    'one band, no room for both: the other takes its place, and says where the dial goes');
+  assert.deepStrictEqual(tap({ channels: 'FT8@14074' }, 20, 'FT4', 14080, false), ['FT8@14074 FT4@14080', ''], 'band_room not said: added, the station answers');
+  const two = { channels: 'FT8@14074 FT8@7074 FT4@7047.5', band_room: '40:0 20:0' };
+  assert.deepStrictEqual(tap(two, 20, 'FT8', 14074, true), ['FT8@7074 FT4@7047.5', ''], "several: a band's last channel takes the band");
+  assert.deepStrictEqual(tap(two, 40, 'FT4', 7047.5, true), ['FT8@14074 FT8@7074', ''], 'or the one channel');
+  assert.deepStrictEqual(tap(two, 20, 'FT4', 14080, false), ['FT4@14080 FT8@7074 FT4@7047.5',
+    'On 20m the station has room for one of FT8 and FT4: FT4 replaces FT8.'], 'several, no room for both: replaced, in the station\'s terms');
+  assert.deepStrictEqual(tap({ channels: 'FT8@14074 FT8@14090 FT4@14080' }, 20, 'FT8', 14090, true), ['FT8@14074 FT4@14080', ''],
+    'the second FT8 chip turns that channel off');
+  assert.deepStrictEqual(tap({ channels: 'FT8@14090', band_room: '20:1' }, 20, 'FT8', 14074, false), ['FT8@14074 FT8@14090', ''],
+    "an unlit standard chip beside another of its mode: added, and the station answers");
+}
+
+// ---- The drawer: a band's +, which adds, and the Replace it offers once the station refuses ----
+{
+  const two = { channels: 'FT8@14074 FT4@14080 FT8@7074', band_room: '40:1 20:0 15:0' };
+  const set = (cfg, n, mode, raw) => { const r = ctx.plusList(cfg, band(n), mode, ctx.typedFreq(raw, cfg)); return r.why || (r.after ? toks(r.after) : null); };
+  assert.strictEqual(set(two, 20, 'FT8', '14.090'), 'FT8@14074 FT8@14090 FT4@14080 FT8@7074',
+    'a second FT8 is tried beside the first: the station says whether it holds one');
+  assert.strictEqual(set(two, 40, 'FT4', '7.0480'), 'FT8@14074 FT4@14080 FT8@7074 FT4@7048', 'an add');
+  assert.strictEqual(set(two, 20, 'FT8', '14074'), null, 'a channel it has: nothing to write');
+  assert.strictEqual(set(two, 40, 'FT8', '14.090'), '14.090 MHz is on 20m, not 40m.', "a band's + stays on its band");
+  assert.strictEqual(set(two, 40, 'FT8', '13.9'), '13.900 MHz is outside every amateur band.');
+  const rep = (cfg, n, mode, khz) => { const r = ctx.plusReplace(cfg, band(n), ctx.makeChannel(mode, khz)); return r ? [r.label, toks(r.after)] : null; };
+  assert.deepStrictEqual(rep(two, 20, 'FT8', 14090), ['Replace FT8 14.074', 'FT8@14090 FT4@14080 FT8@7074'],
+    'refused: in place of the band\'s channel in that mode');
+  assert.strictEqual(rep(two, 40, 'FT4', 7048), null, 'the band has none in that mode: nothing to offer');
+  assert.deepStrictEqual(rep({ channels: 'FT8@14090 FT8@14074' }, 20, 'FT8', 14080), ['Replace FT8 14.074', 'FT8@14080 FT8@14090'],
+    'two of the mode: the first by dial');
+}
+
+// ---- The drawer: a frequency row, with one band ----
+{
+  const freq = (cfg, mode, khz) => { const r = ctx.freqRowList(cfg, mode, khz, ctx.bandForKhz(khz)); return r ? [toks(r.after), r.band && r.band.name] : null; };
+  const both = { channels: 'FT8@14074 FT4@14080' };
+  assert.deepStrictEqual(freq(both, 'FT4', 14081), ['FT8@14074 FT4@14081', null], "a row's channel moves on its band");
+  assert.deepStrictEqual(freq(both, 'FT8', 7074), ['FT8@7074', '40m'], 'another band: a band change, to that channel alone');
+  assert.deepStrictEqual(freq(both, 'FT4', 7047.5), ['FT4@7047.5', '40m'], "in the row's mode");
+  assert.strictEqual(freq(both, 'FT8', 14074), null, 'where it is: nothing to write');
+  assert.deepStrictEqual(freq({ channels: 'FT8@14090 FT8@14074 FT4@14080' }, 'FT8', 14075), ['FT8@14075 FT8@14090 FT4@14080', null],
+    "two FT8: the row is the band's first, the other left as it is");
+}
+
+// ---- Tune: the channel that transmits, while they are on one band ----
+{
+  const tune = (cfg) => { const c = ctx.tuneChannel(cfg); return c ? c.mode + '@' + c.dial_hz : null; };
+  assert.strictEqual(tune({ channels: 'FT8@14074 FT4@14080' }), 'FT8@14074000', "the radio's first channel");
+  assert.strictEqual(tune({ channels: 'FT8@7074 FT8@14074', rx_only_bands: '40' }), 'FT8@14074000', 'not a receive-only band');
+  assert.strictEqual(tune({ channels: 'FT8@7074', rx_only_bands: '40' }), 'FT8@7074000', 'every band receive only: the station refuses it');
+  assert.strictEqual(tune({}), null);
+  assert.strictEqual(ctx.cqCallModel({ channels: 'FT8@14074 FT8@7074' }).menu, true, 'two bands that transmit: a pick list, as Call CQ\'s');
+  assert.deepStrictEqual(plain(ctx.cqMenuModel({ channels: 'FT8@14074 FT8@7074' })).rows.map((r) => r.chan),
+    [{ mode: 'FT8', dial_hz: 7074000 }, { mode: 'FT8', dial_hz: 14074000 }], 'each row its channel');
+}
+
+// The drawer's markup, one for every radio: the band grid, why a band is dimmed, Listening to with a band's + box,
+// the frequency rows, then the VFO line; Tune on Ready's line, with its pick list beside Call CQ's.
+{
+  const at = (needle) => src.indexOf(needle);
+  assert(at('<div id=opBandDrawer>') > 0 && at('<div id=opBandGrid') > at('<div id=opBandDrawer>') &&
+         at('id=opBandWhy') > at('<div id=opBandGrid') && at('id=opListenChips') > at('id=opBandWhy') &&
+         at('<div id=opPlusBox') > at('id=opListenChips') && at('<div id=opFreqRow') > at('<div id=opPlusBox') &&
+         at('<div id=opFt4FreqRow') > at('<div id=opFreqRow') && at('id=opVfoLine') > at('<div id=opFt4FreqRow'),
+         'the band grid, why, Listening to, the + box, the frequency rows, the VFO line');
+  assert(/id=opTune type=button disabled hidden>Tune: Off</.test(src), 'the one Tune');
+  assert(/<div id=tuneSheet class="dvpanel up"/.test(src) && at('id=tuneRows') > at('<div id=tuneSheet'), "Tune's pick list");
+  ['opListDrawer', 'opChannels', 'opAddChan', 'addChanSheet', 'askChoices', 'askchoice', 'opRxBandChips', 'opRxBandStates', 'chadd'].forEach((id) =>
+    assert(src.indexOf(id) < 0, 'gone: ' + id));
+}
 console.log('PASS: channels');

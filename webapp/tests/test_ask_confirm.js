@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// What a band or frequency change, and the update, say they end (webapp.md, Band and frequency;
+// What a change of channels, and the update, say they end (webapp.md, Band and frequency;
 // Settings › Software update): runs op_band.js's own endsClauses() and endsSentence(). One sentence,
 // shared by the band change, the frequency change and the update, each of which ends a running CQ
 // too (maintainer, 2026-11-13).
@@ -86,8 +86,12 @@ assert.deepStrictEqual(Array.from(sb.retuneEnds()), []);
 }
 
 // No native confirm() is left on the retune path: it often cancels silently on phones.
-['changeBand', 'setOperatingBandFreq', 'switchToBandWithFreq', 'confirmRetune'].forEach(function (n) {
+['bandTap', 'listenChipTap', 'setRowFreq', 'applyPlusInput', 'applyChannels', 'rxOnlyTap', 'confirmRetune'].forEach(function (n) {
   assert(!/\bconfirm\(/.test(extractFunction(bandSrc, n)), n + ' must ask with askConfirm(), not confirm()');
 });
+
+// endsPhrase() is the sentence's clauses alone, which endsSentence() wraps.
+assert.strictEqual(sb.endsPhrase(['ends your CQ', 'ends your QSO with K9ABC']), 'ends your CQ and ends your QSO with K9ABC');
+assert.strictEqual(sb.endsPhrase([]), '');
 
 console.log('ok');

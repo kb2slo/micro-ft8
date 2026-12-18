@@ -74,10 +74,6 @@ static StationSettings defaults()
 {
     StationSettings s;
     station_settings_init(&s);
-    for (int i = 0; i < kStationBandCount; ++i) {
-        s.band_freq[i] = 1000.0f * (i + 1);
-        s.band_freq_set[i] = true;
-    }
     s.call = "YOURCALL";
     s.grid = "CM97";
     s.band_sel = 1;
@@ -96,8 +92,8 @@ static StationSettings busy()
                   "cq_mod=POTA\nskiptx1=1\ntries=7\ncq_tries=42\noffset=1234\noffset_src=2\ngps_baud=9600\n"
                   "qrz_key=ABCD-1234-EF56-7890\nqrz_book=KB2SLO\nqrz_live=20261207\ndist_unit=mi\n"
                   "show_bearing=1\nqueue_marks=0\nworked_marks=0\nheard_marks=0\nshow_sent=0\npskr_report=1\n"
-                  "band_sel=5\nactive_bands=40 20 15\nband5=14074\nft4band5=14083.5\nlisten5=3\nlisten7=2\n"
-                  "band3=7074\nft4band3=7047.5\namp=1\ntx_min_delay_ms=200\namp_swr_guard=1\namp_ptt=1\n"
+                  "channels=FT8@14074 FT4@14083.5 FT4@21140 FT8@7075 FT4@7047.5\nactive_bands=40 20 15\n"
+                  "rx_only_bands=15\namp=1\ntx_min_delay_ms=200\namp_swr_guard=1\namp_ptt=1\n"
                   "amp_prime_on_band_change=1\n",
                   &s);
     return s;
@@ -151,7 +147,11 @@ int main()
         CHECK(text.find("\"written_by\":\t\"b1 (abc1234)\"") != std::string::npos, "names the build");
         CHECK(text.find("\"offset_src\":\t\"rx\"") != std::string::npos, "offset source is a word");
         CHECK(text.find("\"ptt\":\t\"ground\"") != std::string::npos, "amp keying is a word");
-        CHECK(text.find("\"band_sel\":\t\"20m\"") != std::string::npos, "the band is named");
+        CHECK(text.find("\"channels\":\t\"FT8@14074 FT4@14083.5 FT8@7075 FT4@7047.5 FT4@21140\"") != std::string::npos,
+              "the channels are the wire's list, normalized");
+        CHECK(text.find("band_sel") == std::string::npos && text.find("rx_bands") == std::string::npos &&
+                  text.find("cq_band") == std::string::npos && text.find("\"bands\"") == std::string::npos,
+              "and nothing else says what is listened to");
         CHECK(text.find("\"radio\":\t\"qmx\"") != std::string::npos, "the radio is named");
         CHECK(text.find("14083.5") != std::string::npos, "an FT4 dial keeps its half kHz");
     }
@@ -231,7 +231,7 @@ int main()
         CHECK(back.hl2_power_mw == 500, "the power reads back");
         station_file_free(file);
 
-        for (const char* section : {"{\"band_sel\":\"20m\"}", "{\"tx_power_mw\":750}", "{\"tx_power_mw\":\"5000\"}"}) {
+        for (const char* section : {"{\"channels\":\"FT8@14074\"}", "{\"tx_power_mw\":750}", "{\"tx_power_mw\":\"5000\"}"}) {
             StationFile* other = station_file_parse(std::string("{\"radios\":{\"hl2:b\":") + section + "}}");
             StationSettings held = hl2;  // 500 mW, as the radio before was left
             station_file_get(other, "hl2:b", &held);
@@ -306,16 +306,16 @@ int main()
     {
         StationFile* file = station_file_parse(
             "{\"format\":2,\"later\":{\"x\":1},\"station\":{\"call\":\"K1ABC\",\"new_pref\":\"keep\"},"
-            "\"radios\":{\"qmx\":{\"if_trim_hz\":-12,\"bands\":{\"20m\":["
-            "{\"mode\":\"FT8\",\"dial_khz\":14074,\"note\":\"keep\"},"
-            "{\"mode\":\"FT8\",\"dial_khz\":14090},{\"mode\":\"JS8\",\"dial_khz\":14078}]}},"
-            "\"qmx:other\":{\"band_sel\":\"40m\"}}}");
+            "\"radios\":{\"qmx\":{\"if_trim_hz\":-12,\"channels\":\"FT8@14074 FT4@14080\","
+            "\"bands\":{\"20m\":[{\"mode\":\"JS8\",\"dial_khz\":14078}]}},"
+            "\"qmx:other\":{\"channels\":\"FT8@7074\"}}}");
         CHECK(file != nullptr, "a newer file parses");
         StationSettings s = defaults();
         station_file_get(file, "qmx", &s);
         CHECK(s.call == "K1ABC", "what this build knows is read from a newer file");
-        CHECK(s.band_freq[5] == 14074.0f, "the first FT8 entry is the band's dial");
-        s.band_freq[5] = 14075.0f;
+        CHECK(s.band_sel == 5 && s.band_freq[5] == 14074.0f && station_listen(s, 5) == kStationListenBoth,
+              "the channels are read");
+        station_parse("channels=FT8@14075 FT4@14080\n", &s);
         station_file_put(file, "qmx", s, "t");
         const std::string text = station_file_text(file);
         station_file_free(file);
@@ -323,27 +323,29 @@ int main()
         CHECK(text.find("\"later\"") != std::string::npos, "an unknown member at the top stays");
         CHECK(text.find("\"new_pref\":\t\"keep\"") != std::string::npos, "an unknown shared setting stays");
         CHECK(text.find("\"if_trim_hz\":\t-12") != std::string::npos, "an unknown radio setting stays");
-        CHECK(text.find("\"note\":\t\"keep\"") != std::string::npos, "an unknown member of a channel stays");
-        CHECK(text.find("14090") != std::string::npos, "a second FT8 channel stays");
-        CHECK(text.find("JS8") != std::string::npos, "a channel of an unknown mode stays");
+        CHECK(text.find("JS8") != std::string::npos, "an unknown member of a section stays");
         CHECK(text.find("\"qmx:other\"") != std::string::npos, "another radio's section stays");
-        CHECK(text.find("14075") != std::string::npos && text.find("14074,") == std::string::npos,
-              "the dial is changed in its own entry");
+        CHECK(text.find("\"channels\":\t\"FT8@14075 FT4@14080\"") != std::string::npos, "the list is changed in place");
     }
 
     // A value CONFIG would not take leaves the default, and does not cost the members beside it.
     {
         StationFile* file = station_file_parse(
             "{\"station\":{\"call\":\"K1ABC\",\"grid\":\"nowhere\",\"tries\":0,\"dist_unit\":\"furlongs\","
-            "\"offset_src\":\"sideways\",\"comment1\":\"a\\nband_sel=3\",\"skip_tx1\":\"yes\"},"
-            "\"radios\":{\"qmx\":{\"band_sel\":\"11m\",\"amp\":{\"tx_min_delay_ms\":9000,\"ptt\":7},"
-            "\"bands\":{\"20m\":\"busy\",\"11m\":[{\"mode\":\"FT8\",\"dial_khz\":27000}]}}}}");
+            "\"offset_src\":\"sideways\",\"comment1\":\"a\\nchannels=FT8@7074\",\"skip_tx1\":\"yes\"},"
+            "\"radios\":{\"qmx\":{\"channels\":\"FT8@27000\",\"amp\":{\"tx_min_delay_ms\":9000,\"ptt\":7}},"
+            "\"qmx:b\":{\"channels\":[\"FT8@14074\"]}}}");
         StationSettings s = defaults();
         station_file_get(file, "qmx", &s);
         station_file_free(file);
         StationSettings want = defaults();
         want.call = "K1ABC";
         CHECK(lines(s) == lines(want), "a bad value keeps its default and no other");
+        StationFile* other = station_file_parse("{\"radios\":{\"qmx:b\":{\"channels\":[\"FT8@14074\"]}}}");
+        StationSettings t = defaults();
+        station_file_get(other, "qmx:b", &t);
+        station_file_free(other);
+        CHECK(lines(t) == lines(defaults()), "channels that are not a string are not read");
     }
 
     // For a reader who is not the station: one line, the QRZ key masked, the file itself untouched.
@@ -447,7 +449,7 @@ int main()
 
         // An HL2 station's settings land in the HL2's section.
         g_files.clear();
-        g_files[kStationFileOld] = "radio=6\nband_sel=9\ncall=K1ABC\n";
+        g_files[kStationFileOld] = "radio=6\nchannels=FT8@28074\ncall=K1ABC\n";
         StationFile* file = station_store_load(kFs, defaults(), "test", &how);
         CHECK(station_file_has_radio(file, "hl2") && !station_file_has_radio(file, "qmx"), "by its radio");
         station_file_free(file);

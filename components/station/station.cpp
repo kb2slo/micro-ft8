@@ -1,9 +1,11 @@
 #include "station.h"
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 
 const char* const kStationBandNames[kStationBandCount] = {
@@ -203,7 +205,7 @@ void format_freq(float f, char* fbuf, size_t n)
 
 enum class StationKey {
     Offset,
-    BandSel,
+    Channels,
     CqMod,
     OffsetSrc,
     Radio,
@@ -218,9 +220,7 @@ enum class StationKey {
     SkipTx1,
     ActiveBand,
     ActiveBands,
-    RxBands,
     RxOnlyBands,
-    CqBand,
     Tries,
     CqTries,
     TxMinDelay,
@@ -242,7 +242,7 @@ enum class StationKey {
 StationKey key_from_name(const std::string& name)
 {
     if (name == "offset") return StationKey::Offset;
-    if (name == "band_sel") return StationKey::BandSel;
+    if (name == "channels") return StationKey::Channels;
     if (name == "cq_mod") return StationKey::CqMod;
     if (name == "offset_src") return StationKey::OffsetSrc;
     if (name == "radio") return StationKey::Radio;
@@ -257,9 +257,7 @@ StationKey key_from_name(const std::string& name)
     if (name == "skiptx1") return StationKey::SkipTx1;
     if (name == "active_band") return StationKey::ActiveBand;
     if (name == "active_bands") return StationKey::ActiveBands;
-    if (name == "rx_bands") return StationKey::RxBands;
     if (name == "rx_only_bands") return StationKey::RxOnlyBands;
-    if (name == "cq_band") return StationKey::CqBand;
     if (name == "tries") return StationKey::Tries;
     if (name == "cq_tries") return StationKey::CqTries;
     if (name == "tx_min_delay_ms") return StationKey::TxMinDelay;
@@ -317,6 +315,120 @@ const char* pref_check(StationKey key, const std::string& v)
     }
 }
 
+// One entry of a channels list: its band, its mode, its dial in kHz.
+struct ChannelToken {
+    int band;
+    bool ft4;
+    float khz;
+};
+
+// The most entries a list holds that the shape lets through: two a band.
+constexpr int kMaxChannelTokens = 2 * kStationBandCount;
+
+// "FT8@14074" or "ft4@7047.5": false for anything else, the kHz with at most one decimal.
+bool parse_channel_token(const std::string& token, bool* ft4, float* khz)
+{
+    const size_t at = token.find('@');
+    if (at != 3) {
+        return false;
+    }
+    const std::string mode = trim_upper_copy(token.substr(0, 3));
+    if (mode != "FT8" && mode != "FT4") {
+        return false;
+    }
+    const std::string num = token.substr(4);
+    size_t i = 0;
+    while (i < num.size() && num[i] >= '0' && num[i] <= '9') {
+        ++i;
+    }
+    if (i == 0 || i > 6) {
+        return false;
+    }
+    if (i < num.size()) {
+        if (num[i] != '.' || i + 2 != num.size() || num[i + 1] < '0' || num[i + 1] > '9') {
+            return false;
+        }
+    }
+    *ft4 = mode == "FT4";
+    *khz = std::strtof(num.c_str(), nullptr);
+    return *khz > 0.0f;
+}
+
+// The list's entries in its order, or why its shape is refused (station_channels_refusal()).
+const char* parse_channels(const std::string& value, ChannelToken* out, int* n_out, char* buf, size_t cap)
+{
+    int n = 0;
+    std::string token;
+    for (size_t i = 0; i <= value.size(); ++i) {
+        const char c = i < value.size() ? value[i] : ' ';
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            token += c;
+            continue;
+        }
+        if (token.empty()) {
+            continue;
+        }
+        ChannelToken t{};
+        if (!parse_channel_token(token, &t.ft4, &t.khz)) {
+            return "channels is a list like FT8@14074 FT4@14080";
+        }
+        t.band = station_band_of_khz(t.khz);
+        if (t.band < 0) {
+            snprintf(buf, cap, "%.3f MHz is outside every amateur band", t.khz / 1000.0);
+            return buf;
+        }
+        for (int k = 0; k < n; ++k) {
+            if (out[k].band == t.band && out[k].ft4 == t.ft4) {
+                snprintf(buf, cap, "%s already has an %s channel; a second is not built yet", kStationBandNames[t.band],
+                         t.ft4 ? "FT4" : "FT8");
+                return buf;
+            }
+        }
+        out[n++] = t;  // never past two a band, so never past kMaxChannelTokens
+        token.clear();
+    }
+    if (n == 0) {
+        return "The station listens to at least one channel.";
+    }
+    *n_out = n;
+    return nullptr;
+}
+
+// Lays a list the shape takes over *io: every band back on its standard dials and FT8 alone, then each entry's
+// dial and mode; the first entry's band is band_sel, the others' rx_bands.
+void apply_channels(StationSettings* io, const std::string& value)
+{
+    ChannelToken tokens[kMaxChannelTokens];
+    int n = 0;
+    char buf[80];
+    if (parse_channels(value, tokens, &n, buf, sizeof buf)) {
+        return;
+    }
+    bool named[kStationBandCount] = {};
+    for (int band = 0; band < kStationBandCount; ++band) {
+        io->band_freq[band] = kStationFt8DefaultKhz[band];
+        io->ft4_freq[band] = kStationFt4DefaultKhz[band];
+        io->listen[band] = 0;
+    }
+    for (int k = 0; k < n; ++k) {
+        const ChannelToken& t = tokens[k];
+        named[t.band] = true;
+        (t.ft4 ? io->ft4_freq : io->band_freq)[t.band] = t.khz;
+        io->listen[t.band] |= t.ft4 ? kStationListenFt4 : kStationListenFt8;
+    }
+    io->band_sel = tokens[0].band;
+    io->rx_bands.clear();
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (io->listen[band] == 0) {
+            io->listen[band] = kStationListenFt8;
+        }
+        if (named[band] && band != io->band_sel) {
+            const std::string name = kStationBandNames[band];
+            io->rx_bands += (io->rx_bands.empty() ? "" : " ") + name.substr(0, name.size() - 1);
+        }
+    }
+}
+
 void apply_key(StationSettings* io, StationKey key, const std::string& value)
 {
     int val = 0;
@@ -326,12 +438,10 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
                 io->offset_hz = val;
             }
             break;
-        case StationKey::BandSel:
-            if (sscanf(value.c_str(), "%d", &val) == 1) {
-                if (val >= 0 && val < kStationBandCount) {
-                    io->band_sel = val;
-                }
-            }
+        case StationKey::Channels:
+            // A list the shape refuses keeps the old, as a bad grid does; the main board refuses it before it gets
+            // here (porta_host_config_set()).
+            apply_channels(io, value);
             break;
         case StationKey::CqMod: {
             // A bad one keeps the old, as a bad grid does; the main board
@@ -402,14 +512,6 @@ void apply_key(StationSettings* io, StationKey key, const std::string& value)
             break;
         case StationKey::ActiveBands:
             io->active_bands = trim_upper_copy(value);
-            break;
-        case StationKey::RxBands:
-            io->rx_bands = station_rx_bands_normalized(value);
-            break;
-        case StationKey::CqBand:
-            if (sscanf(value.c_str(), "%d", &val) == 1 && val >= -1 && val < kStationBandCount) {
-                io->cq_band = static_cast<std::int8_t>(val);
-            }
             break;
         case StationKey::RxOnlyBands:
             io->rx_only_bands = 0;
@@ -486,30 +588,6 @@ void apply_line(StationSettings* io, const std::string& raw)
         return;
     }
 
-    int idx = -1;
-    float fval = 0.0f;
-    int ival = 0;
-    if (sscanf(line.c_str(), "listen%d=%d", &idx, &ival) == 2) {
-        if (idx >= 0 && idx < kStationBandCount) {
-            io->listen[idx] = (ival >= kStationListenFt8 && ival <= kStationListenBoth) ? ival : kStationListenFt8;
-        }
-        return;
-    }
-    if (sscanf(line.c_str(), "ft4band%d=%f", &idx, &fval) == 2) {
-        if (idx >= 0 && idx < kStationBandCount) {
-            io->ft4_freq[idx] = fval;
-            io->ft4_freq_set[idx] = true;
-        }
-        return;
-    }
-    if (sscanf(line.c_str(), "band%d=%f", &idx, &fval) == 2) {
-        if (idx >= 0 && idx < kStationBandCount) {
-            io->band_freq[idx] = fval;
-            io->band_freq_set[idx] = true;
-        }
-        return;
-    }
-
     const size_t eq = line.find('=');
     if (eq == std::string::npos) {
         return;
@@ -545,6 +623,8 @@ void station_settings_init(StationSettings* out)
     out->gps_baud = 115200;
     out->radio = kStationRadioQmx;
     for (int i = 0; i < kStationBandCount; ++i) {
+        out->band_freq[i] = kStationFt8DefaultKhz[i];
+        out->ft4_freq[i] = kStationFt4DefaultKhz[i];
         out->listen[i] = kStationListenFt8;
     }
 }
@@ -593,16 +673,243 @@ bool station_rx_band(const StationSettings& s, int band)
     return band_listed(s.rx_bands, band);
 }
 
-int station_cq_band(const StationSettings& s)
+bool station_band_listened(const StationSettings& s, int band)
 {
-    return s.cq_band >= 0 && s.cq_band != s.band_sel && station_rx_band(s, s.cq_band) ? s.cq_band : s.band_sel;
+    return band >= 0 && band < kStationBandCount && (band == s.band_sel || station_rx_band(s, band));
 }
 
-void station_cq_band_settle(StationSettings* io)
+int station_band_of_khz(double khz)
 {
-    if (io->cq_band >= 0 && station_cq_band(*io) != io->cq_band) {
-        io->cq_band = -1;
+    // Region 2's edges, as the web app's band grid has them (docs/architecture/webapp.md, Band and frequency).
+    static const struct {
+        double from, to;
+    } kEdges[kStationBandCount] = {
+        {1800, 2000},   {3500, 4000},   {5330, 5407},   {7000, 7300},   {10100, 10150},   {14000, 14350},
+        {18068, 18168}, {21000, 21450}, {24890, 24990}, {28000, 29700}, {50000, 54000}, {144000, 148000},
+    };
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (khz >= kEdges[band].from && khz <= kEdges[band].to) {
+            return band;
+        }
     }
+    return -1;
+}
+
+std::uint32_t station_dial_hz(double khz)
+{
+    // Tenths of kHz first: a float holds a 2 m dial to within 0.02 kHz, so the tenth is exact, and the Hz follow.
+    return khz > 0.0 ? static_cast<std::uint32_t>(std::llround(khz * 10.0)) * 100u : 0u;
+}
+
+std::uint32_t station_band_ft8_hz(const StationSettings& s, int band)
+{
+    return band >= 0 && band < kStationBandCount ? station_dial_hz(s.band_freq[band]) : 0u;
+}
+
+std::uint32_t station_band_ft4_hz(const StationSettings& s, int band)
+{
+    return band >= 0 && band < kStationBandCount ? station_dial_hz(s.ft4_freq[band]) : 0u;
+}
+
+std::int32_t station_band_apart_hz(const StationSettings& s, int band)
+{
+    return static_cast<std::int32_t>(static_cast<std::int64_t>(station_band_ft4_hz(s, band)) -
+                                     static_cast<std::int64_t>(station_band_ft8_hz(s, band)));
+}
+
+const char* station_radio_bands_refusal(const StationSettings& after, std::uint16_t radio_bands, char* buf,
+                                        std::size_t cap)
+{
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (station_band_listened(after, band) && !(radio_bands >> band & 1u)) {
+            snprintf(buf, cap, "%s is not a band this radio has", kStationBandNames[band]);
+            return buf;
+        }
+    }
+    return nullptr;
+}
+
+bool station_keep_radio_bands(StationSettings* io, std::uint16_t radio_bands)
+{
+    const std::string list = station_channels_text(*io);
+    std::string kept;
+    std::string token;
+    for (size_t i = 0; i <= list.size(); ++i) {
+        if (i < list.size() && list[i] != ' ') {
+            token += list[i];
+            continue;
+        }
+        const size_t at = token.find('@');
+        const double khz = at == std::string::npos ? 0.0 : std::strtod(token.c_str() + at + 1, nullptr);
+        const int band = station_band_of_khz(khz);
+        if (band >= 0 && (radio_bands >> band & 1u)) {
+            kept += (kept.empty() ? "" : " ") + token;
+        }
+        token.clear();
+    }
+    if (kept == list) {
+        return false;
+    }
+    for (int band = 0; kept.empty() && band < kStationBandCount; ++band) {
+        if (radio_bands >> band & 1u) {
+            kept = station_channel_token(false, kStationFt8DefaultKhz[band]);
+        }
+    }
+    if (kept.empty()) {
+        return false;  // a radio with no bands: nothing to keep it to
+    }
+    station_parse("channels=" + kept + "\n", io);
+    return true;
+}
+
+std::string station_channels_text(const StationSettings& s)
+{
+    std::string out;
+    const auto add_band = [&](int band) {
+        const int listen = station_listen(s, band);
+        char fbuf[16];
+        if (listen & kStationListenFt8) {
+            format_freq(s.band_freq[band], fbuf, sizeof fbuf);
+            out += std::string(out.empty() ? "" : " ") + "FT8@" + fbuf;
+        }
+        if (listen & kStationListenFt4) {
+            format_freq(s.ft4_freq[band], fbuf, sizeof fbuf);
+            out += std::string(out.empty() ? "" : " ") + "FT4@" + fbuf;
+        }
+    };
+    if (s.band_sel >= 0 && s.band_sel < kStationBandCount) {
+        add_band(s.band_sel);
+    }
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (band != s.band_sel && station_rx_band(s, band)) {
+            add_band(band);
+        }
+    }
+    return out;
+}
+
+const char* station_channels_refusal(const std::string& value, char* buf, std::size_t cap)
+{
+    ChannelToken tokens[kMaxChannelTokens];
+    int n = 0;
+    return parse_channels(value, tokens, &n, buf, cap);
+}
+
+int station_tx_band(const StationSettings& s)
+{
+    if (station_band_listened(s, s.band_sel) && !station_rx_only_band(s, s.band_sel)) {
+        return s.band_sel;
+    }
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (station_band_listened(s, band) && !station_rx_only_band(s, band)) {
+            return band;
+        }
+    }
+    return -1;
+}
+
+int station_tx_band_count(const StationSettings& s)
+{
+    int n = 0;
+    for (int band = 0; band < kStationBandCount; ++band) {
+        n += station_band_listened(s, band) && !station_rx_only_band(s, band) ? 1 : 0;
+    }
+    return n;
+}
+
+const char* station_amp_prime_refusal(const StationSettings& after)
+{
+    return station_amp_prime_on_band_change(after) && station_tx_band_count(after) > 1
+               ? "The amp prime follows one band: set the others receive only"
+               : nullptr;
+}
+
+int station_band_room(const StationSettings& s, int band, StationAccepts accepts, void* ctx)
+{
+    if (band < 0 || band >= kStationBandCount || !accepts) {
+        return 0;
+    }
+    const bool listened = station_band_listened(s, band);
+    const int listen = listened ? station_listen(s, band) : 0;
+    // A standard channel already in the list is not one to add.
+    const bool ft8_in = (listen & kStationListenFt8) && s.band_freq[band] == kStationFt8DefaultKhz[band];
+    const bool ft4_in = (listen & kStationListenFt4) && s.ft4_freq[band] == kStationFt4DefaultKhz[band];
+    const std::string list = station_channels_text(s);
+    char fbuf[16];
+    format_freq(kStationFt8DefaultKhz[band], fbuf, sizeof fbuf);
+    const std::string ft8 = std::string("FT8@") + fbuf;
+    format_freq(kStationFt4DefaultKhz[band], fbuf, sizeof fbuf);
+    const std::string ft4 = std::string("FT4@") + fbuf;
+    // Taken: the list with the candidates added passes the shape and the station's own checks.
+    const auto taken = [&](const std::string& added) {
+        const std::string value = list + " " + added;
+        char why[80];
+        if (station_channels_refusal(value, why, sizeof why)) {
+            return false;
+        }
+        StationSettings after = s;
+        station_parse("channels=" + value + "\n", &after);
+        return accepts(after, ctx);
+    };
+    if (!ft8_in && !ft4_in && taken(ft8 + " " + ft4)) {
+        return 2;
+    }
+    return (!ft8_in && taken(ft8)) || (!ft4_in && taken(ft4)) ? 1 : 0;
+}
+
+int station_band_alone(const StationSettings& s, int band, StationAccepts accepts, void* ctx)
+{
+    if (band < 0 || band >= kStationBandCount || !accepts) {
+        return 0;
+    }
+    const std::string ft8 = station_channel_token(false, kStationFt8DefaultKhz[band]);
+    const std::string ft4 = station_channel_token(true, kStationFt4DefaultKhz[band]);
+    // Taken: the band's channels as the whole list pass the shape and the station's own checks, the rest of the
+    // settings (the radio, rx_only_bands, the amplifier) as they are.
+    const auto taken = [&](const std::string& value) {
+        char why[80];
+        if (station_channels_refusal(value, why, sizeof why)) {
+            return false;
+        }
+        StationSettings after = s;
+        station_parse("channels=" + value + "\n", &after);
+        return accepts(after, ctx);
+    };
+    if (taken(ft8 + " " + ft4)) {
+        return 2;
+    }
+    return taken(ft8) || taken(ft4) ? 1 : 0;
+}
+
+// "<metres>:<n>" for each band in `bands`, in band order, n what `count` says of it.
+static std::string band_counts_text(std::uint16_t bands, const std::function<int(int)>& count)
+{
+    std::string out;
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (!(bands >> band & 1u)) {
+            continue;
+        }
+        const std::string name = kStationBandNames[band];
+        out += (out.empty() ? "" : " ") + name.substr(0, name.size() - 1) + ":" + std::to_string(count(band));
+    }
+    return out;
+}
+
+std::string station_band_room_text(const StationSettings& s, std::uint16_t bands, StationAccepts accepts, void* ctx)
+{
+    return band_counts_text(bands, [&](int band) { return station_band_room(s, band, accepts, ctx); });
+}
+
+std::string station_band_alone_text(const StationSettings& s, std::uint16_t bands, StationAccepts accepts, void* ctx)
+{
+    return band_counts_text(bands, [&](int band) { return station_band_alone(s, band, accepts, ctx); });
+}
+
+std::string station_channel_token(bool ft4, double khz)
+{
+    char fbuf[16];
+    format_freq(static_cast<float>(khz), fbuf, sizeof fbuf);
+    return std::string(ft4 ? "FT4@" : "FT8@") + fbuf;
 }
 
 bool station_rx_only_band(const StationSettings& s, int band)
@@ -672,36 +979,8 @@ void station_parse(const std::string& text, StationSettings* io)
 std::string station_serialize(const StationSettings& in)
 {
     std::string out;
-    for (int i = 0; i < kStationBandCount; ++i) {
-        if (!in.band_freq_set[i]) {
-            continue;
-        }
-        char key[16];
-        snprintf(key, sizeof(key), "band%d", i);
-        char fbuf[16];
-        format_freq(in.band_freq[i], fbuf, sizeof(fbuf));
-        put_str(out, key, fbuf);
-    }
-    for (int i = 0; i < kStationBandCount; ++i) {
-        if (!in.ft4_freq_set[i]) {
-            continue;
-        }
-        char key[16];
-        snprintf(key, sizeof(key), "ft4band%d", i);
-        char fbuf[16];
-        format_freq(in.ft4_freq[i], fbuf, sizeof(fbuf));
-        put_str(out, key, fbuf);
-    }
-    for (int i = 0; i < kStationBandCount; ++i) {
-        if (station_listen(in, i) == kStationListenFt8) {
-            continue;  // the default, left unwritten as an unset band frequency is
-        }
-        char key[16];
-        snprintf(key, sizeof(key), "listen%d", i);
-        put_int(out, key, station_listen(in, i));
-    }
+    put_str(out, "channels", station_channels_text(in));
     put_int(out, "offset", in.offset_hz);
-    put_int(out, "band_sel", in.band_sel);
     put_str(out, "cq_mod", in.cq_mod);
     put_int(out, "skiptx1", in.skip_tx1 ? 1 : 0);
     put_str(out, "call", in.call);
@@ -711,9 +990,7 @@ std::string station_serialize(const StationSettings& in)
     put_int(out, "gps_baud", normalize_gps_baud(in.gps_baud));
     put_str(out, "comment1", in.comment1);
     put_str(out, "active_bands", in.active_bands);
-    put_str(out, "rx_bands", in.rx_bands);
     put_str(out, "rx_only_bands", station_rx_only_bands_text(in));
-    put_int(out, "cq_band", in.cq_band);
     put_int(out, "tries", in.tries);
     put_int(out, "cq_tries", in.cq_tries);
     put_int(out, "amp", in.amp ? 1 : 0);
@@ -842,41 +1119,10 @@ bool station_key_known(const char* name)
     if (!name || name[0] == '\0') {
         return false;
     }
-    StationKey key = key_from_name(name);
-    switch (key) {
-        case StationKey::Unknown:
-            break;
-        default:
-            return true;
-    }
-    int idx = 0;
-    if (sscanf(name, "band%d", &idx) == 1 || sscanf(name, "ft4band%d", &idx) == 1 ||
-        sscanf(name, "listen%d", &idx) == 1) {
-        return idx >= 0 && idx < kStationBandCount;
-    }
-    return false;
+    return key_from_name(name) != StationKey::Unknown;
 }
 
-bool station_key_names_operating_band(const char* key, int band_sel)
+const char* station_vfo_refusal(bool tx_active)
 {
-    if (!key) {
-        return false;
-    }
-    if (strcmp(key, "band_sel") == 0) {
-        return true;
-    }
-    int idx = -1;
-    return (sscanf(key, "band%d", &idx) == 1 || sscanf(key, "ft4band%d", &idx) == 1 ||
-            sscanf(key, "listen%d", &idx) == 1) && idx == band_sel;
-}
-
-const char* station_vfo_refusal(const char* key, bool tx_active)
-{
-    const bool band = key && strcmp(key, "band_sel") == 0;
-    if (band) {
-        return tx_active ? "band saved, VFO not moved (TX active)"
-                         : "band saved, VFO not moved (CAT not ready)";
-    }
-    return tx_active ? "frequency saved, VFO not moved (TX active)"
-                     : "frequency saved, VFO not moved (CAT not ready)";
+    return tx_active ? "channels saved, VFO not moved (TX active)" : "channels saved, VFO not moved (CAT not ready)";
 }

@@ -17,7 +17,7 @@ inline uint32_t queue_mode_dial_hz(RxMode mode, uint32_t ft8_dial_hz, int32_t ft
     return (uint32_t)((int64_t)ft8_dial_hz + ft4_dial_offset_hz);
 }
 
-// The station's listen<N> values, as station.h has them (kStationListen*), so this header needs no station.h.
+// The modes a band is listened to in, as station.h has them (kStationListen*), so this header needs no station.h.
 constexpr int kListenFt8 = 1;
 constexpr int kListenFt4 = 2;
 constexpr int kListenBoth = kListenFt8 | kListenFt4;

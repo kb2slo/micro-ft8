@@ -90,7 +90,13 @@ run(async (st) => {
     sub: document.getElementById('rbSubText').textContent,
   }));
   const barIs = (p, tone, sub) => until(async () => { const v = await bar(p); return v.tone === tone && sub.test(v.sub); }, 5000);
-  const tuneOffered = (p) => p.evaluate(() => !document.getElementById('opTune').hidden);
+  // Tune is offered on Ready's line in the radio drawer, as a QMX's is.
+  const tuneOffered = async (p) => {
+    await p.evaluate(() => { showView('operate'); setDrawerOpen(true); });
+    const shown = await p.isVisible('#opTune');
+    await p.evaluate(() => setDrawerOpen(false));
+    return shown;
+  };
   await st.put('hl2=streaming\n');
   await reload(A);
   await reload(B);

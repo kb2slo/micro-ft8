@@ -51,6 +51,8 @@ static void emit_hud_row(Scenario& s, bool active)
     hud.swr_c = -1;
     hud.battery_pct = -1;
     hud.offset_hz = s.hud_hz;
+    hud.mode = s.hud_channel.mode == RxMode::FT4 ? PORTA_QUEUE_MODE_FT4 : PORTA_QUEUE_MODE_FT8;
+    hud.dial_hz = active ? s.hud_channel.dial_hz : 0;
     snprintf(hud.text, sizeof(hud.text), "%s", s.hud_text.c_str());
     char row[1024];
     const size_t n = porta_event_json_tx_hud(row, sizeof(row), s.next_seq, &hud);
@@ -240,6 +242,16 @@ void scenario_emit_hud(Scenario& s)
     emit_hud_row(s, true);
 }
 
+void scenario_tune_hud(Scenario& s, RxChannel channel)
+{
+    s.hud_text = "TUNE";
+    s.hud_hz = 1500;
+    s.hud_channel = channel;
+    s.hud_active = true;
+    stamp(s);
+    emit_hud_row(s, true);
+}
+
 void scenario_clear_hud(Scenario& s)
 {
     if (!s.hud_active) {
@@ -324,17 +336,23 @@ void scenario_set_cq_tries(Scenario& s, int tries)
     autoseq_set_cq_tries(tries);
 }
 
-bool scenario_reply(Scenario& s, uint32_t decode_id)
+const char* scenario_reply(Scenario& s, uint32_t decode_id)
 {
     s_current = &s;
     auto it = s.decodes.find(decode_id);
     if (it == s.decodes.end()) {
-        return false;
+        return "unknown decode";
     }
-    autoseq_on_touch(it->second);
+    const AutoseqTouchResult touch = autoseq_on_touch(it->second);
     stamp(s);
     scenario_emit_status(s);
-    return true;
+    if (touch == AutoseqTouchResult::IgnoredInProgress) {
+        return "QSO in progress";
+    }
+    if (touch == AutoseqTouchResult::NoRoom) {
+        return "TX queue full";
+    }
+    return nullptr;
 }
 
 bool scenario_cancel_entry(Scenario& s, uint16_t entry_id)
@@ -384,6 +402,7 @@ static std::string period_tx(Scenario& s, int p, int slot_parity, int64_t period
         autoseq_tick(p, slot_parity, ms_to_boundary);
         s.hud_text = pending.text;
         s.hud_hz = (uint16_t)(pending.offset_hz < 0 ? 0 : pending.offset_hz);
+        s.hud_channel = pending.channel;
         s.hud_active = true;
         s.last_offset = s.hud_hz;
         emit_hud_row(s, true);

@@ -52,16 +52,6 @@ int word_index(const char* const* words, int count, const char* word)
     return -1;
 }
 
-int band_index(const char* name)
-{
-    for (int i = 0; name && i < kStationBandCount; ++i) {
-        if (strcmp(kStationBandNames[i], name) == 0) {
-            return i;
-        }
-    }
-    return -1;
-}
-
 const cJSON* member(const cJSON* object, const char* name)
 {
     return cJSON_IsObject(object) ? cJSON_GetObjectItemCaseSensitive(object, name) : nullptr;
@@ -114,41 +104,6 @@ void lines_of(std::string& out, const cJSON* object, const Member* strings, size
     }
 }
 
-// One band's channels as CONFIG lines: the first FT8 entry is the band's dial, the first FT4 entry
-// its FT4 dial, and the band listens to the entries not marked "listen": false.
-void band_lines(std::string& out, int band, const cJSON* channels)
-{
-    if (!cJSON_IsArray(channels)) {
-        return;
-    }
-    int listen = 0;
-    bool seen_ft8 = false, seen_ft4 = false;
-    const cJSON* entry = nullptr;
-    cJSON_ArrayForEach(entry, channels)
-    {
-        const char* mode = string_of(entry, "mode");
-        const bool ft8 = mode && strcmp(mode, "FT8") == 0;
-        const bool ft4 = mode && strcmp(mode, "FT4") == 0;
-        if ((!ft8 && !ft4) || (ft8 && seen_ft8) || (ft4 && seen_ft4)) {
-            continue;
-        }
-        (ft8 ? seen_ft8 : seen_ft4) = true;
-        const cJSON* dial = member(entry, "dial_khz");
-        if (cJSON_IsNumber(dial) && dial->valuedouble > 0) {
-            char key[16], value[24];
-            snprintf(key, sizeof(key), ft8 ? "band%d" : "ft4band%d", band);
-            snprintf(value, sizeof(value), "%.3f", dial->valuedouble);
-            line(out, key, value);
-        }
-        if (!cJSON_IsFalse(member(entry, "listen"))) {
-            listen |= ft8 ? kStationListenFt8 : kStationListenFt4;
-        }
-    }
-    char key[16];
-    snprintf(key, sizeof(key), "listen%d", band);
-    line_int(out, key, listen);  // none listened to reads as FT8 alone, as CONFIG has it
-}
-
 // The object member `name`, made (in place of anything else by that name) when it is not one.
 cJSON* object_in(cJSON* parent, const char* name)
 {
@@ -188,51 +143,6 @@ void set_number(cJSON* object, const char* name, double value)
 void set_bool(cJSON* object, const char* name, bool value)
 {
     set(object, name, cJSON_CreateBool(value));
-}
-
-// The band's entry for `mode`, the first one: made at the end of the list when `make` and it is not there.
-cJSON* channel_of(cJSON* channels, const char* mode, bool make)
-{
-    cJSON* entry = nullptr;
-    cJSON_ArrayForEach(entry, channels)
-    {
-        const char* m = string_of(entry, "mode");
-        if (m && strcmp(m, mode) == 0) {
-            return entry;
-        }
-    }
-    if (!make) {
-        return nullptr;
-    }
-    entry = cJSON_CreateObject();
-    cJSON_AddItemToObject(entry, "mode", cJSON_CreateString(mode));
-    cJSON_AddItemToArray(channels, entry);
-    return entry;
-}
-
-void put_band(cJSON* bands, int band, const StationSettings& in)
-{
-    const int listen = station_listen(in, band);
-    cJSON* channels = cJSON_GetObjectItemCaseSensitive(bands, kStationBandNames[band]);
-    if (!cJSON_IsArray(channels)) {
-        if (!in.band_freq_set[band] && !in.ft4_freq_set[band] && listen == kStationListenFt8) {
-            return;  // nothing set on this band: it stays out of the file
-        }
-        channels = cJSON_CreateArray();
-        set(bands, kStationBandNames[band], channels);
-    }
-    cJSON* ft8 = channel_of(channels, "FT8", true);
-    if (in.band_freq_set[band]) {
-        set_number(ft8, "dial_khz", in.band_freq[band]);
-    }
-    set_bool(ft8, "listen", (listen & kStationListenFt8) != 0);
-    const bool ft4_listened = (listen & kStationListenFt4) != 0;
-    if (cJSON* ft4 = channel_of(channels, "FT4", in.ft4_freq_set[band] || ft4_listened)) {
-        if (in.ft4_freq_set[band]) {
-            set_number(ft4, "dial_khz", in.ft4_freq[band]);
-        }
-        set_bool(ft4, "listen", ft4_listened);
-    }
 }
 
 }  // namespace
@@ -292,28 +202,15 @@ void station_file_get(const StationFile* file, const char* radio, StationSetting
 
     const cJSON* section = radio ? member(member(file->root, "radios"), radio) : nullptr;
     if (cJSON_IsObject(section)) {
-        const int band_sel = band_index(string_of(section, "band_sel"));
-        if (band_sel >= 0) {
-            line_int(text, "band_sel", band_sel);
+        // The channels listened to, as CONFIG's channels has them: "FT8@14074 FT4@14080".
+        if (const char* channels = string_of(section, "channels")) {
+            line(text, "channels", channels);
         }
         if (const char* active = string_of(section, "active_bands")) {
             line(text, "active_bands", active);
         }
-        if (const char* rx = string_of(section, "rx_bands")) {
-            line(text, "rx_bands", rx);
-        }
         if (const char* rx_only = string_of(section, "rx_only_bands")) {
             line(text, "rx_only_bands", rx_only);
-        }
-        line_int(text, "cq_band", band_index(string_of(section, "cq_band")));
-        const cJSON* bands = member(section, "bands");
-        const cJSON* channels = nullptr;
-        cJSON_ArrayForEach(channels, bands)
-        {
-            const int band = band_index(channels->string);
-            if (band >= 0) {
-                band_lines(text, band, channels);
-            }
         }
         const cJSON* amp = member(section, "amp");
         lines_of(text, amp, nullptr, 0, nullptr, 0, kAmpBools, sizeof(kAmpBools) / sizeof(kAmpBools[0]));
@@ -373,18 +270,9 @@ void station_file_put(StationFile* file, const char* radio, const StationSetting
     set_bool(station, "pskr_report", in.pskr_report);
 
     cJSON* section = object_in(object_in(root, "radios"), radio);
-    if (in.band_sel >= 0 && in.band_sel < kStationBandCount) {
-        set_string(section, "band_sel", kStationBandNames[in.band_sel]);
-    }
+    set_string(section, "channels", station_channels_text(in));
     set_string(section, "active_bands", in.active_bands);
-    set_string(section, "rx_bands", in.rx_bands);
     set_string(section, "rx_only_bands", station_rx_only_bands_text(in));
-    // The CQ band by name, as band_sel is; none while it is the operating band.
-    set_string(section, "cq_band", in.cq_band >= 0 && in.cq_band < kStationBandCount ? kStationBandNames[in.cq_band] : "");
-    cJSON* bands = object_in(section, "bands");
-    for (int band = 0; band < kStationBandCount; ++band) {
-        put_band(bands, band, in);
-    }
     cJSON* amp = object_in(section, "amp");
     set_bool(amp, "on", in.amp);
     set_number(amp, "tx_min_delay_ms", in.tx_min_delay_ms);

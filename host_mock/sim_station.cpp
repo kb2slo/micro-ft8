@@ -21,6 +21,9 @@
 #include "station_file.h"
 #include "swr_sweep.h"
 #include "heard_ring.h"
+#include "qmx_iq_channel.h"
+#include "rx_placement.h"
+#include "station_channel.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -29,6 +32,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -80,7 +84,7 @@ static void seed_config(const TestData& td)
     g_cfg["amp_swr_guard"] = "0";
     g_cfg["amp_ptt"] = "0";
     g_cfg["amp_prime_on_band_change"] = "0";
-    g_cfg["band_sel"] = "5";
+    g_cfg["channels"] = "FT8@14074";  // the scenario's one channel (scenario.h, dial_hz)
     g_cfg["active_bands"] = "40 30 20 17 15 12 10";
     g_cfg["act_refs"] = "";
     g_cfg["qrz_key"] = "";
@@ -97,6 +101,7 @@ static void seed_config(const TestData& td)
     g_cfg["cat_ready"] = "1";
     g_cfg["audio_rx"] = "1";
     g_cfg["tune"] = "0";
+    g_cfg["tune_channel"] = "";  // the channel Tune is on, while it is
     g_cfg["sk_fw_version"] = "sim";
     g_cfg["sk_wifi_mode"] = "sim";
     g_cfg["sk_network_name"] = "simulator";
@@ -115,9 +120,8 @@ static void seed_config(const TestData& td)
     g_log_file = day;
 }
 
-// GET /api/station.json: the settings as the main board's file would hold them, written and masked by
-// the firmware's own code (station_file_text_masked()), so a browser test reads what a station sends.
-static std::string station_file_json()
+// The settings the simulated station holds, read by the firmware's own parser.
+static StationSettings held_settings()
 {
     StationSettings settings;
     station_settings_init(&settings);
@@ -126,6 +130,220 @@ static std::string station_file_json()
         lines += kv.first + "=" + kv.second + "\n";
     }
     station_parse(lines, &settings);
+    return settings;
+}
+
+// Every channel `s` listens to, the radio's band's first (FT8 then FT4), then each other band's in band order: the
+// order of station_channels_text(), which is the order the main board plans them in.
+static std::vector<RxChannel> listened_channels(const StationSettings& s)
+{
+    std::vector<RxChannel> out;
+    const std::string text = station_channels_text(s);
+    std::istringstream in(text);
+    std::string token;
+    while (in >> token) {
+        const size_t at = token.find('@');
+        if (at == std::string::npos) continue;
+        // In Hz by the station's one conversion (station_dial_hz()), as the main board derives every dial.
+        const double khz = std::strtod(token.c_str() + at + 1, nullptr);
+        out.push_back(RxChannel{station_dial_hz(khz), token.compare(0, at, "FT4") == 0 ? RxMode::FT4 : RxMode::FT8});
+    }
+    return out;
+}
+
+static bool listens_to(const StationSettings& s, RxChannel c)
+{
+    for (const RxChannel& h : listened_channels(s)) {
+        if (h == c) return true;
+    }
+    return false;
+}
+
+// Tune off: no channel tuned, and the carrier off the TX HUD.
+static void tune_off()
+{
+    const bool was = g_cfg["tune"] == "1";
+    g_cfg["tune"] = "0";
+    g_cfg["tune_channel"] = "";
+    if (was) {
+        scenario_clear_hud(g_scenario);
+    }
+}
+
+// The channel Tune is on (tune_channel, "FT4@14080").
+static RxChannel tune_channel_held()
+{
+    const std::string& t = g_cfg["tune_channel"];
+    const double khz = t.size() > 4 ? std::strtod(t.c_str() + 4, nullptr) : 0.0;
+    return RxChannel{station_dial_hz(khz), t.compare(0, 3, "FT4") == 0 ? RxMode::FT4 : RxMode::FT8};
+}
+
+// `s` keeps `c`: one it listens to, on a band that is not receive only (porta_host.cpp, station_keeps()).
+static bool sim_keeps(const StationSettings& s, RxChannel c)
+{
+    const int band = station_band_of_khz(c.dial_hz / 1000.0);
+    return listens_to(s, c) && !(band >= 0 && station_rx_only_refusal(s, kStationBandNames[band]));
+}
+
+// After a channels or rx_only_bands write, Tune on a channel no longer listened to, or on a band made receive only,
+// goes off, as the main board's cut_what_is_ended() does.
+static void tune_off_if_ended(const StationSettings& after)
+{
+    if (g_cfg["tune"] == "1" && !sim_keeps(after, tune_channel_held())) {
+        tune_off();
+    }
+}
+
+// The channel Tune on `dial_hz` is for, or why there is none, as the main board's tune_channel_for(): the channel at
+// that dial; for 0, the first on a band that may key, else the first, refused with its band's reason.
+static const char* sim_tune_channel_for(const StationSettings& s, uint32_t dial_hz, RxChannel* out)
+{
+    const std::vector<RxChannel> list = listened_channels(s);
+    const RxChannel* found = nullptr;
+    for (const RxChannel& c : list) {
+        if (!found && (dial_hz == 0 ? sim_keeps(s, c) : c.dial_hz == dial_hz)) found = &c;
+    }
+    if (!found && dial_hz == 0 && !list.empty()) found = &list[0];
+    if (!found) return "not a channel the station listens to";
+    const int band = station_band_of_khz(found->dial_hz / 1000.0);
+    if (const char* why = band < 0 ? nullptr : station_rx_only_refusal(s, kStationBandNames[band])) return why;
+    *out = *found;
+    return nullptr;
+}
+
+// The radio's placing of a plan, as the main board's receive sources do it (porta_host.cpp, channels_refusal(); the
+// QMX's qmx_rx_place(), the HL2's hl2_rx_place()), written again here because the simulator links neither: a QMX
+// hears every channel on one I/Q stream around the first channel's dial; an HL2 puts channels within 34 kHz of each
+// other on a receiver, and has two. The reason for the channel refused, or nullptr.
+static const char* sim_place(int radio, const std::vector<RxChannel>& want, size_t* refused)
+{
+    if (radio == kStationRadioHl2) {
+        constexpr int64_t kSpan = 34000;
+        std::vector<std::pair<int64_t, int64_t>> rx;  // each receiver's lowest and highest dial
+        for (size_t c = 0; c < want.size(); ++c) {
+            const int64_t d = want[c].dial_hz;
+            bool placed = false;
+            for (auto& r : rx) {
+                const int64_t lo = std::min(r.first, d), hi = std::max(r.second, d);
+                if (hi - lo <= kSpan) {
+                    r = {lo, hi};
+                    placed = true;
+                    break;
+                }
+            }
+            if (placed) continue;
+            if (rx.size() == 2) {
+                *refused = c;
+                return "more bands than the HL2's receivers in use";
+            }
+            rx.push_back({d, d});
+        }
+        return nullptr;
+    }
+    for (size_t c = 0; c < want.size(); ++c) {
+        const double center = kQmxIqFt8CenterHz + ((double)want[c].dial_hz - (double)want[0].dial_hz);
+        if (center + kQmxIqChannelHalfHz > kQmxIqWindowEdgeHz || center - kQmxIqChannelHalfHz < -kQmxIqWindowEdgeHz) {
+            *refused = c;
+            return "outside the QMX's receive window on this band";
+        }
+        if (center - kQmxIqChannelHalfHz < 0.0 && center + kQmxIqChannelHalfHz > 0.0) {
+            *refused = c;
+            return "on the QMX's LO on this band";
+        }
+    }
+    return nullptr;
+}
+
+// Whether a band's FT8 and FT4, `apart_hz` apart, go on one stream: what the main board's station_both_fit() asks of
+// its receive source.
+static bool sim_both_fit(int radio, int32_t apart_hz)
+{
+    const std::vector<RxChannel> pair = {{14074000u, RxMode::FT8}, {(uint32_t)(14074000 + apart_hz), RxMode::FT4}};
+    size_t refused = 0;
+    if (radio == kStationRadioHl2) return apart_hz >= -34000 && apart_hz <= 34000;
+    return sim_place(radio, pair, &refused) == nullptr;
+}
+
+// Why the station would not take `after`'s channels beyond their shape, in the main board's words
+// (porta_host.cpp, channels_refusal()), or nullptr: more channels than it decodes, a band's pair that does not fit
+// one stream, a channel the radio cannot place, or the amplifier prime left with more than one band to key on.
+static uint16_t sim_radio_band_mask(const StationSettings& s);
+
+static const char* sim_channels_refusal(const StationSettings& after, char* buf, size_t cap)
+{
+    if (const char* why = station_radio_bands_refusal(after, sim_radio_band_mask(after), buf, cap)) return why;
+    const std::vector<RxChannel> want = listened_channels(after);
+    if ((int)want.size() > RX_MAX_CHANNELS) {
+        snprintf(buf, cap, "that is %d channels, and the station decodes %d at once", (int)want.size(), RX_MAX_CHANNELS);
+        return buf;
+    }
+    for (int band = 0; band < kStationBandCount; ++band) {
+        if (!station_band_listened(after, band) || station_listen(after, band) != kStationListenBoth) continue;
+        const int32_t apart = station_band_apart_hz(after, band);
+        if (!sim_both_fit(after.radio, apart)) {
+            snprintf(buf, cap, "FT4 is %+.1f kHz from FT8 on %s; %s", apart / 1000.0, kStationBandNames[band],
+                     after.radio == kStationRadioHl2 ? "an HL2 hears up to 34 kHz" : "a QMX hears -33 to +6 kHz");
+            return buf;
+        }
+    }
+    size_t refused = 0;
+    if (const char* why = sim_place(after.radio, want, &refused)) {
+        snprintf(buf, cap, "%.3f MHz: %s", want[refused].dial_hz / 1e6, why);
+        return buf;
+    }
+    return station_amp_prime_refusal(after);
+}
+
+// Band `band`'s plan in `s` (porta_host.cpp, band_plan()), and whether `after` moves the radio's own dial from
+// `before`'s: another band, or another dial or set of modes on its band (radio_plan_moves()).
+static StationPlan sim_band_plan(const StationSettings& s, int band)
+{
+    const int32_t apart = station_band_apart_hz(s, band);
+    return station_plan(station_band_ft8_hz(s, band), apart, station_listen(s, band), sim_both_fit(s.radio, apart));
+}
+
+static bool sim_plan_moves(const StationSettings& before, const StationSettings& after)
+{
+    const StationPlan now = sim_band_plan(before, before.band_sel), then = sim_band_plan(after, after.band_sel);
+    return after.band_sel != before.band_sel || then.radio_dial_hz != now.radio_dial_hz || then.listen != now.listen ||
+           then.ft4_offset_hz != now.ft4_offset_hz;
+}
+
+static bool sim_channels_accepted(const StationSettings& after, void*)
+{
+    char buf[112];
+    return sim_channels_refusal(after, buf, sizeof buf) == nullptr;
+}
+
+// The bands the radio has, a bit per band index: an HL2's 160 m to 10 m (the N2ADR board's low-passes), a QMX's
+// radio_bands when a test has written them, else every band, as the main board's radio_band_mask() reads them.
+static uint16_t sim_radio_band_mask(const StationSettings& s)
+{
+    if (s.radio == kStationRadioHl2) {
+        uint16_t mask = 0;
+        for (int band = 0; band < kStationBandCount; ++band) {
+            if (std::strcmp(kStationBandNames[band], "6m") != 0 && std::strcmp(kStationBandNames[band], "2m") != 0) {
+                mask |= (uint16_t)(1u << band);
+            }
+        }
+        return mask;
+    }
+    uint16_t mask = 0;
+    std::istringstream in(g_cfg.count("radio_bands") ? g_cfg["radio_bands"] : "");
+    std::string metres;
+    while (in >> metres) {
+        for (int band = 0; band < kStationBandCount; ++band) {
+            if (metres + "m" == kStationBandNames[band]) mask |= (uint16_t)(1u << band);
+        }
+    }
+    return mask ? mask : (uint16_t)((1u << kStationBandCount) - 1);
+}
+
+// GET /api/station.json: the settings as the main board's file would hold them, written and masked by
+// the firmware's own code (station_file_text_masked()), so a browser test reads what a station sends.
+static std::string station_file_json()
+{
+    const StationSettings settings = held_settings();
     StationFile* file = station_file_new();
     station_file_put(file, station_radio_section(settings.radio), settings, "sim");
     const std::string text = station_file_text_masked(file);
@@ -148,6 +366,14 @@ static std::string config_json(const char* key = nullptr)
         body += "\":\"";
         body += json_escape(mask ? station_mask_secret(kv.second) : kv.second);
         body += "\"";
+    }
+    if (!key) {
+        // What each band the radio has could take now of its standard channels, by the checks a channels write runs
+        // (porta_host_config_snapshot()): the page works none of it out itself.
+        const StationSettings s = held_settings();
+        body += ",\"band_room\":\"" + station_band_room_text(s, sim_radio_band_mask(s), sim_channels_accepted, nullptr) + "\"";
+        // And as the only band listened to: what a band change carries across.
+        body += ",\"band_alone\":\"" + station_band_alone_text(s, sim_radio_band_mask(s), sim_channels_accepted, nullptr) + "\"";
     }
     body += "}";
     return body;
@@ -708,6 +934,32 @@ static std::string handle(const std::string& method, const std::string& url,
         return config_json("qrz_key");
     }
     if (method == "PUT" && path == "/api/config") {
+        // The sidekick sends each line to the main board as its own CONFIG write (host_link.c, put_config()): a key
+        // refused does not stop the keys after it, and the first refusal is the reply. So each line here is taken
+        // or refused on its own, by the checks below.
+        std::vector<std::string> lines;
+        {
+            std::istringstream in(body);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (!line.empty()) lines.push_back(line + "\n");
+            }
+        }
+        if (lines.size() > 1) {
+            std::string first;
+            int first_status = 200;
+            for (const std::string& line : lines) {
+                int one = 200;
+                const std::string reply = handle(method, url, headers, line, &one);
+                if (first.empty() && (one != 200 || reply.find("\"ok\":false") != std::string::npos)) {
+                    first = reply;
+                    first_status = one;
+                }
+            }
+            *status = first_status;
+            return first.empty() ? "{\"ok\":true}" : first;
+        }
         // An HL2's power is refused as the main board refuses it (station_hl2_power_refusal()), so a browser test
         // sees the reason and the control put back. hl2_tx_max_mw is the firmware's cap: a test writes it to be
         // a station whose firmware transmits on an HL2, which the simulator is not until then.
@@ -726,28 +978,85 @@ static std::string handle(const std::string& method, const std::string& url,
                 return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
             }
         }
+        // A channels write is taken whole or refused whole, as the main board does (porta_host_config_set()): its
+        // shape (station_channels_refusal()), then the radio's placing and the amplifier prime. A write of what the
+        // prime depends on is held to the prime too.
+        const StationSettings before = held_settings();
+        StationSettings after = before;
+        station_parse(body, &after);
+        std::string channels;
+        bool has_channels = false, touches_prime = false;
+        {
+            std::istringstream in(body);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.compare(0, 9, "channels=") == 0) {
+                    channels = line.substr(9);
+                    has_channels = true;
+                }
+                for (const char* k : {"channels=", "rx_only_bands=", "amp=", "amp_prime_on_band_change="}) {
+                    if (line.compare(0, std::strlen(k), k) == 0) touches_prime = true;
+                }
+            }
+        }
+        char buf[128];
+        const char* why = nullptr;
+        if (has_channels) {
+            why = station_channels_refusal(channels, buf, sizeof buf);
+            if (!why) why = sim_channels_refusal(after, buf, sizeof buf);
+        } else if (touches_prime) {
+            why = station_amp_prime_refusal(after);
+        }
+        // A write that moves the radio's own dial is refused while Tune is on a channel it keeps, or a sweep runs
+        // (porta_host.cpp); Tune on a channel it ends stops with it, below.
+        if (!why && has_channels && sim_plan_moves(before, after)) {
+            if (g_cfg["tune"] == "1" && sim_keeps(after, tune_channel_held())) {
+                why = "Tune is on";
+            } else if (swr_sweep_busy()) {
+                why = "SWR sweep is running";
+            }
+        }
+        if (why) {
+            *status = 400;
+            return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
+        }
         apply_config_body(body);
+        if (after.radio != before.radio) {
+            // Another radio's list keeps only the bands it has, as the main board's load and radio change do
+            // (keep_radio_bands()); the simulator has one list, so it is the one carried across.
+            station_keep_radio_bands(&after, sim_radio_band_mask(after));
+        }
+        g_cfg["channels"] = station_channels_text(after);
+        tune_off_if_ended(after);
+        // A channel that leaves the list, or whose band is made receive only, ends what was queued on it, and only
+        // that (porta_host.cpp, cut_what_is_ended(); tx_scheduler.cpp, channel_gone_tick()).
+        std::vector<QsoContext> queued;
+        autoseq_get_active_contexts(queued);
+        for (const QsoContext& q : queued) {
+            if (q.entry_id && sim_keeps(before, q.channel) && !sim_keeps(after, q.channel)) {
+                scenario_cancel_entry(g_scenario, q.entry_id);
+            }
+        }
         return "{\"ok\":true}";
     }
     if (method == "GET" && path == "/api/pairing-token") {
         return std::string("{\"token\":\"") + kToken + "\"}";
     }
-    if (method == "POST" && (path == "/api/queue/reply" || path == "/api/cq")) {
+    if (method == "POST" && path == "/api/queue/reply") {
         // A band set receive only is never keyed, refused as the main board refuses it (station_rx_only_refusal()).
-        // The simulated station's one channel is on its operating band.
-        StationSettings held;
-        station_settings_init(&held);
-        station_parse("band_sel=" + g_cfg["band_sel"] + "\nrx_only_bands=" + g_cfg["rx_only_bands"] + "\n", &held);
-        if (const char* why = station_rx_only_refusal(held, kStationBandNames[held.band_sel])) {
+        // The scenario's decodes are all heard on its one channel (scenario.h, dial_hz).
+        const int band = station_band_of_khz(g_scenario.dial_hz / 1000.0);
+        if (const char* why = band < 0 ? nullptr : station_rx_only_refusal(held_settings(), kStationBandNames[band])) {
             *status = 400;
             return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
         }
     }
     if (method == "POST" && path == "/api/queue/reply") {
         const unsigned long id = std::strtoul(body.c_str(), nullptr, 10);
-        if (id == 0 || !scenario_reply(g_scenario, (uint32_t)id)) {
+        if (const char* why = id == 0 ? "unknown decode" : scenario_reply(g_scenario, (uint32_t)id)) {
             *status = 400;
-            return "{\"ok\":false,\"why\":\"unknown decode\"}";
+            return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
         }
         return "{\"ok\":true}";
     }
@@ -770,25 +1079,66 @@ static std::string handle(const std::string& method, const std::string& url,
         return "{\"ok\":true}";
     }
     if (method == "POST" && path == "/api/radio/tune") {
-        g_cfg["tune"] = (body == "1" || body == "on") ? "1" : "0";
+        // "1 <dial_hz>", "1" (or "on") for the first channel that may key, or "0" (or "off"), as the sidekick takes
+        // it, refused as the main board refuses it (porta_host_tune()): while Tune is on another channel, while a
+        // transmission is on, while a sweep runs, then off every channel or on a receive-only band.
+        const bool on = body.compare(0, 1, "1") == 0 || body.compare(0, 2, "on") == 0;
+        if (!on) {
+            tune_off();
+            return "{\"ok\":true}";
+        }
+        const unsigned long dial_hz = std::strtoul(body.c_str() + (body[0] == 'o' ? 2 : 1), nullptr, 10);
+        const StationSettings held = held_settings();
+        RxChannel tuned{};
+        const char* why = sim_tune_channel_for(held, (uint32_t)dial_hz, &tuned);
+        if (g_cfg["tune"] == "1") {
+            if (!why && tuned == tune_channel_held()) {
+                return "{\"ok\":true}";
+            }
+            why = "Tune is on: stop it first";
+        } else if (g_scenario.hud_active) {
+            why = "a transmission is on";
+        } else if (swr_sweep_busy()) {
+            why = "a sweep is running";
+        }
+        if (why) {
+            *status = 400;
+            return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
+        }
+        // Tune's channel, as the main board reports it (porta_host_config_snapshot()), and its carrier on the TX
+        // HUD, named by that channel.
+        g_cfg["tune"] = "1";
+        g_cfg["tune_channel"] = station_channel_token(tuned.mode == RxMode::FT4, tuned.dial_hz / 1000.0);
+        scenario_tune_hud(g_scenario, tuned);
         return "{\"ok\":true}";
     }
     if (method == "POST" && path == "/api/cq") {
-        // "<mode> <dial_hz>", as the sidekick takes it. The simulated station listens to FT8 alone, on its
-        // dial, and refuses any other channel in the main board's words (porta_host_cq_call()).
+        // "<mode> <dial_hz>", as the sidekick takes it: any channel listened to, on a band that may key, refused
+        // otherwise in the main board's words (porta_host_cq_call()).
         uint8_t mode = 0;
         uint32_t dial_hz = 0;
         if (!porta_proto_parse_cq_body(body.c_str(), &mode, &dial_hz)) {
             *status = 400;
             return "{\"ok\":false,\"why\":\"body is <FT8|FT4> <dial_hz>\"}";
         }
-        if (mode != PORTA_QUEUE_MODE_FT8) {
-            return "{\"ok\":false,\"why\":\"FT4 is not decoded\"}";
-        }
-        if (dial_hz != g_scenario.dial_hz) {
+        const StationSettings held = held_settings();
+        const RxChannel channel{dial_hz, mode == PORTA_QUEUE_MODE_FT4 ? RxMode::FT4 : RxMode::FT8};
+        if (!listens_to(held, channel)) {
             return "{\"ok\":false,\"why\":\"not a channel the station listens to\"}";
         }
-        if (!scenario_call_cq(g_scenario)) {
+        const int band = station_band_of_khz(dial_hz / 1000.0);
+        if (const char* why = station_rx_only_refusal(held, kStationBandNames[band])) {
+            *status = 400;
+            return std::string("{\"ok\":false,\"why\":\"") + json_escape(why) + "\"}";
+        }
+        bool ok = false;
+        if (channel == RxChannel{g_scenario.dial_hz, RxMode::FT8}) {
+            ok = scenario_call_cq(g_scenario);
+        } else {
+            ok = autoseq_call_cq(channel, autoseq_cq_parity(channel, g_scenario.period & 1, true));
+            scenario_emit_status(g_scenario);
+        }
+        if (!ok) {
             return "{\"ok\":false,\"why\":\"a CQ is already queued\"}";
         }
         return "{\"ok\":true}";
@@ -808,6 +1158,7 @@ static std::string handle(const std::string& method, const std::string& url,
         return "{\"ok\":true}";
     }
     if (method == "POST" && path == "/api/tx/cancel") {
+        tune_off();  // as porta_host_tx_cancel() ends Tune
         scenario_cancel_tx(g_scenario);
         swr_sweep_request_cancel();
         return "{\"ok\":true}";
@@ -1058,6 +1409,10 @@ int main(int argc, char** argv)
                 last_activity_ms = wall_ms;
             }
             scenario_emit_status(g_scenario);
+            // Tune's carrier stays on the TX HUD while it is on, a period's own transmission aside.
+            if (g_cfg["tune"] == "1" && !g_scenario.hud_active) {
+                scenario_tune_hud(g_scenario, tune_channel_held());
+            }
             scenario_emit_hud(g_scenario);
             next_beat = clock::now() + std::chrono::seconds(1);
         }

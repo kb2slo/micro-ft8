@@ -237,7 +237,7 @@ function drawActivity(bars, canvasId) {
   }
 }
 
-// The slot bars (webapp.md, Operate's pinned regions): one per channel listened to, FT8's then FT4's, each over its
+// The slot bars (webapp.md, Operate's pinned regions): one per mode listened to, FT8's then FT4's, each over its
 // own mode's slot, FT8's 15 s or FT4's 7.5 s, with its own parity; one before the first config, FT8's. A bar is armed
 // while the TX that goes next is in its mode (SLOT_STATE's md, its hz 0 with nothing armed). While we are keyed,
 // txMode says whose bar is on air: 'FT8' or 'FT4' (txModeOf()); null when the mode is not known yet, as for the
@@ -248,7 +248,9 @@ function drawActivity(bars, canvasId) {
 // overlaps (decode.md, Deaf by overlap), so an FT4 transmission costs the whole FT8 slot it falls in. Pure:
 // webapp/tests/test_cq_row.js runs it.
 function slotBarsModel(cfg, state, onAir, now, muteUntil, txMode) {
-  var modes = listenedChannels(cfg).map(function (c) { return c.mode; });
+  // A bar per mode listened to, on any band: two bands' FT8 share FT8's slots.
+  var heard = listenedChannels(cfg).map(function (c) { return c.mode; });
+  var modes = ['FT8', 'FT4'].filter(function (m) { return heard.indexOf(m) >= 0; });
   if (!modes.length) modes = ['FT8'];
   var armed = state && state.hz > 0 ? (state.md === 1 ? 'FT4' : 'FT8') : null;
   return modes.map(function (mode, i) {
@@ -283,13 +285,10 @@ function slotMuteUntil(bars, now, muteUntil, keyedAt) {
 }
 var slotMuted = {}; // slotMuteUntil()'s last, by mode
 
-// The mode of the message we are sending, x the TX status's: its queue entry's (CQ for a CQ, else the call it is
-// sent to), or SLOT_STATE's armed mode; null when neither knows yet. Pure.
-function txModeOf(x, queue, state) {
-  var to = String(x || '').split(' ')[0].replace(/^<|>$/g, '');
-  for (var eid in queue) {
-    if (to && queue[eid].dxcall === to) return queue[eid].mode === 1 ? 'FT4' : 'FT8';
-  }
+// The mode of what we are sending: the TX status's channel's, as the station names it (hud.mode with a dial), else
+// SLOT_STATE's armed mode; null when neither says. Pure.
+function txModeOf(hud, state) {
+  if (hud && hud.dial_hz) return hud.mode === 1 ? 'FT4' : 'FT8';
   return state && state.hz > 0 ? (state.md === 1 ? 'FT4' : 'FT8') : null;
 }
 
@@ -325,7 +324,7 @@ function renderCountdown() {
   var cue = readout || onAir ? '' : rxCue(lastCfg, usbState) || (live ? clockCue(band.tallies) : '');
   var bars = [{ mode: 'FT8', blank: true }];
   if (!stale) {
-    var txMode = modeless ? undefined : txModeOf(txHud.x, queue, slotState);
+    var txMode = modeless ? undefined : txModeOf(txHud, slotState);
     bars = slotBarsModel(lastCfg, slotState, onAir, now, slotMuted, txMode);
     slotMuted = slotMuteUntil(bars, now, slotMuted, txMode ? txKeyedAt : 0);
   }

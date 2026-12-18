@@ -1,5 +1,6 @@
 #pragma once
 
+#include "decode_types.h"
 #include "json_parser.h"
 #include "porta_proto.h"
 
@@ -39,6 +40,7 @@ struct Scenario {
     bool hud_active = false;
     std::string hud_text;
     uint16_t hud_hz = 0;
+    RxChannel hud_channel;  // the channel of what is on the air, as the main board's TX HUD names it
     std::string station_call;
     std::string station_grid;
     std::string period_log;
@@ -71,6 +73,8 @@ void scenario_emit_status(Scenario& s);
 // Repeat the active TX HUD. The page hides it after three seconds of silence.
 void scenario_emit_hud(Scenario& s);
 void scenario_clear_hud(Scenario& s);
+// Tune's carrier on `channel`, as the main board's TX HUD shows it ("TUNE"), until scenario_clear_hud().
+void scenario_tune_hud(Scenario& s, RxChannel channel);
 
 void scenario_emit_usb(Scenario& s, bool present);
 // Band activity (ACTIVITY) for the FT8 blocks that ended in (from_ms, now_ms], wall-clock ms: a
@@ -91,6 +95,8 @@ void scenario_set_station(Scenario& s, const std::string& call, const std::strin
 void scenario_set_cq_modifier(Scenario& s, const std::string& modifier);
 void scenario_set_tries(Scenario& s, int tries);
 void scenario_set_cq_tries(Scenario& s, int tries);
-bool scenario_reply(Scenario& s, uint32_t decode_id);
+// A tap on decode `decode_id`: nullptr when queued, else why not, in the main board's words (porta_host.cpp,
+// apply_reply_touch()): an unknown decode, a live QSO with that station, or a full queue.
+const char* scenario_reply(Scenario& s, uint32_t decode_id);
 bool scenario_cancel_entry(Scenario& s, uint16_t entry_id);
 void scenario_cancel_tx(Scenario& s);

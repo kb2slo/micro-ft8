@@ -27,6 +27,10 @@ void tx_scheduler_tick(void);
 
 void tx_scheduler_cancel(void);
 
+// The channel of the transmission on the air, false while none is. A settings write that ends that channel, or makes
+// its band receive only, stops it (porta_host_config_set()).
+bool tx_scheduler_on_air_channel(RxChannel *out);
+
 // SWR protection (docs/architecture/radio.md, SWR protection trips on a QMX). The operator
 // called CQ, replied or pressed Tune: leave the stopped state, clearing the radio's lock when
 // it was set (`clear_anyway`: Tune, since its own trip leaves the lock set).
@@ -41,9 +45,9 @@ const char *tx_scheduler_hud_abort_reason(void);
 const char *tx_scheduler_hud_not_keyed_reason(void);
 
 // Operate TX HUD: active while CAT tones are in flight; snapshot is the
-// armed/in-flight message text + on-air offset (power/SWR filled by the caller).
+// armed/in-flight message text, on-air offset and channel (power/SWR filled by the caller).
 bool tx_scheduler_hud_active(void);
-bool tx_scheduler_hud_snapshot(const char **text_out, int *offset_hz_out);
+bool tx_scheduler_hud_snapshot(const char **text_out, int *offset_hz_out, RxChannel *channel_out);
 // The mode the armed TX goes out in, whose slots the phone's slot bar counts; FT8 when nothing is armed.
 RxMode tx_scheduler_armed_mode(void);
 

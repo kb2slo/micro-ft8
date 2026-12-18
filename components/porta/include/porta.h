@@ -85,14 +85,16 @@ void porta_emit_slot_state(uint8_t slot_parity, uint16_t resolved_offset_hz, uin
 // from wherever the abort was actually triggered) -- empty when not aborted.
 // Sourced from the real abort site rather than assumed client-side, so a
 // future second abort reason shows up as itself instead of every abort
-// reading the same hardcoded phrase.
+// reading the same hardcoded phrase. `mode` (PORTA_QUEUE_MODE_*) and `dial_hz` are the channel of what is on
+// the air, a transmission's or Tune's; dial_hz 0 when none is known.
 void porta_emit_tx_hud(bool active, bool aborted, bool writes_blocked,
                        const char* text, float power_w, float swr, int battery_pct,
-                       int offset_hz, const char* reason);
+                       int offset_hz, const char* reason, uint8_t mode, uint32_t dial_hz);
 
 // The armed message was not keyed this slot (CAT not ready, SWR protection) and the slot is not
-// counted. A TX HUD event with active and not_keyed set; `reason` says why.
-void porta_emit_tx_not_keyed(const char* text, int offset_hz, const char* reason);
+// counted. A TX HUD event with active and not_keyed set; `reason` says why, and `mode` and `dial_hz` name the
+// message's channel.
+void porta_emit_tx_not_keyed(const char* text, int offset_hz, const char* reason, uint8_t mode, uint32_t dial_hz);
 
 // The host's own USB-C host port attached or detached a device (radio
 // normally; briefly the sidekick during its own flash workflow). Pushed the

@@ -350,7 +350,8 @@ extern "C" void app_main(void) {
                 break;
         }
         radio_identity_tick(rx_busy);
-        // Set by qmx_transport on every CAT open; retried until it lands. Held until the radio has said
+        // Set by qmx_transport on every CAT open, and by a channels write that moved the radio's dial while a
+        // transmission was on (porta_host_config_set()); retried until it lands. Held until the radio has said
         // who it is, so the dial is set from its own section and never another radio's band.
         if (decode_tx_state_get_cdc_initial_sync_pending() && radio_control_ready() && radio_identity_settled() &&
             !decode_tx_state_get_tx_active() && !porta_p4_tune_active() && !amp_band_prime_busy() &&

@@ -87,7 +87,10 @@ async function putConfigLine(line, busyMsg, alertOnFail) {
       endConfigWrite(held);
       var why = actionName(busyMsg) + ' failed: ' + (j.why || r.status);
       await loadConfig().catch(function () { /* loadConfig reports it */ });
-      if (alertOnFail) alert(why);
+      // A function takes the refusal itself, with the station's reason alone beside it (a band's + box, which shows
+      // it in its own words: writeChannels()).
+      if (typeof alertOnFail === 'function') alertOnFail(why, j.why ? String(j.why) : '');
+      else if (alertOnFail) alert(why);
       else failMsg(why);
       return false;
     }

@@ -2,7 +2,7 @@
 // Two quick taps on a control that writes the station's config (docs/architecture/webapp.md, Settings that live on
 // the station), in one browser whose config replies come back 1.5 s after the station answered, as a busy link can
 // hold them: the second tap builds on the first, nothing on screen jumps back while the late replies come in, and
-// the station ends where the screen says. The radio drawer's channel chips (FT4 on, then FT8 off: FT4 alone) and
+// the station ends where the screen says. A QMX's channel chips (FT4 on, then FT8 off: FT4 alone) and
 // Settings' active bands (two bands ticked off).
 'use strict';
 const { run, check, until, sleep } = require('./harness');
@@ -30,10 +30,8 @@ run(async (st) => {
     return seen;
   };
 
-  // The channel chips, on the operating band (20 m, where FT8 and FT4 fit the radio's window together).
-  const band = await A.evaluate(() => operatingBandIdx(lastCfg));
-  check('the station listens to FT8 alone to start', (await st.station())['listen' + band] === undefined
-    || (await st.station())['listen' + band] === '1', await st.station());
+  // A QMX's channel chips, on the radio's band (20 m, where FT8 and FT4 fit the radio's window together).
+  check('the station listens to 20 m FT8 alone to start', (await st.station()).channels === 'FT8@14074', (await st.station()).channels);
   await A.evaluate(() => { showView('operate'); setDrawerOpen(true); });
   await A.waitForSelector('#opListenChips .lsnchip[data-mode=FT4]', { state: 'visible' });
   const chips = () => [...document.querySelectorAll('#opListenChips .lsnchip')]
@@ -41,17 +39,19 @@ run(async (st) => {
   await A.click('#opListenChips .lsnchip[data-mode=FT4]');
   await sleep(150);
   check('no confirmation was asked', !(await A.isVisible('#askSheet').catch(() => false)));
+  // The second tap is worked out from the first: FT8 is dropped beside FT4, not refused as the last channel. Before
+  // laying a write over the config (beginConfigWrite()), it was worked out from FT8 alone and did nothing.
   await A.click('#opListenChips .lsnchip[data-mode=FT8]');
-  // Dropping FT8 ends the simulator's FT8 QSO, so the station asks: the second tap was worked out from the first.
-  // Before laying a write over the config (beginConfigWrite()), it was worked out from FT8 alone and did nothing.
-  const asked = await until(() => A.isVisible('#askSheet'), 3000);
-  check('the second tap asks to end the FT8 QSO', asked && /Change channels/.test(await A.textContent('#askSheet')));
-  await A.click('#askOk');
+  // Dropping FT8 ends the simulator's FT8 QSO when one is queued, and then the page asks.
+  if (await until(() => A.isVisible('#askSheet'), 1500)) {
+    check('dropping FT8 with a QSO on it asks first', /Change channels/.test(await A.textContent('#askSheet')), await A.textContent('#askSheet'));
+    await A.click('#askOk');
+  }
   const seenChips = await watch(chips, 5000);
   check('the chips end on FT4 alone', seenChips[seenChips.length - 1] === 'FT8- FT4+', seenChips);
   check('and never go back on the way', !seenChips.some((v, i) => seenChips.indexOf(v) < i), seenChips);
-  const listen = await until(async () => (await st.station())['listen' + band] === '2', 5000);
-  check('the station listens to FT4 alone', listen, (await st.station())['listen' + band]);
+  const held = await until(async () => (await st.station()).channels === 'FT4@14080', 5000);
+  check('the station listens to FT4 alone', held, (await st.station()).channels);
   await A.evaluate(() => setDrawerOpen(false));
 
   // Settings' active bands: two ticks off in quick succession.

@@ -1186,10 +1186,11 @@ static esp_err_t post_radio_connect(httpd_req_t *req)
     return wait_action_reply(req, PORTA_ACT_CONNECT);
 }
 
-// POST /api/radio/tune — body "1"/"0" or "on"/"off". Token required (keys TX).
+// POST /api/radio/tune — body "0" (or "off"), "1" (or "on"), or "1 <dial_hz>": Tune on that channel's dial, one
+// the station listens to; with none, its first channel. Token required (keys TX).
 static esp_err_t post_radio_tune(httpd_req_t *req)
 {
-    char body[16] = {0};
+    char body[32] = {0};
     int received = httpd_req_recv(req, body, sizeof(body) - 1);
     if (received < 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no body");
@@ -1202,19 +1203,32 @@ static esp_err_t post_radio_tune(httpd_req_t *req)
         }
         body[--received] = '\0';
     }
+    // The dial after the word, if any: "1 28074000".
+    uint32_t dial_hz = 0;
+    char *space = strchr(body, ' ');
+    if (space) {
+        *space = '\0';
+        char *end = NULL;
+        const unsigned long v = strtoul(space + 1, &end, 10);
+        if (end == space + 1 || *end != '\0' || v == 0 || v > 4000000000ul) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "want 0, 1, or 1 and a dial in Hz");
+            return ESP_FAIL;
+        }
+        dial_hz = (uint32_t)v;
+    }
     bool on = false;
     if (strcmp(body, "1") == 0 || strcmp(body, "on") == 0 || strcmp(body, "true") == 0) {
         on = true;
-    } else if (strcmp(body, "0") == 0 || strcmp(body, "off") == 0 ||
-               strcmp(body, "false") == 0) {
+    } else if (!space && (strcmp(body, "0") == 0 || strcmp(body, "off") == 0 ||
+                          strcmp(body, "false") == 0)) {
         on = false;
     } else {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "want 0 or 1");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "want 0, 1, or 1 and a dial in Hz");
         return ESP_FAIL;
     }
 
     uint8_t frame[PORTA_PROTO_MAX_FRAME];
-    const size_t n = porta_proto_encode_tune(on, frame, sizeof(frame));
+    const size_t n = porta_proto_encode_tune(on, dial_hz, frame, sizeof(frame));
     reply_reset();
     if (!porta_send(frame, n)) {
         httpd_resp_set_type(req, "application/json");
@@ -1891,7 +1905,7 @@ static esp_err_t get_qrz_key(httpd_req_t *req)
 // Token required: this changes the station.
 //
 // A key the host refuses does not stop the keys after it: the refusals are
-// independent, and some mean "saved, but" (band_sel's "VFO not moved" while
+// independent, and some mean "saved, but" (channels' "VFO not moved" while
 // TX is active). Stopping there silently dropped every later key, so a save
 // made mid-QSO never applied the retry setting. The first refusal is still
 // reported. A link failure does stop, since later keys would fail the same way.

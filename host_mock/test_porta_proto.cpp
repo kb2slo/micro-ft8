@@ -776,6 +776,8 @@ static void test_tx_hud_event()
     in.swr_c = 135;     // 1.35
     in.battery_pct = 87;
     in.offset_hz = 1500;
+    in.mode = PORTA_QUEUE_MODE_FT4;
+    in.dial_hz = 28180000u;
     std::snprintf(in.text, sizeof(in.text), "CQ KB2SLO FN30");
 
     size_t n = porta_proto_encode_tx_hud(&in, buf, sizeof(buf));
@@ -789,7 +791,12 @@ static void test_tx_hud_event()
         check(out.swr_c == 135, "swr_c round-trips");
         check(out.battery_pct == 87, "battery_pct round-trips");
         check(out.offset_hz == 1500, "offset_hz round-trips");
+        check(out.mode == PORTA_QUEUE_MODE_FT4 && out.dial_hz == 28180000u, "the channel on the air round-trips");
         check(std::string(out.text) == "CQ KB2SLO FN30", "text round-trips");
+        char json[256];
+        check(porta_event_json_tx_hud(json, sizeof(json), 3, &out) > 0 &&
+                  std::string(json).find("\"md\":1,\"fq\":28180000,") != std::string::npos,
+              "the browser event names the channel as a queue entry does");
         check(std::string(out.reason).empty(), "reason empty when not aborted");
 
         porta_slot_state_event_t ss;
@@ -818,7 +825,7 @@ static void test_tx_hud_event()
         check(porta_proto_parse_tx_hud(&got[0], &out) &&
               !out.active && out.aborted && out.writes_blocked &&
               out.power_dw == -1 && out.swr_c == -1 && out.battery_pct == -1 &&
-              out.offset_hz == 0 &&
+              out.offset_hz == 0 && out.mode == PORTA_QUEUE_MODE_FT8 && out.dial_hz == 0 &&
               std::string(out.reason) == "low battery" &&
               std::string(out.text) == "CQ KB2SLO FN30",
               "unknown sentinels (offset_hz's is 0, not -1 -- it's unsigned), abort reason, and text round-trip together");
@@ -995,27 +1002,52 @@ static void test_action_connect_and_tune()
         check(porta_proto_parse_connect(&got[0]), "connect parses");
         check(!porta_proto_parse_tx_cancel(&got[0]), "connect is not cancel");
         bool on = true;
-        check(!porta_proto_parse_tune(&got[0], &on), "connect is not tune");
+        check(!porta_proto_parse_tune(&got[0], &on, nullptr), "connect is not tune");
     }
 
     porta_decoder_init(&d);
-    n = porta_proto_encode_tune(true, buf, sizeof(buf));
+    n = porta_proto_encode_tune(true, 0, buf, sizeof(buf));
     got = run(&d, std::vector<uint8_t>(buf, buf + n));
-    check(got.size() == 1 && got[0].len == 2, "tune is verb + on");
+    check(got.size() == 1 && got[0].len == 2, "tune on the first channel is verb + on");
     if (got.size() == 1) {
         bool on = false;
-        check(porta_proto_parse_tune(&got[0], &on), "tune on parses");
+        uint32_t dial_hz = 7;
+        check(porta_proto_parse_tune(&got[0], &on, &dial_hz), "tune on parses");
         check(on, "tune on is true");
+        check(dial_hz == 0, "no dial: the first channel");
         check(!porta_proto_parse_connect(&got[0]), "tune is not connect");
     }
 
+    // Tune on a channel: its dial, a u32 little-endian after on.
     porta_decoder_init(&d);
-    n = porta_proto_encode_tune(false, buf, sizeof(buf));
+    n = porta_proto_encode_tune(true, 28074000u, buf, sizeof(buf));
+    got = run(&d, std::vector<uint8_t>(buf, buf + n));
+    check(got.size() == 1 && got[0].len == 6, "tune on a channel is verb + on + u32 dial");
+    if (got.size() == 1) {
+        bool on = false;
+        uint32_t dial_hz = 0;
+        check(porta_proto_parse_tune(&got[0], &on, &dial_hz) && on && dial_hz == 28074000u, "the dial round trips");
+        check(got[0].payload[2] == (28074000u & 0xFF) && got[0].payload[5] == (28074000u >> 24),
+              "little-endian, as the rest of the protocol");
+        check(porta_proto_parse_tune(&got[0], &on, nullptr), "the dial may be left unread");
+    }
+
+    porta_decoder_init(&d);
+    n = porta_proto_encode_tune(false, 0, buf, sizeof(buf));
     got = run(&d, std::vector<uint8_t>(buf, buf + n));
     check(got.size() == 1, "tune off frames");
     if (got.size() == 1) {
         bool on = true;
-        check(porta_proto_parse_tune(&got[0], &on) && !on, "tune off is false");
+        check(porta_proto_parse_tune(&got[0], &on, nullptr) && !on, "tune off is false");
+    }
+
+    // Any other length is not Tune.
+    {
+        const uint8_t odd[4] = {PORTA_ACT_TUNE, 1, 0x10, 0x20};
+        n = porta_proto_encode(PORTA_MSG_ACTION, odd, sizeof odd, buf, sizeof(buf));
+        porta_decoder_init(&d);
+        got = run(&d, std::vector<uint8_t>(buf, buf + n));
+        check(got.size() == 1 && !porta_proto_parse_tune(&got[0], nullptr, nullptr), "a short dial is malformed");
     }
 }
 
@@ -1032,7 +1064,7 @@ static void test_action_factory_reset()
         uint8_t flags = 0;
         check(porta_proto_parse_factory_reset(&got[0], &flags), "factory reset parses");
         check(flags == PORTA_FACTORY_RESET_LOGS, "factory reset carries the logs flag");
-        check(!porta_proto_parse_tune(&got[0], nullptr), "factory reset is not tune");
+        check(!porta_proto_parse_tune(&got[0], nullptr, nullptr), "factory reset is not tune");
     }
 
     porta_decoder_init(&d);
@@ -1820,7 +1852,7 @@ static void test_action_sweep_start()
               "first range round-trips");
         check(count == 3 && out[2].lo_khz == 28000 && out[2].hi_khz == 29700 && out[2].step_khz == 100,
               "last range round-trips");
-        check(!porta_proto_parse_tune(&got[0], nullptr), "a sweep start is not a tune");
+        check(!porta_proto_parse_tune(&got[0], nullptr, nullptr), "a sweep start is not a tune");
     }
 
     porta_sweep_range_t twelve[PORTA_SWEEP_MAX_RANGES];
@@ -1928,7 +1960,7 @@ static void test_event_json()
     check(porta_event_json_tx_hud(row, sizeof(row), 6, &hud) > 0, "hud row encodes");
     check_row(row,
               "{\"s\":6,\"t\":1700000003,\"d\":4,\"active\":1,\"aborted\":0,\"wrblk\":0,\"nk\":0,"
-              "\"pw\":-1,\"swr\":-1,\"batt\":-1,\"hz\":1200,\"reason\":\"\",\"x\":\"N6HAN AG6AQ CM97\"}",
+              "\"pw\":-1,\"swr\":-1,\"batt\":-1,\"hz\":1200,\"md\":0,\"fq\":0,\"reason\":\"\",\"x\":\"N6HAN AG6AQ CM97\"}",
               "hud row");
 
     porta_usb_status_event_t usb;
