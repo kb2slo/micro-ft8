@@ -57,6 +57,7 @@ assert(held({ upAt: t0 - HOLD + 50 }), 'just lifted: the click has not landed ye
 assert(held({ scrollAt: t0 - 100 }), 'still coasting');
 assert(!held({ upAt: t0 - HOLD - 1, scrollAt: t0 - HOLD - 1 }), 'free after the hold');
 assert(!held({}), 'never touched');
+assert(sb.decodeRedrawHeld(t0, { down: false, upAt: 0, scrollAt: 0 }, true), 'a panel open over the list: its Apply and Cancel are not kept waiting');
 assert(/async function sendReply\(id\) \{[\s\S]*?renderDecodes\(true\);/.test(decodesSrc),
   'the operator\'s own reply redraws at once (Sending…), not after the hold');
 

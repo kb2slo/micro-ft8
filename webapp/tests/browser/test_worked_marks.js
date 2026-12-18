@@ -39,8 +39,9 @@ run(async (st) => {
   const note = await pick('nodupes');
   check('the sheet explains No dupes', /worked today on this band/.test(note), note);
   check('the pill reads No dupes', (await A.textContent('#dvFilter')) === 'No dupes', await A.textContent('#dvFilter'));
-  const gone = await A.evaluate(() => ![...document.querySelectorAll('#opDecodeRows .wflag-dupe')].length);
-  check('no row marked Dupe shows', gone);
+  // The list is drawn just after the panel closes (closeDvPanel()), dimmed until then.
+  check('no row marked Dupe shows', await until(() => A.evaluate(() =>
+    ![...document.querySelectorAll('#opDecodeRows .wflag-dupe')].length && !document.getElementById('opDecodes').classList.contains('applying')), 3000));
   await pick('all');
   check('All: the pill is plain Filter again', (await A.textContent('#dvFilter')) === 'Filter', await A.textContent('#dvFilter'));
   check('and the Dupe row is back', await until(async () => (await A.$$('#opDecodeRows .wflag-dupe')).length > 0, 5000));
