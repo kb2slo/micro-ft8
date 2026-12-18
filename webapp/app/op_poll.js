@@ -167,14 +167,18 @@ function applyEvent(e) {
     slotState = { sp: e.sp, hz: e.hz, md: e.md | 0 };
     if (!e.t) clockUnsetSeen();
   } else if (e.d === 4) {
-    sentTx = noteSentTx(sentTx, e, { prevActive: !!(txHud && txHud.active), mode: txModeOf(e.x, queue, slotState),
+    // The channel on the air is the station's to name (md, fq: its mode, 0 FT8 or 1 FT4, and its dial), as a queue
+    // entry's is; fq 0 for none.
+    var hud = { active: !!e.active, aborted: !!e.aborted, wrblk: !!e.wrblk, nk: !!e.nk,
+                pw: e.pw, swr: e.swr, batt: e.batt, hz: e.hz, reason: e.reason || '', x: e.x,
+                mode: e.md | 0, dial_hz: e.fq || 0 };
+    sentTx = noteSentTx(sentTx, e, { prevActive: !!(txHud && txHud.active), mode: txModeOf(hud, slotState),
                                      tune: yn(lastCfg.tune) === 'yes', nowMs: Date.now() });
     if (e.active && !(txHud && txHud.active)) {
       txKeyedAt = Date.now();
       if (LogUi.txLogsQso(e.x)) LogUi.kickLogRefresh(e.t ? e.t * 1000 : 0);  // the station's time, when it logged it
     }
-    txHud = { active: !!e.active, aborted: !!e.aborted, wrblk: !!e.wrblk, nk: !!e.nk,
-             pw: e.pw, swr: e.swr, batt: e.batt, hz: e.hz, reason: e.reason || '', x: e.x };
+    txHud = hud;
     lastTxHudEventMs = Date.now();
     noteTxHud(swrTrack, txHud);
     if (txHud.active) PskrLive.noteTx();

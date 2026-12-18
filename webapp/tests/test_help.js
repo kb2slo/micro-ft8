@@ -92,8 +92,8 @@ const file = {
   app: 'micro-FT8', format: 1, written_by: 'b1545 (eff1bb6)',
   station: { call: 'PJ4/KB2SLO', grid: 'EM10cg', radio: 'qmx', qrz_key: 'xxxxxxxxxxxxxxx98BF' },
   radios: {
-    qmx: { band_sel: '20m', active_bands: '40 20', bands: { '20m': [{ mode: 'FT8', dial_khz: 14074, listen: true }] } },
-    hl2: { band_sel: '10m', active_bands: '10', bands: {} },
+    qmx: { channels: 'FT8@14074', active_bands: '40 20' },
+    hl2: { channels: 'FT8@28074', active_bands: '10' },
   },
 };
 const { settingsReport, settingsFileName, emailSettings, HELP_MAIL_MAX } = box.SettingsUi;
@@ -124,7 +124,7 @@ check('the email carries the shared settings and the section of the radio in use
   assert.strictEqual(e.app, 'micro-FT8');
   // Once a radio has said who it is, the file names it.
   const named = Object.assign({}, file, { last_radio: { qmx: 'qmx:0123-ABCD', hl2: 'hl2' } });
-  named.radios = Object.assign({ 'qmx:0123-ABCD': { band_sel: '40m' } }, file.radios);
+  named.radios = Object.assign({ 'qmx:0123-ABCD': { channels: 'FT8@7074' } }, file.radios);
   assert.deepStrictEqual(Object.keys(emailSettings(named).radios), ['qmx:0123-ABCD']);
   const body = new URLSearchParams(helpEmail(versions, 'QMX', file).split('?')[1]).get('body');
   const at = body.indexOf('Station settings:\n');

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The CQ row as a phone shows it (docs/architecture/webapp.md, The CQ row), 320 px wide, on one simulated
-// station: one call button with one mode listened to and two with both, each posting its own mode's channel;
-// the row inside the screen before a CQ is queued and after; and the chooser that rises from the CQ's text,
+// station: one call button with one mode listened to and two with both, each posting its own mode's channel; with
+// channels on two bands one Call CQ instead, its drop-down a row per channel, inside the screen with four, a row
+// posting its channel; the row inside the screen before a CQ is queued and after; and the chooser that rises from the CQ's text,
 // which changes what the CQ sends from the row, shows in a second browser, takes any other modifier in a box
 // of its own, opens the activation's references in a sheet from the links beside CQ POTA and CQ SOTA, and sets the
 // grid the CQ carries. Headless Chrome has no on-screen
@@ -28,18 +29,54 @@ run(async (st) => {
   const sendsWidth = () => A.evaluate(() => document.getElementById('cqSendsText').getBoundingClientRect().width);
 
   // One mode listened to: one button.
-  check('FT8 alone: CQ FT8, and no CQ FT4', (await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4')));
+  check('FT8 alone: CQ FT8, and no CQ FT4 or Call CQ', (await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4'))
+    && !(await A.isVisible('#cqCallBtn')));
   check('its label is CQ FT8', (await A.textContent('#cqCallFt8')).trim() === 'CQ FT8');
-  check('no gear, mode button or Call CQ', await A.evaluate(() =>
-    !document.getElementById('cqSettingsBtn') && !document.getElementById('cqModeBtn') && !document.getElementById('cqCallBtn')));
+  check('no gear or mode button', await A.evaluate(() => !document.getElementById('cqSettingsBtn') && !document.getElementById('cqModeBtn')));
   check('the row fits at 320 px with one button', await fits());
 
   // Both: two, and the row still fits.
-  await st.put('listen5=3');
+  await st.put('channels=FT8@14074 FT4@14080\n');
   await A.evaluate(() => ConfigUi.loadConfig());
-  check('FT8 and FT4: CQ FT8 and CQ FT4', (await A.isVisible('#cqCallFt8')) && (await A.isVisible('#cqCallFt4')));
+  check('FT8 and FT4: CQ FT8 and CQ FT4', await until(async () => (await A.isVisible('#cqCallFt8')) && (await A.isVisible('#cqCallFt4')), 5000));
   check('the row fits at 320 px with two buttons', await fits());
   check('and still shows the start of what the CQ sends', (await sendsWidth()) >= 60, await sendsWidth());
+
+  // Four channels on two bands (as an HL2 holds them): one button, Call CQ, and the row still fits.
+  await st.put('radio=6\nchannels=FT8@14074 FT4@14080 FT8@7074 FT4@7047.5\n');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  check('two bands: Call CQ, and not the per-mode buttons', await until(async () => (await A.isVisible('#cqCallBtn'))
+    && !(await A.isVisible('#cqCallFt8')) && !(await A.isVisible('#cqCallFt4')), 5000));
+  check('its label is Call CQ ▴', (await A.textContent('#cqCallBtn')).trim() === 'Call CQ \u25b4', await A.textContent('#cqCallBtn'));
+  check('the row fits at 320 px with four channels', await fits());
+  check('and still shows the start of what the CQ sends', (await sendsWidth()) >= 60, await sendsWidth());
+
+  // Its drop-down: a row per channel the station may call on, inside the screen above the row.
+  await A.click('#cqCallBtn');
+  await A.waitForSelector('#cqCallSheet.open');
+  const chanRows = () => A.evaluate(() => [...document.querySelectorAll('#cqCallRows .cqchan')]
+    .map((b) => [...b.children].map((x) => x.textContent).join(' ')).join(', '));
+  check('the drop-down has a row per channel, in band order',
+    (await chanRows()) === '40m FT8 7.074, 40m FT4 7.0475, 20m FT8 14.074, 20m FT4 14.080', await chanRows());
+  const callPlaced = () => A.evaluate(() => {
+    const card = document.querySelector('#cqCallSheet .dvpcard').getBoundingClientRect();
+    const row = document.getElementById('opCqRow').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#cqCallRows .cqchan')].map((b) => b.getBoundingClientRect());
+    return { cardTop: card.top, cardBottom: card.bottom, cardLeft: card.left, cardRight: card.right, rowTop: row.top, w: window.innerWidth,
+             rowsIn: rows.every((r) => r.left >= card.left - 0.5 && r.right <= card.right + 0.5) };
+  });
+  check('above the row and inside the screen at 320 px',
+    await until(async () => { const p = await callPlaced(); return p.cardBottom <= p.rowTop && p.cardTop >= 0 && p.cardLeft >= 0
+      && p.cardRight <= p.w && p.rowsIn; }, 2000), await callPlaced());
+  await A.click('#cqCallRows .cqchan:first-child');
+  check('a row posts its channel', await until(() => cqPosts.length === 1, 3000) && cqPosts[0] === 'FT8 7074000', cqPosts);
+  check('and the drop-down closes', await until(async () => !(await A.isVisible('#cqCallSheet')), 2000));
+  check('the CQ is queued: no Call CQ', await until(() => A.isVisible('#cqCancelBtn'), 20000) && !(await A.isVisible('#cqCallBtn')));
+  await A.click('#cqCancelBtn');
+  await until(async () => !(await A.isVisible('#cqCancelBtn')), 10000);
+  await st.put('radio=2\nchannels=FT8@14074 FT4@14080\n');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  await until(async () => (await A.isVisible('#cqCallFt4')), 5000);
 
   // The chooser rises from the CQ's text, above the row.
   await A.click('#cqSendsBtn');
@@ -78,14 +115,16 @@ run(async (st) => {
   await A.waitForSelector('#cqSendsSheet', { state: 'hidden' });
   check('a tap outside changes nothing', (await st.station()).cq_mod === 'POTA');
 
-  // Each button calls on its own mode's channel. The simulator decodes FT8 alone, so it refuses FT4's.
+  // Each button calls on its own mode's channel. An FT4 CQ queued is ended before CQ FT8 is tapped.
   await A.click('#cqCallFt4');
-  check('CQ FT4 posts FT4 and its dial', await until(() => cqPosts.length === 1, 3000) && /^FT4 \d+$/.test(cqPosts[0]), cqPosts);
-  const ft4Dial = await A.evaluate(() => cqChannelFor(lastCfg, 'FT4').dial_hz);
-  check("the dial is the band's FT4 one", cqPosts[0] === 'FT4 ' + ft4Dial, [cqPosts[0], ft4Dial]);
+  check('CQ FT4 posts FT4 and its dial', await until(() => cqPosts.length === 2, 3000) && cqPosts[1] === 'FT4 14080000', cqPosts);
+  if (await until(() => A.isVisible('#cqCancelBtn'), 5000)) {
+    check('queued, the status line names FT4\'s channel', /^FT4 14\.080 · /.test(await A.textContent('#cqStatusLine')), await A.textContent('#cqStatusLine'));
+    await A.click('#cqCancelBtn');
+    await until(async () => (await A.isVisible('#cqCallFt8')), 10000);
+  }
   await A.click('#cqCallFt8');
-  check('CQ FT8 posts FT8 and its dial', await until(() => cqPosts.length === 2, 3000) && /^FT8 \d+$/.test(cqPosts[1])
-    && cqPosts[1] !== 'FT8 ' + ft4Dial, cqPosts);
+  check('CQ FT8 posts FT8 and its dial', await until(() => cqPosts.length === 3, 3000) && cqPosts[2] === 'FT8 14074000', cqPosts);
 
   // Once queued: no call button, the CQ's own controls, and the row still fits.
   const queued = await until(() => A.isVisible('#cqCancelBtn'), 20000);

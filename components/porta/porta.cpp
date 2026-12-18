@@ -47,7 +47,7 @@ size_t porta_host_config_snapshot(char* out, size_t out_cap, bool mask_secrets);
 const char* porta_host_config_set(const char* key, const char* value);
 // STATUS → 2 / → 4 equivalents for the companion.
 const char* porta_host_connect(void);
-const char* porta_host_tune(bool on);
+const char* porta_host_tune(bool on, uint32_t dial_hz);
 // Call CQ, and change a queued entry's tries or the CQ's parity
 // (docs/architecture/autoseq.md, Tries).
 const char* porta_host_cq_call(uint32_t dial_hz, uint8_t mode);
@@ -860,11 +860,12 @@ void handle_action(const porta_frame_t& f) {
   }
   case PORTA_ACT_TUNE: {
     bool on = false;
-    if (!porta_proto_parse_tune(&f, &on)) {
+    uint32_t dial_hz = 0;
+    if (!porta_proto_parse_tune(&f, &on, &dial_hz)) {
       enqueue(buf, porta_proto_encode_nak(verb, "malformed", buf, sizeof(buf)));
       return;
     }
-    const char* why = porta_host_tune(on);
+    const char* why = porta_host_tune(on, dial_hz);
     if (why) {
       enqueue(buf, porta_proto_encode_nak(verb, why, buf, sizeof(buf)));
     } else {
@@ -1382,7 +1383,7 @@ void porta_emit_sweep(uint8_t kind, uint8_t range_index, uint32_t freq_hz, int s
 
 void porta_emit_tx_hud(bool active, bool aborted, bool writes_blocked,
                        const char* text, float power_w, float swr, int battery_pct,
-                       int offset_hz, const char* reason) {
+                       int offset_hz, const char* reason, uint8_t mode, uint32_t dial_hz) {
   if (!s_running) return;
   porta_tx_hud_event_t h = {};
   h.epoch_secs = host_epoch_secs();
@@ -1393,6 +1394,8 @@ void porta_emit_tx_hud(bool active, bool aborted, bool writes_blocked,
   h.swr_c = (swr < 0.f) ? -1 : (int16_t)(swr * 100.f + 0.5f);
   h.battery_pct = (int8_t)(battery_pct < -1 ? -1 : (battery_pct > 127 ? 127 : battery_pct));
   h.offset_hz = (uint16_t)(offset_hz < 0 ? 0 : offset_hz);
+  h.mode = mode;
+  h.dial_hz = dial_hz;
   if (text) {
     strncpy(h.text, text, sizeof(h.text) - 1);
   }
@@ -1404,7 +1407,7 @@ void porta_emit_tx_hud(bool active, bool aborted, bool writes_blocked,
   enqueue(buf, n);
 }
 
-void porta_emit_tx_not_keyed(const char* text, int offset_hz, const char* reason) {
+void porta_emit_tx_not_keyed(const char* text, int offset_hz, const char* reason, uint8_t mode, uint32_t dial_hz) {
   if (!s_running) return;
   porta_tx_hud_event_t h = {};
   h.epoch_secs = host_epoch_secs();
@@ -1414,6 +1417,8 @@ void porta_emit_tx_not_keyed(const char* text, int offset_hz, const char* reason
   h.swr_c = -1;
   h.battery_pct = -1;
   h.offset_hz = (uint16_t)(offset_hz < 0 ? 0 : offset_hz);
+  h.mode = mode;
+  h.dial_hz = dial_hz;
   if (text) {
     strncpy(h.text, text, sizeof(h.text) - 1);
   }

@@ -220,6 +220,7 @@ button:disabled{opacity:.45}
 #fwSteps li.next{color:GrayText}
 #fwSheet.failed #fwSteps li.now::before{content:'\2715';color:var(--danger)}
 #fwCard button,#askCard button,#appCard button{margin-top:.5rem;width:100%}
+/* A choice in place of OK (askConfirm()'s choices): what it is, and under it what it ends. */
 
 /* ---- tab bar ---- */
 /* Padded by the safe areas, so its labels sit clear of the iPhone's home indicator when it opens from the Home
@@ -302,6 +303,11 @@ button:disabled{opacity:.45}
 #rbMain.split{display:flex;align-items:center;gap:.5rem;text-overflow:clip}
 #rbMain .rbchans{display:flex;flex-direction:column;font-size:.72rem;line-height:1.15;min-width:0}
 #rbMain .rbchans span{overflow:hidden;text-overflow:ellipsis}
+/* More than one band: each band's name over its modes in small type, a receive-only band dimmed. */
+#rbMain.cols{display:flex;gap:.75rem;align-items:flex-start;overflow:hidden;text-overflow:clip}
+#rbMain .rbcol{display:flex;flex-direction:column;line-height:1.1;flex:none}
+#rbMain .rbcol i{font-style:normal;font-weight:400;font-size:.62rem;font-family:system-ui;color:GrayText}
+#rbMain .rbcol.rx b{color:GrayText;font-weight:400}
 #rbSub{display:block;font-size:.75rem;color:GrayText;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #rbSub .glyph{font-weight:700;margin-right:.25rem}
 #rbLabel{flex:none;font-size:.85rem;font-weight:700;color:var(--accent)}
@@ -326,27 +332,51 @@ button:disabled{opacity:.45}
 #opRadioNote{margin:0 0 .4rem}
 #opRadioProblem .row{gap:.5rem;flex-wrap:wrap}
 #opRadioProblem .row button{margin-top:0;min-height:44px}
+.frqrow .frqmode{flex:none;width:2.2rem;font-size:.75rem;font-weight:700;color:GrayText}
+/* The drawer's channels (renderChannels()): the band grid, Listening to's chips, and with one band listened to a
+   frequency row per channel, as a QMX always has. */
 #opFreqRow,#opFt4FreqRow{display:flex;gap:.4rem;align-items:center;margin-top:.5rem}
 #opFreqRow[hidden],#opFt4FreqRow[hidden]{display:none}
-.frqrow .frqmode{flex:none;width:2.2rem;font-size:.75rem;font-weight:700;color:GrayText}
-#opListen,#opRxBands{margin-top:.6rem}
+#opListen{margin-top:.6rem}
 .lsnlbl{display:block;font-size:.75rem;color:GrayText;margin-bottom:.3rem}
-#opListenChips,#opRxBandChips{display:flex;gap:.5rem;flex-wrap:wrap}
+#opListenChips{display:flex;gap:.5rem;flex-wrap:wrap}
 .lsnchip{min-width:7rem;min-height:48px;text-align:left;padding:.3rem .7rem;border-radius:.6rem;border:2px solid GrayText;background:ButtonFace;color:ButtonText;font:inherit}
 .lsnchip b{display:block;font-size:.9rem}
 .lsnchip span{display:block;font-size:.75rem}
 .lsnchip.on{background:var(--accent);border-color:var(--accent);color:Canvas}
-#opListenNote,#opRxBandNote{margin:.4rem 0 0;min-height:1em}
-.rxstate{display:flex;gap:.4rem;align-items:center;margin-top:.4rem;flex-wrap:wrap}
-.rxstate i{flex:none;width:.6rem}
-.rxmodebtn{min-width:3.4rem}
-.rxstate span{flex:none;width:3rem;font-size:.85rem;font-weight:700}
-.rxstatebtn{min-width:4.5rem;min-height:44px;border-radius:.6rem;border:2px solid GrayText;background:ButtonFace;color:ButtonText;font:inherit;font-size:.85rem}
-.rxstatebtn.on{background:var(--accent);border-color:var(--accent);color:Canvas}
+/* The channel Tune is on (tune_channel), in every page. */
+.lsnchip.tune{box-shadow:0 0 0 3px var(--danger)}
+#opListenNote{margin:.4rem 0 0;min-height:1em}
+#opFreqRow button,#opFt4FreqRow button{flex:none;min-width:44px;min-height:44px;font-size:1rem;padding:.2rem .6rem}
+#opFreqInput,#opFt4FreqInput{flex:1;min-width:0;margin-top:0;min-height:44px;text-align:center;font-family:ui-monospace,monospace;font-weight:700;font-size:1.05rem}
+/* With several bands (renderListenChips()): a line per band, its name, its chips, its + and its TX / RX only chip,
+   on one row at 320 px with a band's two standard chips; a band's + box under its line. */
+#opBandWhy{margin:.4rem 0 0}
+#opBandWhy[hidden]{display:none}
+.bandbtn.dim{opacity:.4}
+#opListenChips.several{display:block}
+.lsnline{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;padding:.35rem 0;border-bottom:1px solid color-mix(in srgb, GrayText 18%, transparent)}
+.lsnband{flex:none;width:2.4rem;font-family:ui-monospace,monospace;font-size:.95rem}
+.lsnline .lsnchip{min-width:3.8rem;min-height:44px;padding:.2rem .4rem}
+.lsnline.rx .lsnchip.on{background:color-mix(in srgb, var(--accent) 45%, Canvas);border-color:color-mix(in srgb, var(--accent) 45%, Canvas)}
+.lsnplus{flex:none;width:auto;min-width:44px;min-height:44px;margin:0;padding:0 .5rem;border-radius:.6rem;border:2px dashed GrayText;background:transparent;color:CanvasText;font:inherit;font-size:1.1rem;font-weight:700}
+.lsnplus[aria-expanded=true]{border-style:solid;border-color:var(--accent);color:var(--accent)}
+#opListenChips > .lsntx{margin:0}
+.lsntx{flex:none;margin:0 0 0 auto;min-height:44px;min-width:2.75rem;width:auto;border-radius:.6rem;border:2px solid GrayText;background:ButtonFace;color:ButtonText;font:inherit;font-size:.75rem;font-weight:700;padding:.1rem .4rem;white-space:nowrap}
+.lsntx.on{background:var(--accent);border-color:var(--accent);color:Canvas}
+.lsnrx{margin:.2rem 0 0;font-size:.75rem;color:GrayText;line-height:1.35}
+#opPlusBox{padding:.4rem 0 .5rem;border-bottom:1px solid color-mix(in srgb, GrayText 18%, transparent)}
+#opPlusBox[hidden]{display:none}
+.plusrow{display:flex;gap:.4rem;align-items:center}
+.plusrow + .plusrow{margin-top:.35rem}
+.plusrow button{flex:none;width:auto;margin:0;min-width:44px;min-height:44px;padding:.2rem .6rem}
+.plusmode.on{background:var(--accent);border-color:var(--accent);color:Canvas}
+#opPlusInput{flex:1;min-width:0;width:auto;margin:0;min-height:44px;text-align:center;font-family:ui-monospace,monospace;font-weight:700;font-size:1.05rem}
+#opPlusNote{flex:1;min-width:0;font-size:.75rem;color:GrayText}
+#opPlusReplace[hidden]{display:none}
+.plusrow:has(#opPlusReplace[hidden]){display:none}
 #opVfoLine{margin:.5rem 0 0}
 #opVfoLine b{font-family:ui-monospace,monospace}
-#opFreqRow button{flex:none;min-width:44px;min-height:44px;font-size:1rem;padding:.2rem .6rem}
-#opFreqInput,#opFt4FreqInput{flex:1;min-width:0;margin-top:0;min-height:44px;text-align:center;font-family:ui-monospace,monospace;font-weight:700;font-size:1.05rem}
 #opDrawerStatus{display:flex;align-items:center;gap:.7rem;margin-top:.55rem;color:GrayText;font-size:.75rem}
 #opDrawerStatus .stationlink{margin-left:auto;font-size:.85rem;font-weight:700}
 #opRadioMore{margin-top:.45rem;color:GrayText}
@@ -411,6 +441,16 @@ body:not(.on-operate) #opDock{display:none}
 #cqStatusLine{display:block;font-size:.75rem;color:GrayText;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #opCqRow .cqctl{flex:none;display:flex;align-items:center;gap:.35rem}
 #opCqRow .cqcall{font-size:.85rem;padding:.35rem .6rem;white-space:nowrap;min-height:40px}
+#cqCallBtn.open,#opTune.open{box-shadow:0 0 0 2px Canvas,0 0 0 4px var(--accent)}
+/* Call CQ's drop-down and Tune's pick list: as wide as its rows, hung at its row's right edge under the button
+   (placeDvPanel()). */
+#cqCallSheet .dvpcard,#tuneSheet .dvpcard{left:auto;right:var(--dvf-right,0);width:auto;min-width:12rem;max-width:var(--dvf-width,100%);padding:.2rem .9rem .3rem}
+.cqchan{gap:1rem;font-family:ui-monospace,monospace;font-weight:700;font-size:1rem;min-height:46px}
+.cqchan:first-child{border-top:0}
+.cqchan span:first-child{width:3rem}
+.cqchan span:nth-child(2){width:2.4rem}
+#cqCallNote{margin:0;padding:.5rem 0 .3rem;border-top:1px solid color-mix(in srgb, GrayText 18%, transparent);font-size:.75rem;color:GrayText}
+#cqCallRows:empty + #cqCallNote{border-top:0}
 #cqParityBtn{font-size:.75rem;padding:.25rem .5rem;white-space:nowrap;min-height:36px}
 #cqTriesBtn{white-space:nowrap;min-height:36px}
 /* The CQ's text is the button that opens its chooser (#cqSendsSheet): the text, cut short with an ellipsis
@@ -1252,7 +1292,7 @@ function bootDone() {
         <div id=bandList class=bandgrid></div>
         <p id=bandRadioNote class=setnote hidden></p>
 
-        <p class=setnote>FT8 and FT4 are chosen per band from Operate's radio bar too, under Listening to.</p>
+        <p class=setnote>The channels listened to, FT8 and FT4 on each band, are chosen in Operate's radio drawer.</p>
       </div>
     </div>
 
@@ -1604,9 +1644,10 @@ function bootDone() {
         <div id=opQueueAbove class=qmore aria-hidden=true hidden></div>
         <div id=opQueueBelow class=qmore aria-hidden=true hidden></div>
       </div>
-      <!-- Always present (webapp.md, The CQ row): a call button for each mode listened
-           to when no CQ is queued; otherwise the queued CQ, with its parity, its tries
-           and its x. The CQ's text opens the chooser for what it sends. See
+      <!-- Always present (webapp.md, The CQ row): when no CQ is queued, a call button for
+           each mode while every channel that transmits is on one band, else Call CQ, which
+           opens a row for each channel to call on; otherwise the queued CQ, with its
+           parity, its tries and its x. The CQ's text opens the chooser for what it sends. See
            the CSS comment above #opCqRow for why this is static markup rather
            than part of opQueueRows. -->
       <div id=opCqRow>
@@ -1617,6 +1658,7 @@ function bootDone() {
         <div class=cqctl>
           <button id=cqCallFt8 type=button class=cqcall disabled>CQ FT8</button>
           <button id=cqCallFt4 type=button class=cqcall disabled hidden>CQ FT4</button>
+          <button id=cqCallBtn type=button class=cqcall aria-haspopup=menu disabled hidden>Call CQ &#9652;</button>
           <button id=cqParityBtn type=button disabled hidden>Even</button>
           <button id=cqTriesBtn type=button class=qtries disabled hidden></button>
           <button id=cqCancelBtn type=button class=qcancel disabled hidden aria-label="End the CQ">&times;</button>
@@ -1668,36 +1710,48 @@ function bootDone() {
               <button id=opRadioUse type=button disabled hidden>Use it</button>
             </div>
           </div>
-          <span id=opBandGridLbl class=lsnlbl hidden>CQ band</span>
-          <div id=opBandGrid class=bandgrid></div>
-          <!-- The channels this band listens to (webapp.md, Band and frequency): a chip each, mode and frequency. -->
-          <div id=opListen>
-            <span class=lsnlbl>Listening to</span>
-            <div id=opListenChips role=group aria-label="Listening to"></div>
-            <p id=opListenNote class=setnote></p>
-          </div>
-          <!-- An HL2's other band (webapp.md, Band and frequency): a chip per band, pressed while it is listened to too. -->
-          <div id=opRxBands hidden>
-            <span class=lsnlbl>Other bands</span>
-            <div id=opRxBandChips role=group aria-label="Other bands"></div>
-            <div id=opRxBandStates></div>
-            <p id=opRxBandNote class=setnote></p>
-          </div>
-          <!-- A frequency row per channel listened to (webapp.md, Band and frequency): FT8's dial, band<N>, and FT4's,
-               ft4band<N>. One set of handlers serves both (FREQ_ROWS). -->
-          <div id=opFreqRow class=frqrow>
-            <span class=frqmode>FT8</span>
-            <button id=opFreqDown type=button disabled aria-label="FT8 down 1 kHz">&minus;</button>
-            <input id=opFreqInput inputmode=decimal data-select=all autocomplete=off enterkeyhint=done aria-label="FT8 frequency, MHz or kHz" placeholder="MHz or kHz">
-            <button id=opFreqUp type=button disabled aria-label="FT8 up 1 kHz">+</button>
-            <button id=opFreqSet type=button disabled>Set</button>
-          </div>
-          <div id=opFt4FreqRow class=frqrow hidden>
-            <span class=frqmode>FT4</span>
-            <button id=opFt4FreqDown type=button disabled aria-label="FT4 down 1 kHz">&minus;</button>
-            <input id=opFt4FreqInput inputmode=decimal data-select=all autocomplete=off enterkeyhint=done aria-label="FT4 frequency, MHz or kHz" placeholder="MHz or kHz">
-            <button id=opFt4FreqUp type=button disabled aria-label="FT4 up 1 kHz">+</button>
-            <button id=opFt4FreqSet type=button disabled>Set</button>
+          <!-- The drawer's channels, one for every radio (webapp.md, Band and frequency; renderChannels()): the band
+               chips, why a band is dimmed, Listening to's chips and a band's + (a line per band, with its TX / RX only
+               chip, once more than one band is listened to), and with one band a frequency row per mode. -->
+          <div id=opBandDrawer>
+            <div id=opBandGrid class=bandgrid></div>
+            <p id=opBandWhy class=setnote hidden></p>
+            <div id=opListen>
+              <span class=lsnlbl>Listening to</span>
+              <div id=opListenChips role=group aria-label="Listening to"></div>
+              <!-- A band's + box (renderPlusBox()), moved under that band's chips while open: a channel on another
+                   frequency, its mode and its dial; after the station refuses it, its reason and a Replace. -->
+              <div id=opPlusBox hidden>
+                <div class=plusrow>
+                  <button id=opPlusFT8 type=button class=plusmode aria-pressed=true>FT8</button>
+                  <button id=opPlusFT4 type=button class=plusmode aria-pressed=false>FT4</button>
+                  <input id=opPlusInput inputmode=decimal data-select=all autocomplete=off enterkeyhint=done placeholder="MHz or kHz" aria-label="Frequency, MHz or kHz">
+                </div>
+                <div class=plusrow>
+                  <small id=opPlusNote role=status></small>
+                  <button id=opPlusSet type=button disabled>Set</button>
+                  <button id=opPlusCancel type=button>Cancel</button>
+                </div>
+                <div class=plusrow>
+                  <button id=opPlusReplace type=button hidden></button>
+                </div>
+              </div>
+              <p id=opListenNote class=setnote></p>
+            </div>
+            <div id=opFreqRow class=frqrow>
+              <span class=frqmode>FT8</span>
+              <button id=opFreqDown type=button disabled aria-label="FT8 down 1 kHz">&minus;</button>
+              <input id=opFreqInput inputmode=decimal data-select=all autocomplete=off enterkeyhint=done aria-label="FT8 frequency, MHz or kHz" placeholder="MHz or kHz">
+              <button id=opFreqUp type=button disabled aria-label="FT8 up 1 kHz">+</button>
+              <button id=opFreqSet type=button disabled>Set</button>
+            </div>
+            <div id=opFt4FreqRow class=frqrow hidden>
+              <span class=frqmode>FT4</span>
+              <button id=opFt4FreqDown type=button disabled aria-label="FT4 down 1 kHz">&minus;</button>
+              <input id=opFt4FreqInput inputmode=decimal data-select=all autocomplete=off enterkeyhint=done aria-label="FT4 frequency, MHz or kHz" placeholder="MHz or kHz">
+              <button id=opFt4FreqUp type=button disabled aria-label="FT4 up 1 kHz">+</button>
+              <button id=opFt4FreqSet type=button disabled>Set</button>
+            </div>
           </div>
           <!-- The radio's own dial, which a channel need not be on (vfoLine()). -->
           <p id=opVfoLine class=setnote></p>
@@ -1710,7 +1764,7 @@ function bootDone() {
           </div>
           <div id=opRadioMore>
             <dl id=opRadioRows></dl>
-            <div class=morerow>
+            <div id=opRadioMoreRow class=morerow>
               <span id=opRadioSummary></span>
               <button id=opRadioRetuneReady type=button disabled hidden>Retune VFO</button>
               <button id=opTune type=button disabled hidden>Tune: Off</button>
@@ -1837,6 +1891,26 @@ function bootDone() {
       <button id=cqGridSet type=button>Set</button>
     </div>
     <button id=cqGridGps type=button class=dvfgps>Set from GPS &rsaquo;</button>
+  </div>
+</div>
+<!-- Call CQ's drop-down (cqMenuModel(), op_queue.js): a row for each channel the station may transmit on, built as it
+     opens, and a line naming the bands left out as receive only. A tap on a row calls there; outside, it closes. -->
+<div id=cqCallSheet class="dvpanel up" role=dialog aria-modal=true aria-label="Call CQ on" hidden>
+  <div class=dvpback></div>
+  <div class=dvpcaret></div>
+  <div class=dvpcard>
+    <div id=cqCallRows role=menu aria-label="Call CQ on"></div>
+    <p id=cqCallNote class=dvfnote hidden></p>
+  </div>
+</div>
+<!-- Tune's pick list (op_radio.js), while the channels that transmit span more than one band: Call CQ's drop-down and
+     its rows (cqMenuModel()), hung from Tune's line. A tap on a row tunes there; outside, it closes. -->
+<div id=tuneSheet class="dvpanel up" role=dialog aria-modal=true aria-label="Tune on" hidden>
+  <div class=dvpback></div>
+  <div class=dvpcaret></div>
+  <div class=dvpcard>
+    <div id=tuneRows role=menu aria-label="Tune on"></div>
+    <p id=tuneNote class=dvfnote hidden></p>
   </div>
 </div>
 <!-- What decode rows show (DV_ROW_PREFS): the station's, each taking effect when touched, so no Apply. -->

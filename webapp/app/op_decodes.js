@@ -51,9 +51,9 @@ function noteSentTx(list, e, ctx) {
   var same = last && (tMs ? last.ts === ts || (last.x === e.x && tMs + 500 < last.ts + 1000) : ctx.prevActive);
   if (same) {
     var cur = last.lapsed ? Object.assign({}, last, { st: 'on', lapsed: false }) : last;
-    // The mode comes from the queue entry the transmission sends, and a CQ just called can key before its
-    // entry reaches the page, its mode then read from the slot state: an FT4 CQ read as FT8, and Stopped
-    // 5 s into its slot (bench, 2026-11-23). Each event asks again, and the line moves to its period.
+    // The mode is the station's, the channel the TX HUD names, else the slot state's (txModeOf()): read from
+    // the slot state, an FT4 CQ once read as FT8 and Stopped 5 s into its slot (bench, 2026-11-23). Each event
+    // asks again, and the line moves to its period.
     if (md !== cur.md && cur.t0) {
       cur = Object.assign({}, cur, { md: md, lenMs: lenMs, ts: (Math.floor(cur.t0 / lenMs) + 1) * lenMs });
     }
@@ -321,7 +321,8 @@ var WORKED_MARK_TEXT = { dupe: 'Dupe', worked: 'Worked', newband: 'New on band',
 var DV_NEEDS = ['all', 'nodupes', 'needed', 'new'];
 var DV_NEED_HIDES = { all: [], nodupes: ['dupe'], needed: ['dupe', 'worked'], new: ['dupe', 'worked', 'newband'] };
 function decodeModeFilterOn(cfg) {
-  return listenedChannels(cfg).length > 1;
+  var modes = listenedChannels(cfg).map(function (c) { return c.mode; });
+  return modes.indexOf('FT8') >= 0 && modes.indexOf('FT4') >= 0;
 }
 // The view decodes are drawn with: the saved one, its mode filter set aside while one channel is listened to, and
 // its filter on the worked marks while they are not shown (workedOn false: Settings' Mark worked stations on decodes).
@@ -519,7 +520,8 @@ function openDvPanel(pillId) {
   pill.classList.add('open');
   sheet.offsetWidth;  // lay it out closed first, so the drop animates
   sheet.classList.add('open');
-  (sheet.querySelector('.dvfopt[aria-checked=true]') || sheet.querySelector('.dvfopt')).focus({ preventScroll: true });
+  var first = sheet.querySelector('.dvfopt[aria-checked=true]') || sheet.querySelector('.dvfopt');
+  if (first) first.focus({ preventScroll: true });
 }
 // Under the Decodes bar, as wide as it, the caret at the open pill's middle. The bar's place moves with
 // the slot bar and the activation line, so this runs on open and on a resize or a rotation. A panel that
@@ -556,6 +558,8 @@ function placeDvPanel() {
   } else st.setProperty('--dvf-top', Math.round(bar.bottom) + 'px');
   st.setProperty('--dvf-left', Math.round(bar.left + inset) + 'px');
   st.setProperty('--dvf-width', Math.round(bar.width - 2 * inset) + 'px');
+  // A drop-down as wide as its rows (Call CQ's, Tune's) hangs at the bar's right edge, under its button.
+  st.setProperty('--dvf-right', Math.round(document.documentElement.clientWidth - bar.right + inset) + 'px');
   st.setProperty('--dvf-caret', Math.round(pill.left + pill.width / 2 - bar.left - inset) + 'px');
 }
 // Whether a tap landed on the pill, which sits under the open panel's clear layer.
@@ -950,12 +954,12 @@ function replyTooOld(decodeId) {
   return null;
 }
 
-// A reply goes out on the frequency the radio is on now, so a decode heard on
-// another one (before a band or frequency change) is refused with a dialog
-// instead (operator request 2026-09-28). Both sides are the main board's own
-// freq_khz, in whole kHz: the slot's, captured when its decodes arrived
-// (flushDecodeBatch()), and the latest config's. Null when they match, or
-// when either is unknown and there is nothing to compare.
+// A reply goes out on a channel the station listens to, so a decode heard on a
+// frequency no channel is on now (before a band or frequency change) is refused
+// with a dialog instead (operator request 2026-09-28). The decode's side is the
+// main board's (fq, else its slot's label); the channels are the latest config's.
+// Null when a channel matches, or when either is unknown and there is nothing
+// to compare.
 function replyFrequencyMismatch(decodeId) {
   var slot = null, decode = null;
   for (var i = 0; i < decodeSlots.length && !decode; i++) {
@@ -970,21 +974,24 @@ function replyFrequencyMismatch(decodeId) {
   var who = (decode && extractSenderCall(decode.x)) || 'This station';
   // The decode's own frequency from a v2 host, else its slot's label.
   var heard = (decode && decode.fq) || (slot ? parseFloat(slot.freqKhz) : NaN);
-  // A reply goes out on the channel of the decode's mode, at that channel's frequency; a mode no longer listened
-  // to has none (webapp.md, Band and frequency).
-  // Another band the station listens to beside the operating one: the reply goes out there, where it was heard.
-  if (heard && rxBandHeard(lastCfg, heard)) return null;
+  // A reply goes out on the channel the decode was heard on (autoseq.md, The queue): one listened to at its
+  // frequency in its mode, on any band (webapp.md, Band and frequency).
   var mode = slot ? slotMode(slot) : 'FT8';
   var chans = listenedChannels(lastCfg);
-  var chan = chans.filter(function (c) { return c.mode === mode; })[0];
-  if (chans.length && !chan) {
+  if (!chans.length || !heard) return null;
+  if (chans.some(function (c) { return c.mode === mode && Math.abs(c.khz - heard) < 0.05; })) return null;
+  if (!chans.some(function (c) { return c.mode === mode; })) {
     return who + ' was heard on ' + mode + ', and the station is not listening to ' + mode +
-      ' now. Turn its chip on in the radio drawer to reply.';
+      ' now. Add an ' + mode + ' channel in the radio drawer to reply.';
   }
-  var now = (chan && chan.khz) || currentDockFreqKhz(lastCfg) || parseFloat(lastCfg.freq_khz);
-  if (!heard || !now || Math.abs(heard - now) < 0.05) return null;
-  return who + ' was heard on ' + fmtSlotFreqMHz(heard) + ' MHz, and the radio is on ' +
-    fmtSlotFreqMHz(now) + ' MHz now. Tune back to ' + fmtSlotFreqMHz(heard) + ' MHz to reply.';
+  var hb = khzToBand(heard);
+  var same = chans.filter(function (c) { return c.mode === mode && hb && c.band === hb; })[0];
+  if (!same) {
+    return who + ' was heard on ' + fmtSlotFreqMHz(heard) + ' MHz, and the station is not listening to ' +
+      (hb ? hb.name + ' ' : '') + mode + ' now. Add the channel in the radio drawer to reply.';
+  }
+  return who + ' was heard on ' + fmtSlotFreqMHz(heard) + ' MHz, and the station listens to ' + hb.name + ' ' + mode +
+    ' on ' + fmtSlotFreqMHz(same.khz) + ' MHz now. Tune back to ' + fmtSlotFreqMHz(heard) + ' MHz to reply.';
 }
 
 // What ran as app.html's script loaded, run from there at the same place.
@@ -1014,7 +1021,8 @@ function opDecodesInit() {
       sheet.querySelector('[data-act=apply]').onclick = function () { closeDvPanel(true); };
       sheet.querySelector('[data-act=cancel]').onclick = function () { closeDvPanel(false); };
     }
-    document.getElementById(pillId).onclick = function () { openDvPanel(pillId); };
+    // A panel whose button does something else too opens it itself (own: Tune, op_radio.js).
+    if (!panel.own) document.getElementById(pillId).onclick = function () { openDvPanel(pillId); };
   });
 
   document.addEventListener('keydown', function (ev) {

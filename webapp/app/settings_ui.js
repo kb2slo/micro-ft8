@@ -744,7 +744,7 @@ function setForm(cfg) {
   // rebuilding the band checkboxes and the drawer's band grid.
   buildBandRows(cfg);
   buildDockBandGrid(cfg);
-  syncFreqInput(cfg);
+  renderChannels(cfg);
   setStationForm(cfg);
   FIELDS.forEach(function (k) {
     var el = document.getElementById(k);

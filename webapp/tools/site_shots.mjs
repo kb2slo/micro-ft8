@@ -367,12 +367,13 @@ async function tour(args) {
   for (const f of fs.readdirSync(args.frames)) if (/^t_\d+\.jpg$/.test(f)) fs.rmSync(path.join(args.frames, f));
   let bandWrites = 0, sweeps = 0;
   const st = await openStation(args, { holdSite: true,
-    // The drawer asks the radio for its state as it opens. A band change is three lines of config and
-    // nothing else; a sweep start is one, and only when asked for.
+    // The drawer asks the radio for its state as it opens. A band change is one line of config, the channel
+    // list, and nothing else (twice where the station refuses both modes on the new band and FT8 alone follows);
+    // a sweep start is one, and only when asked for.
     allow: (m, p, body) => {
       if (m === 'POST' && p === '/api/radio/read') return true;
-      if (args.band && m === 'PUT' && p === '/api/config' && bandWrites < 1 &&
-          body.split('\n').every((l) => /^(ft4band\d+|band\d+|band_sel)=[\d.]+$/.test(l))) { bandWrites++; return true; }
+      if (args.band && m === 'PUT' && p === '/api/config' && bandWrites < 2 &&
+          /^channels=(FT[84]@\d+(\.\d)?)( FT[84]@\d+(\.\d)?)*\n?$/.test(body)) { bandWrites++; return true; }
       if (args.sweep && m === 'POST' && p === '/api/swr/start' && sweeps < 1) { sweeps++; return true; }
       return false;
     },

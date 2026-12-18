@@ -600,10 +600,10 @@ bool porta_proto_parse_sweep_event(const porta_frame_t *f, porta_sweep_event_t *
 }
 
 // subtype | epoch(4) | flags | power_dw(2) | swr_c(2) | battery_pct(1) |
-// offset_hz(2) | reason_len(1) | reason... | text...
+// offset_hz(2) | mode(1) | dial_hz(4) | reason_len(1) | reason... | text...
 // reason is length-prefixed (short, and text still needs to be the trailing
 // free-running field); text runs to the end of the frame same as elsewhere.
-#define TX_HUD_FIXED_LEN (EVENT_HEADER_LEN + 1u + 2u + 2u + 1u + 2u + 1u)
+#define TX_HUD_FIXED_LEN (EVENT_HEADER_LEN + 1u + 2u + 2u + 1u + 2u + 1u + 4u + 1u)
 
 size_t porta_proto_encode_tx_hud(const porta_tx_hud_event_t *h, uint8_t *out, size_t out_cap)
 {
@@ -625,7 +625,9 @@ size_t porta_proto_encode_tx_hud(const porta_tx_hud_event_t *h, uint8_t *out, si
     put_u16(&payload[8], (uint16_t)h->swr_c);
     payload[10] = (uint8_t)h->battery_pct;
     put_u16(&payload[11], h->offset_hz);
-    payload[13] = (uint8_t)reason_n;
+    payload[13] = h->mode;
+    put_u32(&payload[14], h->dial_hz);
+    payload[18] = (uint8_t)reason_n;
     size_t p = TX_HUD_FIXED_LEN;
     if (reason_n > 0) {
         memcpy(&payload[p], h->reason, reason_n);
@@ -656,8 +658,10 @@ bool porta_proto_parse_tx_hud(const porta_frame_t *f, porta_tx_hud_event_t *out)
     out->swr_c           = (int16_t)get_u16(&f->payload[8]);
     out->battery_pct     = (int8_t)f->payload[10];
     out->offset_hz       = get_u16(&f->payload[11]);
+    out->mode            = f->payload[13];
+    out->dial_hz         = get_u32(&f->payload[14]);
 
-    const uint8_t reason_n = f->payload[13];
+    const uint8_t reason_n = f->payload[18];
     if (reason_n > PORTA_TX_HUD_REASON_MAX || TX_HUD_FIXED_LEN + reason_n > f->len) {
         return false;
     }
@@ -732,20 +736,24 @@ bool porta_proto_parse_connect(const porta_frame_t *f)
            f->payload[0] == PORTA_ACT_CONNECT;
 }
 
-size_t porta_proto_encode_tune(bool on, uint8_t *out, size_t out_cap)
+size_t porta_proto_encode_tune(bool on, uint32_t dial_hz, uint8_t *out, size_t out_cap)
 {
-    uint8_t payload[2] = {PORTA_ACT_TUNE, on ? 1u : 0u};
-    return porta_proto_encode(PORTA_MSG_ACTION, payload, 2, out, out_cap);
+    uint8_t payload[6] = {PORTA_ACT_TUNE, on ? 1u : 0u};
+    put_u32(&payload[2], dial_hz);
+    return porta_proto_encode(PORTA_MSG_ACTION, payload, dial_hz ? 6u : 2u, out, out_cap);
 }
 
-bool porta_proto_parse_tune(const porta_frame_t *f, bool *on_out)
+bool porta_proto_parse_tune(const porta_frame_t *f, bool *on_out, uint32_t *dial_hz_out)
 {
-    if (!f || f->type != PORTA_MSG_ACTION || f->len != 2 ||
+    if (!f || f->type != PORTA_MSG_ACTION || (f->len != 2 && f->len != 6) ||
         f->payload[0] != PORTA_ACT_TUNE) {
         return false;
     }
     if (on_out) {
         *on_out = (f->payload[1] != 0);
+    }
+    if (dial_hz_out) {
+        *dial_hz_out = f->len == 6 ? get_u32(&f->payload[2]) : 0u;
     }
     return true;
 }

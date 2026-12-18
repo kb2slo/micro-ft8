@@ -205,6 +205,14 @@ void tx_scheduler_cancel(void) {
     }
 }
 
+bool tx_scheduler_on_air_channel(RxChannel *out) {
+    if (!decode_tx_state_get_tx_active() || !s_pending_tx_valid) {
+        return false;
+    }
+    *out = s_pending_tx.channel;
+    return true;
+}
+
 // A radio handed the whole waveform (radio_control_begin_cpfsk_tx(), an HL2), not keyed tone by tone.
 static bool radio_takes_waveform(void) {
     return radio_control_get_capabilities()->handover_ms > 0;
@@ -962,7 +970,7 @@ RxMode tx_scheduler_armed_mode(void) {
     return s_pending_tx_valid ? s_pending_tx.channel.mode : RxMode::FT8;
 }
 
-bool tx_scheduler_hud_snapshot(const char **text_out, int *offset_hz_out) {
+bool tx_scheduler_hud_snapshot(const char **text_out, int *offset_hz_out, RxChannel *channel_out) {
     if (!s_pending_tx_valid || s_pending_tx.text.empty()) {
         return false;
     }
@@ -971,6 +979,9 @@ bool tx_scheduler_hud_snapshot(const char **text_out, int *offset_hz_out) {
     }
     if (offset_hz_out) {
         *offset_hz_out = s_pending_tx.offset_hz;
+    }
+    if (channel_out) {
+        *channel_out = s_pending_tx.channel;
     }
     return true;
 }

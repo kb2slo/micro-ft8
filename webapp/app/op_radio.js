@@ -243,7 +243,9 @@ function radioBarState(chip, hud, ctx) {
     if (chip === 'lost') bits.push('CAT lost');
     if (ctx.powerLow) bits.push('power low');
     if (ctx.temp) bits.push(ctx.temp);
-    return { state: tuning ? 'tune' : 'tx', tone: 'red', main: where, sub: bits.join(' · '), glyph: '●',
+    // The one channel on the air, on whichever band, as the station names it (ctx.txWhere, txChannelOf(),
+    // channelBarLabel()); the radio's band's line when it named none.
+    return { state: tuning ? 'tune' : 'tx', tone: 'red', main: ctx.txWhere || where, sub: bits.join(' · '), glyph: '●',
              label: '', stop: tuning ? 'Stop Tune' : (ctx.ourCq ? 'Stop CQ' : 'Stop TX') };
   }
   if (on && hud.aborted && TUNE_SWR_STOP.test(hud.reason || '')) {
@@ -396,9 +398,9 @@ function utcDayLeft(nowMs) {
   return Math.floor(mins / 60) + 'h' + String(mins % 60).padStart(2, '0') + 'm';
 }
 
-// The operating band's name ("20m"), from band_sel, else what the main board calls it.
+// The radio's band's name ("20m"), the first channel's, else what the main board calls it.
 function operatingBandName(cfg) {
-  var b = BANDS[operatingBandIdx(cfg)];
+  var b = BANDS[radioBandIdx(cfg)];
   if (b) return b.name;
   return cfg.band_name && cfg.band_name !== '?' ? cfg.band_name : '';
 }
@@ -419,8 +421,8 @@ function setDrawerOpen(open) {
   drawer.inert = !open;
   document.getElementById('rbToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
   if (open) {
-    clearFreqDirty();
-    syncFreqInput(lastCfg);
+    closePlusBox();
+    renderChannels(lastCfg);
     readRadioBack();
   }
   renderRadioBar();
@@ -437,7 +439,8 @@ function renderRadioBar() {
   var ctx = {
     tune: yn(cfg.tune) === 'yes', ourCq: txIsOurCq(),
     band: operatingBandName(cfg),
-    freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
+    freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(),
+    txWhere: (function () { var c = onAirChannel(); return c ? channelBarLabel(c) : ''; })(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
     act: refs.length ? ' · ' + refs.length + (refs.length === 1 ? ' ref' : ' refs') + ' · 0000Z ' + utcDayLeft(Date.now()) : '',
     wantMHz: rs ? fmtHzMHz(rs.hz) : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
     sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg),
@@ -454,9 +457,22 @@ function renderRadioBar() {
   bar.className = 't-' + st.tone + (drawerOpen ? ' open' : '');
   var mainEl = document.getElementById('rbMain');
   var split = radioBarSplit(st.main, operatingBandName(lastCfg), lastCfg);
-  mainEl.className = split ? 'split' : '';
+  mainEl.className = split ? (split.cols ? 'cols' : 'split') : '';
   mainEl.textContent = split ? '' : st.main;
-  if (split) {
+  if (split && split.cols) {
+    // More than one band: each band's name over its modes, a receive-only band dimmed.
+    split.cols.forEach(function (c) {
+      var col = document.createElement('span');
+      col.className = 'rbcol' + (c.rx ? ' rx' : '');
+      var b = document.createElement('b');
+      b.textContent = c.band;
+      var i = document.createElement('i');
+      i.textContent = c.modes;
+      col.appendChild(b);
+      col.appendChild(i);
+      mainEl.appendChild(col);
+    });
+  } else if (split) {
     split.groups.forEach(function (g) {
       var b = document.createElement('span');
       b.textContent = g.band;
@@ -555,12 +571,16 @@ function renderRadioDrawer(cfg, st) {
   document.getElementById('opRadioUse').hidden = st !== 'drift';
   // A problem's note and actions come first; Ready keeps Retune VFO with the rest, below.
   document.getElementById('opRadioProblem').hidden = !note && retune.hidden;
-  var tune = document.getElementById('opTune');
   // An HL2 has a Tune carrier on firmware that transmits on one (hl2_tx_max_mw), and no VFO of its own to set again.
+  // Tune is the one button on Ready's line, for every radio: on the channel that transmits, or, once the channels that
+  // transmit span more than one band, on the one picked from its list (opRadioInitBar()).
   var hl2 = String(cfg.radio) === '6';
   var noTune = hl2 && !(parseInt(cfg.hl2_tx_max_mw, 10) > 0);
-  tune.hidden = noTune || (st !== 'ready' && st !== 'drift');
+  tuneOffered = !noTune && (st === 'ready' || st === 'drift');
+  var tune = document.getElementById('opTune');
+  tune.hidden = !tuneOffered;
   tune.textContent = 'Tune: ' + (yn(cfg.tune) === 'yes' ? 'On' : 'Off');
+  renderChannels(cfg);
   document.getElementById('opRadioRetuneReady').hidden = hl2 || st !== 'ready';
 
   // Tune: power and SWR large enough to read while adjusting a tuner.
@@ -686,10 +706,10 @@ function radioTransmitBands(cfg) {
 // every poll tick -- never touches Settings' inputs, and never rebuilds the
 // band grid's *buttons* (that only happens in setForm(), same reasoning as the
 // comment there: rebuilding while the operator has a control open would yank
-// it out from under them). syncDockBandGrid() only re-classes the
+// it out from under them). renderChannels()'s syncDockBandGrid() only re-classes the
 // already-built buttons, which is what makes a band changed some other way
-// than this page show up here without a reload; syncFreqInput() refreshes the
-// frequency unless it is being edited. One gap this doesn't close: if the
+// than this page show up here without a reload; renderChannels() redraws the
+// channels only when they change, and never a frequency being edited. One gap this doesn't close: if the
 // device also changed active_bands so the new band isn't among the buttons
 // already built, the highlight silently fails to apply until the next full
 // setForm().
@@ -703,9 +723,7 @@ function applyOperateLive(cfg) {
   renderAmpPttCheck(cfg);
   renderRadioSettings(cfg);
   LogUi.updateLogFree(cfg);
-  syncDockBandGrid(cfg);
-  renderListenChips(cfg);
-  syncFreqInput(cfg);
+  renderChannels(cfg);
   // "bad" (not just "unknown") only once we've had at least one real answer
   // from the main board this session -- otherwise a cold boot reading the localStorage
   // cache before the first live poll would flash every dot red for no reason.
@@ -800,10 +818,19 @@ function opRadioInitBar() {
     var khz = Math.round(rs.hz / 100) / 10;
     var band = bandForKhz(khz);
     if (!band) { failMsg(khzToMhzLabel(khz) + ' MHz is outside every amateur band.'); return; }
-    var curIdx = radioBandIdx(lastCfg);
-    // The radio's dial is FT8's channel's, or FT4's while the band listens to FT4 alone.
-    var mode = listenedChannels(lastCfg).some(function (c) { return c.mode === 'FT8'; }) ? 'FT8' : 'FT4';
-    if (band.i === curIdx) setOperatingBandFreq(khz, mode); else switchToBandWithFreq(band, khz, mode);
+    // The radio's dial is the first channel's: it takes the radio's frequency. On another band the radio's band is
+    // replaced by that channel's mode there, which always asks first.
+    var list = listenedChannels(lastCfg);
+    var first = list[0];
+    if (!first) return;
+    if (first.band === band) {
+      applyChannels(channelsRetune(list, first, khz), { title: 'Change frequency?', ok: 'Change frequency',
+                                                         busy: 'Setting frequency\u2026' });
+    } else {
+      applyChannels(channelsReplaceBand(list, first.band, makeChannel(first.mode, khz)), {
+        always: true, title: 'Change band to ' + band.name + '?', text: khzToMhzLabel(khz) + ' MHz is on ' + band.name + '.',
+        ok: 'Change band', busy: 'Changing band\u2026' });
+    }
   };
   document.getElementById('opRadioRetuneReady').onclick = function () {
     document.getElementById('opRadioRetune').onclick();
@@ -815,15 +842,28 @@ function opRadioInitBar() {
     if (radioBarShown === 'sweep') { location.href = 'swr.html'; return; }  // the way back to a running sweep
     setDrawerOpen(!drawerOpen);
   };
+  // Tune: a carrier until tapped again (tuneTap()). While every channel that transmits is on one band, on the first of
+  // them (tuneChannel()), as a QMX always has; once they span more than one band, Tune opens a pick list of them, Call
+  // CQ's drop-down and its rows (fillChannelMenu()), and tunes the one picked. Tune: On stops it, whichever.
+  DV_PANELS.opTune = {
+    sheet: 'tuneSheet',
+    menu: true,
+    own: true,
+    bar: 'opRadioMoreRow',
+    up: true,
+    fill: function () { fillChannelMenu('tuneRows', 'tuneNote', function (r) { tuneTap(r.chan, false); }); },
+    tap: function () { return false; },
+    apply: function () {},
+  };
   document.getElementById('opTune').onclick = function () {
-    var next = (yn(lastCfg.tune) === 'yes') ? '0' : '1';
-    radioPost('/api/radio/tune', next, 'Tune…')
-      .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
+    if (yn(lastCfg.tune) === 'yes') { tuneTap(null, true); return; }
+    if (cqCallModel(lastCfg).menu) { openDvPanel('opTune'); return; }
+    tuneTap(tuneChannel(lastCfg), false);
   };
   // Stop during our own CQ ends the CQ too (webapp.md, The CQ row) -- otherwise
   // it stays queued and the next CQ just goes out a cycle later, exactly the
   // surprise the operator asked to fix. The CQ's drop is quiet (authPostQuiet,
-  // same reasoning as changeBand()'s own multi-step sequence above) so the
+  // same reasoning as applyChannels()'s own multi-step sequence) so the
   // visible message stays "Stopping CQ… ok." from the cancel itself, and only
   // fires once that cancel actually succeeded. Decided at the tap, from what is
   // on the air (txIsOurCq()).

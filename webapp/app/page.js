@@ -362,7 +362,7 @@ function enableWrites(on) {
   document.getElementById('opRadioUse').disabled = !on;
   document.getElementById('opTune').disabled = !on;
   document.getElementById('rbStop').disabled = !on;
-  ['cqCallFt8', 'cqCallFt4', 'cqParityBtn', 'cqTriesBtn', 'cqCancelBtn',
+  ['cqCallFt8', 'cqCallFt4', 'cqCallBtn', 'cqParityBtn', 'cqTriesBtn', 'cqCancelBtn',
    'triesDown', 'triesUp', 'triesDefault', 'triesEnd'].forEach(function (id) {
     document.getElementById(id).disabled = !on;
   });
@@ -370,7 +370,7 @@ function enableWrites(on) {
     ['set', 'down', 'up'].forEach(function (k) { document.getElementById(FREQ_ROWS[mode][k]).disabled = !on; });
   });
   document.querySelectorAll('#opBandGrid .bandbtn').forEach(function (b) { b.disabled = !on; });
-  document.querySelectorAll('#opListenChips .lsnchip, #opRxBandChips .lsnchip').forEach(function (b) { b.disabled = !on; });
+  renderChannels(lastCfg);  // the drawer's chips and channel controls, built with writesEnabled
   document.getElementById('netForget').disabled = !on;
   document.getElementById('netModeSwitch').disabled = !on;
   document.getElementById('netFactory').disabled = !on;

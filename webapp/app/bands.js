@@ -1,10 +1,8 @@
 // The amateur bands the web app knows, shared by app.html (the dock, Settings) and swr.html.
 // Plain globals, like callinfo.js: there is no module system across these pages.
-// Index order matches the station's band keys (band<N>). ft8 and ft4 mirror the P4's
-// tables (kFt8DefaultKhz and kFt4DefaultKhz in poe_p4/main/porta_host.cpp) byte-for-byte,
-// since CONFIG only ever reports an *override* (bandN=) when one
-// has actually been stored -- an un-set band has no value on the wire at all,
-// and this is the only place that knows what it defaults to.
+// Index order matches the station's band index (kStationBandNames). ft8 and ft4 mirror the station's standard dials
+// (kStationFt8DefaultKhz and kStationFt4DefaultKhz in components/station) byte-for-byte: they are the channels the
+// radio drawer's band and mode chips offer, and band_room counts them.
 var BANDS = [
   {i: 0, name: '160m', n: 160, ft8: 1840,   ft4: 1843},
   {i: 1, name: '80m',  n: 80,  ft8: 3573,   ft4: 3575},
