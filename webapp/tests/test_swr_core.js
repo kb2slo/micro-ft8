@@ -194,5 +194,19 @@ t = S.tuneNote(undefined);
 check(!t.warn && t.label === '' && /25%/.test(t.text), 'not read: the standing advice, no label');
 check(S.tuneNote('').label === '' && S.tuneNote('x').label === '', 'empty or not a number reads as not read');
 
+// An HL2's carrier is its Transmit power, 0.5 W at most: the note warns under that, and a run is labelled with it.
+t = S.hl2PowerNote('5000');
+check(!t.warn && t.label === '0.5 W' && /0\.5 W/.test(t.text), 'an HL2 at 5 W sweeps at 0.5 W, no warning');
+t = S.hl2PowerNote('500');
+check(!t.warn && t.label === '0.5 W', 'at 0.5 W too');
+t = S.hl2PowerNote('100');
+check(t.warn && t.label === '0.1 W' && /Radio & bands/.test(t.text), 'at 0.1 W it warns and says where to set it');
+t = S.hl2PowerNote('2');
+check(t.warn && t.label === '2 mW', 'the bench level warns, labelled in milliwatts');
+t = S.hl2PowerNote('');
+check(!t.warn && t.label === '', 'not read yet: no warning and no label');
+check(S.ranWarning('0.1 W') === 'Run at 0.1 W, under 0.5 W: a good match reads too high. ' &&
+  S.ranWarning('Tune 10%') === 'Run at Tune 10%, below 25%: these readings are biased high. ', 'a finished run says which carrier was low');
+
 if (failed) process.exit(1);
 console.log('All swr_core checks passed');

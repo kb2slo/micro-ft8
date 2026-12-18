@@ -288,6 +288,17 @@ static void test_tx_packet()
     expect(hl2_n2adr_transmit_filter(9000000, 9000050) == 0 && hl2_n2adr_transmit_filter(50314000, 50314050) == 0 &&
                hl2_n2adr_transmit_filter(1000000, 1000050) == 0 && hl2_n2adr_transmit_filter(4500000, 4500050) == 0,
            "between the filters' bands, below them and on 6 m there is none");
+
+    // A sweep's carrier, asked for by frequency: from there up, or down from a filter's top edge.
+    expect(hl2_n2adr_carrier_low_hz(14000000, 32) == 14000000 && hl2_n2adr_carrier_low_hz(14074000, 32) == 14074000,
+           "a carrier inside a band and at its bottom edge sits from the frequency up");
+    expect(hl2_n2adr_carrier_low_hz(14350000, 32) == 14349968 && hl2_n2adr_carrier_low_hz(7300000, 32) == 7299968 &&
+               hl2_n2adr_carrier_low_hz(29700000, 32) == 29699968,
+           "at a filter's top edge it sits just under, so the band's last point is still measured");
+    expect(hl2_n2adr_carrier_low_hz(14350001, 32) == 0 && hl2_n2adr_carrier_low_hz(9000000, 32) == 0 &&
+               hl2_n2adr_carrier_low_hz(50313000, 32) == 0 && hl2_n2adr_carrier_low_hz(1799999, 32) == 0 &&
+               hl2_n2adr_carrier_low_hz(0, 32) == 0 && hl2_n2adr_carrier_low_hz(20, 32) == 0,
+           "and where no filter is built for it, above an edge, between bands, on 6 m, there is no carrier");
     expect(hl2_n2adr_transmit_filter(7299990, 7300040) == 0 && hl2_n2adr_transmit_filter(10099990, 10100040) == 0 &&
                hl2_n2adr_transmit_filter(7299950, 7300000) == 0x04,
            "a signal with either edge outside has none; one that ends on the edge has");

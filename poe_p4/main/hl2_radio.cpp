@@ -54,6 +54,10 @@ static int s_tx_band;                 // under s_lock: the band of the transmiss
 static Hl2Telemetry s_telemetry;      // under s_lock: as the HL2's task last saw it
 static bool s_begun;                  // under s_lock: a transmission was begun and not yet ended by end_tx()
 static bool s_carrier;                // under s_lock: the transmission begun last is a Tune carrier
+static bool s_sweep_tx;               // under s_lock: or an SWR sweep's (a carrier too)
+static uint32_t s_sweep_hz;           // under s_lock: the point the sweep last asked for
+static int s_sweep_dial_hz;           // under s_lock: the dial its carrier goes out on; 0: none can
+static bool s_sweep_keyed;            // under s_lock: its carrier was begun and not yet taken off
 static uint8_t s_tx_filter;           // under s_lock: the low-pass built for the transmission begun last
 static const char* s_refusal;         // under s_lock: why the last begin was refused
 static std::atomic<bool> s_ready{false};
@@ -98,7 +102,7 @@ const char* hud_reason(Hl2TxFault fault)
     return "HL2 fault";
 }
 
-void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read, bool carrier)
+void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read, bool carrier, bool sweep = false)
 {
     // The means over the steady carrier (hl2_tx.h). Under the least forward power the ratio is not read: SWR 0.0.
     const float watts = hl2_power_watts(r.forward_code);
@@ -114,8 +118,8 @@ void log_report(const Hl2TxReport& r, float amplitude, Hl2TxLevelRead level_read
     const double drive_db = amplitude > 0.0f ? 20.0 * log10((double)amplitude) : 0.0;
     snprintf(line, sizeof line,
              "HL2 %s %s, set to %d mW at %.1f dB: keyed %ld ms ahead, %lu packets, %lu tone samples, start %ld ms late, max gap %lu ms, FIFO %u..%u, "
-             "fwd %.0f rev %.0f%s (%.3f W, SWR %.1f), PA %.2f A, %.1f C%s%s%s",
-             carrier ? "tune" : "tx",
+             "fwd %.0f rev %.0f%s (%.3f W, SWR %.2f), PA %.2f A, %.1f C%s%s%s",
+             sweep ? "sweep" : carrier ? "tune" : "tx",
              // A carrier is always ended by its caller: "taken off" is its whole, not a message cut short.
              r.fault != Hl2TxFault::None ? hl2_tx_fault_name(r.fault) : !r.stopped ? "whole" : carrier ? "taken off" : "stopped early",
              s_tx_milliwatts.load(), drive_db, (long)((r.key_to_rf_us + 500) / 1000),
@@ -168,7 +172,7 @@ esp_err_t take_tx_dial(int tx_dial_hz, int rx_dial_hz)
 // on this band, and guarded by everything in the session (docs/architecture/hl2.md, Safety).
 esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_count, float tone_spacing_hz,
                          uint32_t samples_per_symbol, float gaussian_bt, int start_in_ms, int key_to_rf_ms,
-                         int milliwatts, bool carrier)
+                         int milliwatts, bool carrier, bool sweep = false)
 {
     s_refusal = nullptr;
     // Where the signal sits, in whole hertz and rounded outwards (a float cannot hold a 28 MHz frequency to 1 Hz).
@@ -206,6 +210,7 @@ esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_co
     const int band = hl2_tx_band(static_cast<uint32_t>(low_hz));
     request.amplitude = hl2_tx_level_amplitude(&s_levels, band, milliwatts);
     request.milliwatts = milliwatts;
+    request.sweep = sweep;
     const Hl2TxFault fault = hl2_tx_begin(&s_tx, request, s_telemetry, now_us);
     if (fault != Hl2TxFault::None) {
         s_refusal = hud_reason(fault);
@@ -214,6 +219,7 @@ esp_err_t begin_waveform(float base_hz, const uint8_t* symbols, size_t symbol_co
     }
     s_begun = true;
     s_carrier = carrier;
+    s_sweep_tx = sweep;
     s_tx_filter = filter;
     // In line by the time it keys: the first tone less the keyed time ahead of it.
     hl2_transport_tx_filter(filter, start_in_ms - key_to_rf_ms);
@@ -312,19 +318,187 @@ void op_clear_tx_latch(void)
     hl2_tx_clear_latches(&s_tx);
 }
 
+// ---- The SWR sweep's operations (radio_control.h, radio_swr_io_t; docs/architecture/radio.md, The SWR sweep on
+// the main board): all main loop -----------------------------------------------------------------------------------
+//
+// A band is one carrier through the session, as Tune's is, at Tune's level, with the latches not set by it and
+// taken off by the session when no point is begun for 1.5 s (hl2_tx.h, kHl2TxSweepHoldMs). It is moved from point
+// to point under the key, so the T/R relay and the low-pass switch once a band and not once a point. The
+// receivers stay where they are: the low-pass is moved for a carrier off their band and back after it, as for
+// Tune there. The sweep asks for a frequency, asks what the radio is on, keys, and asks for the ratio: the HL2
+// has nothing to ask, so each answer is what the session holds.
+
+constexpr float kSweepToneHz = 1500.0f;
+// The carrier, tone to tone: its one tone and the waveform's width on top (begin_waveform()).
+constexpr int kSweepWideHz = 32;
+// The least Transmit power a sweep runs at: 0.1 W put 0.056 W through the meter on the bench (2026-12-18), just
+// over what a ratio is read from; the bench level below it puts out nothing the meter reads.
+constexpr int kSweepMinMilliwatts = 100;
+
+// The dial a carrier at `hz` goes out on, the carrier placed where a low-pass covers it
+// (hl2_n2adr_carrier_low_hz()). 0: no low-pass is built for there, or the transmit NCO cannot reach it.
+int sweep_dial_hz(uint32_t hz)
+{
+    const uint32_t low = hl2_n2adr_carrier_low_hz(hz, kSweepWideHz);
+    const int dial = static_cast<int>(low) - static_cast<int>(kSweepToneHz);
+    Hl2Register nco{};
+    return low != 0 && dial > 0 && hl2_tx_nco_register(static_cast<uint32_t>(dial), &nco) ? dial : 0;
+}
+
+// The low-pass a carrier on `dial` goes through, as begin_waveform() works it out; 0 for no dial.
+uint8_t sweep_filter(int dial)
+{
+    const uint32_t low = static_cast<uint32_t>(dial) + static_cast<uint32_t>(kSweepToneHz);
+    return dial > 0 ? hl2_n2adr_transmit_filter(low, low + kSweepWideHz) : 0;
+}
+
+// The sweep's carrier is on, begun here and not yet ended by the radio. Under s_lock.
+bool sweep_carrier_on(void)
+{
+    return s_sweep_keyed && s_sweep_tx && s_tx.state != Hl2TxState::Idle && !s_tx.stopping;
+}
+
+esp_err_t sweep_unkey(void)
+{
+    Lock lock;
+    hl2_tx_stop(&s_tx);
+    s_begun = false;
+    s_sweep_keyed = false;
+    return ESP_OK;
+}
+
+esp_err_t sweep_nothing(void)
+{
+    return ESP_OK;
+}
+
+void sweep_clear_replies(void) {}
+
+// The point to read next. Under a carrier it is moved there, by the transmit NCO alone (hl2_radio_registers()
+// gives every packet the dial held here), and the point's reading starts again: the HL2 moves cleanly under a
+// carrier and its power words follow within 0.15 s (bench, 2026-12-18; hl2.md, Transmit). Where the carrier
+// cannot go on as it is, a frequency with no low-pass or another's, it is taken off first, so no relay moves
+// under RF: the sweep's key then begins another.
+esp_err_t sweep_set_frequency(int hz)
+{
+    Lock lock;
+    s_sweep_hz = hz > 0 ? static_cast<uint32_t>(hz) : 0;
+    s_sweep_dial_hz = sweep_dial_hz(s_sweep_hz);
+    if (!sweep_carrier_on()) {
+        return ESP_OK;
+    }
+    if (s_sweep_dial_hz != 0 && sweep_filter(s_sweep_dial_hz) == s_tx_filter) {
+        s_tx_dial_hz.store(static_cast<uint32_t>(s_sweep_dial_hz));
+        hl2_tx_sweep_point(&s_tx, esp_timer_get_time());
+    } else {
+        hl2_tx_stop(&s_tx);
+        s_begun = false;
+        s_sweep_keyed = false;
+    }
+    return ESP_OK;
+}
+
+// What the radio is on: the point asked for, or 0 where no carrier can go out, which the sweep takes as the
+// radio's refusal of that frequency. Unanswered once the sweep's carrier has ended by itself (heat, the
+// inhibit input, the stream): the sweep counts a silent radio and ends. Unanswered too while a carrier taken off
+// is still playing out, so the next is not begun into it.
+bool sweep_frequency_reply(int* hz)
+{
+    Lock lock;
+    if (s_sweep_keyed ? !sweep_carrier_on() : s_tx.state != Hl2TxState::Idle) {
+        return false;
+    }
+    *hz = s_sweep_dial_hz ? static_cast<int>(s_sweep_hz) : 0;
+    return true;
+}
+
+// Asked at every point: the carrier begun at a range's first, and nothing more while it is on.
+esp_err_t sweep_key(void)
+{
+    Lock lock;
+    if (s_sweep_dial_hz == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (sweep_carrier_on()) {
+        return ESP_OK;
+    }
+    const esp_err_t err = take_tx_dial(s_sweep_dial_hz, porta_p4_station_freq_hz());
+    if (err != ESP_OK) {
+        return err;
+    }
+    const int operator_ms = porta_p4_station_tx_min_delay_ms();
+    const int setting = porta_p4_station_hl2_power_mw();
+    const esp_err_t begun =
+        begin_waveform(kSweepToneHz, kHl2TxCarrierSymbols, kGfskTxMaxSymbols, 48000.0f / kHl2TxCarrierSamplesPerSymbol,
+                       kHl2TxCarrierSamplesPerSymbol, kGfskTxBtFt8, tune_start_to_rf_ms(operator_ms, kKeyToRfMs, kHandoverMs),
+                       tx_key_to_rf_ms(operator_ms, kKeyToRfMs), setting < kTuneMaxMilliwatts ? setting : kTuneMaxMilliwatts,
+                       true, true);
+    s_sweep_keyed = begun == ESP_OK;
+    return begun;
+}
+
+// The ratio in hundredths, of the point in hand alone, once the meter has settled on it (hl2_tx_sweep_point_swr()).
+// Unanswered until then, and for a carrier under the forward power a ratio is read from.
+bool sweep_swr_reply(int* hundredths)
+{
+    Lock lock;
+    float watts = 0.0f, swr = 0.0f;
+    if (!sweep_carrier_on() || !hl2_tx_sweep_point_swr(&s_tx, &watts, &swr)) {
+        return false;
+    }
+    *hundredths = static_cast<int>(lroundf(swr * 100.0f));
+    return true;
+}
+
+// The receivers never moved, so there is no dial to put back: the carrier off is all of it.
+esp_err_t sweep_restore(int /*hz*/)
+{
+    return sweep_unkey();
+}
+
+// A set latch refuses every carrier, a sweep's included, and the bench level is under what the filter board's
+// meter reads a ratio from (hl2_tx.h, kHl2TxSwrMinForwardWatts): said before the sweep starts, since once it
+// has, either is only a radio that never answers.
+const char* sweep_refusal(void)
+{
+    Lock lock;
+    if (s_tx.swr_latched || s_tx.forward_latched) {
+        return "the radio's protection is latched: reset it";
+    }
+    if (porta_p4_station_hl2_power_mw() < kSweepMinMilliwatts) {
+        return "Transmit power is too low to read";
+    }
+    return nullptr;
+}
+
+const radio_swr_io_t k_swr_io = {
+    .unkey = sweep_unkey,
+    .mode_digital = sweep_nothing,
+    .set_frequency = sweep_set_frequency,
+    .query_frequency = sweep_nothing,
+    .key = sweep_key,
+    .query_swr = sweep_nothing,
+    .frequency_reply = sweep_frequency_reply,
+    .swr_reply = sweep_swr_reply,
+    .clear_replies = sweep_clear_replies,
+    .restore = sweep_restore,
+    .refusal = sweep_refusal,
+    .holds_key = true,
+};
+
 const radio_control_capabilities_t k_capabilities = {
     .has_wattmeter = true,
     .has_swr = true,
     .can_set_time = false,
     .audio_is_uac = false,
-    .can_md8_tune = false,
+    .can_swr_sweep = true,
     .can_ps0 = false,
     .can_sr = false,
     .key_to_rf_ms = kKeyToRfMs,
     .handover_ms = kHandoverMs,
 };
 
-// No sweep, no CAT state: docs/roadmap/hl2-support.md, Parity.
+// No CAT state: docs/roadmap/hl2-support.md, Parity.
 const radio_control_ops_t k_ops = [] {
     radio_control_ops_t ops = {};
     ops.name = "hl2";
@@ -338,6 +512,7 @@ const radio_control_ops_t k_ops = [] {
     ops.begin_cpfsk_tx = op_begin_cpfsk_tx;
     ops.tx_status = op_tx_status;
     ops.clear_tx_latch = op_clear_tx_latch;
+    ops.swr_io = &k_swr_io;
     return ops;
 }();
 
@@ -397,7 +572,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, uint8_t fil
     if (!s_lock) {
         return false;
     }
-    bool keyed = false, ended = false, carrier = false;
+    bool keyed = false, ended = false, carrier = false, sweep = false;
     Hl2TxReport report{};
     float amplitude = 0.0f;
     Hl2TxLevelRead level_read = Hl2TxLevelRead::NotRead;
@@ -412,6 +587,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, uint8_t fil
             report = s_tx.report;
             amplitude = s_tx.amplitude;
             carrier = s_carrier;
+            sweep = s_sweep_tx;
             level_read = hl2_tx_level_note(&s_levels, s_tx_band, s_tx_milliwatts.load(), amplitude, report);
         }
     }
@@ -419,7 +595,7 @@ bool hl2_radio_packet(int64_t now_us, const Hl2Telemetry& telemetry, uint8_t fil
         s_ready.store(true);
     }
     if (ended) {
-        log_report(report, amplitude, level_read, carrier);
+        log_report(report, amplitude, level_read, carrier, sweep);
     }
     return keyed;
 }
@@ -429,7 +605,7 @@ void hl2_radio_stream(bool up)
     if (!s_lock) {
         return;
     }
-    bool ended = false, carrier = false;
+    bool ended = false, carrier = false, sweep = false;
     Hl2TxReport report{};
     float amplitude = 0.0f;
     {
@@ -442,6 +618,7 @@ void hl2_radio_stream(bool up)
             report = s_tx.report;
             amplitude = s_tx.amplitude;
             carrier = s_carrier;
+            sweep = s_sweep_tx;
         }
         if (up) {
             hl2_tx_levels_init(&s_levels);  // this stream's HL2 may be another unit, or on another supply
@@ -449,6 +626,6 @@ void hl2_radio_stream(bool up)
     }
     if (ended) {
         ESP_LOGW(TAG, "HL2 stream stopped under a transmission");
-        log_report(report, amplitude, Hl2TxLevelRead::NotRead, carrier);
+        log_report(report, amplitude, Hl2TxLevelRead::NotRead, carrier, sweep);
     }
 }

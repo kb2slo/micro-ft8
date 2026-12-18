@@ -148,6 +148,7 @@ var queue = {};          // what a sweep would end, tracked from the same events
 var txOnAir = false;
 var tuneOn = false;
 var tunePct = null;      // the QMX's Tune power (radio_tune_pct), as last read from the station
+var hl2Power = null;     // an HL2's Transmit power (hl2_power_mw), as last read; null for any other radio
 var polling = false;
 var stopAskedAt = 0;     // when Stop was tapped and the host acknowledged it
 var lastSweepRowAt = 0;  // when the host last said anything about this run
@@ -158,13 +159,18 @@ var otherFrom = -1;          // the event its end is looked for from: the stream
 
 // The Tune power note above the bands, and the label a run carries on its plot. The field beside Run
 // shows the radio's Tune % once it has reported it, and sets it (setTunePct()).
+// What the sweep's carrier is, for the note and a run's label: an HL2's Transmit power, or a QMX's Tune %.
+function carrierNote() {
+  return hl2Power !== null ? SwrCore.hl2PowerNote(hl2Power) : SwrCore.tuneNote(tunePct);
+}
+
 function renderTuneNote() {
-  var n = SwrCore.tuneNote(tunePct);
+  var n = carrierNote();
   var el = document.getElementById('tuneNote');
   el.textContent = n.text;
   el.className = n.warn ? 'warn' : '';
   var fix = document.getElementById('tuneFix');
-  fix.hidden = !n.warn;
+  fix.hidden = !n.warn || hl2Power !== null;  // an HL2's power is set in Settings: there is no Tune % to write
   fix.textContent = 'Set it to ' + TUNE_PCT_FOR_SWEEP + '%';
   fix.disabled = document.getElementById('tunePct').disabled;
   var input = document.getElementById('tunePct');
@@ -234,8 +240,9 @@ async function readTunePct() {
     var j = await r.json();
     // While the radio is linked but being read again (after a write), keep the last value rather than
     // hide the field for that second; a radio gone (CAT down) hides it.
+    hl2Power = String(j.radio) === '6' ? String(j.hl2_power_mw || '') : null;
     if (j.radio_tune_pct !== undefined) tunePct = j.radio_tune_pct;
-    else if (j.cat_ready !== '1') tunePct = null;
+    else if (j.cat_ready !== '1' || hl2Power !== null) tunePct = null;
     return j;
   } catch (e) {
     return null;
@@ -396,7 +403,7 @@ function finishRun() {
   if (state.phase === 'done') {
     var secs = Math.round((state.endedAt - state.startedAt) / 1000);
     setStatus('Done in ' + SwrCore.fmtDuration(secs * 1000) + '.');
-    elRanNote.textContent = (state.tuneWarn ? 'Run at ' + state.tuneLabel + ', below ' + SwrCore.MIN_TUNE_PCT + '%: these readings are biased high. ' : '') +
+    elRanNote.textContent = (state.tuneWarn ? SwrCore.ranWarning(state.tuneLabel) : '') +
       'Reading above 6 is drawn on the top edge as a red triangle. The faint dots are your previous run. Receive was interrupted; decodes during the sweep were not made.';
   } else if (state.phase === 'aborted') {
     setStatus(state.reason, true);
@@ -541,7 +548,7 @@ async function runSweep() {
   elRun.disabled = true;
   setStatus('Starting…');
   await readTunePct();  // the radio's Tune power as it is now, which labels the run
-  var tune = SwrCore.tuneNote(tunePct);
+  var tune = carrierNote();
   var result = await startSweep(plan);
   elRun.disabled = false;
   if (!result.ok) {

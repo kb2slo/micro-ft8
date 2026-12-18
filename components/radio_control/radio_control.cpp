@@ -239,12 +239,12 @@ static esp_err_t swr_key_unless_held(void) {
 }
 
 const radio_swr_io_t* radio_control_swr_io(void) {
-    if (!radio_control_get_capabilities()->can_md8_tune) {
+    if (!radio_control_get_capabilities()->can_swr_sweep) {
         return nullptr;
     }
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->swr_io) return nullptr;
-    // The backend's table with our key in place of its own. One backend has a table, so one copy serves.
+    // The backend's table with our key in place of its own. One copy serves: it is made again when another backend's table is asked for.
     static radio_swr_io_t s_io;
     static std::atomic<const radio_swr_io_t*> s_io_of{nullptr};
     if (s_io_of.load() != ops->swr_io) {

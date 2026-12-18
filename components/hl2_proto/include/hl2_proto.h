@@ -142,6 +142,12 @@ bool hl2_tx_lna_register(int gain_db, Hl2Register* out);
 // in a band one may transmit is the operator's to know.
 uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz);
 
+// Where a carrier wide_hz wide, asked for at `hz`, sits so that one low-pass covers it: from `hz` up, or, where
+// that runs over the top of what a filter is built for (a band's upper edge), from wide_hz below `hz` up to it.
+// Its lower edge, or 0 when neither is covered: no carrier goes out there. For an SWR sweep's points, which are
+// asked for by frequency and include both edges of a band.
+uint32_t hl2_n2adr_carrier_low_hz(uint32_t hz, uint32_t wide_hz);
+
 // Whether a transmission occupying low_hz..high_hz may go out with the filter byte `in_line` applied: only when
 // the one low-pass in line is the one built for it. A low-pass for a higher band, which is what receivers on two
 // bands leave in line, passes the lower band's harmonics, so a signal on the lower band is refused. The

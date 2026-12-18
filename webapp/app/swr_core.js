@@ -259,6 +259,29 @@ var SwrCore = (function () {
     return { text: 'The radio\'s Tune setting. The sweep reads best at ' + MIN_TUNE_PCT + '% or more.', warn: false, label: 'Tune ' + shown };
   }
 
+  // An HL2 has no Tune %: the sweep's carrier is Tune's, the station's Transmit power and no more than 0.5 W
+  // (hl2_power_mw; architecture/hl2.md, Transmit, Tune). Under 0.5 W the filter board's meter reads a good match
+  // too high, and a carrier under about 0.05 W is not read at all (bench, 2026-12-18), so the page says so. The
+  // same {text, warn, label} as tuneNote().
+  var HL2_SWEEP_MW = 500;
+  function hl2PowerNote(mwText) {
+    var mw = parseInt(mwText, 10);
+    if (!(mw > 0)) return { text: 'The sweep\'s carrier is 0.5 W, or the radio\'s Transmit power where that is less.', warn: false, label: '' };
+    if (mw < HL2_SWEEP_MW) {
+      return { text: 'Transmit power is under 0.5 W, where a good match reads too high: raise it in Settings, Radio & bands.',
+        warn: true, label: mw < 100 ? mw + ' mW' : (mw / 1000) + ' W' };
+    }
+    return { text: 'The sweep\'s carrier is 0.5 W, whatever Transmit power is set to above that.', warn: false, label: '0.5 W' };
+  }
+
+  // What a finished run says of a carrier its note warned about, from the label the run was given: an HL2's
+  // is in watts, a QMX's a Tune %.
+  function ranWarning(label) {
+    return /W$/.test(String(label || ''))
+      ? 'Run at ' + label + ', under 0.5 W: a good match reads too high. '
+      : 'Run at ' + label + ', below ' + MIN_TUNE_PCT + '%: these readings are biased high. ';
+  }
+
   // A run in progress, kept by the page as it goes so it can rejoin the run after being closed and
   // opened again: the sweep runs on in the main board (docs/architecture/radio.md, The SWR sweep on
   // the main board). startSeq and evSeq are where in the station's event stream the run began and
@@ -299,7 +322,7 @@ var SwrCore = (function () {
     sweepableBands: sweepableBands, defaultBands: defaultBands, planSweep: planSweep, requestBody: requestBody,
     newState: newState, applyEvent: applyEvent, abortLocally: abortLocally, remainingMs: remainingMs, measuredCount: measuredCount,
     summary: summary, plotModel: plotModel, saveable: saveable, fmtDuration: fmtDuration,
-    MIN_TUNE_PCT: MIN_TUNE_PCT, tuneNote: tuneNote,
+    MIN_TUNE_PCT: MIN_TUNE_PCT, tuneNote: tuneNote, hl2PowerNote: hl2PowerNote, ranWarning: ranWarning,
     resumable: resumable, resume: resume, missedSince: missedSince, sweepEnded: sweepEnded
   };
 })();
