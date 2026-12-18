@@ -197,13 +197,23 @@ function tallySlot(tallies, act, period, decodes, paused) {
 
 // Folds one event into `st` (the shape of `band`): an FT8 decode counts toward its slot, an UNDECODED
 // event (d 9) marks one the main board did not decode, and an ACTIVITY event from a later slot closes the
-// one before it (tallySlot()). Activity is FT8's slots: an FT4 decode or UNDECODED (sl 75) counts toward
+// one before it (tallySlot()). With `own` (barChannels()), act, act4 and the tally are those channels' alone, so a
+// second band's activity and decodes do not count as the first's; without it, every event's. Activity is FT8's slots: an FT4 decode or UNDECODED (sl 75) counts toward
 // none. Not decoded is not a failed decode: a slot deaf by overlap, such as one an FT4 transmission fell
 // in, still heard signals, and counted as failed an FT4 QSO cued "Clock?" every slot (2026-11-08); so does
 // a slot whose decode found the decoder still busy (why 2), which the PAUSED and SKIP lines read before
 // did not cover.
-function noteBandEvent(st, e, period) {
+function noteBandEvent(st, e, period, own) {
+  if (e.d === 8) {
+    // Every channel's own record, by its place in the list: a band's column draws its channels' (colBarsModel()).
+    st.byCh = st.byCh || {};
+    st.byCh[e.ch | 0] = noteActivity(st.byCh[e.ch | 0] || { si: 0, bm: 0, lv: [], mk: [] }, e);
+    // act and act4, and the clock cue's tally, are the top bars' channels' alone.
+    if (own && (e.ch | 0) !== (e.md === 1 ? own.ft4 : own.ft8)) return st;
+  }
   if (e.d === 1 && e.si && e.sl !== 75) {
+    // Another band's decodes are not this band's signals decoded.
+    if (own && own.dial && e.fq && Math.abs(e.fq - own.dial) >= 1) return st;
     st.decodes[e.si] = (st.decodes[e.si] || 0) + 1;
   } else if (e.d === 9 && e.si && e.sl !== 75) {
     st.paused[e.si] = true;
@@ -221,9 +231,20 @@ function noteBandEvent(st, e, period) {
   }
   return st;
 }
+// The channels the top bars draw and the clock cue tallies: the first FT8 channel listened to and the first FT4,
+// each by its place in the list (ACTIVITY's ch), and the FT8 one's dial in Hz. Pure.
+function barChannels(cfg) {
+  var list = listenedChannels(cfg), out = { ft8: -1, ft4: -1, dial: 0 };
+  list.forEach(function (c, i) {
+    if (c.mode === 'FT8' && out.ft8 < 0) { out.ft8 = i; out.dial = c.dial_hz; }
+    if (c.mode === 'FT4' && out.ft4 < 0) out.ft4 = i;
+  });
+  return out;
+}
 
-function drawActivity(bars, canvasId) {
-  var c = document.getElementById(canvasId || 'opSlotBarAct');
+// canvas: an element, or the id of one.
+function drawActivity(bars, canvas) {
+  var c = canvas && canvas.getContext ? canvas : document.getElementById(canvas || 'opSlotBarAct');
   var dpr = window.devicePixelRatio || 1;
   var w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -365,6 +386,93 @@ function renderCountdown() {
     var showCur = cursorAt && (bar.armed || (bars.every(function (b) { return !b.armed; }) && i === 0));
     cursor.hidden = !showCur;
     if (showCur) cursor.style.left = cursorAt;
+  });
+  renderColHeads(bars, now, live, onAir, readout, cue);
+}
+
+// A column of decodes per band (webapp.md, A column per band): the bands, in band order, when the screen is two
+// columns wide and two bands are listened to; else null, and the list is one column. Pure.
+var DECODE_COLS_MIN_WIDTH = '52rem';  // two of the page's 26rem columns; app.html's @media says the same
+function decodeCols(cfg, wide) {
+  var groups = channelGroups(cfg);
+  return wide && groups.length === 2 ? groups : null;
+}
+function decodeColsNow() {
+  return decodeCols(lastCfg, window.matchMedia('(min-width: ' + DECODE_COLS_MIN_WIDTH + ')').matches);
+}
+
+// Each column's own slot bars, a bar per channel of its band: `bars` is slotBarsModel()'s, whose timing, parity and
+// mute each channel takes from its mode's. A channel is on air when its mode's bar is and the TX status names its
+// dial (txDial, 0 when it names none: Tune and a sweep key the first transmit channel's bar, as the top row keys the
+// first bar); every other channel is muted meanwhile. Its text is its mode and its count, the readout while it
+// transmits, or the receive cue on the first bar. Pure: webapp/tests/test_band_columns.js runs it.
+function colBarsModel(groups, list, bars, txDial, byCh, now, live, readoutText, cue) {
+  var anyAir = bars.some(function (b) { return b.onAir; });
+  var seen = 0, aired = false;
+  return groups.map(function (g) {
+    return { band: g.band.name, rxOnly: !!g.rxOnly, bars: g.channels.map(function (c) {
+      var bar = bars.filter(function (b) { return b.mode === c.mode; })[0] || { blank: true };
+      var ch = -1;
+      list.forEach(function (l, i) { if (l.mode === c.mode && l.dial_hz === c.dial_hz) ch = i; });
+      var onAir = !!bar.onAir && !aired && (txDial ? txDial === c.dial_hz : !g.rxOnly);
+      if (onAir) aired = true;
+      var muted = !onAir && (anyAir || !!bar.muted);
+      var act = (byCh && byCh[ch]) || { si: 0, bm: 0, lv: [], mk: [] };
+      var n = !bar.blank && act.si === Math.floor(now / bar.period) ? activityCount(act, bar.period) : null;
+      var myCue = seen++ === 0 && !anyAir ? cue : '';
+      var text = bar.blank ? '' : onAir ? c.mode + (readoutText ? ' ' + readoutText : '') : muted ? c.mode + ' RX muted' :
+        myCue ? myCue : c.mode + (!live || n === null ? '' : n <= ACTIVITY_QUIET_MAX ? ' quiet' :
+                                  ' \u2248' + (n >= ACTIVITY_COUNT_CAP ? ACTIVITY_COUNT_CAP + '+' : n));
+      return { ch: ch, mode: c.mode, dial_hz: c.dial_hz, blank: !!bar.blank, frac: bar.frac || 0, parity: bar.parity | 0,
+               onAir: onAir, muted: muted, warn: !!myCue && !onAir && !muted, text: text,
+               strip: bar.blank || onAir || muted || !live ? [] : activityStrip(act, now, bar.period) };
+    }) };
+  });
+}
+
+// Draws the columns' heads into #opColHeads, built again only when the bands or their channels change.
+var colHeadsKey = '';
+function renderColHeads(bars, now, live, onAir, readout, cue) {
+  var el = document.getElementById('opColHeads');
+  var groups = decodeColsNow() || [];
+  document.body.classList.toggle('cols2', groups.length > 0);
+  var key = groups.map(function (g) {
+    return g.band.name + (g.rxOnly ? 'r' : '') + ':' + g.channels.map(function (c) { return c.mode + c.dial_hz; }).join(',');
+  }).join('|');
+  if (key !== colHeadsKey) {
+    colHeadsKey = key;
+    el.hidden = !groups.length;
+    el.innerHTML = groups.map(function (g) {
+      return '<div class=colhead data-band="' + esc(g.band.name) + '"><b>' + esc(g.band.name) + '</b>' +
+        (g.rxOnly ? '<span class=colrx>RX only</span>' : '') +
+        g.channels.map(function () {
+          return '<span class=slotpar></span><div class="slotbar colbar"><div class=slotfill></div>' +
+            '<canvas class=slotact aria-hidden=true></canvas><span class=slottext></span></div>';
+        }).join('') + '</div>';
+    }).join('');
+    document.documentElement.style.setProperty('--colhead-h', groups.length ? el.offsetHeight + 'px' : '0px');
+    renderDecodes(true);  // the list is one column or two with the heads
+  }
+  if (!groups.length) return;
+  var tune = yn(lastCfg.tune) === 'yes' || (txHud && txHud.x === 'TUNE');
+  var txDial = onAir && txHud && !tune ? txHud.dial_hz | 0 : 0;
+  var halted = !!(txHud && txHud.aborted), dead = !!(readout && readout.dead);
+  var model = colBarsModel(groups, listenedChannels(lastCfg), bars, txDial, band.byCh, now, live, readout ? readout.text : '', cue);
+  var heads = el.querySelectorAll('.colhead');
+  model.forEach(function (col, i) {
+    var tags = heads[i].querySelectorAll('.slotpar'), nodes = heads[i].querySelectorAll('.colbar');
+    col.bars.forEach(function (b, k) {
+      var node = nodes[k], fill = node.querySelector('.slotfill'), text = node.querySelector('.slottext');
+      node.classList.toggle('muted', b.muted);
+      fill.style.width = (b.frac * 100).toFixed(1) + '%';
+      fill.className = 'slotfill' + (!b.onAir ? '' : halted ? ' halt' : dead ? ' dead' : ' tx');
+      text.textContent = b.text;
+      text.className = 'slottext' + (b.muted ? ' muted' : b.warn ? ' warn' : '');
+      drawActivity(b.strip, node.querySelector('canvas'));
+      tags[k].textContent = b.blank ? '' : b.parity ? 'O' : 'E';
+      tags[k].className = 'slotpar' + (b.onAir && !halted ? ' tx' : '');
+      tags[k].setAttribute('aria-label', col.band + ' ' + b.mode + ' ' + (b.parity ? 'Odd' : 'Even') + (b.mode === 'FT4' ? ' period' : ' slot'));
+    });
   });
 }
 

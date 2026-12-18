@@ -266,6 +266,28 @@ button:disabled{opacity:.45}
    reads as neither counting (blue) nor sending (red). */
 .slotbar.muted{background:repeating-linear-gradient(135deg,#3a3a4a 0 6px,#26263a 6px 12px)}
 .slotbar.muted .slotfill{width:0!important;transition:none}
+
+/* ---- a column of decodes per band (webapp.md, A column per band): two bands listened to on a screen two of the
+   page's columns wide (DECODE_COLS_MIN_WIDTH, op_clock.js; body.cols2 is set there). The other tabs keep the
+   one-column width, centred. ---- */
+@media (min-width:52rem){
+  body.cols2 .wrap,body.cols2.standalone #appHead,body.cols2 #opDock .dockinner{max-width:56rem}
+  body.cols2 #viewTrack>section:not(#view-operate)>*{max-width:26rem;margin-left:auto;margin-right:auto}
+  body.cols2 #opDecodeRows,body.cols2 #opDecodeOlder,body.cols2 #opColHeads{display:grid;grid-template-columns:1fr 1fr;column-gap:1rem;align-items:start}
+  body.cols2 #opColHeads[hidden]{display:none}
+  /* On Operate the columns' own bars are the slot bars, pinned over the list; the top row is the other tabs'. */
+  body.cols2.on-operate #opTop{display:none}
+  body.cols2.on-operate{--optop-h:0px}
+  body.cols2 #opColHeads{position:sticky;top:var(--dvbar-h,2.45rem);z-index:2;background:Canvas;padding:.3rem 0 .35rem;cursor:pointer}
+  body.cols2 #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2rem))}
+  body.cols2 .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
+  body.cols2 .dcol:first-child{border-left:0}
+}
+.colhead{display:flex;align-items:center;gap:.4rem;padding:0 1rem;min-width:0}
+.colhead b{flex:none;font-family:ui-monospace,monospace;font-size:1rem}
+.colhead .colrx{flex:none;font-size:.7rem;color:GrayText}
+.colhead .slotpar{width:1.3rem;height:1.3rem;font-size:.7rem}
+}
 .slottext.muted{color:#c8c8d4}
 .slottext.warn{color:#fbbf24}
 /* Dark edge so the text reads over the activity bars and the fill alike. */
@@ -911,6 +933,7 @@ function bootDone() {
         <button id=dvRows type=button aria-pressed=false aria-haspopup=dialog>Rows</button>
         <span id=dvHidden></span>
       </div>
+      <div id=opColHeads hidden></div>
       <div id=opDecodeRows></div>
       <!-- Older than the two minutes, from the main board's heard ring, drawn once as the list scrolls to
            #opDecodeMore (docs/architecture/webapp.md, Decode rows and tap to reply). -->

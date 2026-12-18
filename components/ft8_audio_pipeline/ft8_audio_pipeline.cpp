@@ -373,8 +373,9 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         const int64_t monitor_t0 = esp_timer_get_time();
         monitor_process(&mon, block);
         ch->slot_monitor_us += esp_timer_get_time() - monitor_t0;
-        // The slot bar shows every channel, a bar each (docs/architecture/webapp.md, Operate's pinned regions).
-        if (cfg->on_activity && !chan->band_label && !decode_tx_state_get_tx_active() &&
+        // Every channel sends its own, another band's too: the page draws a bar per channel beside a band's
+        // column of decodes (docs/architecture/webapp.md, A column per band).
+        if (cfg->on_activity && !decode_tx_state_get_tx_active() &&
             !decode_tx_state_get_was_txing()) {
             activity_level = ft8_block_activity(
                 mon.wf.mag + (mon.wf.num_blocks - 1) * mon.wf.block_stride,
@@ -454,7 +455,7 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         ESP_LOGD(ch->tag, "Triggering decode at slot %lld blocks=%d wf=%d",
                  (long long)ch->slot_idx, ch->slot_blocks, mon.wf.num_blocks);
         // The slot's last blocks close its activity at the trigger, as its decodes follow.
-        if (cfg->on_activity && !chan->band_label && ft8_activity_batch_take(&ch->activity, &ch->activity_out)) {
+        if (cfg->on_activity && ft8_activity_batch_take(&ch->activity, &ch->activity_out)) {
             send_activity(ch, ch->activity_out);
         }
         // tx_slot_idx outlives was_txing. The slot loop clears that

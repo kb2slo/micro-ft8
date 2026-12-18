@@ -140,7 +140,7 @@ function applyEvent(e) {
     }
     open.sp = sp;
     open.si = si;
-    noteBandEvent(band, e, SLOT_MS); // counts toward the clock cue
+    noteBandEvent(band, e, SLOT_MS, barChannels(lastCfg)); // counts toward the clock cue
     // fq: the dial, in kHz to 0.1, at the middle of this decode's signal; 0
     // when the host does not know it.
     open.decodes.push({ id: e.id, dt: e.dt, hz: e.hz, snr: e.snr, x: e.x,
@@ -183,7 +183,7 @@ function applyEvent(e) {
     noteTxHud(swrTrack, txHud);
     if (txHud.active) PskrLive.noteTx();
   } else if (e.d === 8 || e.d === 9) {
-    noteBandEvent(band, e, SLOT_MS);
+    noteBandEvent(band, e, SLOT_MS, barChannels(lastCfg));
   } else if (e.d === 7) {
     // The radio told the main board its state changed (AI2;): a knob turn, a mode or split change,
     // TX starting or ending. Put it where the poll would, so the bar follows at once; the next
@@ -270,7 +270,33 @@ var OLDER_ROWS_WANTED = 72;
 var OLDER_PAGES_MAX = 40;                   // two minutes of full slots are 32 pages: past them in one load
 
 function decodeViewKey(ctx) {
-  return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks, showWorkedMarks, showHeardMarks, showSent]);
+  var cols = decodeColsNow();
+  return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks, showWorkedMarks, showHeardMarks, showSent,
+                         cols ? cols.map(function (g) { return g.band.name; }) : null]);
+}
+// Puts a run of the history into #opDecodeOlder: all of it (`where` null), or added at its top ('afterbegin') or its
+// end ('beforeend'). With a column per band (decodeColsNow()), each entry goes to its band's column, as the live
+// list's do; the view's key holds the columns, so a change of them draws the history again whole.
+function olderPut(entries, ctx, where) {
+  var el = document.getElementById('opDecodeOlder');
+  if (!el) return;
+  var cols = decodeColsNow();
+  if (!cols) {
+    var html = decodeEntriesHtml(entries, ctx, true);
+    if (where) el.insertAdjacentHTML(where, html); else el.innerHTML = html;
+    return;
+  }
+  var parts = decodeColumns(entries, cols.map(function (g) { return g.band.name; }));
+  if (!where) {
+    el.innerHTML = !entries.length ? '' : parts.map(function (col) {
+      return '<div class=dcol data-band="' + esc(col.band) + '">' + decodeEntriesHtml(col.entries, ctx, true) + '</div>';
+    }).join('');
+    return;
+  }
+  if (!el.children.length) { olderPut(entries, ctx, null); return; }
+  parts.forEach(function (col, i) {
+    if (col.entries.length) el.children[i].insertAdjacentHTML(where, decodeEntriesHtml(col.entries, ctx, true));
+  });
 }
 function olderStarted() {
   return olderSlots.length > 0 || olderSent.length > 0;
@@ -290,10 +316,8 @@ function resetOlderDecodes() {
 function renderOlderDecodes(ctx) {
   ctx = ctx || decodeDrawCtx(Date.now());
   olderViewKey = decodeViewKey(ctx);
-  var el = document.getElementById('opDecodeOlder');
-  if (!el) return;
-  el.innerHTML = olderSlots.length || olderSent.length
-    ? decodeEntriesHtml(decodeListOrder(decodeShownSlots(olderSlots, ctx).slots, sentKept(olderSent, showSent)), ctx, true) : '';
+  olderPut(olderSlots.length || olderSent.length
+    ? decodeListOrder(decodeShownSlots(olderSlots, ctx).slots, sentKept(olderSent, showSent)) : [], ctx, null);
 }
 function renderOlderMore() {
   var more = document.getElementById('opDecodeMore');
@@ -309,8 +333,7 @@ function appendOlder(slots, sents) {
   olderSent = olderSent.concat(sents).sort(function (a, b) { return a.ts - b.ts; });
   var ctx = decodeDrawCtx(Date.now());
   if (olderViewKey !== decodeViewKey(ctx)) { renderOlderDecodes(ctx); return; }
-  var el = document.getElementById('opDecodeOlder');
-  el.insertAdjacentHTML('beforeend', decodeEntriesHtml(decodeListOrder(decodeShownSlots(slots, ctx).slots, sents), ctx, true));
+  olderPut(decodeListOrder(decodeShownSlots(slots, ctx).slots, sents), ctx, 'beforeend');
 }
 // A slot leaving the two minutes, with the sent lines no longer shown beside it, goes to the history's top, once
 // the history has begun: an operator who never scrolled back holds no more than the two minutes.
@@ -331,8 +354,7 @@ function ageIntoOlder(dropped) {
   olderSent = olderSent.concat(sents).sort(function (a, b) { return a.ts - b.ts; });
   var ctx = decodeDrawCtx(Date.now());
   if (olderViewKey !== decodeViewKey(ctx)) { renderOlderDecodes(ctx); return; }
-  document.getElementById('opDecodeOlder').insertAdjacentHTML('afterbegin',
-    decodeEntriesHtml(decodeListOrder(decodeShownSlots(dropped, ctx).slots, sents), ctx, true));
+  olderPut(decodeListOrder(decodeShownSlots(dropped, ctx).slots, sents), ctx, 'afterbegin');
 }
 // The ring's rows older than the live list's oldest slot and not already shown, as the history's slots and sent
 // lines. Pure, for the tests.

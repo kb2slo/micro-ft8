@@ -90,6 +90,33 @@ static void emit_decode(Scenario& s, const UiRxLine& rx)
     if (s.on_decode) s.on_decode(ev, rx.field2);
 }
 
+// A made-up band on a channel the script does not play on: a few stations calling CQ each slot, so a second band
+// has decodes to show. Not kept for a reply: the script's QSOs are on its own channel.
+void scenario_emit_band_filler(Scenario& s, uint32_t dial_hz, uint32_t wall_slot)
+{
+    static const char* calls[] = {"K1ABC FN42", "W7XYZ CN87", "VE3QRP FN03", "JA1NUT PM95", "DL2KQ JO31", "G4FON IO91",
+                                  "N5TXM EM12", "KH6OO BL11", "ZL2IFB RF80", "EA8TL IL18", "PY2XYZ GG66", "VK3ABP QF22"};
+    const unsigned band = dial_hz / 1000000u;
+    const int n = 3 + (int)((wall_slot + band) % 4);
+    for (int k = 0; k < n; ++k) {
+        porta_decode_event_t ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.epoch_secs = s.epoch_secs;
+        ev.decode_id = s.next_decode_id++;
+        snprintf(ev.text, sizeof(ev.text), "CQ %s", calls[(wall_slot * 5u + (unsigned)k * 7u + band) % 12u]);
+        ev.snr = (int8_t)(-18 + (int)((wall_slot + (unsigned)k * 5u) % 24));
+        ev.offset_hz = (uint16_t)(400 + ((wall_slot * 131u + (unsigned)k * 397u) % 2300u));
+        ev.is_cq = true;
+        ev.slot_idx = s.slot_idx;
+        ev.slot_len_ds = 150;
+        ev.dial_hz = dial_hz;
+        char row[1024];
+        if (porta_event_json_decode(row, sizeof(row), s.next_seq, &ev) > 0) {
+            push_raw(s, row);
+        }
+    }
+}
+
 static std::string time_on_for(int period)
 {
     const int secs = period * 15;
@@ -562,11 +589,14 @@ void scenario_emit_sweep(Scenario& s, uint8_t kind, uint8_t range_index, uint32_
     }
 }
 
-void scenario_emit_activity(Scenario& s, int64_t from_ms, int64_t now_ms)
+void scenario_emit_activity(Scenario& s, int64_t from_ms, int64_t now_ms, int channel, int mode)
 {
-    const int64_t slot_ms = 15000, block_ms = 160;
+    // Each channel listened to sends its own (decode.md, Band activity), a different made-up band each.
+    const int64_t slot_ms = mode == 1 ? 7500 : 15000, block_ms = 160;
     porta_activity_event_t a;
     memset(&a, 0, sizeof(a));
+    a.channel = (uint8_t)channel;
+    a.mode = (uint8_t)mode;
     a.block_ms = (uint8_t)block_ms;
     a.lo_hz = 200;
     a.hi_hz = 2900;
@@ -598,13 +628,13 @@ void scenario_emit_activity(Scenario& s, int64_t from_ms, int64_t now_ms)
         // Under the page's CLOCK_CUE_MIN_SIGNALS (8), since the script decodes only a few a slot
         // and more heard than that would read as a clock off.
         const double t = pos * block_ms / 1000.0;
-        const bool on = t >= 0.5 && t <= 13.2;
-        const int stations = (int)(slot % 4) * 2 + 1;
+        const bool on = t >= 0.5 && t <= (mode == 1 ? 5.5 : 13.2);
+        const int stations = (int)((slot + (uint32_t)channel * 3u) % 4) * 2 + 1;
         uint8_t* mask = a.mask[a.n];
         memset(mask, 0, PORTA_ACTIVITY_MASK_BYTES);
         if (on) {
             for (int k = 0; k < stations; ++k) {
-                const int cell = (int)((slot * 37u + (uint32_t)k * 53u) % PORTA_ACTIVITY_CELLS);
+                const int cell = (int)((slot * 37u + (uint32_t)k * 53u + (uint32_t)channel * 29u) % PORTA_ACTIVITY_CELLS);
                 mask[cell / 8] |= (uint8_t)(1u << (cell % 8));
                 if (k % 3 == 0 && cell + 1 < (int)PORTA_ACTIVITY_CELLS) {
                     mask[(cell + 1) / 8] |= (uint8_t)(1u << ((cell + 1) % 8));  // a loud one spreads

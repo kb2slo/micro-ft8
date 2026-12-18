@@ -49,7 +49,7 @@ function sendWhole(list, t0, x, mode) {
 check('a whole transmission is one line, Sent, in its slot', () => {
   const l = plain(sendWhole([], T0, MSG));
   assert.strictEqual(l.length, 1);
-  assert.deepStrictEqual(l[0], { x: MSG, hz: 1234, md: 'FT8', ts: (T0 + 15) * 1000, lenMs: 15000, st: 'sent', reason: '', t0: T0 * 1000 + 500, lapsed: false });
+  assert.deepStrictEqual(l[0], { x: MSG, hz: 1234, fq: 0, md: 'FT8', ts: (T0 + 15) * 1000, lenMs: 15000, st: 'sent', reason: '', t0: T0 * 1000 + 500, lapsed: false });
   const m = plain(sentLineModel(l[0], false));
   assert.deepStrictEqual(m, { label: 'Sent', note: '', time: '14:02:45z' });
 });
