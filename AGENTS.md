@@ -170,6 +170,16 @@ the only place every agent and every person can see them — see "Memory lives i
   check** may run on either a local build or a CI image (a dev build) — the call of whoever runs it.
   The pass records which: the SHA (and whether `-dirty`), or the asset name.
 
+- **Install the least that carries the change.** Asked to install on the station, read `git diff --stat` against
+  what the station runs, and say in chat which of these was chosen and why. A restart stops reception and any QSO
+  in progress, so do not cause one the change does not need.
+  - Only `webapp/app/` changed → `python3 webapp/tools/install_app.py`: the app alone, in seconds, and neither board
+    restarts ([sidekick.md](docs/architecture/sidekick.md), **The bench push**). A release image refuses it, and the
+    next firmware install of either board returns the station to its image's app.
+  - Sidekick code changed → `webapp/tools/install_firmware.py --board sidekick`; main-board code →
+    `--board main`. `--both` is for a change that needs both.
+  - A diff in a board's code that is only comments needs no install of that board.
+
 - **Before patching a vendored library, diff a working reference.** When a bug traces into vendored or managed
   code (e.g. `usb_host_uac`), first compare how a working reference drives it (our
   `poe_p4/main/qmx_transport.cpp` against `SteffenLav/qmx-panadapter`). Patch the library only if those
