@@ -38,6 +38,12 @@ check(all.every((b) => b.hi <= 65535), 'every edge fits the wire\'s 16-bit kHz')
 same(S.defaultBands('40 30 20 17 15 12 10'), [40, 30, 20, 17, 15, 12, 10], 'the ticked bands follow Settings');
 same(S.defaultBands(''), all.map((b) => b.n), 'no Settings filter means every band');
 same(S.defaultBands('40 2'), [40], 'a band that cannot sweep is not offered');
+var boxes = S.bandBoxes('40 30 20', '160 30');
+same(boxes.map((b) => b.n), all.map((b) => b.n), 'a box for every band that can sweep, receive only or not');
+same(boxes.filter((b) => b.rxOnly).map((b) => b.n), [160, 30], 'the receive-only bands are marked');
+same(boxes.filter((b) => b.checked).map((b) => b.n), [40, 20], 'an active band that is receive only is not ticked');
+same(S.bandBoxes('', '').filter((b) => !b.checked || b.rxOnly), [], 'with nothing receive only every band is ticked and none marked');
+same(S.bandBoxes('', '30m, 17').filter((b) => b.rxOnly).map((b) => b.n), [30, 17], 'the list reads with or without the m');
 
 // Plans.
 let plan = S.planSweep([20], false);

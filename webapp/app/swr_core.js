@@ -42,6 +42,17 @@ var SwrCore = (function () {
     return sweepableBands().filter(function (b) { return !parsed.any || parsed.want[b.n]; }).map(function (b) { return b.n; });
   }
 
+  // The band boxes, in band order, from Settings' active bands and the station's receive-only bands
+  // (rx_only_bands, "160 30"): a band made receive only is never keyed, and the station refuses a whole sweep
+  // that reaches into one (porta_host_sweep_start()), so its box is shown unticked and cannot be ticked.
+  function bandBoxes(activeBandsText, rxOnlyText) {
+    var on = {}, rx = parseActiveBands(rxOnlyText).want;
+    defaultBands(activeBandsText).forEach(function (n) { on[n] = true; });
+    return sweepableBands().map(function (b) {
+      return { n: b.n, name: b.name, rxOnly: !!rx[b.n], checked: !!on[b.n] && !rx[b.n] };
+    });
+  }
+
   function rangePoints(lo, hi, step) {
     var pts = [];
     for (var f = lo; f < hi; f += step) pts.push(f);
@@ -319,7 +330,7 @@ var SwrCore = (function () {
   return {
     POINT_MS: POINT_MS, MAX_POINTS: MAX_POINTS, MAX_RANGES: MAX_RANGES, STEP_KHZ: STEP_KHZ,
     SWR_LOW: SWR_LOW, SWR_HIGH: SWR_HIGH, GOOD_SWR: GOOD_SWR,
-    sweepableBands: sweepableBands, defaultBands: defaultBands, planSweep: planSweep, requestBody: requestBody,
+    sweepableBands: sweepableBands, defaultBands: defaultBands, bandBoxes: bandBoxes, planSweep: planSweep, requestBody: requestBody,
     newState: newState, applyEvent: applyEvent, abortLocally: abortLocally, remainingMs: remainingMs, measuredCount: measuredCount,
     summary: summary, plotModel: plotModel, saveable: saveable, fmtDuration: fmtDuration,
     MIN_TUNE_PCT: MIN_TUNE_PCT, tuneNote: tuneNote, hl2PowerNote: hl2PowerNote, ranWarning: ranWarning,

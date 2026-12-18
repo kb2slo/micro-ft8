@@ -39,6 +39,8 @@ h1{font-size:1.1rem;margin:0}
 #bands label,#fineRow label{display:inline-flex;align-items:center;gap:.3rem;padding:.35rem .65rem;border:1px solid GrayText;border-radius:999px;font-size:.85rem;min-height:1.2rem}
 #bands label.on{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 14%, transparent)}
 #bands input,#fineRow input{margin:0}
+#bands label.rxonly{opacity:.55;border-style:dashed}
+#bands label.rxonly span{font-size:.7rem;letter-spacing:.03em}
 #fineRow{margin:.2rem 0 .4rem}
 #tuneRow{display:flex;align-items:center;gap:.4rem;margin:.2rem 0;font-size:.9rem}
 .sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
@@ -276,19 +278,28 @@ function renderEstimate() {
   elBands.querySelectorAll('label').forEach(function (l) { l.classList.toggle('on', l.querySelector('input').checked); });
 }
 
-function buildBandBoxes(activeBandsText) {
-  var on = {};
-  SwrCore.defaultBands(activeBandsText).forEach(function (n) { on[n] = true; });
+// A band the station holds as receive only is shown greyed, reading RX only, and cannot be ticked: the station
+// would refuse the whole sweep over it (SwrCore.bandBoxes()).
+function buildBandBoxes(activeBandsText, rxOnlyText) {
   elBands.innerHTML = '';
-  SwrCore.sweepableBands().forEach(function (b) {
+  SwrCore.bandBoxes(activeBandsText, rxOnlyText).forEach(function (b) {
     var label = document.createElement('label');
     var cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.setAttribute('data-n', b.n);
-    cb.checked = !!on[b.n];
+    cb.checked = b.checked;
     cb.addEventListener('change', renderEstimate);
     label.appendChild(cb);
     label.appendChild(document.createTextNode(' ' + b.name));
+    if (b.rxOnly) {
+      cb.disabled = true;
+      cb.setAttribute('data-rxonly', '1');
+      label.className = 'rxonly';
+      label.title = 'Receive only: set in Settings, Radio & bands';
+      var tag = document.createElement('span');
+      tag.textContent = 'RX only';
+      label.appendChild(tag);
+    }
     elBands.appendChild(label);
   });
   renderEstimate();
@@ -387,7 +398,7 @@ function renderRunState() {
   var running = (!!state && state.phase === 'running') || otherSweep;
   elRun.hidden = running;
   elStop.hidden = !running;
-  elBands.querySelectorAll('input').forEach(function (cb) { cb.disabled = running; });
+  elBands.querySelectorAll('input').forEach(function (cb) { cb.disabled = running || cb.hasAttribute('data-rxonly'); });
   elFine.disabled = running;
   document.getElementById('tunePct').disabled = running;
   document.getElementById('tuneFix').disabled = running;
@@ -597,7 +608,7 @@ setInterval(function () {
 }, 250);
 
 prevRun = loadPrev();
-buildBandBoxes('');
+buildBandBoxes('', '');
 draw();
 renderSummary();
 
@@ -606,7 +617,7 @@ renderSummary();
   try {
     var j = await readTunePct();
     if (!j) throw new Error('no config');
-    buildBandBoxes(j.active_bands || '');
+    buildBandBoxes(j.active_bands || '', j.rx_only_bands || '');
     tuneOn = j.tune === '1' || j.tune === 'yes';
     // A run this page started and was closed during: rejoin it where the page left off, and catch up
     // on what the station still holds. Ended while away: its end is read back, or it is ended here.
