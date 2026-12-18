@@ -127,7 +127,12 @@ run(async (st) => {
   check('the other browser\'s bar names 20 m FT8 while the QSO is sent', await until(async () =>
     (await B.textContent('#rbMain')) === '20m \u00b7 FT8 14.074 MHz', 5000), await B.textContent('#rbMain'));
 
-  // 40 m turned off: asks, naming the CQ there and nothing on 20 m, and ends only it.
+  // 40 m turned off: asks, naming the CQ there and nothing on 20 m, and ends only it. The CQ's last transmission
+  // may still be on the air on 40 m when the QSO is queued, and the sheet would then say it stops that too.
+  check('nothing is on the air on 40 m', await until(() => A.evaluate(() => {
+    const air = onAirChannel();
+    return !air || air.dial_hz !== 7074000;
+  }), 20000));
   await A.evaluate(() => setDrawerOpen(true));
   await A.click(await bandBtn(A, 40));
   check('turning 40 m off asks first', await until(() => A.isVisible('#askSheet'), 3000)
