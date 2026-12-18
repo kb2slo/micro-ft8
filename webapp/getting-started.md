@@ -16,6 +16,9 @@ pages: 1
   open is written in full and linked. ![caption](qr:<text>) prints <text> as a QR code. Each `##`
   is a section; `## 3. Pair your phone` gets a step badge and is never split across print columns.
 
+  A Hermes-Lite 2 has a sheet of its own, getting-started-hl2.md, under these rules. What the two share
+  is kept word for word, so an edit to one is made in the other.
+
   A boxed unit ships as sidekick/README.md (handing a unit on) leaves it: app installed, no WiFi
   saved, station reset.
 -->
@@ -24,7 +27,7 @@ pages: 1
 
 ![Open the app](qr:http://micro-ft8.local/app.html)
 
-micro-FT8 is a headless FT8 station for your QMX. The *main board* (M5Stack Unit PoE-P4) decodes, transmits, sequences each QSO and keeps the log. The *sidekick* (AtomS3 Lite, the small cube on the short cable) runs its own WiFi network and serves the app to your phone's browser, so there is nothing to install. The queue and the sequencer are on the station, so a locked phone does not drop a QSO. Building your own? Flash both boards first: [Downloads](https://micro-ft8.kalikstein.com/downloads).
+micro-FT8 is a headless FT8 station for your QMX. (Have a Hermes-Lite 2? Use [its sheet](https://micro-ft8.kalikstein.com/getting-started-hl2).) The *main board* (M5Stack Unit PoE-P4) decodes, transmits, sequences each QSO and keeps the log. The *sidekick* (AtomS3 Lite, the small cube on the short cable) runs its own WiFi network and serves the app to your phone's browser, so there is nothing to install. The queue and the sequencer are on the station, so a locked phone does not drop a QSO. Building your own? Flash both boards first: [Downloads](https://micro-ft8.kalikstein.com/downloads).
 
 ## 1. Connect it
 

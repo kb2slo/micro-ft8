@@ -97,6 +97,7 @@ webapp/dist/
 # The getting-started page, generated from webapp/getting-started.md by
 # webapp/tools/getting_started.mjs (its printed PDF goes to webapp/dist/, above).
 webapp/getting-started.html
+webapp/getting-started-hl2.html
 
 # tools/qmx_tx_probe: the tone printer its README builds
 tools/qmx_tx_probe/ftx_tones
