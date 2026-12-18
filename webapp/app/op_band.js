@@ -959,7 +959,10 @@ function rxOnlyTap(band, toRxOnly) {
     var stops = off.ids.map(function (id) { return authPostQuiet('/api/queue/cancel', id); });
     if (airHere) stops.push(authPostQuiet('/api/tx/cancel'));
     return Promise.all(stops).then(function () {
-      var w = ConfigUi.putConfigLine('rx_only_bands=' + rxOnlyValue(lastCfg, band.n, toRxOnly), 'Changing bands…', true);
+      // The busy text names what was asked, since a refusal is shown as it with "failed" ("Setting 20m to transmit
+      // failed: …"): it read "Changing bands failed" for a chip that changes no band (bench, 2026-12-18).
+      var w = ConfigUi.putConfigLine('rx_only_bands=' + rxOnlyValue(lastCfg, band.n, toRxOnly),
+                                     'Setting ' + band.name + (toRxOnly ? ' receive only…' : ' to transmit…'), true);
       renderChannels(lastCfg);
       return w;
     });
