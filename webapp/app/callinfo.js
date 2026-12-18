@@ -723,8 +723,18 @@ function placeInGrid(places, bbox, center) {
 // (shortLocation(), sync: skips silently if the fetch hasn't landed yet
 // rather than blocking a row render on it) can share one implementation
 // instead of the ranking logic drifting between two copies.
+// One answer per grid for as long as the page lives: geoData never changes once it is in hand, and Operate asks
+// for every decode row on every redraw, which made the point tests below four fifths of a redraw's time.
+var gridResolved = new Map();
 function resolveGridSync(grid) {
   if (!geoData) return null;
+  var key = String(grid).toUpperCase();
+  if (gridResolved.has(key)) return gridResolved.get(key);
+  var r = resolveGridNow(grid);
+  gridResolved.set(key, r);
+  return r;
+}
+function resolveGridNow(grid) {
   var bbox = gridToBBox(grid), center = gridToLatLon(grid);
   if (!bbox || !center) return null;
   var pts = sampleBBox(bbox);
