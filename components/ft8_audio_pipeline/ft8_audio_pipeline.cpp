@@ -373,8 +373,8 @@ static void channel_block(Ft8Channel* ch, int64_t queued)
         const int64_t monitor_t0 = esp_timer_get_time();
         monitor_process(&mon, block);
         ch->slot_monitor_us += esp_timer_get_time() - monitor_t0;
-        // Every channel sends its own, another band's too: the page draws a bar per channel beside a band's
-        // column of decodes (docs/architecture/webapp.md, A column per band).
+        // Every channel sends its own, another band's too: the page draws a row of bars per band
+        // (docs/architecture/webapp.md, A row of bars per band).
         if (cfg->on_activity && !decode_tx_state_get_tx_active() &&
             !decode_tx_state_get_was_txing()) {
             activity_level = ft8_block_activity(

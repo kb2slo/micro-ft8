@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// A column of decodes per band (docs/architecture/webapp.md, A column per band): op_clock.js's own decodeCols(),
-// colBarsModel(), barChannels() and noteBandEvent(), and op_decodes.js's decodeColumns(). Two bands listened to on a
+// A row of slot bars and a column of decodes per band (docs/architecture/webapp.md, A row of bars per band):
+// op_clock.js's own bandHeads(), decodeCols(), colBarsModel(), barChannels() and noteBandEvent(), and op_decodes.js's decodeColumns(). Two bands listened to on a
 // wide screen make two columns, in band order, and anything else one; each column's bars are its band's channels',
 // each with its own activity by its place in the list, the one on the air named by the TX status's dial and the rest
 // muted; a slot goes to its band's column and what we sent to the band it went out on; and the top bars and the clock
@@ -26,6 +26,11 @@ assert.deepStrictEqual(names(TWO, true), ['40m', '20m'], 'two bands, wide: a col
 assert.strictEqual(names(TWO, false), null, 'a narrow screen: one column');
 assert.strictEqual(names({ channels: 'FT8@14074 FT4@14080' }, true), null, 'one band: one column, however wide');
 assert.strictEqual(names({ channels: 'FT8@14074 FT8@7074 FT8@21074' }, true), null, 'three bands: one column');
+// A row of bars per band whenever more than one is listened to, whatever the width.
+const heads = (cfg) => { const g = ctx.bandHeads(cfg); return g && plain(g).map((x) => x.band.name); };
+assert.deepStrictEqual(heads(TWO), ['40m', '20m'], 'two bands: a row of bars each');
+assert.deepStrictEqual(heads({ channels: 'FT8@14074 FT8@7074 FT8@21074' }), ['40m', '20m', '15m'], 'three bands: three rows');
+assert.strictEqual(heads({ channels: 'FT8@14074 FT4@14080' }), null, "one band: the top row's bars alone");
 assert.strictEqual(ctx.DECODE_COLS_MIN_WIDTH, '52rem');
 assert(/@media \(min-width:52rem\)\{\s*body\.cols2/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8')),
   "the styles' breakpoint is the script's");

@@ -4,7 +4,7 @@
 // column per band, in band order, each slot under its own band, and each column's own slot bars, a bar per channel
 // with its parity and its count, in place of the top slot row on Operate; the other tabs keep the top row. A CQ called
 // on 40 m turns 40 m's FT8 bar red, mutes every other, and its Sending line is in 40 m's column. The phone shows one
-// column and the top row, as does the wide one with one band. node webapp/tests/test_band_columns.js holds the model.
+// column under the same bars, a row a band, stacked; with one band both show the top row and no rows of bars. node webapp/tests/test_band_columns.js holds the model.
 'use strict';
 const { run, check, until } = require('./harness');
 
@@ -51,8 +51,17 @@ run(async (st) => {
   check('another tab keeps the top slot row', await until(() => shown(W, '#opSlotRow'), 3000));
   await W.evaluate(() => showView('operate'));
 
-  check('the phone: one column and the top row', (await cols(N)).length === 0 && (await shown(N, '#opSlotRow')) && !(await shown(N, '#opColHeads'))
+  check('the phone: one column', (await cols(N)).length === 0
     && (await N.evaluate(() => document.querySelectorAll('#opDecodeRows .drow').length)) > 0);
+  check("the phone: each band's bars, a row a band, in place of the top row",
+    (await heads(N)).map((h) => h.replace(/[!~]/g, '')).join(' | ') === '40m: FT8 FT4 | 20m: FT8 FT4' && !(await shown(N, '#opSlotRow'))
+    && await N.evaluate(() => {
+      const r = [...document.querySelectorAll('#opColHeads .colhead')].map((h) => h.getBoundingClientRect());
+      return r[0].bottom <= r[1].top + 1 && Math.abs(r[0].left - r[1].left) < 1 && r[1].right <= window.innerWidth;
+    }), await heads(N));
+  await N.setViewportSize({ width: 320, height: 640 });
+  check('inside the screen at 320 px', await N.evaluate(() =>
+    [...document.querySelectorAll('#opColHeads .colhead, #opColHeads .colbar')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= 320 && r.width > 40; })));
 
   // A CQ on 40 m's FT8: its bar red, every other muted, the Sending line in 40 m's column.
   await W.click('#cqCallBtn');
@@ -69,6 +78,8 @@ run(async (st) => {
   // One band: one column and the top row again.
   await st.put('channels=FT8@14074 FT4@14080\n');
   await W.evaluate(() => ConfigUi.loadConfig());
+  await N.evaluate(() => ConfigUi.loadConfig());
+  check('one band on the phone: the top row again, no rows of bars', await until(async () => (await shown(N, '#opSlotRow')) && !(await shown(N, '#opColHeads')), 8000));
   check('one band: one column, however wide', await until(async () => (await cols(W)).length === 0 && !(await shown(W, '#opColHeads')), 8000), await cols(W));
   check('and the top slot row is back', await until(() => shown(W, '#opSlotRow'), 3000));
 });

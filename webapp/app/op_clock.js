@@ -397,6 +397,12 @@ function decodeCols(cfg, wide) {
   var groups = channelGroups(cfg);
   return wide && groups.length === 2 ? groups : null;
 }
+// The bands that each get a row of slot bars of their own (colBarsModel()): every band, once more than one is
+// listened to, whatever the screen's width; else null, and the top row's bars are the only ones. Pure.
+function bandHeads(cfg) {
+  var groups = channelGroups(cfg);
+  return groups.length > 1 ? groups : null;
+}
 function decodeColsNow() {
   return decodeCols(lastCfg, window.matchMedia('(min-width: ' + DECODE_COLS_MIN_WIDTH + ')').matches);
 }
@@ -430,13 +436,15 @@ function colBarsModel(groups, list, bars, txDial, byCh, now, live, readoutText, 
   });
 }
 
-// Draws the columns' heads into #opColHeads, built again only when the bands or their channels change.
+// Draws each band's bars into #opColHeads, built again only when the bands, their channels or the columns change:
+// side by side over the columns when the list is two (body.cols2), else stacked, a row per band (body.heads).
 var colHeadsKey = '';
 function renderColHeads(bars, now, live, onAir, readout, cue) {
   var el = document.getElementById('opColHeads');
-  var groups = decodeColsNow() || [];
-  document.body.classList.toggle('cols2', groups.length > 0);
-  var key = groups.map(function (g) {
+  var groups = bandHeads(lastCfg) || [], cols = !!decodeColsNow();
+  document.body.classList.toggle('heads', groups.length > 0);
+  document.body.classList.toggle('cols2', cols);
+  var key = (cols ? 'c|' : 's|') + groups.map(function (g) {
     return g.band.name + (g.rxOnly ? 'r' : '') + ':' + g.channels.map(function (c) { return c.mode + c.dial_hz; }).join(',');
   }).join('|');
   if (key !== colHeadsKey) {
@@ -451,7 +459,7 @@ function renderColHeads(bars, now, live, onAir, readout, cue) {
         }).join('') + '</div>';
     }).join('');
     document.documentElement.style.setProperty('--colhead-h', groups.length ? el.offsetHeight + 'px' : '0px');
-    renderDecodes(true);  // the list is one column or two with the heads
+    renderDecodes(true);  // the list is one column or two, and its slots' headers sit under the heads
   }
   if (!groups.length) return;
   var tune = yn(lastCfg.tune) === 'yes' || (txHud && txHud.x === 'TUNE');

@@ -267,19 +267,20 @@ button:disabled{opacity:.45}
 .slotbar.muted{background:repeating-linear-gradient(135deg,#3a3a4a 0 6px,#26263a 6px 12px)}
 .slotbar.muted .slotfill{width:0!important;transition:none}
 
-/* ---- a column of decodes per band (webapp.md, A column per band): two bands listened to on a screen two of the
-   page's columns wide (DECODE_COLS_MIN_WIDTH, op_clock.js; body.cols2 is set there). The other tabs keep the
-   one-column width, centred. ---- */
+/* ---- more than one band listened to (webapp.md, A row of bars per band; body.heads and body.cols2 are set in
+   op_clock.js): each band has its own row of slot bars, pinned over the list, stacked. On Operate they are the
+   slot bars; the top row is the other tabs'. ---- */
+body.heads #opColHeads{display:grid;grid-template-columns:1fr;row-gap:.3rem;position:sticky;top:var(--dvbar-h,2.45rem);z-index:2;background:Canvas;padding:.3rem 0 .35rem;cursor:pointer}
+body.heads #opColHeads[hidden]{display:none}
+body.heads.on-operate #opTop{display:none}
+body.heads.on-operate{--optop-h:0px}
+body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2rem))}
+/* Two bands on a screen two of the page's columns wide (DECODE_COLS_MIN_WIDTH): a column of decodes per band, its
+   band's bars over it. The other tabs keep the one-column width, centred. */
 @media (min-width:52rem){
   body.cols2 .wrap,body.cols2.standalone #appHead,body.cols2 #opDock .dockinner{max-width:56rem}
   body.cols2 #viewTrack>section:not(#view-operate)>*{max-width:26rem;margin-left:auto;margin-right:auto}
   body.cols2 #opDecodeRows,body.cols2 #opDecodeOlder,body.cols2 #opColHeads{display:grid;grid-template-columns:1fr 1fr;column-gap:1rem;align-items:start}
-  body.cols2 #opColHeads[hidden]{display:none}
-  /* On Operate the columns' own bars are the slot bars, pinned over the list; the top row is the other tabs'. */
-  body.cols2.on-operate #opTop{display:none}
-  body.cols2.on-operate{--optop-h:0px}
-  body.cols2 #opColHeads{position:sticky;top:var(--dvbar-h,2.45rem);z-index:2;background:Canvas;padding:.3rem 0 .35rem;cursor:pointer}
-  body.cols2 #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2rem))}
   body.cols2 .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
   body.cols2 .dcol:first-child{border-left:0}
 }
