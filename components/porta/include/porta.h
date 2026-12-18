@@ -53,7 +53,7 @@ void porta_emit_log(const char* text);
 
 // One decoded message. `dt_s` is the decoder's time offset in seconds.
 // `decode_id` names this decode for a later PORTA_ACT_QUEUE_REPLY -- assigned
-// by the caller (main.cpp's remember_decode_for_reply()), not here, since
+// by the caller (its record's seq in the heard ring: decode_pipeline.cpp), not here, since
 // only the caller has anywhere to resolve it back to a message.
 // slot_idx/slot_len_ds: the UTC slot the audio was recorded in; dial_hz: the
 // radio's dial at the middle of this decode's signal, 0 if unknown (Port A v2).

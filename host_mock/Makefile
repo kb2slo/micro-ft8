@@ -658,6 +658,19 @@ heard_ring_clean:
 	rm -f $(HEARD_RING_OBJ) $(HEARD_RING_TARGET)
 .PHONY: heard_ring_clean
 
+# The decode a reply names, from its heard-ring record. Its whole build is this block.
+HEARD_REPLY_TARGET = host_test_heard_reply
+HEARD_REPLY_OBJ = heard_ring.o heard_reply.o decode_fields.o test_heard_reply.o
+all: $(HEARD_REPLY_TARGET)
+heard_reply.o: ../components/decode_pipeline/heard_reply.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+$(HEARD_REPLY_TARGET): $(HEARD_REPLY_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+clean: heard_reply_clean
+heard_reply_clean:
+	rm -f heard_reply.o test_heard_reply.o $(HEARD_REPLY_TARGET)
+.PHONY: heard_reply_clean
+
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
