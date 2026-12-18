@@ -1,10 +1,12 @@
-// Builds the getting-started page from its one source, webapp/getting-started.md, into
-// webapp/getting-started.html: a page of the site on screen, and the one-page sheet that goes in the
-// box when printed (webapp/tools/getting-started.css). Generated, never committed; pages.yml builds it
-// before deploying. Rules for the source are in its own header comment.
+// Builds each getting-started page from its one source: webapp/getting-started.md (a QMX) into
+// webapp/getting-started.html, and webapp/getting-started-hl2.md (a Hermes-Lite 2) into
+// webapp/getting-started-hl2.html. Each is a page of the site on screen and a one-page sheet when
+// printed (webapp/tools/getting-started.css); the QMX's is the one that goes in the box. Generated,
+// never committed; pages.yml builds them before deploying. Rules for a source are in
+// getting-started.md's header comment.
 //
-//   node webapp/tools/getting_started.mjs                 check, then write the page
-//   node webapp/tools/getting_started.mjs --pdf           also print webapp/dist/getting-started.pdf
+//   node webapp/tools/getting_started.mjs                 check, then write the pages
+//   node webapp/tools/getting_started.mjs --pdf           also print webapp/dist/<name>.pdf for each
 //                                                         through headless Chrome (CHROME=/path to
 //                                                         choose one) and hold it to the source's
 //                                                         `pages:` limit
@@ -24,12 +26,17 @@ import QRCode from 'qrcode';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
-const SOURCE = join(ROOT, 'webapp', 'getting-started.md');
+// One sheet per radio, each named for its source: <name>.md, <name>.html, dist/<name>.pdf.
+const SHEETS = ['getting-started', 'getting-started-hl2'];
 const CSS = join(HERE, 'getting-started.css');
-const PAGE = join(ROOT, 'webapp', 'getting-started.html');
-const PRINT_PAGE = join(ROOT, 'webapp', 'dist', 'getting-started.print.html');
-const PDF = join(ROOT, 'webapp', 'dist', 'getting-started.pdf');
-const LATEST = 'micro-ft8.kalikstein.com/getting-started';
+const sheetPaths = (name) => ({
+  name,
+  source: join(ROOT, 'webapp', `${name}.md`),
+  page: join(ROOT, 'webapp', `${name}.html`),
+  printPage: join(ROOT, 'webapp', 'dist', `${name}.print.html`),
+  pdf: join(ROOT, 'webapp', 'dist', `${name}.pdf`),
+  latest: `micro-ft8.kalikstein.com/${name}`,
+});
 
 // The printed sheet is set in IBM Plex (OFL; @fontsource packages pinned in package.json), embedded in
 // the copy Chrome prints, so the PDF breaks across columns and pages the same on a Mac and on CI's
@@ -183,12 +190,12 @@ function renderBody(tokens) {
 
 // `<short sha>[-dirty] <UTC date>`, the same shape as the web app's build id, so a printed sheet says
 // which revision it is. Dirty means the source, this script or its stylesheet has uncommitted changes.
-function buildStamp() {
+function buildStamp(source) {
   const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
   let id = 'nogit';
   try {
     id = git('rev-parse', '--short', 'HEAD');
-    if (git('status', '--porcelain', '--', ...[SOURCE, CSS, fileURLToPath(import.meta.url)].map((p) => relative(ROOT, p)))) {
+    if (git('status', '--porcelain', '--', ...[source, CSS, fileURLToPath(import.meta.url)].map((p) => relative(ROOT, p)))) {
       id += '-dirty';
     }
   } catch {
@@ -200,16 +207,16 @@ function buildStamp() {
 // The page is shaped like the site's other pages (downloads.html): no head or body tags, an eyebrow
 // back to the landing page, a footer. The print stylesheet keeps the eyebrow and drops the footer, and
 // the eyebrow's link is absolute because the PDF keeps it: a bare "/" there would point at the disk.
-function page(meta, body, stamp, extraCss = '') {
+function page(sheet, meta, body, stamp, extraCss = '') {
   const cssString = (s) => `"${s.replace(/["\\]/g, '\\$&')}"`;
-  const footer = `Latest: ${LATEST} · ${stamp}`;
+  const footer = `Latest: ${sheet.latest} · ${stamp}`;
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(meta.title || 'Getting started — micro-FT8')}</title>
 <meta name="description" content="${escapeHtml(meta.description || '')}">
-<!-- Generated from webapp/getting-started.md by webapp/tools/getting_started.mjs (${escapeHtml(stamp)}).
+<!-- Generated from webapp/${sheet.name}.md by webapp/tools/getting_started.mjs (${escapeHtml(stamp)}).
      Edit the Markdown, not this file. -->
 <style>
 ${extraCss}${readFileSync(CSS, 'utf8')}
@@ -298,40 +305,43 @@ async function main() {
   if (args.includes('--pdf') && !chrome) {
     throw new Error('No Chrome or Chromium found. Install one, or set CHROME=/path/to/chrome.');
   }
-  const wantPdf = Boolean(chrome);
+  const ui = loadUiText();
+  for (const name of SHEETS) await buildSheet(sheetPaths(name), ui, chrome, pdfIfChrome);
+}
 
-  const src = readFileSync(SOURCE, 'utf8');
+async function buildSheet(sheet, ui, chrome, pdfIfChrome) {
+  const src = readFileSync(sheet.source, 'utf8');
   const { meta, body } = frontMatter(src);
   const tokens = marked.lexer(body);
-  const rel = relative(ROOT, SOURCE);
+  const rel = relative(ROOT, sheet.source);
 
-  const missing = missingOnScreenText(tokens, src, loadUiText());
+  const missing = missingOnScreenText(tokens, src, ui);
   if (missing.length) {
     throw new Error(`${rel}: on-screen text not found in ${UI_SOURCES.join(', ')}:\n${missing.join('\n')}\n` +
       'Bold and `code` are checked as what the station shows: copy them from the screen exactly, ' +
-      'or use *italics* (the rules are in its header comment).');
+      'or use *italics* (the rules are in getting-started.md\'s header comment).');
   }
 
-  const stamp = buildStamp();
+  const stamp = buildStamp(sheet.source);
   const html = renderBody(tokens);
-  writeFileSync(PAGE, page(meta, html, stamp));
-  console.log(`${relative(ROOT, PAGE)}: on-screen text checked, ${stamp}`);
-  if (!wantPdf) {
+  writeFileSync(sheet.page, page(sheet, meta, html, stamp));
+  console.log(`${relative(ROOT, sheet.page)}: on-screen text checked, ${stamp}`);
+  if (!chrome) {
     if (pdfIfChrome) console.log('No Chrome or Chromium found, so the page limit was not checked (CHROME=/path to check it).');
     return;
   }
 
-  mkdirSync(dirname(PDF), { recursive: true });
-  writeFileSync(PRINT_PAGE, page(meta, html, stamp, `${sheetFontCss()}\n`));
-  await printPdf(chrome, PRINT_PAGE, PDF);
-  const pages = pdfPages(PDF);
+  mkdirSync(dirname(sheet.pdf), { recursive: true });
+  writeFileSync(sheet.printPage, page(sheet, meta, html, stamp, `${sheetFontCss()}\n`));
+  await printPdf(chrome, sheet.printPage, sheet.pdf);
+  const pages = pdfPages(sheet.pdf);
   const limit = Number(meta.pages || 1);
   const sides = `${pages} page${pages === 1 ? '' : 's'}`;
   if (pages > limit) {
-    throw new Error(`${relative(ROOT, PDF)}: ${sides}, over its limit of ${limit} (\`pages:\` in ${rel}). ` +
+    throw new Error(`${relative(ROOT, sheet.pdf)}: ${sides}, over its limit of ${limit} (\`pages:\` in ${rel}). ` +
       'Trim it, or raise the limit if another side is meant.');
   }
-  console.log(`${relative(ROOT, PDF)}: ${sides} (limit ${limit})`);
+  console.log(`${relative(ROOT, sheet.pdf)}: ${sides} (limit ${limit})`);
 }
 
 main().catch((e) => {

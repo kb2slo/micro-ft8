@@ -3,9 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>micro-FT8 — KB2SLO</title>
-<meta name="description" content="micro-FT8: a 35-gram station for summits and parks that runs FT8 and FT4 at once on a QRP Labs QMX, operated over Wi-Fi from your phone. Nothing to install, no internet connectivity required. Beta.">
-<meta property="og:title" content="micro-FT8: FT8 and FT4 on a QMX, from your phone">
-<meta property="og:description" content="A 35-gram station that goes up the hill with a QRP Labs QMX and runs FT8 and FT4 at once. Your phone is the remote.">
+<meta name="description" content="micro-FT8: a 35-gram station for summits and parks that runs FT8 and FT4 at once on a QRP Labs QMX or a Hermes-Lite 2, operated over Wi-Fi from your phone. Nothing to install, no internet connectivity required. Beta.">
+<meta property="og:title" content="micro-FT8: FT8 and FT4 on a QMX or a Hermes-Lite 2, from your phone">
+<meta property="og:description" content="A 35-gram station that goes up the hill with a QRP Labs QMX or a Hermes-Lite 2 and runs FT8 and FT4 at once. Your phone is the remote.">
 <meta property="og:image" content="https://micro-ft8.kalikstein.com/img/p4-sidekick-scale.jpeg">
 <meta property="og:url" content="https://micro-ft8.kalikstein.com/">
 <meta property="og:type" content="website">
@@ -287,6 +287,7 @@
   }
   .screen strong { color: var(--ink); font-size: 0.98rem; }
   .photo-real img { border-radius: 6px; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; }
+  .photo-real.wide img { aspect-ratio: 4 / 3; }
 
   /* Three steps: a row on a wide screen, a sideways scroll on a phone. */
   .steps {
@@ -370,20 +371,21 @@
 
     <div class="hero">
       <div>
-        <p class="eyebrow">For the QRP Labs QMX · summits, parks, or your couch</p>
+        <p class="eyebrow">For the QRP Labs QMX and the Hermes‑Lite&nbsp;2 · summits, parks, or your couch</p>
         <h1>Leave the radio at the antenna. Work FT8 and FT4 at once from your phone.</h1>
         <p class="lead">
-          micro-FT8 is a <strong>35‑gram station</strong> that rides in the pack with your QMX
-          and does the decoding, calling and logging. Your phone is the remote: nothing to
+          micro-FT8 is a <strong>35‑gram station</strong>, two small boards that ride in the pack
+          beside your QMX or Hermes‑Lite&nbsp;2 and do the decoding, calling and logging. Your phone is the remote: nothing to
           install, no cable to it, no internet connectivity required.
         </p>
         <p class="cta-row">
-          <a class="cta" href="getting-started.html">Get started</a>
+          <a class="cta" href="getting-started.html">Get started with a QMX</a>
+          <a class="cta" href="getting-started-hl2.html">with a Hermes‑Lite&nbsp;2</a>
           <a class="cta ghost" href="#parts">What you need</a>
           <a href="#walkthrough">Watch it work</a>
         </p>
         <p class="fine">
-          Beta. It has completed FT8 and FT4 QSOs on the air with a QMX, and 1.0 is planned
+          Beta. It has completed FT8 and FT4 QSOs on the air with a QMX and with a Hermes‑Lite&nbsp;2, and 1.0 is planned
           for December 2026.
         </p>
       </div>
@@ -512,7 +514,7 @@
           </li>
         </ul>
         <p class="small" style="margin-top:1.4rem">
-          On 15 m and 10 m the two modes sit too far apart for the radio to hear both, so
+          On 15 m and 10 m the two modes sit too far apart for a QMX to hear both, so
           you choose one. While the station transmits in one mode it cannot hear the other.
         </p>
       </div>
@@ -520,6 +522,48 @@
         <img src="img/ui-qsos.jpeg" alt="The QSOs list: contacts on 20 m in FT4 and on 40 m in FT4 and FT8, each with its time, band, mode, frequency, reports, distance and bearing" width="804" height="1748" loading="lazy">
         <figcaption>One day’s log: FT8 and FT4 contacts, side by side.</figcaption>
       </figure>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="hl2">
+  <div class="wrap">
+    <div class="split">
+      <figure class="photo-real wide">
+        <img
+          src="img/hl2-station.jpeg"
+          alt="A Hermes-Lite 2 seen from its connector end, with the PoE-P4 and the AtomS3 Lite beside it: one Ethernet cable runs from the board to the radio, and a USB-C cable powers the board"
+          width="1200"
+          height="900"
+          loading="lazy">
+        <figcaption>A Hermes‑Lite&nbsp;2 and both boards. One Ethernet cable between them.</figcaption>
+      </figure>
+      <div>
+        <p class="kicker">With a Hermes‑Lite 2</p>
+        <h2>Two bands at once, on one Ethernet cable.</h2>
+        <p class="lede">
+          The same two boards run a Hermes‑Lite&nbsp;2 with its N2ADR filter board: no computer,
+          no SDR software, and small enough for a park.
+        </p>
+        <ul class="points">
+          <li>
+            <h3>Four decoders at once</h3>
+            <p>For example FT8 and FT4 on 20&nbsp;m, and FT8 and FT4 on 40&nbsp;m, all four
+              decoded in every slot. Each band has its own slot bars, and on a wide screen
+              its own column of decodes.</p>
+          </li>
+          <li>
+            <h3>Up to 5 W, set in the app</h3>
+            <p>Each band transmits or only listens, as you choose. Power starts at a few
+              milliwatts until you raise it.</p>
+          </li>
+        </ul>
+        <p class="small" style="margin-top:1.4rem">
+          It has completed FT8 and FT4 contacts on the air. The SWR sweep is for a QMX; a
+          Hermes‑Lite&nbsp;2 has none.
+          <a href="getting-started-hl2.html">Getting started with a Hermes‑Lite&nbsp;2</a>.
+        </p>
+      </div>
     </div>
   </div>
 </section>
@@ -628,9 +672,11 @@
         </table>
         <p class="small" style="margin-top:0.9rem">
           Prices from <a href="https://shop.m5stack.com/">shop.m5stack.com</a> (USD, checked
-          2026-09-18). You also need a QRP Labs QMX on firmware 1_04_010, a USB‑C cable to it,
-          and 5 V over USB‑C. Then: <a href="getting-started.html">Getting started</a>, which
-          fits on one printed sheet.
+          2026-09-18). You also need a radio and 5 V over USB‑C. The radio is a QRP Labs QMX
+          on a USB‑C cable (tested on firmware 1_04_010), or a Hermes‑Lite&nbsp;2 with the
+          N2ADR filter board on an Ethernet cable (tested on gateware 74.2). Then: Getting started, one printed sheet for each radio:
+          <a href="getting-started.html">with a QMX</a> or
+          <a href="getting-started-hl2.html">with a Hermes‑Lite&nbsp;2</a>.
         </p>
       </div>
     </div>
@@ -797,8 +843,6 @@
   <div class="wrap trio">
     <div>
       <h3>Coming soon</h3>
-      <p style="margin-bottom:0.8rem"><strong>Hermes-Lite&nbsp;2.</strong> A second radio, over Ethernet. Receiving and
-        decoding already work, as an experiment; transmit is next.</p>
       <p><strong>Deeper decode.</strong> On recorded busy bands it finds about two thirds of
         what WSJT-X’s decoder does: the trade for its size, power and cost
         (<a href="https://github.com/kb2slo/micro-ft8/blob/main/docs/architecture/decode.md">how it is measured</a>).

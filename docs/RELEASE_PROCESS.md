@@ -31,7 +31,7 @@ are for versioned tags and the decode corpora.
 
 Both paths also publish the **getting-started sheet**, the one-page PDF that goes in the box with a unit.
 The `getting-started-sheet` job prints it from `webapp/getting-started.md` on every push, which is also
-what holds it to one page. It rides with the firmware: a merge that changes only the sheet republishes
+what holds it to one page. The job also prints the Hermes-Lite 2's sheet (`webapp/getting-started-hl2.md`) and holds it to one page; that one is a page of the site and is not published with the firmware. It rides with the firmware: a merge that changes only the sheet republishes
 nothing, so the posted PDF can trail the site's Getting started page, which deploys on its own. The sheet
 is set in fonts the build embeds (`webapp/tools/getting_started.mjs`), so CI's copy breaks the same way
 as one printed on a Mac.
