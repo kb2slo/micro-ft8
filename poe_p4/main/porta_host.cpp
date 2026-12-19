@@ -158,11 +158,10 @@ static int32_t station_ft4_minus_ft8_hz(void) {
     return band_ft4_minus_ft8_hz(s_station, s_station.band_sel);
 }
 
-// The radio's receive source places FT8 and FT4 together on this band (rx_source.h): a QMX's I/Q while FT4's
-// channel fits it (qmx_iq_channel.h), an HL2's receiver while the two dials are close enough (hl2_rx_frontend.h).
-// Placing depends on how far apart the dials are, not on where the band is. Together means on one stream: an HL2
-// would place a pair too far apart on a receiver each, and a band's two channels do not take the second receiver
-// that another band could have.
+// The radio's receive source places FT8 and FT4 on this band (rx_source.h): a QMX's I/Q while FT4's channel fits
+// it (qmx_iq_channel.h); an HL2 always, on one receiver while the two dials are close enough and on a receiver
+// each when they are not (hl2_rx_frontend.h). Placing depends on how far apart the dials are, not on where the
+// band is. Whether the receivers a whole list needs are there is the list's placement to say (channels_refusal()).
 static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
     const rx_source_ops_t *source = rx_source_for_radio(radio);
     if (!source) {
@@ -172,7 +171,7 @@ static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
     const RxChannel pair[2] = {{ft8_hz, RxMode::FT8}, {(uint32_t)((int64_t)ft8_hz + ft4_minus_ft8_hz), RxMode::FT4}};
     RxPlacement placement;
     source->place(pair, 2, &placement);
-    return placement.refusal == nullptr && placement.placed[1].stream == placement.placed[0].stream;
+    return placement.refusal == nullptr;
 }
 
 // The radio's band's plan: the radio's dial and the channels heard there (station_channel.h).
@@ -1064,9 +1063,8 @@ static uint16_t radio_band_mask(int radio) {
 
 // Why the station would not take `after`'s channels, beyond their shape (station_channels_refusal()): a band the radio
 // does not have (station_radio_bands_refusal(), the one rule for every radio), more than it
-// decodes at once, a band's FT8 and FT4 that the source does not put on one stream (a band's two channels never
-// take a receiver another band could have), a channel the source cannot place, or the amplifier prime left with
-// more than one band to transmit on. Written into `buf`, or a constant; nullptr when it would.
+// decodes at once, a band's FT8 and FT4 that the source cannot place beside each other (a QMX's window), or a
+// channel the source cannot place, an HL2's receivers run out among them. Written into `buf`, or a constant; nullptr when it would.
 static const char *channels_refusal(const StationSettings &after, char *buf, size_t cap) {
     if (const char *why = station_radio_bands_refusal(after, radio_band_mask(after.radio), buf, cap)) {
         return why;

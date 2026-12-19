@@ -131,11 +131,12 @@ static bool arp_call(uint32_t addr, bool clear)
 // copies to and from them and no DMA touches them (docs/architecture/memory.md).
 static EXT_RAM_BSS_ATTR uint8_t s_rx[HL2_PACKET_LEN + 16];
 static EXT_RAM_BSS_ATTR uint8_t s_tx[HL2_PACKET_LEN];
-// One packet's samples, every receiver's: two frames of N receivers, I and Q, 63 samples a frame for one receiver
-// and 36 for two (hl2_samples_per_frame()).
+// One packet's samples, every receiver's: two frames of N receivers, I and Q, 63 samples a frame for one receiver,
+// 36 for two and 25 for three (hl2_samples_per_frame()).
 constexpr int kMaxReceivers = kHl2RxReceivers;
-constexpr int kPacketValuesMax = 2 * 2 * 2 * 36;
-static_assert(kMaxReceivers == 2 && kPacketValuesMax >= 2 * 2 * 63, "sized for one receiver's packet and two's");
+constexpr int kPacketValuesMax = 2 * 3 * 2 * 25;
+static_assert(kMaxReceivers == 3 && kPacketValuesMax >= 2 * 2 * 2 * 36 && kPacketValuesMax >= 2 * 2 * 63,
+              "sized for one receiver's packet, two's and three's");
 static EXT_RAM_BSS_ATTR int32_t s_iq[kPacketValuesMax];
 static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a keyed packet's samples
 
@@ -148,7 +149,7 @@ static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a ke
 // Half a second of stream, in PSRAM; so is the front end, since internal RAM is the budget (memory.md).
 // With more than one receiver a frame holds each receiver's I and Q in turn, as the packet does, so every
 // receiver's samples stay in step; the reader takes them apart (hl2_audio_read_ft8_samples()).
-constexpr int kFramesPerPacketMax = 2 * 63;  // one receiver's; two receivers send 72 frames a packet
+constexpr int kFramesPerPacketMax = 2 * 63;  // one receiver's; two receivers send 72 frames a packet, three 50
 constexpr size_t kFrameBytesMax = kMaxReceivers * 2 * sizeof(float);
 constexpr size_t kRingBytes = 24000 * kFrameBytesMax;
 static EXT_RAM_BSS_ATTR uint8_t s_ring_storage[kRingBytes + 1];

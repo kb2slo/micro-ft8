@@ -2,8 +2,8 @@
 // The radio drawer with more than one band listened to, as an HL2's may be (docs/architecture/webapp.md, Band and
 // frequency), in two browsers on one simulated station, the first 320 px wide. The same drawer as one band's: a tap on
 // a band with room adds it, asking nothing, and the drawer stays open on a line per band, its name, its chips, its +
-// and its TX chip, on one row at 320 px, with no frequency rows; seen in the other browser. With no room for another
-// band the unlit bands are dimmed and say why. Call CQ's drop-down calls on any channel, and the radio bar, in the
+// and its TX chip, on one row at 320 px, with no frequency rows; seen in the other browser. 10 m's FT4 is added
+// beside its FT8, a receiver each; with no room for another band the unlit bands are dimmed and say why. Call CQ's drop-down calls on any channel, and the radio bar, in the
 // other browser too, names the channel on the air as the station does, a QSO tapped on 20 m then sent ahead of the
 // CQ. A band turned off ends what was queued there and nothing else. Chips per band: a lit chip's channel goes, an unlit one is added. A band's + adds a channel on
 // another frequency beside the others; one the station refuses keeps the box open with the station's reason and a
@@ -85,10 +85,9 @@ run(async (st) => {
   await A.click(line(20) + ' .lsnchip[data-mode=FT4]');
   check("20 m's FT4 chip adds it", await until(async () => (await channels(st)) === 'FT8@14074 FT4@14080 FT8@7074', 5000), await channels(st));
 
-  // No room for a third band: the unlit bands are dimmed and do nothing, and one line says why.
-  check('15 m and 10 m dimmed, and disabled', await until(async () => (await dimmed(A)) === '15m 10m', 3000), await dimmed(A));
-  check('with why under the grid', (await A.textContent('#opBandWhy')) === 'The station has no room for another band: turn a band off to add one.',
-    await A.textContent('#opBandWhy'));
+  // Three channels on two of an HL2's three receivers: there is room for a third band, so nothing is dimmed.
+  await sleep(500);
+  check('room for a third band: 15 m and 10 m are not dimmed', (await dimmed(A)) === '', await dimmed(A));
 
   // Two bands that transmit: Call CQ's drop-down calls on any. A CQ on 40 m, and a QSO on 20 m from a decode. The
   // script's own QSO (host_mock/test_qso.json, on 20 m FT8) is over first, logged and gone from the queue, so the CQ
@@ -145,6 +144,25 @@ run(async (st) => {
   check('the drawer stays open', await drawerOpen(A));
   check('one band again: its chips and frequency rows, nothing dimmed', await until(async () => !(await lines(A)) && (await A.isVisible('#opFreqRow'))
     && !(await dimmed(A)), 3000), [await lines(A), await dimmed(A)]);
+
+  // 10 m beside 20 m, and FT4 beside FT8 on it: 10 m's two dials are 106 kHz apart, so each has a receiver, and
+  // with 20 m's pair on one that is all three. Then no band has room: the unlit ones are dimmed, and one line says why.
+  await A.click(await bandBtn(A, 10));
+  check('a tap on 10 m adds it', await until(async () => (await channels(st)) === 'FT8@14074 FT4@14080 FT8@28074', 5000), await channels(st));
+  check('with its FT4 chip unlit', await until(async () => (await lines(A)) === '20: FT8 14.074*, FT4 14.080* | 10: FT8 28.074*, FT4 28.180', 3000),
+    await lines(A));
+  await A.click(line(10) + ' .lsnchip[data-mode=FT4]');
+  check("10 m's FT4 chip adds it beside FT8", await until(async () => (await channels(st)) === 'FT8@14074 FT4@14080 FT8@28074 FT4@28180', 5000),
+    await channels(st));
+  check('both lit, in the other browser too', await until(async () => (await lines(A)) === '20: FT8 14.074*, FT4 14.080* | 10: FT8 28.074*, FT4 28.180*', 3000)
+    && await until(async () => (await lines(B)) === '20: FT8 14.074*, FT4 14.080* | 10: FT8 28.074*, FT4 28.180*', 5000), [await lines(A), await lines(B)]);
+  check('no room for another band: 40 m and 15 m dimmed, and disabled', await until(async () => (await dimmed(A)) === '40m 15m', 3000), await dimmed(A));
+  check('with why under the grid', (await A.textContent('#opBandWhy')) === 'The station has no room for another band: turn a band off to add one.',
+    await A.textContent('#opBandWhy'));
+  await A.click(await bandBtn(A, 10));
+  if (await A.isVisible('#askSheet')) await A.click('#askOk');
+  check('10 m turned off: 20 m alone again', await until(async () => (await channels(st)) === 'FT8@14074 FT4@14080', 5000)
+    && await until(async () => !(await lines(A)) && !(await dimmed(A)), 3000), [await channels(st), await lines(A), await dimmed(A)]);
 
   // Back to two bands, and a lit chip's channel goes, the band with its last.
   await st.put('channels=FT8@14074 FT4@14080 FT8@7074\n');

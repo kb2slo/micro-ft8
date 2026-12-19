@@ -70,13 +70,16 @@ inline double hl2_iq_channel_center_hz(int32_t dial_offset_hz, int32_t nco_shift
 
 // ---- Placing a plan (rx_placement.h) -----------------------------------------------------------------------------
 
-// How many receivers a plan may use. The gateware has four (HL2_MAX_RECEIVERS); two is what has run on the
-// main board: 667 packets a second against one receiver's 381, none lost (docs/architecture/hl2.md, Receive).
-static constexpr int kHl2RxReceivers = 2;
+// How many receivers a plan may use. The gateware has four (HL2_MAX_RECEIVERS); three is what the main board
+// carries with its front ends on one core: 960 packets a second against one receiver's 381, none lost, where
+// four leave decode no time on core 0 (docs/architecture/hl2.md, Receive; decode.md, The work budget).
+static constexpr int kHl2RxReceivers = 3;
 
-// Places a plan on the HL2's receivers, a receiver per band. The radio's dial is the first channel's. Each channel
-// goes, in the plan's order, onto the first receiver whose channels it fits beside, no two dials on a receiver
-// more than kHl2Ft4BesideMaxHz apart, else onto the next receiver; with none left it is refused. A receiver's NCO
+// Places a plan on the HL2's receivers. The radio's dial is the first channel's. Each channel goes, in the
+// plan's order, onto the first receiver whose channels it fits beside, no two dials on a receiver more than
+// kHl2Ft4BesideMaxHz apart, else onto the next receiver; with none left it is refused. So a band's channels
+// share a receiver where they fit one, and a band's FT8 and FT4 too far apart for one (15 m's, 10 m's) take
+// a receiver each. A receiver's NCO
 // sits on its first channel's dial while every channel on it then fits the window, else midway between its lowest
 // and highest dial, which is hl2_iq_nco_shift_hz()'s rule for a pair. A placement's stream is the receiver. Pure.
 inline void hl2_rx_place(const RxChannel* want, int n, RxPlacement* out)
@@ -106,10 +109,7 @@ inline void hl2_rx_place(const RxChannel* want, int n, RxPlacement* out)
         }
         if (r == receivers) {
             if (receivers == kHl2RxReceivers) {
-                // One receiver is the plan's first band: a channel off it with no receiver left is outside
-                // the window, as it always was; past that the receivers have run out.
-                out->refusal = receivers == 1 ? "outside the HL2's receive window on this band"
-                                              : "more bands than the HL2's receivers in use";
+                out->refusal = "no receiver is free";
                 out->refused = c;
                 return;
             }

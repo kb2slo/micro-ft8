@@ -209,10 +209,22 @@ async function checkChannels() {
   pass = ok((await put('radio=6\nchannels=FT8@7074 FT8@14074 FT4@14080\n')).body.ok === true, 'an HL2 takes two bands') && pass;
   cfg = await get('/api/config');
   pass = ok(cfg.channels === 'FT8@7074 FT8@14074 FT4@14080', 'kept with the radio\'s band first, the others in band order', cfg.channels) && pass;
-  pass = ok(/(^| )10:0( |$)/.test(cfg.band_room) && /(^| )40:1( |$)/.test(cfg.band_room) && /(^| )20:0( |$)/.test(cfg.band_room),
-            'band_room: none for a third band, 40 m FT4 still', cfg.band_room) && pass;
-  pass = ok((await why('channels=FT8@7074 FT8@14074 FT8@28074\n')) === '28.074 MHz: more bands than the HL2\'s receivers in use',
-            'a third band is refused') && pass;
+  pass = ok(/(^| )10:1( |$)/.test(cfg.band_room) && /(^| )40:1( |$)/.test(cfg.band_room) && /(^| )20:0( |$)/.test(cfg.band_room),
+            'band_room: one channel on a third band, on the third receiver, and 40 m FT4 still', cfg.band_room) && pass;
+  // Three receivers: a third band has one, a fourth has none; a band's FT8 and FT4 too far apart for one receiver
+  // (15 m's, 10 m's) take one each, so 20 m and 10 m with both modes fit and 15 m and 10 m with both do not.
+  pass = ok((await why('channels=FT8@7074 FT8@14074 FT8@21074 FT8@28074\n')) === '28.074 MHz: no receiver is free',
+            'a fourth band is refused, by its channel') && pass;
+  pass = ok((await why('channels=FT8@21074 FT4@21140 FT8@28074 FT4@28180\n')) === '28.180 MHz: no receiver is free',
+            '15 m and 10 m with both modes are refused: four receivers') && pass;
+  pass = ok((await put('channels=FT8@14074 FT4@14080 FT8@28074 FT4@28180\n')).body.ok === true,
+            'an HL2 takes 20 m and 10 m with both modes: three receivers') && pass;
+  cfg = await get('/api/config');
+  pass = ok(/(^| )15:0( |$)/.test(cfg.band_room) && /(^| )10:0( |$)/.test(cfg.band_room), 'band_room: then none for another band', cfg.band_room) && pass;
+  pass = ok(/(^| )10:2( |$)/.test(cfg.band_alone) && /(^| )15:2( |$)/.test(cfg.band_alone),
+            'band_alone: an HL2 takes both on 10 m alone, and on 15 m', cfg.band_alone) && pass;
+  pass = ok((await put('channels=FT8@7074 FT8@14074 FT8@28074\n')).body.ok === true, 'and three bands, a channel each') && pass;
+  pass = ok((await put('channels=FT8@7074 FT8@14074 FT4@14080\n')).body.ok === true, 'two bands again') && pass;
   pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT8@14090\n')) !== undefined, 'five channels are refused') && pass;
   pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT4@7048\n')) === '40m already has an FT4 channel; a second is not built yet',
             'a second FT4 on a band is refused') && pass;
