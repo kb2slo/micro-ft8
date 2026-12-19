@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: beta](https://img.shields.io/badge/status-beta-yellow.svg)
 
-**A headless FT8 station for the QRP Labs QMX that keeps working when you put your phone away.**
+**A headless FT8 and FT4 station for the QRP Labs QMX or a Hermes-Lite 2 that keeps working when you put your phone away.**
 
 micro-FT8 is firmware for two small ESP32 boards that sit beside the radio. The main board decodes,
 calls CQ, works the stations that answer and keeps the log. A sidekick runs its own WiFi network and
@@ -19,8 +19,8 @@ want to build, change or contribute to it.
 
 ## Status
 
-**Beta.** It has completed FT8 and FT4 QSOs on the air with a QMX, and tagged releases are published for
-testers. What it does is on [the site](https://micro-ft8.kalikstein.com). It still changes fast: until 1.0,
+**Beta.** It has completed FT8 and FT4 QSOs on the air with a QMX and with a Hermes-Lite 2, and tagged
+releases are published for testers. What it does is on [the site](https://micro-ft8.kalikstein.com). It still changes fast: until 1.0,
 an update may not keep a station's settings or log, and nothing in the code is carried forward from an older
 state. What has and has not been checked on hardware is in [docs/TEST_PLAN.md](docs/TEST_PLAN.md).
 
@@ -31,14 +31,14 @@ state. What has and has not been checked on hardware is in [docs/TEST_PLAN.md](d
 | [M5Stack Unit PoE-P4](https://shop.m5stack.com/products/unit-poe-with-esp32-p4) (ESP32-P4) | Main board: USB host to the radio, decode, transmit, sequencing, log |
 | [M5Stack AtomS3 Lite](https://shop.m5stack.com/products/atoms3-lite-esp32s3-dev-kit) (ESP32-S3) | Sidekick: WiFi access point, web server, the app |
 | Grove cable (ships with the PoE-P4) | The link between the two boards |
-| QRP Labs QMX (validated on firmware 1_04_010) | The radio, over one USB-C cable (I/Q and CAT) |
-| Hermes-Lite 2 with the N2ADR filter board (gateware 74.2) | A second radio, over Ethernet on its own cable ([docs/architecture/hl2.md](docs/architecture/hl2.md)) |
+| QRP Labs QMX (validated on firmware 1_04_010) | A radio, over one USB-C cable (I/Q and CAT) |
+| Hermes-Lite 2 with the N2ADR filter board (gateware 74.2) | The other radio, over one Ethernet cable to the main board ([docs/architecture/hl2.md](docs/architecture/hl2.md)) |
 
 ## How it works
 
 The phone is the only screen, the sidekick is a peripheral, and the main board is the station. The
-main board talks to the radio over USB (I/Q in, CAT control and tones out) and runs everything that keys
-the transmitter. The sidekick talks to the main board over a serial link on the Grove cable, and serves the web app and its API to the browser over its own access point or your home WiFi.
+main board talks to the radio, a QMX over USB (I/Q in, CAT control and tones out) or a Hermes-Lite 2 over
+Ethernet (I/Q both ways), and runs everything that keys the transmitter. The sidekick talks to the main board over a serial link on the Grove cable, and serves the web app and its API to the browser over its own access point or your home WiFi.
 The browser reaches the internet for optional extras (QRZ lookups, space weather, POTA/SOTA spots,
 PSKReporter) and the station never needs it.
 
@@ -47,6 +47,7 @@ flowchart LR
     phone["Phone browser<br/>the web app"] -- WiFi --> sk["Sidekick<br/>AtomS3 Lite"]
     sk -- "Grove serial (Port A)" --> p4["Main board<br/>PoE-P4"]
     p4 -- "USB: I/Q + CAT" --> radio["QMX"]
+    p4 -- "Ethernet: I/Q" --> hl2["Hermes-Lite 2"]
 ```
 
 The full picture, and the rules about who may key the transmitter:
@@ -61,6 +62,7 @@ The full picture, and the rules about who may key the transmitter:
 | `components/` | Shared, mostly host-testable logic: sequencing, decode pipeline, logging, radio control, the board-to-board protocol. `ft8_lib` is a submodule |
 | `webapp/` | The browser app (`webapp/app/`) and the public site |
 | `host_mock/`, `tests/` | Host tests that run the firmware's logic without hardware |
+| `test_apps/` | Benchmarks with a host half and a half for a board on USB ([docs/TEST_PLAN.md](docs/TEST_PLAN.md), **Automated**) |
 | `tools/` | `check.sh` and the checks it runs, release and flashing helpers |
 | [`docs/`](docs/README.md) | Architecture, roadmap and its epics, style guide, test plan |
 
@@ -92,12 +94,13 @@ path from setup to a merged pull request. In short:
 - **Bug fixes** can go straight to a pull request.
 - **Features and behaviour changes** start as an issue, so we can agree on what and why before you build.
   [docs/ROADMAP.md](docs/ROADMAP.md) is the plan.
-- **Field reports** are as valuable as code. If you own a PoE-P4, an AtomS3 Lite and a QMX,
+- **Field reports** are as valuable as code. If you own a PoE-P4, an AtomS3 Lite and a QMX or a Hermes-Lite 2,
   the **Pending** checks in [docs/TEST_PLAN.md](docs/TEST_PLAN.md) are written to be run step by step.
 - **AI coding agents are welcome.** [AGENTS.md](AGENTS.md) is the working agreement, and most agents read
   it on their own.
 
-Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). C and C++ follow
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md), and a vulnerability is reported
+privately ([SECURITY.md](SECURITY.md)). C and C++ follow
 [docs/STYLE.md](docs/STYLE.md). How things work, area by area:
 [docs/architecture/](docs/architecture/system.md).
 
