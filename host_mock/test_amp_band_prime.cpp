@@ -186,12 +186,25 @@ int main()
                last_event.abort_reason == AMP_BAND_PRIME_ABORT_CANCELLED && !amp_band_prime_busy(),
            "one cancelled while it waits never keyed, so has nothing to take off");
 
-    // Before a transmission: prime a band set while the radio was away, once.
-    expect(amp_band_prime_needed(1, AMP_BAND_PRIME_NONE, 3), "boot: the first transmission primes");
-    expect(amp_band_prime_needed(1, 5, 3), "a band set while CAT was down: its first transmission primes");
-    expect(!amp_band_prime_needed(1, 3, 3), "a band already primed or tried: no prime");
+    // Before a transmission: prime a band the amplifier is not on, once.
+    expect(amp_band_prime_needed(1, AMP_BAND_PRIME_NONE, 3), "boot or after a sweep: the first transmission primes");
+    expect(amp_band_prime_needed(1, 5, 3), "the last RF on another band: this transmission primes");
+    expect(!amp_band_prime_needed(1, 3, 3), "the last RF on this band: no prime");
     expect(!amp_band_prime_needed(0, AMP_BAND_PRIME_NONE, 3), "priming off: never");
     expect(!amp_band_prime_needed(1, AMP_BAND_PRIME_NONE, -1), "no band selected: never");
+
+    // Ahead of a transmission: only in the slot's quiet end, and over before the next slot.
+    expect(!amp_band_prime_quiet(0, 120), "a slot's start: stations are transmitting");
+    expect(!amp_band_prime_quiet(13140, 120), "the last tone at DT 0 just ended: one at DT +0.5 has not");
+    expect(!amp_band_prime_quiet(AMP_BAND_PRIME_QUIET_FROM_MS - 1, 120), "just before the quiet end");
+    expect(amp_band_prime_quiet(AMP_BAND_PRIME_QUIET_FROM_MS, 120), "the quiet end begins");
+    expect(amp_band_prime_quiet(15000 - 120 - AMP_BAND_PRIME_PULSE_MS - AMP_BAND_PRIME_QUIET_MARGIN_MS, 120),
+           "the last start whose pulse is off before the boundary");
+    expect(!amp_band_prime_quiet(15000 - 120 - AMP_BAND_PRIME_PULSE_MS - AMP_BAND_PRIME_QUIET_MARGIN_MS + 1, 120),
+           "a millisecond later would run into the next slot");
+    expect(!amp_band_prime_quiet(AMP_BAND_PRIME_QUIET_FROM_MS, 800),
+           "a lead too long for the quiet end: never ahead, only before the transmission");
+    expect(amp_band_prime_quiet(AMP_BAND_PRIME_QUIET_FROM_MS, -5), "a negative lead counts as none");
 
     if (fails) {
         fprintf(stderr, "%d amp band-prime test(s) failed\n", fails);

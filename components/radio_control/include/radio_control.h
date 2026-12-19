@@ -207,6 +207,9 @@ int radio_control_tone_lead_ms(void);
 // ESP_ERR_INVALID_STATE with no radio or one that has no carrier (radio_control_has_tune()); any other error is
 // the radio's refusal, and radio_control_tx_status() may say why.
 esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz);
+// The same carrier for the amplifier prime, at the least level a sensing amplifier reads where the radio has a
+// level (an HL2: docs/architecture/radio.md, Prime an RF-sensing amplifier on a band change); a QMX's is its Tune.
+esp_err_t radio_control_set_prime(bool enable, int freq_hz, int tone_hz);
 // Whether the selected radio has that carrier at all: false for none, and for an HL2 on firmware that does not
 // transmit on one.
 bool radio_control_has_tune(void);
@@ -256,6 +259,11 @@ typedef struct {
 bool radio_control_tx_status(radio_tx_status_t* out);
 // The operator's reset of that latch: a CQ, a reply. Nothing for a radio without one.
 void radio_control_clear_tx_latch(void);
+// Whether a transmission, Tune or a prime may be handed over now. False while what the last one moved is not
+// back yet: an HL2 holds a low-pass it moved for 200 ms after the carrier, then puts receive's back and reads
+// it (hl2_filter_seq.h), and one handed over before that never keys ("its low-pass was not in line in time").
+// True for a radio with nothing to put back.
+bool radio_control_tx_settled(void);
 
 // The sweep's radio operations, or NULL when the selected radio cannot sweep
 // (no can_swr_sweep). The pointer stays valid for the life of the program. Its key

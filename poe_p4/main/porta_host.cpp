@@ -214,10 +214,13 @@ static esp_err_t tune_carrier_on(void) {
     return radio_control_set_tune(true, tune_dial_hz(), tune_tone_hz());
 }
 
-// The amplifier prime's pulse, on the dial of the one band the station transmits on (station_tx_band()).
+// The band the prime's pulse under way is for (request_amp_band_prime()).
+static std::atomic<int> s_prime_band{-1};
+
+// The amplifier prime's pulse, on the dial of the band it is for.
 static esp_err_t prime_carrier_on(void) {
-    const int band = station_tx_band(s_station);
-    return radio_control_set_tune(true, band >= 0 ? band_dial_hz(band) : station_freq_hz(), tune_tone_hz());
+    const int band = s_prime_band.load();
+    return radio_control_set_prime(true, band >= 0 ? band_dial_hz(band) : station_freq_hz(), tune_tone_hz());
 }
 
 static esp_err_t tune_carrier_off(void) {
@@ -257,17 +260,31 @@ static void amp_band_prime_event(const amp_band_prime_event_t *event, void * /*u
     ESP_LOGW(TAG, "amplifier band prime aborted: %s", why);
 }
 
-// The band last primed, or tried where the radio cannot prime: a transmission due on another band primes
-// first (porta_p4_amp_prime_before_tx()). AMP_BAND_PRIME_NONE at boot.
+// The band the amplifier was last put on: that of the last RF, a prime, a transmission or Tune, or a prime tried
+// where the radio has no carrier. A transmission due on another band primes first (porta_p4_amp_prime_ahead(),
+// porta_p4_amp_prime_before_tx()). AMP_BAND_PRIME_NONE at boot, and after a sweep, which leaves the amplifier on
+// whichever band its last point sensed.
 static std::atomic<int> s_primed_band{AMP_BAND_PRIME_NONE};
 
-// The prime follows the one band the station transmits on (station_tx_band()): with the prime in force a settings
-// write never leaves more than one (station_amp_prime_refusal()).
-static void request_amp_band_prime() {
+static int band_of_dial(uint32_t dial_hz) {
+    return dial_hz ? station_band_of_khz(dial_hz / 1000.0) : -1;
+}
+
+static const char *band_name(int band) {
+    return band >= 0 && band < kStationBandCount ? kStationBandNames[band] : "?";
+}
+
+// The lead the pulse is keyed with (tx_timing.h): the pulse is that much longer.
+static int amp_prime_lead_ms(void) {
+    const radio_control_capabilities_t *caps = radio_control_get_capabilities();
+    return tune_start_to_rf_ms(porta_p4_station_tx_min_delay_ms(), caps->key_to_rf_ms, caps->handover_ms);
+}
+
+// A pulse on `band`, so an RF-sensing amplifier is on it before the transmission that wants it.
+static void request_amp_band_prime(int band) {
     if (!station_amp_prime_on_band_change(s_station)) {
         return;
     }
-    const int band = station_tx_band(s_station);
     if (band < 0) {
         ESP_LOGI(TAG, "amplifier band prime skipped: every band listened to is receive only");
         return;
@@ -280,14 +297,12 @@ static void request_amp_band_prime() {
         ESP_LOGW(TAG, "amplifier band prime skipped: another radio operation is active");
         return;
     }
-    // How long after the key the radio's RF starts: the pulse is that much longer (tx_timing.h).
-    const radio_control_capabilities_t *caps = radio_control_get_capabilities();
-    const int lead_ms =
-        tune_start_to_rf_ms(porta_p4_station_tx_min_delay_ms(), caps->key_to_rf_ms, caps->handover_ms);
+    const int lead_ms = amp_prime_lead_ms();
+    s_prime_band.store(band);
     switch (amp_band_prime_request_start(radio_control_has_tune() ? &k_amp_prime_io : nullptr, lead_ms,
                                          amp_band_prime_event, nullptr)) {
         case AMP_BAND_PRIME_START_OK:
-            ESP_LOGI(TAG, "amplifier band prime queued");
+            ESP_LOGI(TAG, "amplifier band prime queued on %s", band_name(band));
             s_primed_band.store(band);
             break;
         case AMP_BAND_PRIME_START_BUSY:
@@ -300,16 +315,38 @@ static void request_amp_band_prime() {
     }
 }
 
-bool porta_p4_amp_prime_before_tx(void) {
-    const int idx = station_tx_band(s_station);
-    if (idx < 0 ||
-        !amp_band_prime_needed(station_amp_prime_on_band_change(s_station), s_primed_band.load(), idx)) {
+// A band never keyed on (receive only) is never primed either: its transmission is refused at tx_start().
+static bool amp_prime_wanted(int band) {
+    return band >= 0 && !station_rx_only_band(s_station, band) &&
+           amp_band_prime_needed(station_amp_prime_on_band_change(s_station), s_primed_band.load(), band);
+}
+
+void porta_p4_amp_prime_ahead(uint32_t dial_hz, int slot_ms) {
+    const int band = band_of_dial(dial_hz);
+    // Tune or a sweep keys the radio itself; asked each tick, the prime waits them out rather than log a refusal.
+    if (s_tune || swr_sweep_busy() || !amp_prime_wanted(band) ||
+        !amp_band_prime_quiet(slot_ms, amp_prime_lead_ms())) {
+        return;
+    }
+    ESP_LOGI(TAG, "amplifier band prime ahead of the next TX on %s, in the slot's quiet end", band_name(band));
+    request_amp_band_prime(band);
+}
+
+bool porta_p4_amp_prime_before_tx(uint32_t dial_hz) {
+    const int band = band_of_dial(dial_hz);
+    if (!amp_prime_wanted(band)) {
         return false;
     }
-    ESP_LOGI(TAG, "amplifier band prime before the first TX on %s (band set while the radio was away)",
-             (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "?");
-    request_amp_band_prime();
+    ESP_LOGI(TAG, "amplifier band prime before the TX on %s: it comes late in its slot", band_name(band));
+    request_amp_band_prime(band);
     return amp_band_prime_busy();
+}
+
+void porta_p4_amp_rf_on(uint32_t dial_hz) {
+    const int band = band_of_dial(dial_hz);
+    if (band >= 0) {
+        s_primed_band.store(band);
+    }
 }
 
 int porta_p4_amp_primed_band(void) {
@@ -976,6 +1013,7 @@ const char *porta_host_sweep_start(const porta_sweep_range_t *ranges, size_t cou
     }
     switch (swr_sweep_request_start(plan, count, (uint32_t)restore_hz, io, sweep_event_to_porta, nullptr)) {
         case SWR_SWEEP_START_OK:
+            s_primed_band.store(AMP_BAND_PRIME_NONE);  // the amplifier is on whichever band the last point sensed
             return nullptr;
         case SWR_SWEEP_START_BAD_RANGE:
             return "bad range";
@@ -1064,7 +1102,7 @@ static const char *channels_refusal(const StationSettings &after, char *buf, siz
             return buf;
         }
     }
-    return station_amp_prime_refusal(after);
+    return nullptr;
 }
 
 static bool channels_accepted(const StationSettings &after, void * /*ctx*/) {
@@ -1320,27 +1358,23 @@ const char *porta_host_config_set(const char *key, const char *value) {
     }
 
     // The channels listened to (station.h, station_channels_text()): a list accepted whole or refused whole, and on a
-    // refusal nothing is changed. The amplifier prime follows one band, so a write that would leave it more than one
-    // to transmit on is refused too, whichever key it is.
+    // refusal nothing is changed.
     static char s_why[112];
     const bool channels_key = strcmp(key, "channels") == 0;
     const bool rx_only_key = strcmp(key, "rx_only_bands") == 0;
     const std::string line = std::string(key) + "=" + value + "\n";
     bool moves_radio = false;
     StationSettings after_channels = s_station;
-    if (channels_key || rx_only_key || strcmp(key, "amp") == 0 || strcmp(key, "amp_prime_on_band_change") == 0) {
-        if (channels_key) {
-            if (const char *why = station_channels_refusal(value, s_why, sizeof s_why)) {
-                return why;
-            }
+    if (channels_key) {
+        if (const char *why = station_channels_refusal(value, s_why, sizeof s_why)) {
+            return why;
         }
         StationSettings after = s_station;
         station_parse(line, &after);
-        if (const char *why = channels_key ? channels_refusal(after, s_why, sizeof s_why)
-                                           : station_amp_prime_refusal(after)) {
+        if (const char *why = channels_refusal(after, s_why, sizeof s_why)) {
             return why;
         }
-        moves_radio = channels_key && radio_plan_moves(after);
+        moves_radio = radio_plan_moves(after);
         after_channels = after;
     }
 
@@ -1433,9 +1467,12 @@ const char *porta_host_config_set(const char *key, const char *value) {
         }
     }
 
-    // The amplifier is primed on the one band the station transmits on when that band changes (station_tx_band()).
-    if ((channels_key || rx_only_key) && station_tx_band(s_station) != tx_band_was) {
-        request_amp_band_prime();
+    // With one band to transmit on, the amplifier is primed on it as soon as it changes, not at its first
+    // transmission. With more, each transmission's own band is primed ahead of it (porta_p4_amp_prime_ahead()).
+    const int tx_band = station_tx_band(s_station);
+    if ((channels_key || rx_only_key) && station_tx_band_count(s_station) == 1 && tx_band != tx_band_was &&
+        amp_prime_wanted(tx_band)) {
+        request_amp_band_prime(tx_band);
     }
 
     // The console is not the place for the QRZ key either (station_key_secret()).
@@ -1536,6 +1573,9 @@ const char *porta_host_tune(bool on, uint32_t dial_hz) {
                 (void)tune_carrier_off();
             }
             return why;
+        }
+        if (on) {
+            porta_p4_amp_rf_on((uint32_t)tune_dial_hz());  // the amplifier senses Tune's band
         }
         ESP_LOGI(TAG, "tune: %s", s_tune ? "TX" : "RX");
     } else {

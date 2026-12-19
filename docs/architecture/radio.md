@@ -13,7 +13,7 @@ The core (slot loop, TX scheduler, HUD) talks to the radio only through `compone
 ## Rules
 
 * **No `if (QMX)` in the core** — not in `poe_p4/main` or the dispatcher in `radio_control.cpp`. Radio-specific behaviour is an operation or a capability.
-* **Tune is one operation, every radio's that has a carrier** (`radio_control_set_tune()`; `radio_control_has_tune()` says whether the chosen radio's table has it). Operate's Tune and the amplifier prime's pulse (**Prime an RF-sensing amplifier on a band change**) both go through it and through nothing else (`tune_carrier_on()`, `prime_carrier_on()`, `porta_host.cpp`), so neither knows which radio it keys. **Operate's Tune is a channel's** (`porta_host_tune()`, the dial Port A's `TUNE` action carries; maintainer, 2026-12-17): one the station listens to, else refused, "not a channel the station listens to", on a band that is not receive only; with no dial (`TUNE` with 0), the first channel of the list on a band that may key. **Tune is refused before anything is touched** while Tune is on another channel, "Tune is on: stop it first" (on the channel it is on it answers ok and does nothing), and while a transmission is on, from the scheduler handing it to the radio, keyed silence ahead of its RF included, to its end (`decode_tx_state_get_tx_active()`), "a transmission is on": on an HL2, taking Tune's dial would move the transmit NCO under the transmission (`take_tx_dial()`, `hl2_radio.cpp`), and Tune's carrier off would end it. A `channels` write that ends Tune's channel takes Tune off; one that would move the radio's dial with Tune on a channel it keeps is refused, "Tune is on" ([autoseq.md](autoseq.md), **The station's channels**). On an HL2, which keys on any band it listens to, the carrier goes out on that channel's dial; on a QMX, whose channels all lie in one window of its dial, on the radio's own (`tune_dial_hz()`). The station names that channel, not the page that pressed Tune: the config's `tune_channel` and the TX HUD's channel ([sidekick.md](sidekick.md), **Port A**), so every page marks the same one ([webapp.md](webapp.md), **Band and frequency**). The prime's pulse is on the dial of the one band the station transmits on (**Prime an RF-sensing amplifier on a band change**). A QMX answers with its SWR Tune mode (**QMX SWR Tune over CAT**), an HL2 with a carrier of its own samples ([hl2.md](hl2.md), **Transmit**, Tune). A carrier that does not start is taken off again and Tune is not left showing as on; the reply gives the radio's own reason when it has one (`radio_tx_status_t.refusal`), else "CAT tune failed". A radio that ends a carrier by itself (`radio_control_tx_status()`, an HL2's latches) ends Tune with its reason on the TX HUD (`porta_p4_tx_hud_tick()`), beside the main board's own stop at SWR over 3.0.
+* **Tune is one operation, every radio's that has a carrier** (`radio_control_set_tune()`; `radio_control_has_tune()` says whether the chosen radio's table has it). Operate's Tune and the amplifier prime's pulse (**Prime an RF-sensing amplifier on a band change**) both go through it and through nothing else (`tune_carrier_on()`, `prime_carrier_on()`, `porta_host.cpp`), so neither knows which radio it keys. **Operate's Tune is a channel's** (`porta_host_tune()`, the dial Port A's `TUNE` action carries; maintainer, 2026-12-17): one the station listens to, else refused, "not a channel the station listens to", on a band that is not receive only; with no dial (`TUNE` with 0), the first channel of the list on a band that may key. **Tune is refused before anything is touched** while Tune is on another channel, "Tune is on: stop it first" (on the channel it is on it answers ok and does nothing), and while a transmission is on, from the scheduler handing it to the radio, keyed silence ahead of its RF included, to its end (`decode_tx_state_get_tx_active()`), "a transmission is on": on an HL2, taking Tune's dial would move the transmit NCO under the transmission (`take_tx_dial()`, `hl2_radio.cpp`), and Tune's carrier off would end it. A `channels` write that ends Tune's channel takes Tune off; one that would move the radio's dial with Tune on a channel it keeps is refused, "Tune is on" ([autoseq.md](autoseq.md), **The station's channels**). On an HL2, which keys on any band it listens to, the carrier goes out on that channel's dial; on a QMX, whose channels all lie in one window of its dial, on the radio's own (`tune_dial_hz()`). The station names that channel, not the page that pressed Tune: the config's `tune_channel` and the TX HUD's channel ([sidekick.md](sidekick.md), **Port A**), so every page marks the same one ([webapp.md](webapp.md), **Band and frequency**). The prime's pulse is on the dial of the band of the transmission it is for (**Prime an RF-sensing amplifier on a band change**). A QMX answers with its SWR Tune mode (**QMX SWR Tune over CAT**), an HL2 with a carrier of its own samples ([hl2.md](hl2.md), **Transmit**, Tune). A carrier that does not start is taken off again and Tune is not left showing as on; the reply gives the radio's own reason when it has one (`radio_tx_status_t.refusal`), else "CAT tune failed". A radio that ends a carrier by itself (`radio_control_tx_status()`, an HL2's latches) ends Tune with its reason on the TX HUD (`porta_p4_tx_hud_tick()`), beside the main board's own stop at SWR over 3.0.
 * **What not every radio has goes through a capability flag.** The SWR sweep runs only where `can_swr_sweep` is set (a QMX, an HL2); a CAT power-off (`PS0;`, `radio_control_power_off()`, sent before a restart the board starts itself) only where `can_ps0` is set.
 * **Adding a radio** means filling in a new operations table and capabilities, — no edit to the slot loop. This is the design's test; no second radio family has been added yet to prove it.
 * **Why a table, not `class Radio`:** the variants are a closed set, and a C struct of function pointers is what the rest of this ESP-IDF tree already uses. [STYLE.md](../STYLE.md) (**Structure**) allows inheritance only for closed sets like this one, and the table is the lighter form of it.
@@ -93,29 +93,72 @@ Station `amp` (Settings › Amplifier, **Amplifier** On or Off, off by default) 
 ## Prime an RF-sensing amplifier on a band change
 
 Station `amp_prime_on_band_change` is Settings > Amplifier > **Prime RF-sensing amp on band change**,
-off by default, and in force only while the amplifier switch is on (**The amplifier switch**). **With it in force the station transmits on one band** (maintainer, 2026-12-17): an RF-sensing amplifier is on the band of the last RF, so a reply on a second band would reach it unprimed. A settings write that would leave more than one band listened to and not receive only (`channels`, `rx_only_bands`, or turning `amp` or the prime on) is refused, "The amp prime follows one band: set the others receive only" (`station_amp_prime_refusal()`, `components/station`, host-tested); the operator sets the other bands receive only, or turns the prime off. That band is `station_tx_band()`. When a `channels` or `rx_only_bands` write changes it, and the radio has followed the write, the P4 puts the radio's Tune carrier on
-(`radio_control_set_tune()`, **How it works**), gives it 500 ms of RF and takes it off, so an RF-sensing amplifier
-has a low-power carrier on the new band before the next transmission, on that band's dial (`prime_carrier_on()`). The carrier is whatever the radio's Tune is:
+off by default, and in force only while the amplifier switch is on (**The amplifier switch**). **An RF-sensing
+amplifier is on the band of the last RF, so the prime follows each transmission's band, and the station may
+transmit on as many bands as it listens to** (maintainer, 2026-12-18, replacing one band to transmit on with the
+prime in force). The P4 keeps the band the amplifier was last put on (`s_primed_band`, `porta_host.cpp`): every
+transmission, Tune and prime sets it to its own band (`porta_p4_amp_rf_on()`), and a sweep, which leaves the
+amplifier on whichever band its last point sensed, sets it to none, so whatever comes next primes. A transmission
+due on a band other than that one is primed first (`amp_band_prime_needed()`, host-tested). The prime puts the
+radio's Tune carrier on (`radio_control_set_tune()`, **How it works**), gives it 500 ms of RF and takes it off, so
+an RF-sensing amplifier has a low-power carrier on the transmission's band before it, on that band's dial
+(`prime_carrier_on()`). It is keyed at one of three moments:
+
+* **Ahead, in the slot's quiet end** (`porta_p4_amp_prime_ahead()`, from `check_slot_boundary()`,
+  `tx_scheduler.cpp`; the window `amp_band_prime_quiet()`, host-tested; maintainer, 2026-12-18). As soon as the
+  armed entry, the head of the queue, is on another band, the prime waits for the end of the 15 s slot: from
+  13.7 s, when every FT8 and FT4 signal of the slot is over (the last ends 13.14 s in at DT 0, so this allows DT
+  +0.5), to the last moment its pulse and lead are off 100 ms before the boundary (14.28 s with an HL2's 120 ms).
+  **Why there:** keyed, an HL2 is deaf on every band, and a carrier mid-slot lands on stations transmitting; at
+  the slot's end neither costs anything, and the transmission goes out on time. A CQ, a queued call and the next
+  QSO after an RR73 are known that early. The longest lead, a Min TX delay of 500 ms, still fits.
+* **Before the transmission, in its own slot** (`porta_p4_amp_prime_before_tx()`, from the TX trigger), for an
+  entry too late for the quiet end: a reply to a station just heard on another band, decided from the slot that
+  ended. The transmission waits out the pulse, then waits for the radio to be settled
+  (`radio_control_tx_settled()`), and starts late in the same slot, its first tones dropped
+  (`tx_skip_tones_whole()`), FT4 as FT8 (maintainer, 2026-12-18). **Settled is the HL2's low-pass back:** a
+  prime on the lower of two bands moves the low-pass, holds it 200 ms after the carrier and puts receive's back
+  ([hl2.md](hl2.md), **Safety**, 12), and a transmission handed over before that never keyed (bench,
+  2026-12-18: "its low-pass was not in line in time", the CQ re-armed for its next slot). Waiting costs about a
+  quarter second more. The trigger also waits for the previous slot's decode, which with four channels lands
+  past the boundary: a CQ called 0.5 s into a slot on 40 m beside 20 m dropped 12 FT8 tones, the first sync
+  array and 5 symbols of the message, and was sent whole after them (bench, 2026-12-18). **What that costs FT4,** scored with jt9 at its deepest (`-d 3`) on ft8_lib's FT4 waveform with
+  the first tones zeroed, in white noise, 100 tries a cell (`tools/decode_bench/score_ft4_late.py`, 2026-12-18;
+  the SNR is jt9's for the same message on time):
+
+  | SNR on time | on time | 6 tones lost | 11 | 16 | 22 | 33 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | -14.6 | 100% | 98% | 95% | 100% | 98% | 97% |
+  | -15.6 | 100% | 96% | 96% | 93% | 96% | 88% |
+  | -16.5 | 98% | 90% | 87% | 91% | 83% | 63% |
+  | -17.5 | 84% | 69% | 62% | 62% | 61% | 22% |
+
+  So a station that copies us at -15 dB or better decodes a late reply as it would one on time, and near the
+  floor it costs some; waiting a slot instead would cost 15 s every time. No fading or other signals were in it.
+* **On a settings write that changes the one band the station transmits on** (`channels` or `rx_only_bands`, with
+  exactly one band listened to and not receive only, `station_tx_band()`), once the radio has followed the write,
+  so the amplifier is ready before anything is queued.
+
+The carrier is whatever the radio's Tune is:
 
 * **A QMX:** the operating frequency and mode set again, then `MD8;`; 500 ms later `RX;` and `MD6;`. Its SWR
   Tune uses the radio's configured Tune %.
-* **An HL2:** its own carrier at the Transmit power setting and no more than 0.5 W ([hl2.md](hl2.md),
+* **An HL2:** its own carrier at the Transmit power setting and no more than 0.1 W, a level of its own for the
+  prime (`radio_control_set_prime()`), lower than Tune's 0.5 W ([hl2.md](hl2.md),
   **Transmit**, Tune), keyed ahead of its RF as a message is, by the Min TX delay or its own 60 ms. The pulse is
   held that much longer (`tune_start_to_rf_ms()`, `tx_timing.h`; 0 for a QMX, whose Tune mode keys and sequences
   itself), so the amplifier has its 500 ms of RF either way. Its stream makes a band change at its next packet,
   after the main loop has asked for the prime, so the first ask finds it off the dial: the backend answers
   `ESP_ERR_NOT_FINISHED`, nothing keyed, and the prime asks again each tick, for a second at most
   (`kBandChangeWaitMs`, `amp_band_prime.cpp`). **A Micro PA100+ senses it** (bench, 2026-12-18, P4
-  `c4a97a1`, Transmit power 3 W): 20 m to 40 m selected the amplifier's 40 m filter. That one change is all
-  that has run on an HL2.
+  `c4a97a1`, Transmit power 3 W): 20 m to 40 m selected the amplifier's 40 m filter, on a settings write. Priming
+  ahead and before a transmission has not run on an HL2 ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**).
 
 It never keys on
-its own at boot, at reconnect, on a change of channels within the band or on a pushed radio state. **A band set while the
-radio was away** (at boot, or changed with CAT down, when the band change cannot move the QMX and so does not
-prime) **is primed before its first transmission instead:** the P4 remembers the band last primed or tried
-(`porta_p4_amp_prime_before_tx()`, the decision `amp_band_prime_needed()`, host-tested), and a transmission due on
-another band starts the pulse and waits it out, starting late in the same slot, so it only keys when a
-transmission was already wanted. Found 2026-11-09: 40 m set during a QMX power cycle, never primed, and the first
+its own at boot, at reconnect, on a change of channels within the band or on a pushed radio state: only for a
+transmission wanted, or the one band changed. **A band set while the radio was away** (at boot, or changed with CAT
+down, when the band change cannot move the QMX and so does not prime) is primed ahead of its first transmission,
+or before it. Found 2026-11-09: 40 m set during a QMX power cycle, never primed, and the first
 40 m transmission tripped the SWR protection at tone 2. A trip's log line names the dial, the band last primed and
 the seconds since the previous transmission, so a trip with no band change behind it can be told apart.
 

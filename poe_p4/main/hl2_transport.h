@@ -31,6 +31,8 @@ uint32_t hl2_transport_dial(void);
 // session is told at each packet which filter is known to be in line. Any task; the HL2's task acts on it at
 // its next packet.
 void hl2_transport_tx_filter(uint8_t tx_filter, int deadline_ms);
+// No low-pass is moved, held or being put back: a transmission handed over now can have its own in line in time.
+bool hl2_transport_filter_idle(void);
 
 // ft8_audio_pipeline_config_t's callbacks for the HL2: 6 kHz audio from its I/Q through components/iq_frontend.
 // Ready while a stream is arriving; read and the front ends run on the pipeline's ingest task.

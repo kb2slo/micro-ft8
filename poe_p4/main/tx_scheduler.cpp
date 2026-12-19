@@ -401,6 +401,7 @@ static TxStart tx_start(int skip_tones, std::string &skip_reason) {
     // the RF s_tx_lead_ms after the slot boundary.
 
     decode_tx_state_set_tx_active(true);
+    porta_p4_amp_rf_on(s_pending_tx.channel.dial_hz);
     // Deaf by overlap: the slot this transmission begins in, on each channel whose slots are as long as its
     // own or longer, which for one that ends before that channel's decode starts would otherwise be decoded
     // (ft8_tx_slot.h).
@@ -798,6 +799,12 @@ static void check_slot_boundary(void) {
         tx_scheduler_arm_from_autoseq();
     }
 
+    // The armed entry's band primed as soon as the slot's quiet end allows, so it goes out on time.
+    if (s_qso_xmit && s_pending_tx_valid && !decode_tx_state_get_tx_active() && !amp_band_prime_busy() &&
+        radio_control_tx_settled()) {
+        porta_p4_amp_prime_ahead(s_pending_tx.channel.dial_hz, (int)(now_ms % AMP_BAND_PRIME_SLOT_MS));
+    }
+
     // The previous slot's decode is applied once the decode task has marked it
     // and this loop has taken its result (decode_pipeline_apply()). Read in this
     // order: the decode task publishes before it marks (decode_pipeline.cpp).
@@ -812,14 +819,15 @@ static void check_slot_boundary(void) {
     if (s_qso_xmit && s_target_slot_parity == slot_parity && now_ms >= s_tx_cancel_until_ms &&
         now_ms >= s_tx_skip_until_ms &&
         slot_ms < (slot_period * 4 / 15) && !decode_tx_state_get_tx_active() &&
-        !amp_band_prime_busy() &&
+        !amp_band_prime_busy() && radio_control_tx_settled() &&
         !(gate_channel == 0 && decode_tx_state_get_decode_in_progress()) &&
         applied >= slot_idx - 1 &&
         !decode_pipeline_result_pending(gate_channel)) {
 
-        // A band never primed (set at boot or while CAT was down) primes now; this TX waits out the pulse and
-        // starts late in the same slot (docs/architecture/radio.md, Prime an RF-sensing amplifier).
-        if (porta_p4_amp_prime_before_tx()) {
+        // An amplifier on another band that the slot's quiet end did not prime (the entry came too late for it,
+        // or the band was set at boot) primes now; this TX waits out the pulse and starts late in the same slot
+        // (docs/architecture/radio.md, Prime an RF-sensing amplifier on a band change).
+        if (porta_p4_amp_prime_before_tx(s_pending_tx.channel.dial_hz)) {
             return;
         }
         ESP_LOGI(TAG, "TX trigger: starting TX in slot %lld (parity %d)", (long long)slot_idx,

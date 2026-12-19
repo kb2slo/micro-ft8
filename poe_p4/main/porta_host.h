@@ -37,10 +37,16 @@ StationDials porta_p4_station_dials(void);
 // Why the station does not key on the band `dial_hz` is in: "20m is receive only" (the operator's rx_only_bands),
 // or null when it may. Every transmission asks: a CQ, a reply, Tune, a sweep, a prime, and tx_start() itself.
 const char *porta_p4_station_rx_only_refusal(uint32_t dial_hz);
-// A transmission is due: prime the amplifier first when its band was never primed (set at boot or while CAT
-// was down; docs/architecture/radio.md, Prime an RF-sensing amplifier). True while that prime runs.
-bool porta_p4_amp_prime_before_tx(void);
-// The band last primed or tried, AMP_BAND_PRIME_NONE (-1) before any: for a trip's log line.
+// The amplifier prime (docs/architecture/radio.md, Prime an RF-sensing amplifier on a band change). The armed
+// transmission is on `dial_hz`: when the amplifier is on another band and `slot_ms` (into the 15 s slot) is the
+// slot's quiet end (amp_band_prime_quiet()), prime it now, ahead of the slot the transmission is in.
+void porta_p4_amp_prime_ahead(uint32_t dial_hz, int slot_ms);
+// A transmission on `dial_hz` is due: prime the amplifier first when it is on another band, which the quiet end
+// was too early for. True while that prime runs; the transmission then starts late in its slot.
+bool porta_p4_amp_prime_before_tx(uint32_t dial_hz);
+// RF went out on `dial_hz` (a transmission or Tune): the amplifier is on that band now.
+void porta_p4_amp_rf_on(uint32_t dial_hz);
+// The band the amplifier was last put on, AMP_BAND_PRIME_NONE (-1) before any: for a trip's log line.
 int porta_p4_amp_primed_band(void);
 int porta_p4_station_tx_min_delay_ms(void);  // least TX;-to-first-RF gap, 0..500
 // The output an HL2 is asked for, in milliwatts: the station's setting, under this build's cap

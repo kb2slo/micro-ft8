@@ -28,8 +28,9 @@ static int g_tx_dial = 0, g_rx_dial = 0;
 static esp_err_t fake_begin_tx(int tx_dial, int, int rx_dial) { ++g_calls; g_tx_dial = tx_dial; g_rx_dial = rx_dial; return ESP_OK; }
 static esp_err_t fake_tone(float) { ++g_calls; return ESP_OK; }
 static esp_err_t fake_ok(void) { ++g_calls; return ESP_OK; }
-static esp_err_t fake_tune(bool, int, int) { ++g_calls; return ESP_OK; }
-static esp_err_t fake_tune_not_yet(bool enable, int, int) { ++g_calls; return enable ? ESP_ERR_NOT_FINISHED : ESP_OK; }
+static bool g_tune_prime = false;
+static esp_err_t fake_tune(bool, int, int, bool prime) { ++g_calls; g_tune_prime = prime; return ESP_OK; }
+static esp_err_t fake_tune_not_yet(bool enable, int, int, bool) { ++g_calls; return enable ? ESP_ERR_NOT_FINISHED : ESP_OK; }
 static int g_power_offs = 0;
 static esp_err_t fake_power_off(void) { ++g_power_offs; return ESP_OK; }
 // What keys the radio and what un-keys it, counted apart for the hold (held()).
@@ -230,6 +231,11 @@ static void hl2_backend()
            "one with a carrier has, by the call every radio's Tune is, and the TX watchdog times it as Tune");
     expect(radio_control_set_tune(false, 0, 0) == ESP_OK && g_calls == 2 && radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
            "and takes it off the same way");
+    expect(!g_tune_prime && radio_control_set_prime(true, 7074000, 1500) == ESP_OK && g_tune_prime &&
+               radio_control_keyed(nullptr) == RADIO_KEYED_TUNE,
+           "the amplifier prime is the same carrier, asked for as a prime, and timed as Tune");
+    expect(radio_control_set_tune(false, 0, 0) == ESP_OK && radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
+           "and taken off as Tune is");
     hl2.set_tune = fake_tune_not_yet;
     expect(radio_control_set_tune(true, 14074000, 1500) == ESP_ERR_NOT_FINISHED &&
                radio_control_keyed(nullptr) == RADIO_KEYED_NONE,
