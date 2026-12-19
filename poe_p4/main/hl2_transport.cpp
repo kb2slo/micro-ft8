@@ -371,6 +371,24 @@ static void log_status(const Hl2SequenceTracker& seq, uint32_t packets, uint32_t
 
 // Starts the receivers the placement uses and runs until the stream stops arriving, or the placement wants another
 // number of them. Returns after sending stop.
+// The NCOs of the receivers past the first, as the console lines read them: " and 14074000", or
+// ", 14074000 and 28074000".
+struct MoreNcosText {
+    char text[16 * kMaxReceivers];
+};
+static MoreNcosText more_ncos_text(const uint32_t* more_hz, int receivers)
+{
+    MoreNcosText out{};
+    size_t used = 0;
+    for (int r = 1; r < receivers && used < sizeof out.text; ++r) {
+        const int n = snprintf(out.text + used, sizeof out.text - used, "%s%lu", r == receivers - 1 ? " and " : ", ",
+                               (unsigned long)more_hz[r]);
+        if (n < 0) break;
+        used += static_cast<size_t>(n);
+    }
+    return out;
+}
+
 static void stream(int sock, const sockaddr_in& hl2)
 {
     Hl2Register config{}, nco{}, lna{};
@@ -430,8 +448,8 @@ static void stream(int sock, const sockaddr_in& hl2)
         ESP_LOGI(TAG, "streaming one receiver at 48 kHz, NCO %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
                  (unsigned long)nco.value, (unsigned)((config.value >> 17) & 0x7F), lna_db);
     } else {
-        ESP_LOGI(TAG, "streaming %d receivers at 48 kHz, NCOs %lu and %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
-                 receivers, (unsigned long)nco.value, (unsigned long)more_hz[1],
+        ESP_LOGI(TAG, "streaming %d receivers at 48 kHz, NCOs %lu%s Hz, N2ADR filters 0x%02x, LNA %+d dB",
+                 receivers, (unsigned long)nco.value, more_ncos_text(more_hz, receivers).text,
                  (unsigned)((config.value >> 17) & 0x7F), lna_db);
     }
     debug_log_line("HL2 streaming");
@@ -535,8 +553,8 @@ static void stream(int sock, const sockaddr_in& hl2)
         if (more_moved && want == dial && want_shift == shift) {
             set_filters();
             hl2_filter_seq_set_rest(&fseq, filter_byte());  // Idle: rf_up is false
-            ESP_LOGI(TAG, "receiver 1's NCO %lu Hz, N2ADR filters 0x%02x", (unsigned long)more_hz[1],
-                     (unsigned)((config.value >> 17) & 0x7F));
+            ESP_LOGI(TAG, "the other receivers' NCOs%s Hz, N2ADR filters 0x%02x",
+                     more_ncos_text(more_hz, receivers).text, (unsigned)((config.value >> 17) & 0x7F));
         }
         if ((want != dial || want_shift != shift) && !rf_up) {
             dial = want;
