@@ -282,8 +282,8 @@ function decodeColorClass(d) {
 // A decode shown after the app sat idle -- restored from its cache, or caught
 // up from the sidekick's ring -- carries its real slot time, so it is past
 // this however high it sits. A station still calling reappears with its own
-// button, and the main board remembers only its last 64 decodes for a reply
-// (decode_pipeline.cpp), two or three slots on a busy band.
+// button. The main board can answer any decode its heard ring still holds
+// (find_decode_for_reply(), decode_pipeline.cpp), so the window is this rule's alone.
 function slotReplyOpen(slot, nowMs) {
   var len = slot.lenMs || SLOT_MS;
   return (nowMs - slot.ts) < 2 * len;
@@ -616,7 +616,7 @@ function renderDecodeControls() {
 // open for a reply (slotReplyOpen()), and not already sending or queued from that row. A refused
 // reply can be tried again.
 function decodeRowReplyable(d, slot, nowMs, st) {
-  // A decode read from the heard ring carries no decode ID for the main board to reply to.
+  // A decode read from the heard ring is given no ID here (heardRowEvent(), op_poll.js), so it is not offered.
   if (!d.id || !slotReplyOpen(slot, nowMs) || !isReplyableDecode(d)) return false;
   return !st || st.phase === 'refused';
 }

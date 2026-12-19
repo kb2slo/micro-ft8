@@ -28,6 +28,10 @@ inline constexpr uint8_t kHeardCq = 0x01;  // the message is a CQ
 inline constexpr uint8_t kHeardTx = 0x02;
 inline constexpr uint8_t kHeardTxStopped = 0x04;   // keyed, and ended early (a Stop, SWR protection, the watchdog)
 inline constexpr uint8_t kHeardTxNotKeyed = 0x08;  // its slot came and the radio was not keyed
+// A decode's slot was an odd one (15 and 45 s on FT8). Kept apart from slot_idx, which is 0 for a decode made
+// before the clock was set: a reply to the decode is sent in the other parity (decode_pipeline's
+// find_decode_for_reply()).
+inline constexpr uint8_t kHeardOddSlot = 0x10;
 
 // One decode, 64 bytes, so 65,536 of them are 4 MB.
 struct HeardRecord {
@@ -40,7 +44,7 @@ struct HeardRecord {
     int16_t dt_centis;
     int8_t snr;
     uint8_t slot_len_ds;  // 150 FT8, 75 FT4: the mode
-    uint8_t flags;        // kHeardCq; kHeardTx and its outcome
+    uint8_t flags;        // kHeardCq, kHeardOddSlot; kHeardTx and its outcome
     uint8_t reserved[3];
 };
 static_assert(sizeof(HeardRecord) == 64, "a heard record is 64 bytes");
@@ -81,6 +85,7 @@ struct HeardDecode {
     int8_t snr;
     uint8_t slot_len_ds;
     bool is_cq;
+    bool odd_slot;  // a decode's: its slot's parity as the decoder counted it
     uint8_t tx;  // 0 for a decode; for our own transmission, kHeardTx with its outcome bits, and no sender
 };
 

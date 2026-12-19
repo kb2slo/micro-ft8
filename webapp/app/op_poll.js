@@ -432,8 +432,8 @@ async function loadOlderDecodes() {
 var olderMoreInView = false;
 
 // ---- The rest of the window from the heard ring (docs/architecture/decode.md, The heard ring) ----
-// A ring row as a decode event, in /api/events' shape. It carries no decode ID, so it is never offered for a
-// reply (decodeRowReplyable()); `me` comes from its text, the call it is addressed to being its first.
+// A ring row as a decode event, in /api/events' shape. It is given no decode ID, so it is never offered for a
+// reply (decodeRowReplyable()), though its `s` is the ID the main board would answer to; `me` comes from its text, the call it is addressed to being its first.
 function heardRowEvent(r, myCall) {
   var first = String(r.x || '').split(/\s+/)[0].replace(/^<|>$/g, '').toUpperCase();
   return { d: 1, x: r.x, snr: r.snr, hz: r.hz, dt: r.dt, cq: r.cq ? 1 : 0, wk: r.wk | 0, si: r.si, sl: r.sl,

@@ -5,6 +5,7 @@
 #include "decode_fields.h"
 #include "decode_sync.h"
 #include "heard_grid.h"
+#include "heard_reply.h"
 #include "porta_proto.h"
 
 #include <cmath>
@@ -103,59 +104,9 @@ bool decode_pipeline_heard_grid(const std::string& dxcall_norm, std::string* gri
   return heard_grid_lookup(dxcall_norm.c_str(), esp_timer_get_time() / 1000, grid_out);
 }
 
-// ---- Recent decodes, keyed by the id handed out with EVENT DECODE (docs/architecture/webapp.md (Screens)) so Port A's QUEUE_REPLY can name one without re-parsing rendered text
-// on the phone. A ring, not a map: bounded and allocation-free like
-// everything else on this path. An id that has scrolled out of the ring
-// resolves to nothing, which porta_host_queue_reply reports plainly rather
-// than guessing. Main loop only, so not locked: decode_pipeline_apply()
-// writes it and QUEUE_REPLY reads it. ----
-constexpr int kDecodeIdRingLen = 64;
-struct DecodeIdEntry {
-  uint32_t id = 0;  // 0 = empty slot
-  UiRxLine rx;
-};
-static DecodeIdEntry s_decode_ring[kDecodeIdRingLen];
-static int s_decode_ring_next = 0;
-static uint32_t s_next_decode_id = 1;  // 0 is "not a real decode"
-
 // The mode a channel's decodes, and a QSO from one, run in.
 static RxMode rx_mode_of(const ProtocolConfig* mode) {
   return mode->protocol_id == FTX_PROTOCOL_FT4 ? RxMode::FT4 : RxMode::FT8;
-}
-
-// Assigns the next id, remembers enough of `e` to reconstruct a UiRxLine for
-// a later reply, and returns the id for porta_emit_decode() to carry.
-static uint32_t remember_decode_for_reply(const RxDecodeEntry& e, RxChannel channel) {
-  uint32_t id = s_next_decode_id++;
-  if (s_next_decode_id == 0) {
-    s_next_decode_id = 1;  // skip the sentinel on wrap
-  }
-  DecodeIdEntry& slot = s_decode_ring[s_decode_ring_next];
-  s_decode_ring_next = (s_decode_ring_next + 1) % kDecodeIdRingLen;
-  slot.id            = id;
-  slot.rx.text        = e.text;
-  slot.rx.field1      = e.field1;
-  slot.rx.field2      = e.field2;
-  slot.rx.field3      = e.field3;
-  slot.rx.snr         = e.snr;
-  slot.rx.offset_hz   = e.offset_hz;
-  slot.rx.slot_id     = e.slot_id;
-  slot.rx.is_cq       = e.is_cq;
-  slot.rx.is_to_me    = e.is_to_me;
-  slot.rx.is_recent_qso = e.is_recent_qso;
-  slot.rx.channel = channel;
-  return id;
-}
-
-bool find_decode_for_reply(uint32_t decode_id, UiRxLine* out) {
-  if (decode_id == 0) return false;
-  for (int i = 0; i < kDecodeIdRingLen; ++i) {
-    if (s_decode_ring[i].id == decode_id) {
-      *out = s_decode_ring[i].rx;
-      return true;
-    }
-  }
-  return false;
 }
 
 // ---- Static decode workspace (zero heap allocation) ----
@@ -621,6 +572,24 @@ static HeardRing* heard_ring() {
 
 const HeardRing* decode_pipeline_heard(void) { return heard_ring(); }
 
+// A decode's id is its record's seq in the heard ring, so a reply can name any decode the ring still holds, hours
+// of them, and nothing else is kept for one (heard_reply.h). Main loop.
+bool find_decode_for_reply(uint32_t decode_id, UiRxLine* out) {
+  char mycall_up[DEC_FIELD_MAX];
+  xSemaphoreTake(my_call_mutex(), portMAX_DELAY);
+  memcpy(mycall_up, s_my_call, sizeof(mycall_up));
+  xSemaphoreGive(my_call_mutex());
+  for (char* p = mycall_up; *p; ++p) *p = (char)toupper((unsigned char)*p);
+  if (decode_id == 0 || !heard_reply_line(heard_ring_at(heard_ring(), decode_id), mycall_up, out)) {
+    return false;
+  }
+  // Recently worked, as the log has it now and not as it had it when the decode was made.
+  char dxnorm[DEC_FIELD_MAX];
+  dec_normalize_call(out->field2.c_str(), dxnorm, DEC_FIELD_MAX);
+  out->is_recent_qso = dxnorm[0] != '\0' && decode_pipeline_recently_logged(dxnorm, out->channel);
+  return true;
+}
+
 void decode_pipeline_heard_tx(const char* text, int64_t slot_idx, uint8_t slot_len_ds, uint32_t dial_hz,
                               int offset_hz, uint8_t outcome) {
   HeardDecode h{};
@@ -719,16 +688,11 @@ static void apply_slot_result(DecodeSlotResult& r) {
     int64_t heard_us = 0;
     for (int i = 0; i < r.count; ++i) {
       const RxDecodeEntry& e = r.dec[i];
-      uint32_t decode_id = remember_decode_for_reply(e, rx_channel);
       const int64_t mid_ms =
           emit_slot_idx * emit_slot_ms + (int64_t)(e.time_s * 1000.0f) + half_signal_ms;
       const uint32_t dial_hz = dial_history_at(mid_ms) + (uint32_t)r.dial_offset_hz;
-      porta_emit_decode(decode_id, e.text, e.snr, e.offset_hz, e.time_s,
-                        e.is_cq, e.is_to_me, e.is_recent_qso,
-                        (uint32_t)emit_slot_idx, (uint8_t)(emit_slot_ms / 100),
-                        dial_hz,
-                        s_worked_fn ? s_worked_fn(e.field2, dial_hz) : 0);
-      // What the sidekick was sent, kept (docs/architecture/decode.md, The heard ring): DT and SNR as porta_emit_decode() puts them on DECODE.
+      // Kept first (docs/architecture/decode.md, The heard ring), DT and SNR as porta_emit_decode() puts them on
+      // DECODE: the record's seq is the id the decode is sent with, which a reply names (find_decode_for_reply()).
       const int64_t t0 = esp_timer_get_time();
       HeardDecode h{};
       h.text = e.text;
@@ -741,8 +705,14 @@ static void apply_slot_result(DecodeSlotResult& r) {
       h.snr = (int8_t)(e.snr < -128 ? -128 : (e.snr > 127 ? 127 : e.snr));
       h.slot_len_ds = (uint8_t)(emit_slot_ms / 100);
       h.is_cq = e.is_cq;
-      heard_ring_add(heard, h);
+      h.odd_slot = e.slot_id != 0;
+      const uint32_t decode_id = heard_ring_add(heard, h);
       heard_us += esp_timer_get_time() - t0;
+      porta_emit_decode(decode_id, e.text, e.snr, e.offset_hz, e.time_s,
+                        e.is_cq, e.is_to_me, e.is_recent_qso,
+                        (uint32_t)emit_slot_idx, (uint8_t)(emit_slot_ms / 100),
+                        dial_hz,
+                        s_worked_fn ? s_worked_fn(e.field2, dial_hz) : 0);
     }
     // The ring's cost on the main loop, on the console beside SLOT and BDRY (docs/architecture/decode.md,
     // Slot lines); not a Port A log, which would take the sidekick's ring from decodes.

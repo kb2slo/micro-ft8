@@ -138,7 +138,7 @@ uint32_t heard_ring_add(HeardRing* ring, const HeardDecode& d)
     r.snr = d.snr;
     r.slot_len_ds = d.slot_len_ds;
     r.flags = d.tx ? (uint8_t)(d.tx & (kHeardTx | kHeardTxStopped | kHeardTxNotKeyed)) | kHeardTx
-                   : (d.is_cq ? kHeardCq : 0);
+                   : (uint8_t)((d.is_cq ? kHeardCq : 0) | (d.odd_slot ? kHeardOddSlot : 0));
 
     char call[kHeardCallChars + 1];
     if (!d.tx && normalize(d.sender, call)) {
