@@ -214,7 +214,7 @@ static const char* sim_tune_channel_for(const StationSettings& s, uint32_t dial_
 // The radio's placing of a plan, as the main board's receive sources do it (porta_host.cpp, channels_refusal(); the
 // QMX's qmx_rx_place(), the HL2's hl2_rx_place()), written again here because the simulator links neither: a QMX
 // hears every channel on one I/Q stream around the first channel's dial; an HL2 puts channels within 34 kHz of each
-// other on a receiver, and has two. The reason for the channel refused, or nullptr.
+// other on a receiver, and has three. The reason for the channel refused, or nullptr.
 static const char* sim_place(int radio, const std::vector<RxChannel>& want, size_t* refused)
 {
     if (radio == kStationRadioHl2) {
@@ -232,9 +232,9 @@ static const char* sim_place(int radio, const std::vector<RxChannel>& want, size
                 }
             }
             if (placed) continue;
-            if (rx.size() == 2) {
+            if (rx.size() == 3) {
                 *refused = c;
-                return "more bands than the HL2's receivers in use";
+                return "no receiver is free";
             }
             rx.push_back({d, d});
         }
@@ -254,19 +254,18 @@ static const char* sim_place(int radio, const std::vector<RxChannel>& want, size
     return nullptr;
 }
 
-// Whether a band's FT8 and FT4, `apart_hz` apart, go on one stream: what the main board's station_both_fit() asks of
-// its receive source.
+// Whether the radio places a band's FT8 and FT4, `apart_hz` apart: what the main board's station_both_fit() asks of
+// its receive source. An HL2 always does, on a receiver each when they are too far apart for one.
 static bool sim_both_fit(int radio, int32_t apart_hz)
 {
     const std::vector<RxChannel> pair = {{14074000u, RxMode::FT8}, {(uint32_t)(14074000 + apart_hz), RxMode::FT4}};
     size_t refused = 0;
-    if (radio == kStationRadioHl2) return apart_hz >= -34000 && apart_hz <= 34000;
     return sim_place(radio, pair, &refused) == nullptr;
 }
 
 // Why the station would not take `after`'s channels beyond their shape, in the main board's words
-// (porta_host.cpp, channels_refusal()), or nullptr: more channels than it decodes, a band's pair that does not fit
-// one stream, a channel the radio cannot place, or the amplifier prime left with more than one band to key on.
+// (porta_host.cpp, channels_refusal()), or nullptr: more channels than it decodes, a band's pair the radio does not
+// place, or a channel the radio cannot place, an HL2's receivers run out among them.
 static uint16_t sim_radio_band_mask(const StationSettings& s);
 
 static const char* sim_channels_refusal(const StationSettings& after, char* buf, size_t cap)

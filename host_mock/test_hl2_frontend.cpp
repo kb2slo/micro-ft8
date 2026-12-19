@@ -180,8 +180,8 @@ int main()
         hl2_rx_place(&fifteen[1], 1, &p);
         expect(p.refusal == nullptr && p.n == 1, "15 m's FT4 alone is placed");
 
-        // Two bands: a receiver each (kHl2RxReceivers), the channels of a band sharing theirs.
-        static_assert(kHl2RxReceivers == 2, "these plans are written for two receivers");
+        // Two bands: a receiver each, the channels of a band sharing theirs.
+        static_assert(kHl2RxReceivers == 3, "these plans are written for three receivers");
         const RxChannel two_ft8[] = {{7074000, RxMode::FT8}, {3573000, RxMode::FT8}};
         hl2_rx_place(two_ft8, 2, &p);
         expect(p.refusal == nullptr && p.n == 2 && p.radio_dial_hz == 7074000 && p.placed[0].stream == 0 &&
@@ -210,13 +210,41 @@ int main()
                    p.placed[0].stream_hz == 7060750 && p.placed[2].center_hz == -11750,
                "a channel joins the receiver its band is on, whatever the order");
 #endif
-        const RxChannel three_bands[] = {{7074000, RxMode::FT8}, {3573000, RxMode::FT8}, {10136000, RxMode::FT8}};
-        hl2_rx_place(three_bands, RX_MAX_CHANNELS < 3 ? 2 : 3, &p);
-        if (RX_MAX_CHANNELS >= 3) {
-            expect(p.refusal != nullptr && p.refused == 2 && p.n == 0 &&
-                       std::string(p.refusal) == "more bands than the HL2's receivers in use",
-                   "a third band is refused: two receivers");
+#if RX_MAX_CHANNELS >= 4
+        // Three receivers (kHl2RxReceivers): a third band has its own, and a fourth has none.
+        const RxChannel bands[] = {{7074000, RxMode::FT8}, {3573000, RxMode::FT8}, {10136000, RxMode::FT8},
+                                   {14074000, RxMode::FT8}};
+        hl2_rx_place(bands, 3, &p);
+        expect(p.refusal == nullptr && p.n == 3 && p.placed[0].stream == 0 && p.placed[1].stream == 1 &&
+                   p.placed[2].stream == 2 && p.placed[2].stream_hz == 10136000 && p.placed[2].center_hz == 1500,
+               "three bands: a receiver each, each NCO on its dial");
+        hl2_rx_place(bands, 4, &p);
+        expect(p.refusal != nullptr && p.refused == 3 && p.n == 0 && std::string(p.refusal) == "no receiver is free",
+               "a fourth band is refused, by its channel: three receivers");
+        // A band's pair too far apart for one receiver takes one each, beside a band whose pair shares one: 20 m
+        // and 10 m with both modes are four channels on three receivers.
+        const RxChannel twenty_ten[] = {{14074000, RxMode::FT8}, {14080000, RxMode::FT4}, {28074000, RxMode::FT8},
+                                        {28180000, RxMode::FT4}};
+        hl2_rx_place(twenty_ten, 4, &p);
+        expect(p.refusal == nullptr && p.n == 4 && p.radio_dial_hz == 14074000 && p.placed[0].stream == 0 &&
+                   p.placed[1].stream == 0 && p.placed[2].stream == 1 && p.placed[3].stream == 2,
+               "20 m's pair on one receiver, 10 m's FT8 and FT4 on one each");
+        expect(p.placed[2].stream_hz == 28074000 && p.placed[2].center_hz == 1500 && p.placed[3].stream_hz == 28180000 &&
+                   p.placed[3].center_hz == 1500,
+               "each of 10 m's on its own dial");
+        for (int c = 0; c < p.n; ++c) {
+            expect((int64_t)p.placed[c].stream_hz + p.placed[c].center_hz == (int64_t)twenty_ten[c].dial_hz + 1500,
+                   "on three receivers, a channel's place plus the centre is its dial plus 1,500 Hz");
         }
+        // 15 m's and 10 m's pairs would be a receiver for every channel, and the fourth is not there.
+        const RxChannel fifteen_ten[] = {{21074000, RxMode::FT8}, {21140000, RxMode::FT4}, {28074000, RxMode::FT8},
+                                         {28180000, RxMode::FT4}};
+        hl2_rx_place(fifteen_ten, 4, &p);
+        expect(p.refusal != nullptr && p.refused == 3 && std::string(p.refusal) == "no receiver is free",
+               "15 m and 10 m with both modes need four receivers: the last channel is refused");
+        hl2_rx_place(fifteen_ten, 3, &p);
+        expect(p.refusal == nullptr && p.placed[2].stream == 2, "15 m's pair and 10 m's FT8 are three receivers");
+#endif
         hl2_rx_place(both, 0, &p);
         expect(p.refusal != nullptr, "an empty plan is refused");
     }

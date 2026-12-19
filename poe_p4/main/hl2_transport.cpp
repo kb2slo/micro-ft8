@@ -131,11 +131,12 @@ static bool arp_call(uint32_t addr, bool clear)
 // copies to and from them and no DMA touches them (docs/architecture/memory.md).
 static EXT_RAM_BSS_ATTR uint8_t s_rx[HL2_PACKET_LEN + 16];
 static EXT_RAM_BSS_ATTR uint8_t s_tx[HL2_PACKET_LEN];
-// One packet's samples, every receiver's: two frames of N receivers, I and Q, 63 samples a frame for one receiver
-// and 36 for two (hl2_samples_per_frame()).
+// One packet's samples, every receiver's: two frames of N receivers, I and Q, 63 samples a frame for one receiver,
+// 36 for two and 25 for three (hl2_samples_per_frame()).
 constexpr int kMaxReceivers = kHl2RxReceivers;
-constexpr int kPacketValuesMax = 2 * 2 * 2 * 36;
-static_assert(kMaxReceivers == 2 && kPacketValuesMax >= 2 * 2 * 63, "sized for one receiver's packet and two's");
+constexpr int kPacketValuesMax = 2 * 3 * 2 * 25;
+static_assert(kMaxReceivers == 3 && kPacketValuesMax >= 2 * 2 * 2 * 36 && kPacketValuesMax >= 2 * 2 * 63,
+              "sized for one receiver's packet, two's and three's");
 static EXT_RAM_BSS_ATTR int32_t s_iq[kPacketValuesMax];
 static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a keyed packet's samples
 
@@ -148,7 +149,7 @@ static EXT_RAM_BSS_ATTR int16_t s_tx_iq[2 * HL2_TX_SAMPLES_PER_PACKET];  // a ke
 // Half a second of stream, in PSRAM; so is the front end, since internal RAM is the budget (memory.md).
 // With more than one receiver a frame holds each receiver's I and Q in turn, as the packet does, so every
 // receiver's samples stay in step; the reader takes them apart (hl2_audio_read_ft8_samples()).
-constexpr int kFramesPerPacketMax = 2 * 63;  // one receiver's; two receivers send 72 frames a packet
+constexpr int kFramesPerPacketMax = 2 * 63;  // one receiver's; two receivers send 72 frames a packet, three 50
 constexpr size_t kFrameBytesMax = kMaxReceivers * 2 * sizeof(float);
 constexpr size_t kRingBytes = 24000 * kFrameBytesMax;
 static EXT_RAM_BSS_ATTR uint8_t s_ring_storage[kRingBytes + 1];
@@ -370,6 +371,24 @@ static void log_status(const Hl2SequenceTracker& seq, uint32_t packets, uint32_t
 
 // Starts the receivers the placement uses and runs until the stream stops arriving, or the placement wants another
 // number of them. Returns after sending stop.
+// The NCOs of the receivers past the first, as the console lines read them: " and 14074000", or
+// ", 14074000 and 28074000".
+struct MoreNcosText {
+    char text[16 * kMaxReceivers];
+};
+static MoreNcosText more_ncos_text(const uint32_t* more_hz, int receivers)
+{
+    MoreNcosText out{};
+    size_t used = 0;
+    for (int r = 1; r < receivers && used < sizeof out.text; ++r) {
+        const int n = snprintf(out.text + used, sizeof out.text - used, "%s%lu", r == receivers - 1 ? " and " : ", ",
+                               (unsigned long)more_hz[r]);
+        if (n < 0) break;
+        used += static_cast<size_t>(n);
+    }
+    return out;
+}
+
 static void stream(int sock, const sockaddr_in& hl2)
 {
     Hl2Register config{}, nco{}, lna{};
@@ -429,8 +448,8 @@ static void stream(int sock, const sockaddr_in& hl2)
         ESP_LOGI(TAG, "streaming one receiver at 48 kHz, NCO %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
                  (unsigned long)nco.value, (unsigned)((config.value >> 17) & 0x7F), lna_db);
     } else {
-        ESP_LOGI(TAG, "streaming %d receivers at 48 kHz, NCOs %lu and %lu Hz, N2ADR filters 0x%02x, LNA %+d dB",
-                 receivers, (unsigned long)nco.value, (unsigned long)more_hz[1],
+        ESP_LOGI(TAG, "streaming %d receivers at 48 kHz, NCOs %lu%s Hz, N2ADR filters 0x%02x, LNA %+d dB",
+                 receivers, (unsigned long)nco.value, more_ncos_text(more_hz, receivers).text,
                  (unsigned)((config.value >> 17) & 0x7F), lna_db);
     }
     debug_log_line("HL2 streaming");
@@ -534,8 +553,8 @@ static void stream(int sock, const sockaddr_in& hl2)
         if (more_moved && want == dial && want_shift == shift) {
             set_filters();
             hl2_filter_seq_set_rest(&fseq, filter_byte());  // Idle: rf_up is false
-            ESP_LOGI(TAG, "receiver 1's NCO %lu Hz, N2ADR filters 0x%02x", (unsigned long)more_hz[1],
-                     (unsigned)((config.value >> 17) & 0x7F));
+            ESP_LOGI(TAG, "the other receivers' NCOs%s Hz, N2ADR filters 0x%02x",
+                     more_ncos_text(more_hz, receivers).text, (unsigned)((config.value >> 17) & 0x7F));
         }
         if ((want != dial || want_shift != shift) && !rf_up) {
             dial = want;
