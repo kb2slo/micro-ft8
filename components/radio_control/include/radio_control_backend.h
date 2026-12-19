@@ -17,9 +17,10 @@ typedef struct {
     esp_err_t (*set_tone_hz)(float tone_hz);
     esp_err_t (*end_tx)(void);
     esp_err_t (*key_up)(void);         // stop RF but stay keyed; null = RX; is the only way
-    // A steady carrier until taken off: Tune, and the amplifier prime; null = no Tune. ESP_ERR_NOT_FINISHED
-    // from enable says nothing was keyed because the radio is still taking a band change, and to ask again.
-    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz);
+    // A steady carrier until taken off: Tune, and the amplifier prime (`prime`: at the radio's least level that
+    // a sensing amplifier reads, where it has a level); null = no Tune. ESP_ERR_NOT_FINISHED from enable says
+    // nothing was keyed because the radio is still taking a band change, and to ask again.
+    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz, bool prime);
     esp_err_t (*set_time)(int hour, int minute, int second);
     void (*reset_tx_power_swr)(void);
     void (*poll_tx_power_swr)(void);
@@ -35,6 +36,9 @@ typedef struct {
                                 int start_in_ms,
                                 int key_to_rf_ms);
     bool (*tx_status)(radio_tx_status_t* out);  // null = the radio cannot end a transmission by itself
+    // Whether a transmission may be handed over now: what the last one moved is back (an HL2's low-pass, held
+    // and put back after each transmission on another band's). Null = always.
+    bool (*tx_settled)(void);
     void (*clear_tx_latch)(void);               // null = it has no latch
     const radio_swr_io_t* swr_io;  // null = cannot sweep
     const radio_swr_lock_t* swr_lock;  // null = no SWR-protection lock to read

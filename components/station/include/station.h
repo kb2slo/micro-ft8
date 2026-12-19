@@ -79,7 +79,7 @@ struct StationSettings {
     int tx_min_delay_ms = kStationTxMinDelayDefaultMs;  // 0..kStationTxMinDelayMaxMs
     bool amp_swr_guard = false;  // recover from the QMX's SWR-protection trips (architecture/radio.md)
     int amp_ptt = kStationAmpPttNone;  // kStationAmpPtt*: how the amp is keyed from the QMX's PTT jack
-    bool amp_prime_on_band_change = false;  // a brief Tune pulse when the one band transmitted on changes
+    bool amp_prime_on_band_change = false;  // a brief Tune pulse before RF on a band other than the last RF's
     int hl2_power_mw = kStationHl2PowerDefaultMw;  // one of kStationHl2PowerMw; kept for an HL2 only
     int tries;     // transmissions per QSO message (autoseq.md, Tries)
     int cq_tries;  // transmissions in a whole CQ (autoseq.md, Tries)
@@ -177,11 +177,6 @@ const char* station_channels_refusal(const std::string& value, char* buf, std::s
 int station_tx_band_count(const StationSettings& s);
 // The first of them, band_sel's before the others, in band order; -1 when there is none.
 int station_tx_band(const StationSettings& s);
-
-// The refusal for settings that leave the amplifier prime in force (station_amp_prime_on_band_change()) with more
-// than one band to transmit on: an RF-sensing amplifier is on the band of the last RF, so the prime follows one
-// band (docs/architecture/radio.md). nullptr when they do not.
-const char* station_amp_prime_refusal(const StationSettings& after);
 
 // Whether the station would take `after`, the settings with a channel added: the main board's checks of a
 // channels write (porta_host.cpp), given here so the band room is worked out by the one rule.

@@ -111,7 +111,7 @@ static esp_err_t qmx_key_up(void) {
     return qmx_send_cmd("TA0;", 10);
 }
 
-static esp_err_t qmx_set_tune(bool enable, int freq_hz, int /*tone_hz*/) {
+static esp_err_t qmx_set_tune(bool enable, int freq_hz, int /*tone_hz*/, bool /*prime: SWR Tune has its own %*/) {
     if (!enable) {
         esp_err_t err = qmx_end_tx();
         if (err != ESP_OK) return err;

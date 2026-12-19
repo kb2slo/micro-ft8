@@ -291,7 +291,7 @@ static const char* sim_channels_refusal(const StationSettings& after, char* buf,
         snprintf(buf, cap, "%.3f MHz: %s", want[refused].dial_hz / 1e6, why);
         return buf;
     }
-    return station_amp_prime_refusal(after);
+    return nullptr;
 }
 
 // Band `band`'s plan in `s` (porta_host.cpp, band_plan()), and whether `after` moves the radio's own dial from
@@ -985,7 +985,7 @@ static std::string handle(const std::string& method, const std::string& url,
         StationSettings after = before;
         station_parse(body, &after);
         std::string channels;
-        bool has_channels = false, touches_prime = false;
+        bool has_channels = false;
         {
             std::istringstream in(body);
             std::string line;
@@ -995,9 +995,6 @@ static std::string handle(const std::string& method, const std::string& url,
                     channels = line.substr(9);
                     has_channels = true;
                 }
-                for (const char* k : {"channels=", "rx_only_bands=", "amp=", "amp_prime_on_band_change="}) {
-                    if (line.compare(0, std::strlen(k), k) == 0) touches_prime = true;
-                }
             }
         }
         char buf[128];
@@ -1005,8 +1002,6 @@ static std::string handle(const std::string& method, const std::string& url,
         if (has_channels) {
             why = station_channels_refusal(channels, buf, sizeof buf);
             if (!why) why = sim_channels_refusal(after, buf, sizeof buf);
-        } else if (touches_prime) {
-            why = station_amp_prime_refusal(after);
         }
         // A write that moves the radio's own dial is refused while Tune is on a channel it keeps, or a sweep runs
         // (porta_host.cpp); Tune on a channel it ends stops with it, below.

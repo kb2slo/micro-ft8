@@ -1387,7 +1387,7 @@ function bootDone() {
             </select>
           </label>
         </div>
-        <p class=setnote>On: after you select a different band, the radio sends a 0.5-second carrier at its Tune power so the amplifier can select its filter before the next transmission. This transmits on every band change; leave it Off unless your amplifier senses its band from RF.</p>
+        <p class=setnote>On: when you change band, and before a transmission on a band other than the last one transmitted on, the radio sends a 0.5-second carrier (a Hermes-Lite 2 at 0.1 W at most, a QMX at its Tune power) so the amplifier can select its filter. It goes out in the quiet end of the slot before; a reply decided too late for that is primed at the start of its own slot and goes out a little late. Leave it Off unless your amplifier senses its band from RF.</p>
         </div>
       </div>
     </div>

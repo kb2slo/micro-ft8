@@ -817,13 +817,6 @@ int station_tx_band_count(const StationSettings& s)
     return n;
 }
 
-const char* station_amp_prime_refusal(const StationSettings& after)
-{
-    return station_amp_prime_on_band_change(after) && station_tx_band_count(after) > 1
-               ? "The amp prime follows one band: set the others receive only"
-               : nullptr;
-}
-
 int station_band_room(const StationSettings& s, int band, StationAccepts accepts, void* ctx)
 {
     if (band < 0 || band >= kStationBandCount || !accepts) {

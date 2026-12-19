@@ -179,6 +179,7 @@ static std::atomic<int> s_stream_receivers{0};       // the receivers of the str
 static std::atomic<bool> s_tx_filter_asked{false};
 static std::atomic<uint8_t> s_tx_filter{0};
 static std::atomic<int64_t> s_tx_filter_by_us{0};
+static std::atomic<bool> s_filter_idle{true};  // the stream's low-pass sequence is Idle (hl2_transport_filter_idle())
 static std::atomic<uint32_t> s_channels_request{0};  // bumped by each run
 static uint32_t s_reader_request = UINT32_MAX;       // ingest task only: the request the front ends are set up for
 static int s_ready = 0;                              // ingest task only: front ends set up, the first that many
@@ -441,6 +442,7 @@ static void stream(int sock, const sockaddr_in& hl2)
     const auto filter_byte = [&] { return static_cast<uint8_t>((config.value >> 17) & 0x7F); };
     Hl2FilterSeq fseq{};
     hl2_filter_seq_init(&fseq, filter_byte(), 48000 / HL2_TX_SAMPLES_PER_PACKET);  // a packet down for 126 samples
+    s_filter_idle.store(true);  // a new stream: nothing of the last one's is held
     Hl2Register config_tx = config, filter_read{};  // config with the byte the sequence wants in line
     hl2_n2adr_readback_register(&filter_read);
     uint8_t moved_to = 0;  // the byte of the sequence under way, for its log line
@@ -645,6 +647,7 @@ static void stream(int sock, const sockaddr_in& hl2)
                 }
                 moved_to = 0;
             }
+            s_filter_idle.store(fseq.phase == Hl2FilterPhase::Idle);
             if (((config_tx.value >> 17) & 0x7F) != fp.n2adr) {
                 hl2_config_register(Hl2RxRate::Rate48k, receivers, &config_tx, fp.n2adr);
             }
@@ -857,6 +860,11 @@ void hl2_transport_tx_filter(uint8_t tx_filter, int deadline_ms)
     s_tx_filter.store(tx_filter);
     s_tx_filter_by_us.store(esp_timer_get_time() + static_cast<int64_t>(deadline_ms) * 1000);
     s_tx_filter_asked.store(true);
+}
+
+bool hl2_transport_filter_idle(void)
+{
+    return s_filter_idle.load();
 }
 
 bool hl2_audio_should_stop(void* /*ctx*/)

@@ -216,9 +216,9 @@ async function checkChannels() {
   pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT8@14090\n')) !== undefined, 'five channels are refused') && pass;
   pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT4@7048\n')) === '40m already has an FT4 channel; a second is not built yet',
             'a second FT4 on a band is refused') && pass;
-  // The words are station_amp_prime_refusal()'s, which the simulator calls.
-  const prime = await why('amp=1\namp_prime_on_band_change=1\n');
-  pass = ok(prime === 'The amp prime follows one band: set the others receive only', 'the prime with two bands to key on', prime) && pass;
+  // The amplifier prime follows each transmission's band, so it is taken with two bands to key on.
+  pass = ok((await put('amp=1\namp_prime_on_band_change=1\n')).body.ok === true, 'the prime with two bands to key on') && pass;
+  pass = ok((await put('amp=0\namp_prime_on_band_change=0\n')).body.ok === true, 'the prime off again') && pass;
   pass = ok((await put('rx_only_bands=40\n')).body.ok === true, '40 m receive only') && pass;
 
   // Tune is refused while a transmission is on (porta_host_tune()): the scenario's CQ may still be on the air.

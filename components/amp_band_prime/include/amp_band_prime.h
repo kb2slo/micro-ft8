@@ -1,7 +1,8 @@
 #pragma once
 
-// Briefly keys the radio's Tune carrier after an operator-requested band change so an
-// RF-sensing amplifier can select its band before the next FT8 transmission.
+// Briefly keys the radio's Tune carrier so an RF-sensing amplifier can select its band before a
+// transmission on a band other than its last RF's (docs/architecture/radio.md, Prime an RF-sensing
+// amplifier on a band change).
 // The caller requests work from any task; the main loop owns the calls to the radio.
 // Any radio's: the carrier is the one Tune uses (radio_control_set_tune()), handed in
 // as two calls, so nothing here knows which radio it is.
@@ -66,11 +67,20 @@ int amp_band_prime_active(void);
 // No band primed yet, as at boot.
 #define AMP_BAND_PRIME_NONE (-1)
 
-// Whether a transmission due on `band` must prime first: priming is on and `band` is not the one last
-// primed or tried (`primed_band`). A band set while the radio was away (at boot, or with CAT down) was
-// never primed by its band change, so its first transmission primes it (docs/architecture/radio.md,
-// Prime an RF-sensing amplifier on a band change).
+// Whether a transmission due on `band` must prime first: priming is on and `band` is not the one the
+// amplifier was last put on (`primed_band`: the band of the last RF, a prime, a transmission or Tune, or a
+// prime tried where the radio has no carrier). AMP_BAND_PRIME_NONE, at boot or after a sweep, primes any band.
 int amp_band_prime_needed(int enabled, int primed_band, int band);
+
+// The quiet end of a 15 s slot, when a prime may key ahead of the transmission it is for: every FT8 and FT4
+// signal of the slot is over (the last ends 13.14 s in at DT 0; from 13.7 s, one at DT +0.5 has too), and the
+// pulse, keyed `lead_ms` before its RF, is off AMP_BAND_PRIME_QUIET_MARGIN_MS before the next slot begins.
+// Keyed there it costs neither our receive nor anyone's signal; elsewhere in the slot the radio is deaf on every
+// band while it is keyed, and the carrier lands on stations transmitting.
+#define AMP_BAND_PRIME_SLOT_MS 15000
+#define AMP_BAND_PRIME_QUIET_FROM_MS 13700
+#define AMP_BAND_PRIME_QUIET_MARGIN_MS 100
+int amp_band_prime_quiet(int slot_ms, int lead_ms);
 
 // One state-machine step, making at most one call to the radio. Tick at least every
 // 100 ms. A tick delayed by over a second while keyed de-keys and aborts.

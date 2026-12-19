@@ -46,6 +46,10 @@ static_assert(kHl2TxCarrierMs > kTxWatchdogTuneMs, "a Tune carrier must outlast 
 // the station's whole output held for half a minute. At 0.1 W the reading is 0.07 low at SWR 1.3. Enough, too,
 // for the forward latch to be kept (kHl2TxForwardFromMilliwatts).
 constexpr int kTuneMaxMilliwatts = 500;
+// The amplifier prime's level: the least of the station's levels an RF-sensing amplifier picked its band from, a
+// Micro PA100+ (bench, 2026-12-18: 0.1 W switched it, the 2 mW bench level did not). It only has to be sensed, and
+// through the amplifier it goes out a fifth as strong as at Tune's level.
+constexpr int kPrimeMaxMilliwatts = 100;
 
 static SemaphoreHandle_t s_lock;
 static Hl2Tx s_tx;                    // under s_lock
@@ -265,14 +269,14 @@ esp_err_t op_end_tx(void)
 // transmission like any other to the session, so it is keyed as far ahead of its RF as a message is (the
 // operator's minimum TX delay, or the HL2's own, whichever is more: tx_timing.h) and stopped by the same faults,
 // which radio_control_tx_status() then reports.
-esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz)
+esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz, bool prime)
 {
     if (!enable) {
         return op_end_tx();
     }
     Lock lock;
     // The carrier's dial may be another band's than the receivers' first (Tune on that band's channel, or the
-    // amplifier prime on the one band transmitted on: porta_host.cpp), as a reply's
+    // amplifier prime on the band of the transmission it is for: porta_host.cpp), as a reply's
     // is: its low-pass is moved for it the same way (begin_waveform()).
     const esp_err_t err = take_tx_dial(freq_hz, porta_p4_station_freq_hz());
     if (err != ESP_OK) {
@@ -280,11 +284,12 @@ esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz)
     }
     const int operator_ms = porta_p4_station_tx_min_delay_ms();
     const int setting = porta_p4_station_hl2_power_mw();
+    const int most = prime ? kPrimeMaxMilliwatts : kTuneMaxMilliwatts;
     return begin_waveform(static_cast<float>(tone_hz), kHl2TxCarrierSymbols, kGfskTxMaxSymbols,
                           48000.0f / kHl2TxCarrierSamplesPerSymbol, kHl2TxCarrierSamplesPerSymbol, kGfskTxBtFt8,
                           tune_start_to_rf_ms(operator_ms, kKeyToRfMs, kHandoverMs),
                           tx_key_to_rf_ms(operator_ms, kKeyToRfMs),
-                          setting < kTuneMaxMilliwatts ? setting : kTuneMaxMilliwatts, true);
+                          setting < most ? setting : most, true);
 }
 
 bool op_get_tx_power_swr(float* power_w, float* swr)
@@ -511,6 +516,7 @@ const radio_control_ops_t k_ops = [] {
     ops.get_tx_power_swr = op_get_tx_power_swr;
     ops.begin_cpfsk_tx = op_begin_cpfsk_tx;
     ops.tx_status = op_tx_status;
+    ops.tx_settled = hl2_transport_filter_idle;
     ops.clear_tx_latch = op_clear_tx_latch;
     ops.swr_io = &k_swr_io;
     return ops;

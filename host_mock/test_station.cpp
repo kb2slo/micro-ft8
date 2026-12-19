@@ -510,7 +510,7 @@ int main()
             expect_int(station_band_of_khz(kStationFt4DefaultKhz[b]), b, kStationBandNames[b]);
         }
     }
-    // The bands the station may transmit on, and the amplifier prime's one band.
+    // The bands the station may transmit on.
     {
         StationSettings t;
         station_settings_init(&t);
@@ -525,17 +525,6 @@ int main()
         station_parse("rx_only_bands=40 20 10\n", &t);
         expect_int(station_tx_band_count(t), 0, "every band receive only");
         expect_int(station_tx_band(t), -1, "no band to transmit on");
-
-        station_parse("rx_only_bands=\namp=1\namp_prime_on_band_change=1\n", &t);
-        expect_str(station_amp_prime_refusal(t),
-                   "The amp prime follows one band: set the others receive only",
-                   "three bands to transmit on with the prime in force");
-        station_parse("rx_only_bands=40 10\n", &t);
-        expect_true(station_amp_prime_refusal(t) == nullptr, "one band to transmit on");
-        station_parse("rx_only_bands=\namp=0\n", &t);
-        expect_true(station_amp_prime_refusal(t) == nullptr, "the amplifier off: the prime is not in force");
-        station_parse("amp=1\namp_prime_on_band_change=0\n", &t);
-        expect_true(station_amp_prime_refusal(t) == nullptr, "the prime off");
     }
     // band_room: what each band could take of its standard channels beside the list in force, by the station's
     // own check (here a stand-in that takes at most `limit` channels).

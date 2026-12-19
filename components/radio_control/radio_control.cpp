@@ -175,16 +175,24 @@ int radio_control_tone_lead_ms(void) {
     return current_ops() ? kTxToneLeadMs : 0;
 }
 
-esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz) {
+static esp_err_t set_carrier(bool enable, int freq_hz, int tone_hz, bool prime) {
     if (!enable) note_keyed(RADIO_KEYED_NONE);
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->set_tune) return ESP_ERR_INVALID_STATE;
     if (enable && s_tx_held.load()) return ESP_ERR_INVALID_STATE;
     if (enable) note_keyed(RADIO_KEYED_TUNE);
-    const esp_err_t err = ops->set_tune(enable, freq_hz, tone_hz);
+    const esp_err_t err = ops->set_tune(enable, freq_hz, tone_hz, prime);
     // Not yet on the band asked for: nothing was keyed (radio_control_backend.h), so nothing for the watchdog.
     if (enable && err == ESP_ERR_NOT_FINISHED) note_keyed(RADIO_KEYED_NONE);
     return err;
+}
+
+esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz) {
+    return set_carrier(enable, freq_hz, tone_hz, false);
+}
+
+esp_err_t radio_control_set_prime(bool enable, int freq_hz, int tone_hz) {
+    return set_carrier(enable, freq_hz, tone_hz, true);
 }
 
 bool radio_control_has_tune(void) {
@@ -223,6 +231,11 @@ bool radio_control_tx_status(radio_tx_status_t* out) {
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->tx_status) return false;
     return ops->tx_status(out);
+}
+
+bool radio_control_tx_settled(void) {
+    const radio_control_ops_t* ops = current_ops();
+    return !ops || !ops->tx_settled || ops->tx_settled();
 }
 
 void radio_control_clear_tx_latch(void) {

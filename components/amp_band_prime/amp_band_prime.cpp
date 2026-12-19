@@ -77,6 +77,13 @@ int amp_band_prime_needed(int enabled, int primed_band, int band)
     return enabled && band >= 0 && band != primed_band;
 }
 
+int amp_band_prime_quiet(int slot_ms, int lead_ms)
+{
+    const int lead = lead_ms > 0 ? lead_ms : 0;
+    return slot_ms >= AMP_BAND_PRIME_QUIET_FROM_MS &&
+           slot_ms + lead + AMP_BAND_PRIME_PULSE_MS + AMP_BAND_PRIME_QUIET_MARGIN_MS <= AMP_BAND_PRIME_SLOT_MS;
+}
+
 amp_band_prime_start_result_t amp_band_prime_request_start(
     const amp_band_prime_io_t* io, int lead_ms, amp_band_prime_event_fn on_event, void* user)
 {
