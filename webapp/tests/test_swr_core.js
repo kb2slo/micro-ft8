@@ -38,6 +38,12 @@ check(all.every((b) => b.hi <= 65535), 'every edge fits the wire\'s 16-bit kHz')
 same(S.defaultBands('40 30 20 17 15 12 10'), [40, 30, 20, 17, 15, 12, 10], 'the ticked bands follow Settings');
 same(S.defaultBands(''), all.map((b) => b.n), 'no Settings filter means every band');
 same(S.defaultBands('40 2'), [40], 'a band that cannot sweep is not offered');
+var boxes = S.bandBoxes('40 30 20', '160 30');
+same(boxes.map((b) => b.n), all.map((b) => b.n), 'a box for every band that can sweep, receive only or not');
+same(boxes.filter((b) => b.rxOnly).map((b) => b.n), [160, 30], 'the receive-only bands are marked');
+same(boxes.filter((b) => b.checked).map((b) => b.n), [40, 20], 'an active band that is receive only is not ticked');
+same(S.bandBoxes('', '').filter((b) => !b.checked || b.rxOnly), [], 'with nothing receive only every band is ticked and none marked');
+same(S.bandBoxes('', '30m, 17').filter((b) => b.rxOnly).map((b) => b.n), [30, 17], 'the list reads with or without the m');
 
 // Plans.
 let plan = S.planSweep([20], false);
@@ -193,6 +199,20 @@ check(S.MIN_TUNE_PCT === 25, 'the floor is radio_settings.js\'s TUNE_PCT_FOR_SWE
 t = S.tuneNote(undefined);
 check(!t.warn && t.label === '' && /25%/.test(t.text), 'not read: the standing advice, no label');
 check(S.tuneNote('').label === '' && S.tuneNote('x').label === '', 'empty or not a number reads as not read');
+
+// An HL2's carrier is its Transmit power, 0.5 W at most: the note warns under that, and a run is labelled with it.
+t = S.hl2PowerNote('5000');
+check(!t.warn && t.label === '0.5 W' && /0\.5 W/.test(t.text), 'an HL2 at 5 W sweeps at 0.5 W, no warning');
+t = S.hl2PowerNote('500');
+check(!t.warn && t.label === '0.5 W', 'at 0.5 W too');
+t = S.hl2PowerNote('100');
+check(t.warn && t.label === '0.1 W' && /Radio & bands/.test(t.text), 'at 0.1 W it warns and says where to set it');
+t = S.hl2PowerNote('2');
+check(t.warn && t.label === '2 mW', 'the bench level warns, labelled in milliwatts');
+t = S.hl2PowerNote('');
+check(!t.warn && t.label === '', 'not read yet: no warning and no label');
+check(S.ranWarning('0.1 W') === 'Run at 0.1 W, under 0.5 W: a good match reads too high. ' &&
+  S.ranWarning('Tune 10%') === 'Run at Tune 10%, below 25%: these readings are biased high. ', 'a finished run says which carrier was low');
 
 if (failed) process.exit(1);
 console.log('All swr_core checks passed');

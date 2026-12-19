@@ -125,6 +125,13 @@ void note_telemetry(Hl2Tx* tx, const Hl2Telemetry& t, int64_t now_us)
         r.forward_code = r.power_words_swapped ? named_reverse : named_forward;
         r.reverse_code = r.power_words_swapped ? named_forward : named_reverse;
         r.current_code = tx->current_sum / n;
+        if (tx->sweep && tx->point_skip > 0) {
+            --tx->point_skip;
+        } else if (tx->sweep) {
+            tx->point_forward_sum += t.forward_code;
+            tx->point_reverse_sum += t.reverse_code;
+            ++tx->point_n;
+        }
         tx->recent_forward_sum += t.forward_code;
         tx->recent_reverse_sum += t.reverse_code;
         if (++tx->recent_n == kHl2TxRecentReadings) {
@@ -237,7 +244,8 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->report.fifo_min = UINT16_MAX;
     tx->amplitude = request.amplitude;
     tx->lead_in_us = (request.lead_in_ms > kHl2TxLeadInMs ? request.lead_in_ms : kHl2TxLeadInMs) * kUsPerMs;
-    tx->needs_forward = request.milliwatts >= kHl2TxForwardFromMilliwatts;
+    tx->sweep = request.sweep;
+    tx->needs_forward = !request.sweep && request.milliwatts >= kHl2TxForwardFromMilliwatts;
     tx->first_tone_us = request.first_tone_us;
     tx->keyed_at_us = 0;
     tx->last_packet_us = now_us;
@@ -247,6 +255,10 @@ Hl2TxFault hl2_tx_begin(Hl2Tx* tx, const Hl2TxRequest& request, const Hl2Telemet
     tx->recent_forward_sum = tx->recent_reverse_sum = 0;
     tx->recent_n = 0;
     tx->recent_read = false;
+    tx->sweep_point_us = request.first_tone_us > now_us ? request.first_tone_us : now_us;  // held from its first tone
+    tx->point_skip = kHl2TxSweepSettleReadings;
+    tx->point_n = 0;
+    tx->point_forward_sum = tx->point_reverse_sum = 0;
     tx->lead_samples = 0;
     tx->tail_samples = kHl2TxTailSamples;
     tx->stopping = false;
@@ -313,7 +325,7 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
 
     // Then what winds it down: the stream is whole, so the carrier is ramped off and tailed with zeros.
     if (!tx->stopping) {
-        if (swr_trips(tx, telemetry, now_us)) {
+        if (!tx->sweep && swr_trips(tx, telemetry, now_us)) {
             tx->swr_latched = true;
             wind_down(tx, Hl2TxFault::Swr);
         } else if (forward_missing(tx)) {
@@ -323,6 +335,8 @@ bool hl2_tx_packet(Hl2Tx* tx, int64_t now_us, const Hl2Telemetry& telemetry, int
             wind_down(tx, Hl2TxFault::Temperature);
         } else if ((telemetry.seen & 0x01) && telemetry.tx_inhibited) {
             wind_down(tx, Hl2TxFault::Inhibited);
+        } else if (tx->sweep && now_us - tx->sweep_point_us > kHl2TxSweepHoldMs * kUsPerMs) {
+            hl2_tx_stop(tx);  // its sweep stopped asking
         }
     }
 
@@ -369,6 +383,34 @@ bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr)
     const float reverse_code = tx->recent_read ? tx->recent_reverse : tx->report.reverse_code;
     const float forward_watts = hl2_power_watts(forward_code);
     if (tx->report.power_readings == 0 || forward_watts < kHl2TxSwrMinForwardWatts) {
+        return false;
+    }
+    *watts = forward_watts;
+    *swr = hl2_swr(forward_code, reverse_code);
+    return true;
+}
+
+void hl2_tx_sweep_point(Hl2Tx* tx, int64_t now_us)
+{
+    if (!tx->sweep || tx->state == Hl2TxState::Idle) {
+        return;
+    }
+    tx->sweep_point_us = now_us > tx->sweep_point_us ? now_us : tx->sweep_point_us;
+    tx->point_skip = kHl2TxSweepSettleReadings;
+    tx->point_n = 0;
+    tx->point_forward_sum = tx->point_reverse_sum = 0;
+}
+
+bool hl2_tx_sweep_point_swr(const Hl2Tx* tx, float* watts, float* swr)
+{
+    if (!tx->sweep || tx->state != Hl2TxState::Keyed || tx->stopping || tx->point_n < kHl2TxSweepMinReadings) {
+        return false;
+    }
+    const float a = static_cast<float>(tx->point_forward_sum) / static_cast<float>(tx->point_n);
+    const float b = static_cast<float>(tx->point_reverse_sum) / static_cast<float>(tx->point_n);
+    const float forward_code = fmaxf(a, b), reverse_code = fminf(a, b);
+    const float forward_watts = hl2_power_watts(forward_code);
+    if (forward_watts < kHl2TxSwrMinForwardWatts) {
         return false;
     }
     *watts = forward_watts;

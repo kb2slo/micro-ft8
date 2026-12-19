@@ -103,6 +103,19 @@ inline constexpr uint8_t kHl2TxCarrierSymbols[kGfskTxMaxSymbols] = {};
 constexpr uint32_t kHl2TxCarrierSamplesPerSymbol = 14400;
 constexpr int kHl2TxCarrierMs = kGfskTxMaxSymbols * static_cast<int>(kHl2TxCarrierSamplesPerSymbol / 48);
 
+// An SWR sweep's carrier (docs/architecture/hl2.md, Safety): held across a band's points, at Tune's level and no
+// more, its frequency moved under it by the caller (the transmit NCO; the samples are the same tone throughout).
+// A high standing wave is what it is there to read, so neither latch is set by it (Hl2TxRequest::sweep); one set
+// before it still refuses it, and everything else that ends a carrier ends it. Each point is begun with
+// hl2_tx_sweep_point(), and a carrier with no point begun for kHl2TxSweepHoldMs is taken off as hl2_tx_stop()
+// takes one off: a sweep that stopped asking leaves no carrier. A point is 0.3 s (swr_sweep.cpp).
+constexpr int kHl2TxSweepHoldMs = 1500;
+// A point's reading: the power words settle within 0.15 s of a move (bench, 2026-12-18: the reading at the move
+// is the old frequency's, 50 ms on most of the way, settled by 150 ms), so that many of the steady carrier's
+// readings are passed over, about 380 a second, and the mean of those after is given once there are 50 ms of them.
+constexpr uint32_t kHl2TxSweepSettleReadings = 57;
+constexpr uint32_t kHl2TxSweepMinReadings = 19;
+
 // Why a transmission did not start, or ended before its last tone.
 enum class Hl2TxFault : uint8_t {
     None,
@@ -138,6 +151,7 @@ struct Hl2TxRequest {
     int milliwatts;               // the level it is for: the forward latch is kept from kHl2TxForwardFromMilliwatts
     int lead_in_ms;               // keyed silence ahead of the first tone, on top of the latency; under
                                   // kHl2TxLeadInMs (0, say) is taken as that, over kHl2TxMaxLeadInMs is refused
+    bool sweep;                   // an SWR sweep's carrier (kHl2TxSweepHoldMs): neither latch is set by it
 };
 
 // What one transmission did, for the log: kept until the next begins.
@@ -166,6 +180,12 @@ struct Hl2Tx {
     bool swr_latched;
     bool forward_latched;      // the forward latch: as swr_latched, nothing transmits until hl2_tx_clear_latches()
     bool needs_forward;        // this transmission's level is one the forward latch is kept for
+    bool sweep;                // a sweep's carrier: the standing-wave latch is not set by it either
+    int64_t sweep_point_us;    // when its point in hand was begun (kHl2TxSweepHoldMs)
+    uint32_t point_skip;       // readings of that point still to pass over (kHl2TxSweepSettleReadings)
+    uint32_t point_n;          // and those taken since
+    uint32_t point_forward_sum;
+    uint32_t point_reverse_sum;
     bool stopping;             // ramping down, or already tailing off, by request or fault
     float amplitude;           // this transmission's, of full scale
     int64_t lead_in_us;        // this transmission's keyed silence ahead of the first tone
@@ -221,6 +241,13 @@ void hl2_tx_clear_latches(Hl2Tx* tx);
 // end: the mean of its steady carrier's last kHl2TxRecentReadings, and before it has that many, of what it has.
 // False before any reading, or with a forward one under kHl2TxSwrMinForwardWatts.
 bool hl2_tx_power_swr(const Hl2Tx* tx, float* watts, float* swr);
+
+// A sweep's carrier is on a new frequency from now: the point's reading starts again, and the carrier is held
+// for kHl2TxSweepHoldMs more. Nothing for any other transmission.
+void hl2_tx_sweep_point(Hl2Tx* tx, int64_t now_us);
+// That point's forward power and standing-wave ratio: the mean since it settled. False until there are
+// kHl2TxSweepMinReadings of them, with a forward one under kHl2TxSwrMinForwardWatts, and for any other transmission.
+bool hl2_tx_sweep_point_swr(const Hl2Tx* tx, float* watts, float* swr);
 
 // ---- Output held to the level asked for (docs/architecture/hl2.md, Transmit) ----------------------------------------
 //

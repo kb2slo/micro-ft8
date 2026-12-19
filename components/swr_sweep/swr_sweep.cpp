@@ -14,6 +14,9 @@ static constexpr int kMaxSilentInARow = 3;
 static constexpr uint32_t kMinKhz = 100;
 static constexpr uint32_t kMaxKhz = 60000;
 static constexpr int64_t kStallMs = 1000;
+// A radio that moves under its carrier (radio_swr_io_t, holds_key) is unkeyed and keyed again after this many
+// points of a range: 15 s of carrier at most at the 0.3 s a point takes, under the length of a carrier.
+static constexpr int kMaxHeldPoints = 48;
 
 enum class Phase {
     Idle,
@@ -59,6 +62,8 @@ struct Sweep {
     int reads[kReadsPerPoint];
     int read_count;
     int read_attempts;
+    bool keyed;       // a carrier is on, as far as this sweep knows
+    int held_points;  // points read under it
     bool finish_aborted;
     swr_sweep_abort_reason_t finish_reason;
 };
@@ -122,7 +127,9 @@ void begin_tune(Purpose purpose, uint32_t hz)
     s.purpose = purpose;
     s.target_hz = hz;
     s.query_sent = false;
-    s.phase = Phase::TuneUnkey;
+    // A radio that moves under its carrier goes straight to the next point of a range.
+    const bool held = s.io->holds_key && purpose == Purpose::Point && s.keyed && s.held_points < kMaxHeldPoints;
+    s.phase = held ? Phase::TuneSet : Phase::TuneUnkey;
     s.next_at = s.last_now;
 }
 
@@ -394,6 +401,8 @@ void swr_sweep_tick(int64_t now_ms)
             return;
 
         case Phase::TuneUnkey:
+            s.keyed = false;
+            s.held_points = 0;
             if (io->unkey() != ESP_OK) {
                 lost_cat();
                 return;
@@ -418,7 +427,7 @@ void swr_sweep_tick(int64_t now_ms)
             }
             s.phase = Phase::TuneQuery;
             s.query_sent = false;
-            s.next_at = now_ms + kSetterWaitMs;
+            s.next_at = now_ms + (s.keyed ? 0 : kSetterWaitMs);
             return;
 
         case Phase::TuneQuery: {
@@ -445,15 +454,17 @@ void swr_sweep_tick(int64_t now_ms)
         }
 
         case Phase::Key:
+            // Asked at every point: a radio holding its carrier answers OK and keys nothing more.
             if (io->key() != ESP_OK) {
                 lost_cat();
                 return;
             }
+            s.keyed = true;
             s.read_count = 0;
             s.read_attempts = 0;
             s.query_sent = false;
             s.phase = Phase::Read;
-            s.next_at = now_ms + kDiscardMs;
+            s.next_at = now_ms + (io->holds_key ? 0 : kDiscardMs);
             return;
 
         case Phase::Read: {
@@ -520,6 +531,7 @@ void swr_sweep_tick(int64_t now_ms)
                 emit(SWR_SWEEP_EVENT_POINT, s.target_hz, median_of(s.reads, s.read_count),
                      SWR_SWEEP_ABORT_CANCELLED);
             }
+            ++s.held_points;
             next_point();
             return;
         }

@@ -603,6 +603,8 @@ static const radio_swr_io_t k_swr_io = {
     .swr_reply = qmx_swr_swr_reply,
     .clear_replies = cat_cdc_reset_parsed_meters,
     .restore = qmx_sync_frequency_mode,
+    .refusal = nullptr,
+    .holds_key = false,
 };
 
 static const radio_control_capabilities_t k_capabilities = {
@@ -610,7 +612,7 @@ static const radio_control_capabilities_t k_capabilities = {
     .has_swr = true,
     .can_set_time = true,
     .audio_is_uac = true,
-    .can_md8_tune = true,
+    .can_swr_sweep = true,
     .can_ps0 = true,
     .can_sr = true,
     .key_to_rf_ms = 0,  // keyed tone by tone, the moment TX; returns: the operator's delay is the whole gap

@@ -157,6 +157,116 @@ static bool run(int max_ticks = 200000)
     return !swr_sweep_active() && !swr_sweep_busy();
 }
 
+// A fake HL2, as poe_p4/main/hl2_radio.cpp answers the sweep: nothing to ask and no replies to wait for, and it
+// holds its key across a range (holds_key). A frequency no low-pass is built for reads back 0. Its carrier starts
+// `rf_delay_ms` after the key, is moved by set_frequency() while it is on, and is taken off by the radio 1.5 s
+// after the last point was begun; a move to another low-pass takes it off, and nothing is answered while it plays
+// out (60 ms). The ratio is given 200 ms after the carrier started or was last moved. Once a keyed carrier has
+// ended by itself the radio answers nothing.
+struct FakeHl2 {
+    std::vector<Band> filters = {{1800, 2000}, {3500, 4000}, {5250, 7300}, {10100, 14350}, {18068, 21450}, {24890, 29700}};
+    int rf_delay_ms = 120;
+    int dies_after_ms = 0;  // over 0: the radio ends each carrier this long after its key (heat, the stream)
+    int hz = 0;
+    bool keyed = false;     // the sweep's carrier, as far as the radio was told
+    int filter = -1;        // the low-pass that carrier went out through
+    int64_t key_at = 0;
+    int64_t point_at = 0;   // when the point in hand can first be read from
+    int64_t touched_at = 0;
+    int64_t off_at = -1000; // when a carrier was last taken off
+    int keys = 0;
+    int moves = 0;          // points begun under a carrier already on
+    int restores = 0;
+    int64_t longest_keyed_ms = 0;
+    bool moved_filter_keyed = false;
+};
+
+static FakeHl2 h;
+
+static int h_filter_of(int hz)
+{
+    for (size_t i = 0; i < h.filters.size(); ++i) {
+        if (hz >= h.filters[i].lo_khz * 1000 && hz <= h.filters[i].hi_khz * 1000) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+static bool h_ended()
+{
+    return h.keyed && (g_now - h.touched_at >= 1500 || (h.dies_after_ms > 0 && g_now - h.key_at >= h.dies_after_ms));
+}
+static void h_off()
+{
+    if (h.keyed) {
+        if (g_now - h.key_at > h.longest_keyed_ms) {
+            h.longest_keyed_ms = g_now - h.key_at;
+        }
+        h.off_at = g_now;
+    }
+    h.keyed = false;
+}
+static esp_err_t h_unkey() { h_off(); return ESP_OK; }
+static esp_err_t h_nothing() { return ESP_OK; }
+static esp_err_t h_set(int hz)
+{
+    h.hz = hz;
+    if (h.keyed && !h_ended()) {
+        if (h_filter_of(hz) >= 0 && h_filter_of(hz) == h.filter) {
+            h.point_at = g_now + 200;
+            h.touched_at = g_now;
+            h.moves++;
+        } else {
+            h_off();
+        }
+    }
+    return ESP_OK;
+}
+static esp_err_t h_key()
+{
+    if (h_filter_of(h.hz) < 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (h.keyed && !h_ended()) {
+        return ESP_OK;
+    }
+    if (g_now - h.off_at < 60) {
+        return ESP_FAIL;  // begun into a carrier still playing out
+    }
+    h.keyed = true;
+    h.filter = h_filter_of(h.hz);
+    h.key_at = g_now;
+    h.touched_at = g_now + h.rf_delay_ms;
+    h.point_at = g_now + h.rf_delay_ms + 200;
+    h.keys++;
+    return ESP_OK;
+}
+static bool h_freply(int* hz)
+{
+    if (h.keyed ? h_ended() : g_now - h.off_at < 60) {
+        return false;
+    }
+    *hz = h_filter_of(h.hz) >= 0 ? h.hz : 0;
+    return true;
+}
+static bool h_sreply(int* value)
+{
+    if (!h.keyed || h_ended() || g_now < h.point_at) {
+        return false;
+    }
+    *value = default_swr(h.hz);
+    return true;
+}
+static void h_clear() {}
+static esp_err_t h_restore(int /*hz*/)
+{
+    h.restores++;
+    return h_unkey();
+}
+
+static const radio_swr_io_t k_hl2_io = {h_unkey, h_nothing, h_set, h_nothing, h_key, h_nothing,
+                                        h_freply, h_sreply, h_clear, h_restore, nullptr, true};
+
 static Fake qmx_with(std::vector<Band> bands)
 {
     Fake f;
@@ -367,6 +477,106 @@ int main()
         check(seen.events.size() == 1 && seen.events[0].kind == SWR_SWEEP_EVENT_ABORTED &&
                   seen.events[0].abort_reason == SWR_SWEEP_ABORT_CAT_LOST, "a failed CAT call aborts the sweep");
         check(g.log[g.log.size() - 2] == "RX" && !g.keyed, "after a last RX;");
+    }
+
+    // An HL2: one carrier a band, moved from point to point under the key. Both band edges are points.
+    {
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        const swr_sweep_range_t r[] = {{14000, 14350, 25}, {7000, 7300, 20}};
+        check(swr_sweep_start(r, 2, 14074000, &k_hl2_io, on_event, &seen, g_now) == SWR_SWEEP_START_OK, "an HL2 sweep starts");
+        const int64_t began = g_now;
+        check(run(), "and ends");
+        check(count_kind(seen, SWR_SWEEP_EVENT_POINT) == 31 && seen.events.back().kind == SWR_SWEEP_EVENT_DONE,
+              "15 points on 20 m and 16 on 40 m, and DONE");
+        check(seen.events[0].freq_hz == 14000000 && seen.events[0].swr_hundredths == default_swr(14000000) &&
+                  seen.events[14].freq_hz == 14350000 && seen.events[14].swr_hundredths == default_swr(14350000) &&
+                  seen.events[15].freq_hz == 7000000 && seen.events[15].range_index == 1,
+              "each with its own frequency's reading, both edges of a band among them");
+        check(h.keys == 2 && h.moves == 29, "keyed once a band, and moved under the key for every other point");
+        check(!h.keyed && h.restores == 1, "off at the end");
+        check(g_now - began < 31 * 400, "at under 0.4 s a point");
+    }
+    {
+        // The operator's longest transmit delay: the first read goes unanswered, and the point is still read.
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        h.rf_delay_ms = 560;
+        const swr_sweep_range_t r[] = {{7000, 7300, 150}};
+        swr_sweep_start(r, 1, 14074000, &k_hl2_io, on_event, &seen, g_now);
+        check(run() && count_kind(seen, SWR_SWEEP_EVENT_POINT) == 3 && seen.events.back().kind == SWR_SWEEP_EVENT_DONE,
+              "a carrier 560 ms after its key is still read, at every point");
+        check(h.keys == 1, "under the one key");
+    }
+    {
+        // A long range: the carrier is taken off and keyed again before it could run out.
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        const swr_sweep_range_t r[] = {{28000, 29700, 10}};
+        swr_sweep_start(r, 1, 14074000, &k_hl2_io, on_event, &seen, g_now);
+        check(run() && count_kind(seen, SWR_SWEEP_EVENT_POINT) == 171, "171 points across 10 m are all read");
+        check(h.keys == 4 && h.longest_keyed_ms < 20000, "under four carriers, none on for 20 s");
+    }
+    {
+        // A range across two low-passes (the page asks for none): the carrier is taken off before the other
+        // filter's first point, never moved to it, and the next is begun once that one has played out.
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        const swr_sweep_range_t r[] = {{7200, 10200, 100}};
+        swr_sweep_start(r, 1, 14074000, &k_hl2_io, on_event, &seen, g_now);
+        check(run(), "a range from 40 m to 30 m ends");
+        check(count_kind(seen, SWR_SWEEP_EVENT_POINT) == 4 && seen.events[1].freq_hz == 7300000 &&
+                  seen.events[2].freq_hz == 10100000 && seen.events[3].freq_hz == 10200000,
+              "7.2 and 7.3 are read, the frequencies between the filters refused, 10.1 and 10.2 read");
+        check(h.keys == 2 && seen.events.back().kind == SWR_SWEEP_EVENT_DONE, "under a carrier for each filter");
+    }
+    {
+        // Where no low-pass is built: the band is skipped and nothing is keyed; the next band still runs.
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        const swr_sweep_range_t r[] = {{50000, 54000, 250}, {28000, 29700, 850}};
+        swr_sweep_start(r, 2, 14074000, &k_hl2_io, on_event, &seen, g_now);
+        check(run(), "a sweep over 6 m and 10 m ends");
+        check(seen.events[0].kind == SWR_SWEEP_EVENT_BAND_SKIPPED && seen.events[0].range_index == 0,
+              "6 m, which has no filter, is reported skipped");
+        check(count_kind(seen, SWR_SWEEP_EVENT_POINT) == 3 && h.keys == 1, "and only 10 m is keyed");
+    }
+    {
+        // The radio ends the carrier by itself (heat, the stream): the sweep ends, the carrier off.
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        h.dies_after_ms = 1000;
+        const swr_sweep_range_t r[] = {{14000, 14350, 25}};
+        swr_sweep_start(r, 1, 14074000, &k_hl2_io, on_event, &seen, g_now);
+        check(run(), "a carrier the radio ended does not hang the sweep");
+        check(count_kind(seen, SWR_SWEEP_EVENT_POINT) >= 1 && count_kind(seen, SWR_SWEEP_EVENT_POINT) < 5 &&
+                  seen.events.back().kind == SWR_SWEEP_EVENT_ABORTED &&
+                  seen.events.back().abort_reason == SWR_SWEEP_ABORT_CAT_LOST, "it ends, with the points read before");
+        check(h.keys == 1 && h.restores == 1, "without keying again");
+    }
+    {
+        // Stop under a held carrier takes it off at once.
+        Seen seen;
+        g_now = 1000;
+        h = FakeHl2{};
+        const swr_sweep_range_t r[] = {{14000, 14350, 25}};
+        swr_sweep_start(r, 1, 14074000, &k_hl2_io, on_event, &seen, g_now);
+        for (int i = 0; i < 100000 && h.moves < 3; ++i) {
+            g_now += 10;
+            swr_sweep_tick(g_now);
+        }
+        check(h.keyed, "a few points in, the carrier is on");
+        swr_sweep_cancel();
+        check(!h.keyed, "cancel takes it off before it returns");
+        run();
+        check(seen.events.back().kind == SWR_SWEEP_EVENT_ABORTED && seen.events.back().abort_reason == SWR_SWEEP_ABORT_CANCELLED,
+              "ABORTED, cancelled");
     }
 
     // Another task's requests: handed to the ticking task, which starts, cancels and reports.

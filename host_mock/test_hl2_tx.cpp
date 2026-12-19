@@ -992,6 +992,78 @@ void test_carrier()
            "31.5 s of carrier, then the radio unkeys: nothing holds it keyed for ever");
 }
 
+// An SWR sweep's carrier (hl2_tx.h, kHl2TxSweepSymbols): the latches are not set by it, and nothing else is spared.
+Hl2TxRequest sweep_at(int64_t first_tone_tick, float amplitude)
+{
+    Hl2TxRequest r = carrier_at(first_tone_tick, amplitude);
+    r.sweep = true;
+    return r;
+}
+
+void test_sweep_carrier()
+{
+    Bench b;
+    b.hl2.gamma = 0.6f;  // SWR 4: over the latch
+    expect(hl2_tx_begin(&b.tx, sweep_at(ticks_of_ms(100), 0.3f), b.hl2.telemetry(), 0) == Hl2TxFault::None,
+           "a sweep's carrier is taken");
+    b.run(ticks_of_ms(700));
+    float w = 0.0f, swr = 0.0f;
+    expect(b.tx.state == Hl2TxState::Keyed && b.hl2.on() && !b.tx.swr_latched && b.tx.report.fault == Hl2TxFault::None,
+           "into SWR 4 it is still keyed 0.6 s on, and the latch is not set");
+    expect(hl2_tx_sweep_point_swr(&b.tx, &w, &swr) && fabsf(swr - 4.0f) < 0.1f, "and it reads the antenna: SWR 4");
+    // A new point: no reading until the meter has settled on it, then that point's alone.
+    b.hl2.gamma = 0.2f;  // SWR 1.5 where the carrier now is
+    hl2_tx_sweep_point(&b.tx, us_of(b.hl2.now));
+    expect(!hl2_tx_sweep_point_swr(&b.tx, &w, &swr), "a point just begun has no reading");
+    b.run(ticks_of_ms(120));
+    expect(!hl2_tx_sweep_point_swr(&b.tx, &w, &swr), "nor 120 ms on, while the meter settles");
+    b.run(ticks_of_ms(130));
+    expect(hl2_tx_sweep_point_swr(&b.tx, &w, &swr) && fabsf(swr - 1.5f) < 0.05f,
+           "a quarter second on it reads the new point alone: SWR 1.5, with none of the old 4 in it");
+    // Held for as long as points are begun, past the 1.5 s it is held for without one.
+    for (int i = 0; i < 4; ++i) {
+        b.run(ticks_of_ms(1000));
+        hl2_tx_sweep_point(&b.tx, us_of(b.hl2.now));
+    }
+    expect(b.tx.state == Hl2TxState::Keyed && b.hl2.on(), "with a point begun every second it is still keyed 4 s later");
+    const int64_t last_point = b.hl2.now;
+    b.run_until_idle(3 * kRate);
+    expect(b.tx.state == Hl2TxState::Idle && b.tx.report.stopped && b.tx.report.fault == Hl2TxFault::None &&
+               !b.tx.swr_latched && !b.tx.forward_latched && b.hl2.off_at.size() == 1 &&
+               b.hl2.off_at[0] > last_point + ticks_of_ms(1400) && b.hl2.off_at[0] < last_point + ticks_of_ms(1500 + 200),
+           "left alone it is taken off 1.5 s after its last point, with neither latch set");
+    b.hl2.gamma = 0.6f;
+    hl2_tx_begin(&b.tx, carrier_at(b.hl2.now + ticks_of_ms(100), 0.3f), b.hl2.telemetry(), us_of(b.hl2.now));
+    b.run_until_idle();
+    expect(b.tx.swr_latched && b.tx.report.fault == Hl2TxFault::Swr, "Tune there, straight after, sets the latch as before");
+    expect(hl2_tx_begin(&b.tx, sweep_at(b.hl2.now + ticks_of_ms(100), 0.3f), b.hl2.telemetry(), us_of(b.hl2.now)) ==
+               Hl2TxFault::SwrLatched,
+           "and a latch that is set refuses a sweep's carrier like any other");
+
+    Bench dead;  // a meter that reads nothing: no forward latch from a sweep, and no reading
+    dead.hl2.full_scale_watts = 0.0f;
+    hl2_tx_begin(&dead.tx, sweep_at(ticks_of_ms(100), 0.3f), dead.hl2.telemetry(), 0);
+    dead.run(ticks_of_ms(900));
+    expect(dead.tx.state == Hl2TxState::Keyed && !dead.tx.forward_latched && !hl2_tx_sweep_point_swr(&dead.tx, &w, &swr),
+           "no forward power: no reading, and the forward latch is not set");
+    dead.run_until_idle(3 * kRate);
+    expect(!dead.tx.forward_latched && dead.tx.report.fault == Hl2TxFault::None, "nor by its end");
+
+    Bench hot;  // heat ends it as it ends any carrier
+    hl2_tx_begin(&hot.tx, sweep_at(ticks_of_ms(100), 0.3f), hot.hl2.telemetry(), 0);
+    hot.run(ticks_of_ms(400));
+    hot.hl2.temperature_c = 52.0f;
+    hot.run_until_idle();
+    expect(hot.tx.report.fault == Hl2TxFault::Temperature, "over 50 C ends a sweep's carrier");
+    hot.hl2.temperature_c = 40.0f;
+    hot.hl2.gamma = 0.05f;
+    hl2_tx_begin(&hot.tx, sweep_at(hot.hl2.now + ticks_of_ms(100), 0.3f), hot.hl2.telemetry(), us_of(hot.hl2.now));
+    hot.run(ticks_of_ms(400));
+    hl2_tx_stop(&hot.tx);
+    hot.run_until_idle();
+    expect(hot.tx.report.stopped && hot.hl2.off_at.size() == 2, "and a stop takes it off");
+}
+
 void test_stop()
 {
     Bench armed;
@@ -1159,6 +1231,7 @@ int main()
     test_level_hold();
     test_power_report();
     test_carrier();
+    test_sweep_carrier();
     test_stop();
     test_registers();
     if (g_fails) {

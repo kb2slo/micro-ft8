@@ -25,7 +25,7 @@ typedef struct {
     bool has_swr;
     bool can_set_time;
     bool audio_is_uac;
-    bool can_md8_tune;
+    bool can_swr_sweep;
     bool can_ps0;
     bool can_sr;  // SR; reads the SWR-protection lock (QMX 1_04_004 and later; the firmware may still refuse it)
     // What the radio needs of a transmission's start, beside the operator's minimum TX delay (tx_timing.h,
@@ -35,10 +35,12 @@ typedef struct {
                        // only for a radio that takes one (an HL2), which is how the scheduler knows it is one
 } radio_control_capabilities_t;
 
-// What an SWR sweep needs from the radio, one CAT command per call, none of them
+// What an SWR sweep needs from the radio, one operation per call, none of them
 // blocking on a reply (swr_sweep.h owns the timing). Replies come back through
-// freq_reply()/swr_reply(), which hold a value only after the matching query and
-// only until clear_replies(). QMX only; see docs/architecture/radio.md (QMX SWR Tune over CAT).
+// frequency_reply()/swr_reply(), which hold a value only after the matching query and
+// only until clear_replies(). The comments are a QMX's CAT (docs/architecture/radio.md, QMX SWR Tune over CAT);
+// an HL2 has nothing to ask, keys a carrier through its transmit session and answers from it
+// (poe_p4/main/hl2_radio.cpp; docs/architecture/hl2.md, Transmit).
 typedef struct {
     esp_err_t (*unkey)(void);            // RX;
     esp_err_t (*mode_digital)(void);     // MD6;
@@ -50,6 +52,14 @@ typedef struct {
     bool (*swr_reply)(int* hundredths);
     void (*clear_replies)(void);
     esp_err_t (*restore)(int hz);        // MD6, FR0, FT0, FA: the operating dial again
+    // Why no sweep can start now, for the page (under 48 characters), or NULL when one can. May itself be NULL:
+    // a radio with nothing to refuse (a QMX). Asked once, before a sweep starts.
+    const char* (*refusal)(void);
+    // The radio moves under its carrier (an HL2): between the points of a range the sweep neither unkeys nor sets
+    // the mode, set_frequency() moves the keyed carrier, and swr_reply() answers only once it has a reading of
+    // the new frequency, so nothing is waited out or discarded after a move. False for a QMX, which refuses FA
+    // while keyed.
+    bool holds_key;
 } radio_swr_io_t;
 
 // The radio's SWR-protection lock, one CAT command per call and none blocking on a reply
@@ -248,7 +258,7 @@ bool radio_control_tx_status(radio_tx_status_t* out);
 void radio_control_clear_tx_latch(void);
 
 // The sweep's radio operations, or NULL when the selected radio cannot sweep
-// (no can_md8_tune). The pointer stays valid for the life of the program. Its key
+// (no can_swr_sweep). The pointer stays valid for the life of the program. Its key
 // is refused while radio_control_hold_tx() is on, for a run already holding the pointer too.
 const radio_swr_io_t* radio_control_swr_io(void);
 

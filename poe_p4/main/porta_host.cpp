@@ -949,6 +949,11 @@ const char *porta_host_sweep_start(const porta_sweep_range_t *ranges, size_t cou
     if (amp_band_prime_busy()) {
         return "amp band prime is running";
     }
+    if (io->refusal) {
+        if (const char *why = io->refusal()) {
+            return why;
+        }
+    }
     const int restore_hz = station_freq_hz();
     if (restore_hz <= 0) {
         return "no band frequency";

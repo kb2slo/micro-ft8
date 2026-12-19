@@ -374,6 +374,17 @@ uint8_t hl2_n2adr_transmit_filter(uint32_t low_hz, uint32_t high_hz)
     return 0;
 }
 
+uint32_t hl2_n2adr_carrier_low_hz(uint32_t hz, uint32_t wide_hz)
+{
+    if (hl2_n2adr_transmit_filter(hz, hz + wide_hz) != 0) {
+        return hz;
+    }
+    if (hz > wide_hz && hl2_n2adr_transmit_filter(hz - wide_hz, hz) != 0) {
+        return hz - wide_hz;
+    }
+    return 0;
+}
+
 bool hl2_n2adr_may_transmit(uint8_t in_line, uint32_t low_hz, uint32_t high_hz)
 {
     const uint8_t built_for = hl2_n2adr_transmit_filter(low_hz, high_hz);
