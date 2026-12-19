@@ -25,8 +25,10 @@ until 1.0 nothing carries an old state forward ([AGENTS.md](AGENTS.md), **Before
 git clone --recurse-submodules git@github.com:kb2slo/micro-ft8.git
 ```
 
-An existing tree: `git submodule update --init`. Then, once per clone, turn on the hook that runs the
-checks before every push and refuses the push when they fail:
+An existing tree: `git submodule update --init`. Then, once per clone, turn on the hook that runs
+checks before every push and refuses the push when they fail: the quick ones (docs, commit messages, lock
+files) on a push to a branch, since CI runs the rest before its pull request can merge, and every check the
+change can affect on a push to `main`:
 
 ```bash
 git config core.hooksPath .githooks
