@@ -355,6 +355,7 @@ function renderCountdown() {
     bars = slotBarsModel(lastCfg, slotState, onAir, now, slotMuted, txMode);
     slotMuted = slotMuteUntil(bars, now, slotMuted, txMode ? txKeyedAt : 0);
   }
+  applySlotBarsShown(slotBarsShown(showSlotBars, onAir, cue, bars));
   var hz = slotState && slotState.hz;
   var cursorAt = typeof hz === 'number' && hz >= PASSBAND_HZ_MIN && hz <= PASSBAND_HZ_MAX
     ? (((hz - PASSBAND_HZ_MIN) / (PASSBAND_HZ_MAX - PASSBAND_HZ_MIN)) * 100).toFixed(2) + '%' : null;
@@ -403,6 +404,23 @@ function decodeCols(cfg, wide) {
   var groups = channelGroups(cfg);
   return wide && groups.length === 2 ? groups : null;
 }
+// Whether the slot bars show: always with Rows' switch on (`pref`); with it off, only while they have something to
+// say that shows nowhere else, a transmission or a sweep (the readout), a slot muted by one, or a receive cue. Pure.
+function slotBarsShown(pref, onAir, cue, bars) {
+  return !!pref || !!onAir || !!cue || bars.some(function (b) { return !!b.muted; });
+}
+// Sets body.nobars from it, and the heights the page is laid out by when it changes.
+function applySlotBarsShown(shown) {
+  if (document.body.classList.contains('nobars') === !shown) return;
+  document.body.classList.toggle('nobars', !shown);
+  measureColHeads();
+  layoutDock();
+}
+function measureColHeads() {
+  var el = document.getElementById('opColHeads');
+  document.documentElement.style.setProperty('--colhead-h', el.hidden ? '0px' : el.offsetHeight + 'px');
+}
+
 // The bands that each get a row of slot bars of their own (colBarsModel()): every band, once more than one is
 // listened to, whatever the screen's width; else null, and the top row's bars are the only ones. Pure.
 function bandHeads(cfg) {
@@ -443,7 +461,8 @@ function colBarsModel(groups, list, bars, txDial, byCh, now, live, readoutText, 
 }
 
 // Draws each band's bars into #opColHeads, built again only when the bands, their channels or the columns change:
-// side by side over the columns when the list is two (body.cols2), else stacked, a row per band (body.heads).
+// a row per channel, its band's over its column when the bands are two on a wide screen (body.cols2), else every
+// band's stacked (body.heads).
 var colHeadsKey = '';
 function renderColHeads(bars, now, live, onAir, readout, cue) {
   var el = document.getElementById('opColHeads');
@@ -457,14 +476,14 @@ function renderColHeads(bars, now, live, onAir, readout, cue) {
     colHeadsKey = key;
     el.hidden = !groups.length;
     el.innerHTML = groups.map(function (g) {
-      return '<div class=colhead data-band="' + esc(g.band.name) + '"><b>' + esc(g.band.name) + '</b>' +
-        (g.rxOnly ? '<span class=colrx>RX only</span>' : '') +
-        g.channels.map(function () {
-          return '<span class=slotpar></span><div class="slotbar colbar"><div class=slotfill></div>' +
-            '<canvas class=slotact aria-hidden=true></canvas><span class=slottext></span></div>';
-        }).join('') + '</div>';
+      // A row a channel, each with its band's name: a bar the full width draws its strip at twice a shared row's.
+      return '<div class=colhead data-band="' + esc(g.band.name) + '">' + g.channels.map(function () {
+        return '<div class=colrow><b>' + esc(g.band.name) + '</b>' + (g.rxOnly ? '<span class=colrx>RX only</span>' : '') +
+          '<span class=slotpar></span><div class="slotbar colbar"><div class=slotfill></div>' +
+          '<canvas class=slotact aria-hidden=true></canvas><span class=slottext></span></div></div>';
+      }).join('') + '</div>';
     }).join('');
-    document.documentElement.style.setProperty('--colhead-h', groups.length ? el.offsetHeight + 'px' : '0px');
+    measureColHeads();
     renderDecodes(true);  // the list is one column or two, and its slots' headers sit under the heads
   }
   if (!groups.length) return;

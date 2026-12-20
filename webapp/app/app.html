@@ -237,12 +237,12 @@ button:disabled{opacity:.45}
 /* Inside #viewport but outside #viewTrack, so the track's transform does not
    carry it away; every panel starts below it (--optop-h, layoutDock()). */
 #opTop{position:absolute;left:0;right:0;top:0;z-index:2;background:Canvas;padding:.45rem 1rem .4rem;border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
-.slotrow{display:flex;align-items:center;gap:.6rem;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.slotrow{display:flex;flex-direction:column;gap:.3rem;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .slotrow:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:5px}
 /* Read by a screen reader, not drawn. */
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* E or O: the parity of the slot now. The bar's colour no longer carries it. */
-.slotchan{flex:1;min-width:0;display:flex;align-items:center;gap:.4rem}
+.slotchan{min-width:0;display:flex;align-items:center;gap:.4rem}
 .slotchan[hidden]{display:none}
 .slotpar{flex:none;width:1.5rem;height:1.5rem;border-radius:.35rem;display:flex;align-items:center;justify-content:center;font-size:.75rem;font-weight:700;background:var(--accent);color:Canvas}
 .slotpar.tx{background:var(--danger)}
@@ -268,8 +268,8 @@ button:disabled{opacity:.45}
 .slotbar.muted .slotfill{width:0!important;transition:none}
 
 /* ---- more than one band listened to (webapp.md, A row of bars per band; body.heads and body.cols2 are set in
-   op_clock.js): each band has its own row of slot bars, pinned over the list, stacked. On Operate they are the
-   slot bars; the top row is the other tabs'. ---- */
+   op_clock.js): each channel has its own row, a slot bar the full width, its band's name before it, pinned over
+   the list, stacked. On Operate they are the slot bars; the top row is the other tabs'. ---- */
 body.heads #opColHeads{display:grid;grid-template-columns:1fr;row-gap:.3rem;position:sticky;top:var(--dvbar-h,2.45rem);z-index:2;background:Canvas;padding:.3rem 0 .35rem;cursor:pointer}
 body.heads #opColHeads[hidden]{display:none}
 body.heads.on-operate #opTop{display:none}
@@ -284,8 +284,14 @@ body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2
   body.cols2 .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
   body.cols2 .dcol:first-child{border-left:0}
 }
-.colhead{display:flex;align-items:center;gap:.4rem;padding:0 1rem;min-width:0}
-.colhead b{flex:none;font-family:ui-monospace,monospace;font-size:1rem}
+/* Slot bars off in Rows, and nothing for them to say (slotBarsShown(), op_clock.js): the room is the decodes'. The top
+   keeps the activation line when there is one. */
+body.nobars #opSlotRow,body.nobars #opColHeads{display:none}
+body.nobars #opTop:has(#opActLine[hidden]){display:none}
+body.nobars #opActLine{margin-top:0}
+.colhead{display:grid;row-gap:.3rem;min-width:0}
+.colrow{display:flex;align-items:center;gap:.4rem;padding:0 1rem;min-width:0}
+.colhead b{flex:none;min-width:4ch;font-family:ui-monospace,monospace;font-size:1rem}
 .colhead .colrx{flex:none;font-size:.7rem;color:GrayText}
 .colhead .slotpar{width:1.3rem;height:1.3rem;font-size:.7rem}
 }
@@ -903,7 +909,7 @@ function bootDone() {
        parity and the bar's text and then what the tap does. -->
   <div class=slotrow id=opSlotRow role=button tabindex=0>
     <span class=vh>Go to Operate.</span>
-    <!-- A bar per channel listened to (slotBarsModel()): FT8's, and FT4's beside it at half the width each. -->
+    <!-- A bar per channel listened to (slotBarsModel()): FT8's, and FT4's under it, each the full width. -->
     <div class=slotchan id=opSlotChan>
       <span id=opParity class=slotpar aria-label="Slot parity"></span>
       <div id=opSlotBar class=slotbar>
@@ -1951,6 +1957,8 @@ function bootDone() {
     <button type=button class=dvfopt data-pref=heard_marks role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>Heard you<small>Stations PSKReporter says heard you, and how long ago</small></span></button>
     <button type=button class=dvfopt data-pref=show_sent role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>What you sent<small>Your transmissions among the decodes. Not sent always shows</small></span></button>
     <p class=dvfnote>Saved on the station, so every phone shows the same.</p>
+    <button type=button class=dvfopt data-pref=slot_bars role=switch aria-checked=true><span class=dvfbox></span><span class=dvftext>Slot bars<small>Each channel's slot and band activity. Off leaves the room to decodes: the bars come back while you transmit, and to report a fault</small></span></button>
+    <p class=dvfnote>Saved on this device only.</p>
   </div>
 </div>
 <div id=dvFilterSheet class=dvpanel role=dialog aria-modal=true aria-labelledby=dvFilterTitle hidden>
