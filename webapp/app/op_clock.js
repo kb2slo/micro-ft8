@@ -206,8 +206,14 @@ function tallySlot(tallies, act, period, decodes, paused) {
 function noteBandEvent(st, e, period, own) {
   if (e.d === 8) {
     // Every channel's own record, by its place in the list: a band's column draws its channels' (colBarsModel()).
+    // A place in the list that changes mode starts again: an FT4 period's number is twice an FT8 slot's, so a
+    // record kept from FT4 would take every FT8 event after it for an older one and the bar would stay empty.
     st.byCh = st.byCh || {};
-    st.byCh[e.ch | 0] = noteActivity(st.byCh[e.ch | 0] || { si: 0, bm: 0, lv: [], mk: [] }, e);
+    var kept = st.byCh[e.ch | 0];
+    if (!kept || kept.md !== (e.md | 0)) kept = { si: 0, bm: 0, lv: [], mk: [] };
+    kept = noteActivity(kept, e);
+    kept.md = e.md | 0;
+    st.byCh[e.ch | 0] = kept;
     // act and act4, and the clock cue's tally, are the top bars' channels' alone.
     if (own && (e.ch | 0) !== (e.md === 1 ? own.ft4 : own.ft8)) return st;
   }
