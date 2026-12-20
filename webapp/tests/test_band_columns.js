@@ -99,4 +99,13 @@ const act = (ch, md, si, level) => ({ d: 8, ch, md, si, bm: 160, b: 5, lo: 200, 
   st = ctx.noteBandEvent(st, act(1, 0, SI, 6), P, { ft8: 0, ft4: -1, dial: 7074000 });
   assert.strictEqual(st.byCh[1].lv.filter((x) => x === 6).length, 7, 'the same mode goes on in the same record');
 }
+// Rows' Slot bars switch: on, they always show; off, only for a transmission, a slot one muted, or a receive cue.
+{
+  const rx = [{ mode: 'FT8' }, { mode: 'FT4' }];
+  assert.strictEqual(ctx.slotBarsShown(true, false, '', rx), true, 'on: shown');
+  assert.strictEqual(ctx.slotBarsShown(false, false, '', rx), false, 'off, receiving: hidden');
+  assert.strictEqual(ctx.slotBarsShown(false, true, '', rx), true, 'off, on the air: the readout shows');
+  assert.strictEqual(ctx.slotBarsShown(false, false, 'No audio · HL2 starting', rx), true, 'off, a receive cue: it shows');
+  assert.strictEqual(ctx.slotBarsShown(false, false, '', [{ mode: 'FT8', muted: true }, { mode: 'FT4' }]), true, 'off, a muted slot: it shows');
+}
 console.log('PASS: band columns');

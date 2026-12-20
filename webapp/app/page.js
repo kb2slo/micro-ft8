@@ -264,8 +264,9 @@ function layoutDock() {
   root.setProperty('--tabbar-h', document.getElementById('tabbar').offsetHeight + 'px');
   var dockH = document.getElementById('opDock').offsetHeight;
   if (dockH) root.setProperty('--dock-h', dockH + 'px');
+  // With the slot bars off the top is no height at all, or the activation line's alone.
   var topH = document.getElementById('opTop').offsetHeight;
-  if (topH) root.setProperty('--optop-h', topH + 'px');
+  if (topH || document.body.classList.contains('nobars')) root.setProperty('--optop-h', topH + 'px');
   var barH = document.getElementById('dvBar').offsetHeight;
   if (barH) root.setProperty('--dvbar-h', barH + 'px');
 }
@@ -393,10 +394,15 @@ var showHeardMarks = true;
 // Whether the decode list shows our transmissions (webapp.md, What we sent); Not sent shows either way (sentKept()).
 var showSent = true;
 // The Rows panel's options, as the station keys them, and each one's default: the pill is filled while any differs.
-var DV_ROW_PREFS = { show_bearing: false, queue_marks: true, worked_marks: true, heard_marks: true, show_sent: true };
+var DV_ROW_PREFS = { show_bearing: false, queue_marks: true, worked_marks: true, heard_marks: true, show_sent: true, slot_bars: true };
+// Whether the slot bars show while there is nothing for them to say (slotBarsShown(), op_clock.js). This browser's
+// own, not the station's (maintainer, 2026-12-20): a phone wants the room for decodes where a desk's screen does not.
+var SLOT_BARS_KEY = 'microft8_slot_bars_v1';
+var showSlotBars = true;
+try { showSlotBars = localStorage.getItem(SLOT_BARS_KEY) !== '0'; } catch (e) { /* no storage: they show */ }
 function rowPrefs() {
   return { show_bearing: showBearing, queue_marks: showQueueMarks, worked_marks: showWorkedMarks,
-           heard_marks: showHeardMarks, show_sent: showSent };
+           heard_marks: showHeardMarks, show_sent: showSent, slot_bars: showSlotBars };
 }
 // How many of `prefs` differ from DV_ROW_PREFS.
 function decodeRowsChanged(prefs) {
@@ -444,6 +450,13 @@ function putStationPref(line, busyMsg) {
 // A Rows switch (DV_ROW_PREFS's key): shown at once, then written to the station.
 function setRowPref(key, on) {
   on = !!on;
+  if (key === 'slot_bars') {
+    showSlotBars = on;
+    try { localStorage.setItem(SLOT_BARS_KEY, on ? '1' : '0'); } catch (e) { /* holds for this page only */ }
+    renderDecodeControls();
+    renderCountdown();
+    return;
+  }
   if (key === 'show_bearing') showBearing = on;
   else if (key === 'queue_marks') showQueueMarks = on;
   else if (key === 'worked_marks') showWorkedMarks = on;
