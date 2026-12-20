@@ -122,14 +122,32 @@ static void persist_station(void) { station_storage_save(s_station); }
 
 static uint16_t radio_band_mask(int radio);
 
+static int rx_plan_wanted(const StationSettings &st, const StationPlan &operating, RxChannel *out, int max);
+static StationPlan station_current_plan(void);
+
 // A list read from the file, or carried to another radio, on a band that radio does not have (one a channels write
-// refuses, channels_refusal()) is cut to the bands it has, so receive does not stop on it. Kept in RAM; the file
-// takes it at the next write.
+// refuses, channels_refusal()) is cut to the bands it has, so receive does not stop on it; then to the channels
+// the radio places, the first of them (porta_p4_rx_plan() decodes no more), so the list the page draws is the one
+// decoded: an HL2's three bands carried to a QMX showed four slot bars with one channel heard (bench, 2026-12-20).
+// Kept in RAM; the file takes it at the next write.
 static void keep_radio_bands(const char *when) {
     const std::string was = station_channels_text(s_station);
     if (station_keep_radio_bands(&s_station, radio_band_mask(s_station.radio))) {
         ESP_LOGW(TAG, "%s: channels %s cut to %s, the bands this radio has", when, was.c_str(),
                  station_channels_text(s_station).c_str());
+    }
+    const rx_source_ops_t *source = rx_source_for_radio(s_station.radio);
+    RxChannel wanted[RX_MAX_CHANNELS];
+    const int n = std::min(rx_plan_wanted(s_station, station_current_plan(), wanted, RX_MAX_CHANNELS), RX_MAX_CHANNELS);
+    RxPlacement placement;
+    if (!source || n < 1) {
+        return;
+    }
+    source->place(wanted, n, &placement);
+    const std::string whole = station_channels_text(s_station);
+    if (placement.refusal && placement.refused > 0 && station_keep_first_channels(&s_station, placement.refused)) {
+        ESP_LOGW(TAG, "%s: channels %s cut to %s, what this radio places (%s)", when, whole.c_str(),
+                 station_channels_text(s_station).c_str(), placement.refusal);
     }
 }
 

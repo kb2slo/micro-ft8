@@ -652,6 +652,17 @@ int main()
         expect_true(station_keep_radio_bands(&r, hl2), "nothing the radio has");
         expect_str(station_channels_text(r), "FT8@1840", "the radio's first band's FT8 alone");
         expect_true(!station_keep_radio_bands(&r, 0), "a radio with no bands is not a list to keep to");
+        // A list carried to a radio with fewer receivers keeps what that radio places: its first channels.
+        station_parse("channels=FT8@21074 FT8@7074 FT8@14074 FT4@14080\n", &r);
+        expect_true(station_keep_first_channels(&r, 1), "three bands' list on a radio that places one channel");
+        expect_str(station_channels_text(r), "FT8@21074", "the radio's own band's first channel alone");
+        expect_int(r.band_sel, 7, "15 m is still the radio's band");
+        station_parse("channels=FT8@14074 FT4@14080 FT8@7074\n", &r);
+        expect_true(station_keep_first_channels(&r, 2), "the radio's band's pair kept, the second band cut");
+        expect_str(station_channels_text(r), "FT8@14074 FT4@14080", "20 m's FT8 and FT4");
+        expect_true(!station_keep_first_channels(&r, 2), "a list no longer than that is left as it is");
+        expect_true(!station_keep_first_channels(&r, 5), "nor one shorter");
+        expect_true(!station_keep_first_channels(&r, 0), "and none is not a list to cut to");
     }
     // rx_only_bands: the bands the station never keys on, kept the same way, whatever else the band is.
     {
