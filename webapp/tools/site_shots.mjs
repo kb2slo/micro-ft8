@@ -3,6 +3,8 @@
 // (docs/architecture/webapp.md, The landing page's screenshots).
 //
 //   node webapp/tools/site_shots.mjs watch               reads only: ui-qsos.jpeg, ui-summit.jpeg
+//   node webapp/tools/site_shots.mjs bands               reads only: ui-bands.jpeg, Operate with a slot bar a
+//                                                        channel, on a station listening to several bands
 //   node webapp/tools/site_shots.mjs reply --transmit    TRANSMITS: replies to CQs. ui-operate.jpeg,
 //                                                        ui-reply-1..3.jpeg, ui-heard.jpeg, reply-clip.mp4
 //   node webapp/tools/site_shots.mjs tour                reads only: a walk through the QSOs list, a
@@ -220,6 +222,30 @@ async function watch(args) {
   await p.screenshot({ path: f, ...JPEG });
   save(args, 'ui-summit.jpeg', f);
   await closeStation(st);
+}
+
+// Operate on a station listening to more than one band: a slot bar a channel. A frame every 2.5 s for a minute,
+// all kept; the pick is the one whose bars count the most signals among those where every bar has a count, so none
+// is muted, on the air or waiting on its first slot.
+async function bands(args) {
+  fs.mkdirSync(args.frames, { recursive: true });
+  const st = await openStation(args, { holdSite: true });
+  const p = await openApp(st);
+  await sleep(20000);   // a slot of decodes on every channel
+  const frames = [];
+  for (let i = 0; i < 24; i++) {
+    const texts = await p.evaluate(() => [...document.querySelectorAll('#opColHeads .colbar .slottext')].map((t) => t.textContent));
+    const file = path.join(args.frames, 'bands-' + String(i).padStart(2, '0') + '.jpg');
+    await p.screenshot({ path: file, ...JPEG });
+    const counts = texts.map((t) => (/\u2248(\d+)/.exec(t) || [])[1]);
+    frames.push({ file, texts, score: texts.length > 1 && counts.every(Boolean) ? counts.reduce((a, c) => a + Number(c), 0) : -1 });
+    await sleep(2500);
+  }
+  await closeStation(st);
+  const best = frames.reduce((a, b) => (b.score > a.score ? b : a));
+  if (best.score < 0) throw new Error('no frame had a count on every bar of more than one: the station listens to one channel, or a band is quiet. Frames kept in ' + args.frames);
+  console.log('ui-bands.jpeg: ' + path.basename(best.file) + ', bars ' + best.texts.join(' | '));
+  save(args, 'ui-bands.jpeg', best.file);
 }
 
 // ---- reply: transmits ----
@@ -578,12 +604,12 @@ async function sweep(args) {
   await closeStation(st);
 }
 
-const commands = { watch, reply, tour, sweep, clip: async (args) => buildClip(args) };
+const commands = { watch, bands, reply, tour, sweep, clip: async (args) => buildClip(args) };
 
 (async () => {
   const args = parseArgs(process.argv.slice(2));
   if (!commands[args.what]) {
-    console.error('usage: node webapp/tools/site_shots.mjs watch | tour | clip | reply --transmit | sweep --transmit   (options: the top of this file)');
+    console.error('usage: node webapp/tools/site_shots.mjs watch | bands | tour | clip | reply --transmit | sweep --transmit   (options: the top of this file)');
     process.exit(2);
   }
   await commands[args.what](args);
