@@ -762,6 +762,20 @@ bool station_keep_radio_bands(StationSettings* io, std::uint16_t radio_bands)
     return true;
 }
 
+bool station_keep_first_channels(StationSettings* io, int n)
+{
+    const std::string list = station_channels_text(*io);
+    size_t end = 0;
+    for (int i = 0; i < n && end != std::string::npos; ++i) {
+        end = list.find(' ', end + (i ? 1 : 0));
+    }
+    if (n < 1 || end == std::string::npos) {
+        return false;
+    }
+    station_parse("channels=" + list.substr(0, end) + "\n", io);
+    return true;
+}
+
 std::string station_channels_text(const StationSettings& s)
 {
     std::string out;

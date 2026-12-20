@@ -161,6 +161,10 @@ const char* station_radio_bands_refusal(const StationSettings& after, std::uint1
 // `radio_bands`' standard FT8 alone. A list a write would have refused (station_radio_bands_refusal()) so never stops
 // receive. True if it changed anything.
 bool station_keep_radio_bands(StationSettings* io, std::uint16_t radio_bands);
+// Keeps the first `n` channels of the list, in station_channels_text()'s order, the radio's own band's first: what
+// a radio with fewer receivers than the list needs can place of a list carried to it. `n` under 1, or the whole
+// list or more, changes nothing. True if it changed anything.
+bool station_keep_first_channels(StationSettings* io, int n);
 
 // The channels listened to, CONFIG's `channels`: "FT8@14074 FT4@14080 FT8@28074", each a mode and its dial in kHz.
 // The first entry's band is the radio's own (band_sel), and its channels come first, FT8 then FT4; then each other
