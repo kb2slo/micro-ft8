@@ -88,4 +88,15 @@ const act = (ch, md, si, level) => ({ d: 8, ch, md, si, bm: 160, b: 5, lo: 200, 
   assert.deepStrictEqual(texts(m), ['40m: No audio · HL2 starting | FT4', '20m: FT8 | FT4']);
   assert.strictEqual(plain(m)[0].bars[0].warn, true);
 }
+// A place in the list that was an FT4 channel and is now an FT8 one: its record starts again, though an FT4
+// period's number is twice an FT8 slot's and would otherwise outrank every FT8 event that follows.
+{
+  let st = { act: { si: 0, bm: 0, lv: [], mk: [] }, act4: { si: 0, bm: 0, lv: [], mk: [] }, tallies: [], decodes: {}, paused: {} };
+  st = ctx.noteBandEvent(st, act(1, 1, SI * 2, 7), P / 2, { ft8: 0, ft4: 1, dial: 7074000 });
+  st = ctx.noteBandEvent(st, act(1, 0, SI, 5), P, { ft8: 0, ft4: -1, dial: 7074000 });
+  assert.strictEqual(st.byCh[1].si, SI, 'the FT8 slot is taken, not dropped as older than the FT4 period');
+  assert.strictEqual(ctx.activityCount(st.byCh[1], P), 5, 'and its count is the FT8 channel\'s');
+  st = ctx.noteBandEvent(st, act(1, 0, SI, 6), P, { ft8: 0, ft4: -1, dial: 7074000 });
+  assert.strictEqual(st.byCh[1].lv.filter((x) => x === 6).length, 7, 'the same mode goes on in the same record');
+}
 console.log('PASS: band columns');
