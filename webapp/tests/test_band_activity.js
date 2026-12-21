@@ -202,6 +202,21 @@ assert.deepStrictEqual(cued, [699, 700, 701, 702, 703, 704, 705, 706, 707, 708],
   assert.strictEqual(Object.keys(s.decodes).length, 0, 'and FT4 decodes count toward no FT8 slot');
 }
 
+// Decodes that come after the next slot's activity has begun (an HL2 on four channels, 2026-12-20: slot N's
+// decodes 1 to 3 s into slot N+1) still count toward their slot: a busy band that decodes is no cue.
+{
+  const heard = Array(90).fill(25);
+  let s = { act: { si: 0, bm: 0, lv: [] }, tallies: [], decodes: {}, paused: {} };
+  for (let k = 0; k < 4; k++) {
+    s = ctx.noteBandEvent(s, { d: 8, si: SI + k, bm: 160, b: 0, lo: 0, hi: 0, v: heard.slice(0, 7), m: [] }, P);
+    if (k) for (let n = 0; n < 20; n++) s = ctx.noteBandEvent(s, { d: 1, si: SI + k - 1, sl: 150, x: 'CQ K8DXR EN90' }, P);
+    s = ctx.noteBandEvent(s, { d: 8, si: SI + k, bm: 160, b: 7, lo: 0, hi: 0, v: heard.slice(7), m: [] }, P);
+  }
+  assert.deepStrictEqual(s.tallies.map((t) => [t.si - SI, t.dec]), [[0, 20], [1, 20]],
+    'each slot is closed a slot late, with the decodes that came after it ended');
+  assert.strictEqual(ctx.clockCue(s.tallies), '', 'so late decodes show no clock cue');
+}
+
 // A slot the decoder was still busy for (why 2) heard signals and decoded nothing; it is no sign of the
 // clock either. An FT4 UNDECODED marks no FT8 slot, whatever its number.
 {
