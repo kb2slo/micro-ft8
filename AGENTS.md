@@ -54,6 +54,8 @@ Judge by **verifiability**, not size, and say which of the three applied:
 2. **Only someone with the hardware can prove it** — anything needing the radio. Fix it and give the bench check in chat, with the exact steps and expected results; whether it is also recorded in [TEST_PLAN.md](docs/TEST_PLAN.md) is **Test plan matches the work too**, below.
 3. **Neither can, yet** — an unreproducible hardware or timing bug. Prefer a change whose **worst case is no worse than current behaviour**, and ship the logging that makes the next occurrence diagnosable. Never let an unverified fix blend in with verified work: say plainly, in the commit and in chat, that it is unproven.
 
+**A browser test's check on anything a slot's clock moves is waited for, never read once.** A transmission, a muted slot, a decode's arrival: wait for it with `until()` for `CYCLE_MS` (`webapp/tests/browser/harness.js`), and never assert it after a wait for something else, since it can end in between. **One green run of such a test is not evidence:** `tools/check.sh` runs a browser test the change adds or edits three times, and the reply says that all three passed. A test that fails one run in three is a bug in the test, fixed before the commit is proposed, never run again until it passes.
+
 An unproven fix is still worth making. Pretending it is proven is not.
 
 **Tier the model to the task, the same way work is tiered by verifiability above.** An agent can prove some things and not others; a model can carry some kinds of work well and not others, and a wrong choice here is not caught by the compiler the way a bad fix is. State which tier a task is before starting non-trivial work:

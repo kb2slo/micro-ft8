@@ -10,7 +10,7 @@
 // events with the wall clock, so a faster run puts several of its periods' transmissions in one slot, which a
 // station never does. About 30 s.
 'use strict';
-const { run, check, until } = require('./harness');
+const { run, check, until, CYCLE_MS } = require('./harness');
 
 const FIRST = 'N6HAN AG6AQ CM97';  // host_mock/test_qso.json: our answer to N6HAN's CQ
 
@@ -58,7 +58,7 @@ run(async (st) => {
   const seen = await until(async () => {
     const l = await listed(A);
     return l.some((x) => /^sent:Sending:/.test(x)) ? l : null;
-  }, 40000);
+  }, CYCLE_MS);
   check('a transmission on the air reads Sending', !!seen, await listed(A));
   // While it reads Sending the line fills with its slot: an animation as long as the slot, begun where the slot is.
   const fill = await until(() => A.evaluate(() => {

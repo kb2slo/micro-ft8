@@ -304,20 +304,28 @@ check_sim() {
 # webapp/tests/browser/test_*.js (webapp/tests/browser/harness.js). Chrome is the one installed; without
 # it the check skips here and fails under CI, as the getting-started sheet does.
 check_browser() {
-  local t rc failed=0 ran=0
+  local t rc failed=0 ran=0 runs n changed
   need_npm
   need_submodule
   python3 webapp/tools/build.py
   make -C host_mock -j"$JOBS" sim_station
+  # A test this change adds or edits runs three times: one that reads the simulator's clock can pass twice in
+  # three, and a single green run lets it through (AGENTS.md, Judge by verifiability). CI's checkout has no base
+  # to compare against, so there every test runs once.
+  changed="$(changed_files 2>/dev/null | cut -f2)"
   for t in webapp/tests/browser/test_*.js; do
-    echo "===== $t ====="
-    rc=0
-    node "$t" || rc=$?
-    if [ "$rc" = 3 ]; then
-      [ -n "${CI:-}" ] && { echo "${CI:+::error::}no Chrome on the runner"; return 1; }
-      skip "no Chrome found; set CHROME to its path"
-    fi
-    [ "$rc" = 0 ] || failed=1
+    runs=1
+    printf '%s\n' "$changed" | grep -qxF "$t" && runs=3
+    for n in $(seq 1 "$runs"); do
+      echo "===== $t$( [ "$runs" -gt 1 ] && echo " (run $n of $runs)") ====="
+      rc=0
+      node "$t" || rc=$?
+      if [ "$rc" = 3 ]; then
+        [ -n "${CI:-}" ] && { echo "${CI:+::error::}no Chrome on the runner"; return 1; }
+        skip "no Chrome found; set CHROME to its path"
+      fi
+      [ "$rc" = 0 ] || failed=1
+    done
     ran=$((ran + 1))
   done
   echo "ran $ran browser tests"
