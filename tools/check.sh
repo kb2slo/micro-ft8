@@ -326,12 +326,13 @@ check_browser() {
   while read -r t n runs; do
     if grep -q '^// check\.sh: alone$' "$t"; then echo "$t $n $runs" >> "$dir/alone"; else echo "$t $n $runs" >> "$dir/shared"; fi
   done < "$dir/jobs"
-  # Several at a time, one for every two cores and four at most (BROWSER_JOBS says otherwise; 1 runs them one after
+  # Several at a time, two for every core and eight at most (BROWSER_JOBS says otherwise; 1 runs them one after
   # another): each test starts a station and a Chrome of its own, on ports of its own, so they share nothing but the
-  # processor. On GitHub's four-core runners four at a time failed 3 runs of 16, each time in another test whose
-  # check a slow machine outruns, and two at a time none of 6, in 200 s against 340 s one at a time (2026-12-21).
+  # processor, and a test waits far more than it computes, about 3 s of processor in 3 to 30 s. On GitHub's
+  # four-core runners eight at a time passed 6 runs of 6 in about 100 s, against 340 s one at a time (2026-12-21).
+  # What fails with more at once is a check a slow machine outruns, which the stress run finds first (AGENTS.md).
   # Each run's output goes to a file, printed below in the tests' order with its time.
-  par="${BROWSER_JOBS:-$(( JOBS >= 8 ? 4 : JOBS >= 4 ? JOBS / 2 : 1 ))}"
+  par="${BROWSER_JOBS:-$(( JOBS >= 4 ? 8 : JOBS * 2 ))}"
   for n in "$par shared" "1 alone"; do
     # shellcheck disable=SC2016
     xargs -P "${n% *}" -L 1 sh -c 'out="$0/$(basename "$1" .js).$2"; s=$(date +%s)

@@ -34,11 +34,20 @@ function findChrome() {
   return null;
 }
 
+// A port nothing listens on, from a block that is this test's own. Asking the system for any free port and then
+// closing it leaves a gap before the server binds it, and with several tests at once another takes it in that gap:
+// its simulator then fails to bind, and this test's server proxies to the other test's station. So each process
+// takes its ports from its own hundred, by its pid, below the range a system hands out by itself.
+let nextPort = 10000 + (process.pid % 200) * 100;
 function freePort() {
   return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+    const tryNext = (left) => {
+      const port = nextPort++;
+      const srv = net.createServer();
+      srv.once('error', (e) => (left > 0 ? tryNext(left - 1) : reject(e)));
+      srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(port)));
+    };
+    tryNext(50);
   });
 }
 
