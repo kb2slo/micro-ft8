@@ -329,7 +329,7 @@ check_browser() {
   # Several at a time, two for every core and eight at most (BROWSER_JOBS says otherwise; 1 runs them one after
   # another): each test starts a station and a Chrome of its own, on ports of its own, so they share nothing but the
   # processor, and a test waits far more than it computes, about 3 s of processor in 3 to 30 s. On GitHub's
-  # four-core runners eight at a time passed 6 runs of 6 in about 100 s, against 340 s one at a time (2026-12-21).
+  # four-core runners eight at a time passed 12 runs of 12 in about 90 s, against 340 s one at a time (2026-12-21).
   # What fails with more at once is a check a slow machine outruns, which the stress run finds first (AGENTS.md).
   # Each run's output goes to a file, printed below in the tests' order with its time.
   par="${BROWSER_JOBS:-$(( JOBS >= 4 ? 8 : JOBS * 2 ))}"
