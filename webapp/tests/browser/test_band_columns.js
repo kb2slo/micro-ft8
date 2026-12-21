@@ -49,7 +49,7 @@ run(async (st) => {
     v.scrollTop = 0;
     return Math.abs(top - bar) < 3;
   }));
-  await W.evaluate(() => showView('qsos'));
+  await W.evaluate(() => showView('log'));
   check('another tab keeps the top slot row', await until(() => shown(W, '#opSlotRow'), 3000));
   await W.evaluate(() => showView('operate'));
 
