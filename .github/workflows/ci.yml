@@ -115,8 +115,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        par: [1, 4]
-        n: [1, 2, 3, 4, 5]
+        par: [2, 4]
+        n: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v5
         with:
