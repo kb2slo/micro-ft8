@@ -712,6 +712,17 @@ button.dlink{border:0;background:transparent;padding:0;font:inherit;cursor:point
 .toolsnote{font-weight:400;text-transform:none;letter-spacing:normal;font-size:.7rem;color:GrayText}
 .swrow{padding:.5rem 1rem;border-top:1px solid color-mix(in srgb, GrayText 15%, transparent);display:flex;justify-content:space-between;font-size:.85rem}
 .swrow .v{font-family:ui-monospace,monospace;font-weight:700}
+/* Band conditions (webapp.md, Tools): a band, its verdict by day and by night. The word carries the verdict; the
+   colour only repeats it. */
+.cxrow{display:grid;grid-template-columns:1fr 4.5rem 4.5rem;gap:.5rem;align-items:center}
+.cxrow > span + span{text-align:center}
+.cxhead{font-size:.7rem;color:GrayText;border-top:0;padding-bottom:.2rem}
+.cx{border-radius:.3rem;padding:.1rem 0;font-weight:700}
+.cx-good{background:var(--good-bg);color:var(--good-fg)}
+.cx-fair{background:var(--warn-bg);color:var(--warn-fg)}
+.cx-poor{background:color-mix(in srgb, var(--danger) 16%, transparent);color:var(--danger)}
+.cx-none{color:GrayText}
+.cxcredit{margin:0;padding:.75rem 1rem;font-size:.75rem;color:GrayText;border-top:1px solid color-mix(in srgb, GrayText 15%, transparent)}
 .pskrow{padding:.45rem 1rem;border-top:1px solid color-mix(in srgb, GrayText 15%, transparent);display:grid;grid-template-columns:1fr auto;column-gap:.75rem;font-size:.85rem}
 .pskrow .snr{font-family:ui-monospace,monospace;font-weight:700;text-align:right}
 .pskrow .sub{font-size:.7rem;color:GrayText}
@@ -1042,7 +1053,7 @@ function bootDone() {
 
   <!-- ================= TOOLS ================= -->
   <!-- What the operator consults *instead of* the radio (docs/architecture/webapp.md (Tools)): a menu, as
-       Settings is, of who hears the station, space weather and the SWR sweep. Each row's line says what its
+       Settings is, of who hears the station, band conditions and the SWR sweep. Each row's line says what its
        page holds now (toolsMenuModel()); a page names its tier and degrades visibly, never a stale value
        rendered as a current one. SWR sweep is still a page of its own. -->
   <section id=view-tools>
@@ -1055,7 +1066,7 @@ function bootDone() {
         </button>
         <button type=button class=navrow data-page=wx>
           <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></span>
-          <span class=navlines><span class=navmain>Space weather</span><span class=navsub><span class=glyph aria-hidden=true></span><span class=navtext>Solar flux, K-index and NOAA's scales</span></span></span>
+          <span class=navlines><span class=navmain>Band conditions</span><span class=navsub><span class=glyph aria-hidden=true></span><span class=navtext>Each band by day and night, and the solar indices</span></span></span>
           <span class=navchev aria-hidden=true>&rsaquo;</span>
         </button>
         <a id=toolsSwrLink class=navrow data-page=swr href=swr.html>
@@ -1089,12 +1100,17 @@ function bootDone() {
       </div>
     </div>
 
-    <!-- ---- Space weather (webapp.md, Tools) ---- -->
+    <!-- ---- Band conditions (webapp.md, Tools) ---- -->
     <div id=toolsp-wx class="setpage sub" data-page=wx hidden>
-      <div class=sethead><button type=button class=setback>&lsaquo; Tools</button><h2 tabindex=-1>Space weather</h2><span></span></div>
+      <div class=sethead><button type=button class=setback>&lsaquo; Tools</button><h2 tabindex=-1>Band conditions</h2><span></span></div>
       <div class=setbody>
-        <div class=hd>Online <span id=spaceWxNote class=toolsnote>loading&hellip;</span></div>
-        <div id=spaceWxRow></div>
+        <div class=hd>Online <span id=condxNote class=toolsnote>loading&hellip;</span></div>
+        <div id=condxBody hidden>
+          <div id=condxBands></div>
+          <div class=hd>Solar indices</div>
+          <div id=condxRows></div>
+          <p class=cxcredit>Band conditions by N0NBH (<a target=_blank rel=noopener href="https://www.hamqsl.com/solar.html">hamqsl.com</a>), served by W5MMW (<a target=_blank rel=noopener href="https://solar.w5mmw.net/">solar.w5mmw.net</a>). Indices from NOAA SWPC.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -1643,6 +1659,7 @@ function bootDone() {
         <div class="setrow ack"><b>qmx-panadapter</b>, by SteffenLav, showed an ESP32-P4 running FT8 with a QMX.</div>
         <div class="setrow ack"><b>Hermes-Lite 2</b>, by Steve Haynal KF7O and contributors, is the reference for the HL2.</div>
         <div class="setrow ack"><b>Quisk</b>, by James Ahlstrom N2ADR, is the reference for driving the HL2 and its filter board.</div>
+        <div class="setrow ack"><b>solar.w5mmw.net</b>, by Matt Manjos W5MMW, serves Tools' band conditions, which are N0NBH's, from hamqsl.com.</div>
         <div class="setrow ack"><b>Natural Earth</b> draws the map, and <b>Inter</b> sets the name.</div>
         <button type=button class=navrow data-page=licences>
           <span class=navico aria-hidden=true><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 15.5h7M9 19h4"/></svg></span>
@@ -2116,7 +2133,7 @@ opDecodesInit();
 // after the decodes' history line, where this script held them.
 
 // ===================== Tools =====================
-// tools_ui.js (ToolsUi): the Tools tab's menu and its pages, Who hears me and space weather. Its
+// tools_ui.js (ToolsUi): the Tools tab's menu and its pages, Who hears me and band conditions. Its
 // handlers are wired and the feed started here, where this script held them.
 ToolsUi.init();
 

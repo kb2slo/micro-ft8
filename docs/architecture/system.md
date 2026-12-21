@@ -22,7 +22,7 @@ The phone already has a cellular radio, a TLS stack, a trust store, a screen and
 flowchart TB
     subgraph net["Internet"]
         host["Release host<br/>micro-ft8.kalikstein.com<br/>firmware · manifests"]
-        third["QRZ · NOAA · POTA · SOTA<br/>called directly, CORS open"]
+        third["QRZ · solar.w5mmw.net · POTA · SOTA<br/>called directly, CORS open"]
         worker["Worker routes<br/>for sources without CORS"]
     end
     subgraph phone["Phone or computer"]

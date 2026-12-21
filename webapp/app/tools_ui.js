@@ -29,8 +29,8 @@ function showToolsPage(name) {
 
 // What each menu row says under its name, and its tone. Pure, so webapp/tests/test_tools_menu.js runs it.
 // s: call (the station's; undefined before the first config reply), hearsStatus (PskrLive.status()), stations
-// (distinct stations reporting us in the last hour), wxLoaded (NOAA was asked and the replies are in), sfi, kp,
-// wxAgo (the age of the older of the two, in words), sweep (an SWR sweep is running).
+// (distinct stations reporting us in the last hour), wxLoaded (band conditions were asked for and the reply, or its
+// absence, is in), sfi, kp, wxAgo (how long ago they were observed, in words), sweep (an SWR sweep is running).
 // Amber is for what wants the operator now: only a running sweep. No internet is ordinary on a summit, so an
 // unreachable source says so quietly.
 function toolsMenuModel(s) {
@@ -44,168 +44,107 @@ function toolsMenuModel(s) {
   else m.hears = row(s.hearsStatus === 'listening' ? 'Listening \u00b7 none in the last hour' : 'Connecting\u2026');
   var wx = [];
   if (s.sfi != null) wx.push('SFI ' + Math.round(s.sfi));
-  if (s.kp != null) wx.push('K ' + Number(s.kp).toFixed(1));
+  if (s.kp != null) wx.push('K ' + Math.round(s.kp * 10) / 10);
   if (wx.length) m.wx = row(wx.concat(s.wxAgo ? [s.wxAgo] : []).join(' \u00b7 '));
-  else m.wx = row(s.wxLoaded ? 'Can\u2019t reach NOAA' : 'Loading\u2026');
+  else m.wx = row(s.wxLoaded ? 'Can\u2019t reach solar.w5mmw.net' : 'Loading\u2026');
   m.swr = s.sweep ? row('Sweep running', 'amber', '!') : row('Tune an antenna \u00b7 keys the radio');
   return m;
 }
-// Drawn when Tools or its menu shows, when the feed or NOAA says something new, and once a second while the
+// Drawn when Tools or its menu shows, when the feed or the band conditions say something new, and once a second while the
 // tab is up, since the ages and the sweep change without telling it.
 function renderToolsMenu() {
   var state = PskrLive.state(), now = Date.now();
-  var times = [spaceWx.sfi != null ? parseUtcIso(spaceWx.sfiTime) : NaN, spaceWx.kp != null ? parseUtcIso(spaceWx.kpTime) : NaN]
-    .filter(function (t) { return !isNaN(t); });
   drawMenuRows(document.getElementById('toolsRoot'), toolsMenuModel({
     call: lastCfg.call,
     hearsStatus: PskrLive.status(),
     stations: state ? PskrCore.hourFacts(state, now, pskrDistKm).stations : 0,
-    wxLoaded: wxLoaded, sfi: spaceWx.sfi, kp: spaceWx.kp,
-    wxAgo: times.length ? fmtAgo(Math.min.apply(null, times)) : '',
+    wxLoaded: wxLoaded, sfi: condx && condx.sfi, kp: condx && condx.kp,
+    wxAgo: condx && !isNaN(condx.at) ? fmtAgo(condx.at) : '',
     sweep: yn(lastCfg.swr_sweep) === 'yes'
   }));
 }
 
-// ---- online-optional: space weather ----
-// NOAA SWPC only -- hamqsl.com deliberately not used (no CORS header, no
-// JSON endpoint; docs/architecture/webapp.md (Tools)). Operator-requested 2026-09-22: a richer set
-// closer to what hamqsl.com/solar.html shows, sourced from NOAA's own small
-// "summary" endpoints rather than the multi-hundred-KB history files the
-// same data also lives in (measured 2026-09-22, all open CORS):
-//   SFI          products/summary/10cm-flux.json          (47 B; replaces
-//                the 23,218 B json/f107_cm_flux.json this card used before
-//                -- same number, 500x smaller, still with its own time_tag)
-//   A-index      free -- riding along on the k-index fetch below as
-//                `a_running`, NOAA's own running estimate for the current
-//                UTC day, not a second request
-//   K-index      products/noaa-planetary-k-index.json      (4,864 B, as before)
-//   X-ray class  json/goes/primary/xray-flares-latest.json (452 B) --
-//                NOAA's own pre-formatted class string ("B3.8"), not a
-//                flux-to-class conversion done here
-//   Solar wind   products/summary/solar-wind-speed.json     (59 B) and
-//                products/summary/solar-wind-mag-field.json (61 B)
-//   NOAA scale   products/noaa-scales.json (1,100 B) -- the official R
-//                (radio blackout) / S (solar radiation storm) / G
-//                (geomagnetic storm) 0-5 scale, current conditions (key
-//                "0"). Deliberately NOT attempting hamqsl's own per-band
-//                Good/Fair/Poor <calculatedconditions> table: that is
-//                N0NBH's own undocumented formula, and guessing at an
-//                equivalent risks shipping a wrong verdict the operator
-//                would make a real band decision on -- the NOAA
-//                scale above is the closest *authoritative* substitute.
-// Sunspot number has no comparably small current-value endpoint (the
-// smallest NOAA source for it is a multi-hundred-KB history file) and is
-// left out rather than paying that cost for one number.
-// ovation_aurora_latest.json is 922,577 B and must never be fetched here
-// (docs/architecture/webapp.md, Tools). Every value renders with its own age from the API's own
-// time_tag, not fetch time -- so a value from an earlier successful fetch,
-// still on screen after a later fetch fails, is never mistaken for current
-// (docs/architecture/webapp.md (Tools): "never show a stale value as a current one").
-var NOAA_KINDEX_URL = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json';
-var NOAA_SFI_URL = 'https://services.swpc.noaa.gov/products/summary/10cm-flux.json';
-var NOAA_XRAY_URL = 'https://services.swpc.noaa.gov/json/goes/primary/xray-flares-latest.json';
-var NOAA_WIND_SPEED_URL = 'https://services.swpc.noaa.gov/products/summary/solar-wind-speed.json';
-var NOAA_WIND_MAG_URL = 'https://services.swpc.noaa.gov/products/summary/solar-wind-mag-field.json';
-var NOAA_SCALES_URL = 'https://services.swpc.noaa.gov/products/noaa-scales.json';
-var SPACE_WX_REFRESH_MS = 15 * 60 * 1000;
-var wxLoaded = false; // NOAA has been asked once and its replies, or their absence, are in
-var spaceWx = {
-  kp: null, kpTime: null, aIndex: null, sfi: null, sfiTime: null,
-  xrayClass: null, xrayTime: null, windSpeed: null, windSpeedTime: null,
-  windBz: null, windBt: null, windMagTime: null, scaleR: null, scaleS: null,
-  scaleG: null, scaleTime: null
-};
+// ---- online-optional: band conditions ----
+// docs/architecture/webapp.md (Tools). One file, solar.w5mmw.net's solar.json (Matt Manjos W5MMW; about 11 KB,
+// rewritten hourly, CORS-open at our asking, 2026-12-21): N0NBH's per-band Good/Fair/Poor verdicts from hamqsl.com,
+// which nobody else can compute since the formula is his and unpublished, and the solar indices beside them.
+// W5MMW's page checks and repairs what hamqsl sends before it writes the file; what is read here is still checked,
+// since a verdict the operator picks a band on must not be a guess. The file has one time, when its figures were
+// observed, and the page shows everything with that age and never the time of the fetch: a figure from an earlier
+// read, still up after a later one fails, is never mistaken for current.
+var CONDX_URL = 'https://solar.w5mmw.net/solar.json';
+var CONDX_REFRESH_MS = 60 * 60 * 1000;  // the file is hourly, and an hour is what its author was told
+var wxLoaded = false;  // the file has been asked for once, and it or its absence is in
+var condx = null;      // condxModel() of the last good read
 
-async function fetchSpaceWx() {
+// The indices shown, in order: the file's key under `current`, and our label. The rest are a tap away, on his page.
+var CONDX_ROWS = [['solarflux', 'Solar flux (SFI)'], ['sunspots', 'Sunspots'], ['aindex', 'A-index'], ['kindex', 'K-index'],
+  ['xray', 'X-ray'], ['solarwind', 'Solar wind'], ['magneticfield', 'Bz'], ['geomagfield', 'Geomagnetic field'],
+  ['signalnoise', 'Noise']];
+
+// What the page draws from solar.json, or null when it is not that file. Pure, so test_tools_menu.js runs it.
+// bands: [{ name, day, night }], a verdict one of Good, Fair, Poor or '' (anything else the file says is not shown as
+// a verdict); rows: [[label, value]], a figure the file has none for left out; sfi and kp for the menu; at: when the
+// figures were observed, ms, or NaN.
+function condxModel(j) {
+  if (!j || typeof j !== 'object' || (!Array.isArray(j.bands) && !j.current)) return null;
+  var cur = j.current && typeof j.current === 'object' ? j.current : {};
+  var verdict = function (side) {
+    var c = side && typeof side.conditions === 'string' ? side.conditions.trim() : '';
+    return /^(Good|Fair|Poor)$/.test(c) ? c : '';
+  };
+  var num = function (key) {
+    var v = cur[key] && cur[key].value;
+    return typeof v === 'number' && isFinite(v) ? v : null;
+  };
+  var m = { bands: [], rows: [], sfi: num('solarflux'), kp: num('kindex'), at: parseUtcIso(String(j.observed_utc || '')) };
+  (Array.isArray(j.bands) ? j.bands : []).forEach(function (b) {
+    if (!b || typeof b.name !== 'string' || !b.name) return;
+    var span = /^(\d+)m-(\d+)m$/.exec(b.name);
+    m.bands.push({ name: (span ? span[1] + '\u2013' + span[2] + ' m' : b.name).slice(0, 16), day: verdict(b.day), night: verdict(b.night) });
+  });
+  CONDX_ROWS.forEach(function (r) {
+    var f = cur[r[0]], d = f && typeof f.display === 'string' ? f.display.trim() : '';
+    if (!d || /^-+$/.test(d)) return;
+    var u = typeof f.units === 'string' ? f.units : '';
+    m.rows.push([r[1], (u && d.slice(-u.length) !== u ? d + ' ' + u : d).slice(0, 24)]);
+  });
+  return m.bands.length || m.rows.length ? m : null;
+}
+
+async function fetchCondx() {
   try {
-    var kr = await fetch(NOAA_KINDEX_URL, { cache: 'no-store' });
-    var kj = await kr.json();
-    var last = kj[kj.length - 1]; // oldest-first; newest is the last element
-    if (last) {
-      spaceWx.kp = last.Kp;
-      spaceWx.kpTime = last.time_tag;
-      spaceWx.aIndex = last.a_running;
-    }
-  } catch (e) { /* leave last-known value, if any, in place */ }
-  try {
-    var fr = await fetch(NOAA_SFI_URL, { cache: 'no-store' });
-    var fj = await fr.json();
-    var first = fj[0];
-    if (first) { spaceWx.sfi = first.flux; spaceWx.sfiTime = first.time_tag; }
-  } catch (e) { /* leave last-known value, if any, in place */ }
-  try {
-    var xr = await fetch(NOAA_XRAY_URL, { cache: 'no-store' });
-    var xj = await xr.json();
-    var xf = xj[0];
-    if (xf) { spaceWx.xrayClass = xf.current_class; spaceWx.xrayTime = xf.time_tag; }
-  } catch (e) { /* leave last-known value, if any, in place */ }
-  try {
-    var wr = await fetch(NOAA_WIND_SPEED_URL, { cache: 'no-store' });
-    var wj = await wr.json();
-    var wf = wj[0];
-    if (wf) { spaceWx.windSpeed = wf.proton_speed; spaceWx.windSpeedTime = wf.time_tag; }
-  } catch (e) { /* leave last-known value, if any, in place */ }
-  try {
-    var mr = await fetch(NOAA_WIND_MAG_URL, { cache: 'no-store' });
-    var mj = await mr.json();
-    var mf = mj[0];
-    if (mf) { spaceWx.windBz = mf.bz_gsm; spaceWx.windBt = mf.bt; spaceWx.windMagTime = mf.time_tag; }
-  } catch (e) { /* leave last-known value, if any, in place */ }
-  try {
-    var sr = await fetch(NOAA_SCALES_URL, { cache: 'no-store' });
-    var sj = await sr.json();
-    var cur = sj['0'];
-    if (cur) {
-      spaceWx.scaleR = cur.R && cur.R.Scale;
-      spaceWx.scaleS = cur.S && cur.S.Scale;
-      spaceWx.scaleG = cur.G && cur.G.Scale;
-      spaceWx.scaleTime = cur.DateStamp + 'T' + cur.TimeStamp;
-    }
-  } catch (e) { /* leave last-known value, if any, in place */ }
+    // no-cache: the browser asks whether its copy still stands, and an unchanged file costs no download.
+    var r = await fetch(CONDX_URL, { cache: 'no-cache' });
+    var m = r.ok ? condxModel(await r.json()) : null;
+    if (m) condx = m;
+  } catch (e) { /* offline or blocked: what was read before stays, with its age */ }
   wxLoaded = true;
-  renderSpaceWx();
+  renderCondx();
   renderToolsMenu();
 }
-function swRow(label, value, ts) {
-  var tsMs = parseUtcIso(ts);
-  return '<div class=swrow><span>' + esc(label) + '</span><span class=v>' + esc(value) +
-    ' <span class=toolsnote data-ts="' + tsMs + '">' + fmtAgo(tsMs) + '</span></span></div>';
-}
-function renderSpaceWx() {
-  var row = document.getElementById('spaceWxRow');
-  var note = document.getElementById('spaceWxNote');
-  var haveAny = spaceWx.kp != null || spaceWx.sfi != null || spaceWx.xrayClass != null ||
-    spaceWx.windSpeed != null || spaceWx.scaleR != null;
-  if (!haveAny) {
-    row.innerHTML = '';
-    note.textContent = 'unreachable';
+function renderCondx() {
+  var note = document.getElementById('condxNote');
+  var body = document.getElementById('condxBody');
+  if (!condx) {
+    body.hidden = true;
+    note.removeAttribute('data-ts');
+    note.textContent = wxLoaded ? 'unreachable' : 'loading\u2026';
     return;
   }
-  note.textContent = '';
-  var parts = [];
-  if (spaceWx.sfi != null) {
-    parts.push(swRow('SFI (10.7cm flux)', Math.round(spaceWx.sfi), spaceWx.sfiTime));
-  }
-  if (spaceWx.aIndex != null) {
-    parts.push(swRow('A-index (running)', spaceWx.aIndex, spaceWx.kpTime));
-  }
-  if (spaceWx.kp != null) {
-    parts.push(swRow('Planetary K-index', spaceWx.kp.toFixed(1), spaceWx.kpTime));
-  }
-  if (spaceWx.xrayClass != null) {
-    parts.push(swRow('X-ray flux', spaceWx.xrayClass, spaceWx.xrayTime));
-  }
-  if (spaceWx.windSpeed != null) {
-    parts.push(swRow('Solar wind speed', Math.round(spaceWx.windSpeed) + ' km/s', spaceWx.windSpeedTime));
-  }
-  if (spaceWx.windBz != null) {
-    parts.push(swRow('Solar wind Bz', spaceWx.windBz + ' nT', spaceWx.windMagTime));
-  }
-  if (spaceWx.scaleR != null) {
-    parts.push(swRow('NOAA scale (R/S/G)',
-      'R' + spaceWx.scaleR + ' S' + spaceWx.scaleS + ' G' + spaceWx.scaleG, spaceWx.scaleTime));
-  }
-  row.innerHTML = parts.join('');
+  body.hidden = false;
+  if (isNaN(condx.at)) { note.removeAttribute('data-ts'); note.textContent = ''; }
+  else { note.setAttribute('data-ts', condx.at); note.textContent = fmtAgo(condx.at); }
+  var cell = function (v) { return '<span class="cx cx-' + (v ? v.toLowerCase() : 'none') + '">' + (v || '\u2013') + '</span>'; };
+  var bands = document.getElementById('condxBands');
+  bands.hidden = !condx.bands.length;
+  bands.innerHTML = '<div class="swrow cxrow cxhead"><span>Band</span><span>Day</span><span>Night</span></div>' +
+    condx.bands.map(function (b) {
+      return '<div class="swrow cxrow"><span>' + esc(b.name) + '</span>' + cell(b.day) + cell(b.night) + '</div>';
+    }).join('');
+  document.getElementById('condxRows').innerHTML = condx.rows.map(function (r) {
+    return '<div class=swrow><span>' + esc(r[0]) + '</span><span class=v>' + esc(r[1]) + '</span></div>';
+  }).join('');
 }
 
 // ---- online-required: who hears me (PSKReporter) ----
@@ -305,12 +244,12 @@ function renderPskr() {
   pskrBindCalls(list);
 }
 
-// Each time Tools is shown (page.js, showView()): the first time, space weather is read, then every 15 min.
+// Each time Tools is shown (page.js, showView()): the first time, band conditions are read, then every hour.
 function toolsShown() {
   if (!toolsLoadedOnce) {
     toolsLoadedOnce = true;
-    fetchSpaceWx();
-    setInterval(fetchSpaceWx, SPACE_WX_REFRESH_MS);
+    fetchCondx();
+    setInterval(fetchCondx, CONDX_REFRESH_MS);
   }
   renderToolsMenu();
 }
@@ -347,7 +286,7 @@ function init() {
 }
 
 return {
-  toolsShown: toolsShown, showToolsPage: showToolsPage, toolsMenuModel: toolsMenuModel,
+  toolsShown: toolsShown, showToolsPage: showToolsPage, toolsMenuModel: toolsMenuModel, condxModel: condxModel,
   renderToolsMenu: renderToolsMenu, init: init
 };
 })();
