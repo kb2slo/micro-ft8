@@ -59,7 +59,8 @@ var ACTIVITY_STRIP_MIN = 0.2;
 // a quarter of them or fewer, in two received slots running. A real band decoded 0.6 to 1.2 of
 // its signals on 20 m and 40 m (2026-10-27); a clock 1.6 s off decoded 0 to 2 of about 20.
 var CLOCK_CUE_MIN_SIGNALS = 8, CLOCK_CUE_SLOTS = 2;
-// act: the slot being received (noteActivity()); tallies: the newest received slots, oldest
+// act: the slot being received (noteActivity()); done: the one before it, whose decodes are still
+// arriving (noteBandEvent()); tallies: the newest received slots, oldest
 // first, {si, sig, dec, paused}; decodes: si -> decodes heard for it; paused: si -> true when the
 // main board did not decode it (an UNDECODED event, d 9: transmitting, busy or paused).
 // act is FT8's channel's activity, act4 FT4's (ACTIVITY's md); the clock cue tallies FT8's slots alone.
@@ -185,9 +186,8 @@ function clockCue(tallies) {
   return 'Clock? ' + last.dec + ' decoded of ≈' + last.sig + ' signals';
 }
 
-// Closes the received slot `act` held, once a later slot's activity arrives: by then its decodes
-// are in, since the main board sends them before it reads on. A slot with no count (we sent in it)
-// is not a received slot and is left out.
+// Closes the received slot `act` held, with the decodes counted for it. A slot with no count (we sent
+// in it) is not a received slot and is left out.
 function tallySlot(tallies, act, period, decodes, paused) {
   var n = activityCount(act, period);
   if (n === null) return tallies;
@@ -197,7 +197,9 @@ function tallySlot(tallies, act, period, decodes, paused) {
 
 // Folds one event into `st` (the shape of `band`): an FT8 decode counts toward its slot, an UNDECODED
 // event (d 9) marks one the main board did not decode, and an ACTIVITY event from a later slot closes the
-// one before it (tallySlot()). With `own` (barChannels()), act, act4 and the tally are those channels' alone, so a
+// slot two before it (tallySlot()), not the one that just ended: that one's decodes and UNDECODED come after
+// the next slot's first activity, up to 3 s into it on an HL2 listening to four channels, and closed at once
+// every slot counted 0 decodes and a busy band cued "Clock?" (2026-12-20). With `own` (barChannels()), act, act4 and the tally are those channels' alone, so a
 // second band's activity and decodes do not count as the first's; without it, every event's. Activity is FT8's slots: an FT4 decode or UNDECODED (sl 75) counts toward
 // none. Not decoded is not a failed decode: a slot deaf by overlap, such as one an FT4 transmission fell
 // in, still heard signals, and counted as failed an FT4 QSO cued "Clock?" every slot (2026-11-08); so does
@@ -227,10 +229,11 @@ function noteBandEvent(st, e, period, own) {
     st.act4 = noteActivity(st.act4 || { si: 0, bm: 0, lv: [], mk: [] }, e);  // FT4's channel: its own record
   } else if (e.d === 8) {
     if ((e.si | 0) > st.act.si && st.act.si) {
-      st.tallies = tallySlot(st.tallies, st.act, period, st.decodes, st.paused);
-      // Older slots are done with; this one's own, should any have come first, stay.
+      if (st.done) st.tallies = tallySlot(st.tallies, st.done, period, st.decodes, st.paused);
+      st.done = st.act;
+      // Older slots are done with; the ended slot's, still arriving, and this one's stay.
       [st.decodes, st.paused].forEach(function (m) {
-        Object.keys(m).forEach(function (k) { if (+k < (e.si | 0)) delete m[k]; });
+        Object.keys(m).forEach(function (k) { if (+k < st.done.si) delete m[k]; });
       });
     }
     st.act = noteActivity(st.act, e);
