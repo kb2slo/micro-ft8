@@ -304,7 +304,7 @@ check_sim() {
 # webapp/tests/browser/test_*.js (webapp/tests/browser/harness.js). Chrome is the one installed; without
 # it the check skips here and fails under CI, as the getting-started sheet does.
 check_browser() {
-  local t rc failed=0 ran=0 runs n changed
+  local t rc secs failed=0 ran=0 runs n changed dir out par
   need_npm
   need_submodule
   python3 webapp/tools/build.py
@@ -313,22 +313,44 @@ check_browser() {
   # three, and a single green run lets it through (AGENTS.md, Judge by verifiability). CI's checkout has no base
   # to compare against, so there every test runs once.
   changed="$(changed_files 2>/dev/null | cut -f2)"
+  dir="$(mktemp -d)"
   for t in webapp/tests/browser/test_*.js; do
     runs=1
     printf '%s\n' "$changed" | grep -qxF "$t" && runs=3
-    for n in $(seq 1 "$runs"); do
-      echo "===== $t$( [ "$runs" -gt 1 ] && echo " (run $n of $runs)") ====="
-      rc=0
-      node "$t" || rc=$?
-      if [ "$rc" = 3 ]; then
-        [ -n "${CI:-}" ] && { echo "${CI:+::error::}no Chrome on the runner"; return 1; }
-        skip "no Chrome found; set CHROME to its path"
-      fi
-      [ "$rc" = 0 ] || failed=1
-    done
-    ran=$((ran + 1))
+    for n in $(seq 1 "$runs"); do echo "$t $n $runs"; done
+  done > "$dir/jobs"
+  # A test that measures time itself (a tap to its frame, a redraw count in a settle window) says so with a line
+  # "// check.sh: alone" and runs after the rest, with the processor to itself: beside three others on four cores
+  # test_rows_panel.js counted a second redraw in two runs of three (2026-12-21).
+  : > "$dir/shared"; : > "$dir/alone"
+  while read -r t n runs; do
+    if grep -q '^// check\.sh: alone$' "$t"; then echo "$t $n $runs" >> "$dir/alone"; else echo "$t $n $runs" >> "$dir/shared"; fi
+  done < "$dir/jobs"
+  # Four at a time, or as many as there are cores when fewer: each test starts a station and a Chrome of its own, on
+  # ports of its own, so they share nothing but the processor (BROWSER_JOBS=1 runs them one after another). Each
+  # run's output goes to a file, printed below in the tests' order with its time.
+  par="${BROWSER_JOBS:-$(( JOBS < 4 ? JOBS : 4 ))}"
+  for n in "$par shared" "1 alone"; do
+    # shellcheck disable=SC2016
+    xargs -P "${n% *}" -L 1 sh -c 'out="$0/$(basename "$1" .js).$2"; s=$(date +%s)
+      node "$1" > "$out.log" 2>&1; echo "$? $(( $(date +%s) - s ))" > "$out.rc"' "$dir" < "$dir/${n#* }"
   done
-  echo "ran $ran browser tests"
+  while read -r t n runs; do
+    out="$dir/$(basename "$t" .js).$n"
+    read -r rc secs < "$out.rc"
+    echo "===== $t$( [ "$runs" -gt 1 ] && echo " (run $n of $runs)") ====="
+    cat "$out.log"
+    echo "-- ${secs} s"
+    if [ "$rc" = 3 ]; then
+      rm -rf "$dir"
+      [ -n "${CI:-}" ] && { echo "${CI:+::error::}no Chrome on the runner"; return 1; }
+      skip "no Chrome found; set CHROME to its path"
+    fi
+    [ "$rc" = 0 ] || failed=1
+    [ "$n" = 1 ] && ran=$((ran + 1))
+  done < "$dir/jobs"
+  rm -rf "$dir"
+  echo "ran $ran browser tests, $par at a time"
   return "$failed"
 }
 

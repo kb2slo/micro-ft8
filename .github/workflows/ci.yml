@@ -31,6 +31,7 @@ jobs:
       pull-requests: read
     outputs:
       firmware: ${{ steps.filter.outputs.firmware }}
+      decode: ${{ steps.filter.outputs.decode }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -53,6 +54,13 @@ jobs:
               - 'webapp/app/**'
               - 'webapp/tools/**'
               - '.github/workflows/ci.yml'
+            # What the decode recall check reads: tools/check.sh, triggers(), decode_recall.
+            decode:
+              - 'components/**'
+              - 'tools/decode_recall/**'
+              - 'tools/iq_convert/**'
+              - 'tools/check.sh'
+              - '.github/workflows/ci.yml'
 
   # Each step is one check of tools/check.sh, which says what it runs; a
   # contributor runs the same script locally. pages.yml only runs the web
@@ -60,6 +68,7 @@ jobs:
   # first push instead.
   host-tests:
     name: Host tests
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -84,7 +93,10 @@ jobs:
       - name: TX e2e (CTest)
         run: tools/check.sh --only tx_e2e
 
+      # Over a minute and a half, and it reads the decoder alone: a pull request that touches none of what it
+      # reads skips it. A push to main and a tag always run it, so main is checked whole.
       - name: Decode recall
+        if: github.event_name != 'pull_request' || needs.changes.outputs.decode == 'true'
         run: tools/check.sh --only decode_recall
 
       - name: Recorders, capture converter and download manifest
