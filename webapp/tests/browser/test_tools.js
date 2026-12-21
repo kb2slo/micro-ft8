@@ -15,10 +15,10 @@ const { run, check, until } = require('./harness');
 const T = new Date(Date.now() - 5 * 60000).toISOString().slice(0, 19) + 'Z';  // observed five minutes ago
 const fig = (value, display, units) => ({ value, display, units: units || null });
 const SOLAR = {
-  schema_version: 1, observed_utc: T,
+  schema_version: 2, observed_utc: T,
   current: {
     solarflux: fig(151.4, '151', 'SFU'), sunspots: fig(36, '36'), aindex: fig(9, '9'), kindex: fig(2.33, '2.33'), xray: fig(null, 'B3.8'),
-    solarwind: fig(412.6, '412.6', 'km/s'), magneticfield: fig(-3, '-3.0 nT', 'nT'), geomagfield: fig(null, 'Quiet'),
+    solarwind: fig(412.6, '412.6', 'km/s'), magneticfield: fig(-3, '-3.0 nT', 'nT'), geomagfield: fig(0, 'Quiet', 'G-scale'),
     signalnoise: fig(null, 'S1-S2'), muf: fig(null, '--', 'MHz'),
   },
   bands: [['80m-40m', 'Fair', 'Good'], ['30m-20m', 'Good', 'Good'], ['17m-15m', 'Good', 'Poor'], ['12m-10m', 'Fair', 'Bogus']]
@@ -87,11 +87,10 @@ run(async (st) => {
     [['Solar flux (SFI)', '151 SFU'], ['Sunspots', '36'], ['A-index', '9'], ['K-index', '2.33'], ['X-ray', 'B3.8'], ['Solar wind', '412.6 km/s'],
       ['Bz', '-3.0 nT'], ['Geomagnetic field', 'Quiet'], ['Noise', 'S1-S2']]), wx && wx.rows);
   check('with their age, from when they were observed', !!wx && /^5 ?m\w* ago$/.test(wx.note), wx && wx.note);
-  check('and who they are from, each a link', await A.evaluate(() => {
+  check('and who they are from, with a link', await A.evaluate(() => {
     const p = document.querySelector('#toolsp-wx .cxcredit');
-    return p.textContent === 'Band conditions by N0NBH (hamqsl.com), served by W5MMW (solar.w5mmw.net). Indices from NOAA SWPC.'
-      && [...p.querySelectorAll('a')].map((a) => a.getAttribute('href') + ' ' + a.target + ' ' + a.rel).join('|')
-        === 'https://www.hamqsl.com/solar.html _blank noopener|https://solar.w5mmw.net/ _blank noopener';
+    return p.textContent === 'Band conditions by W5MMW (solar.w5mmw.net), from NOAA SWPC data.'
+      && [...p.querySelectorAll('a')].map((a) => a.getAttribute('href') + ' ' + a.target + ' ' + a.rel).join('|') === 'https://solar.w5mmw.net/ _blank noopener';
   }));
   await A.click('#toolsp-wx .setback');
   check('Back returns to the menu, focus on the row it came from', (await showing()) === 'root'

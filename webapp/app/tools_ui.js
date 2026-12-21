@@ -66,12 +66,11 @@ function renderToolsMenu() {
 
 // ---- online-optional: band conditions ----
 // docs/architecture/webapp.md (Tools). One file, solar.w5mmw.net's solar.json (Matt Manjos W5MMW; about 11 KB,
-// rewritten hourly, CORS-open at our asking, 2026-12-21): N0NBH's per-band Good/Fair/Poor verdicts from hamqsl.com,
-// which nobody else can compute since the formula is his and unpublished, and the solar indices beside them.
-// W5MMW's page checks and repairs what hamqsl sends before it writes the file; what is read here is still checked,
-// since a verdict the operator picks a band on must not be a guess. The file has one time, when its figures were
-// observed, and the page shows everything with that age and never the time of the fetch: a figure from an earlier
-// read, still up after a later one fails, is never mistaken for current.
+// rewritten hourly, CORS-open at our asking, 2026-12-21): his Good/Fair/Poor verdict for each band group by day and
+// by night, worked out from NOAA SWPC's data, and the solar indices beside them. What is read here is checked, since a
+// verdict the operator picks a band on must not be a guess, and the file's shape is his to change. The file has one
+// time, when its figures were observed, and the page shows everything with that age and never the time of the fetch:
+// a figure from an earlier read, still up after a later one fails, is never mistaken for current.
 var CONDX_URL = 'https://solar.w5mmw.net/solar.json';
 var CONDX_REFRESH_MS = 60 * 60 * 1000;  // the file is hourly, and an hour is what its author was told
 var wxLoaded = false;  // the file has been asked for once, and it or its absence is in
@@ -107,7 +106,8 @@ function condxModel(j) {
     var f = cur[r[0]], d = f && typeof f.display === 'string' ? f.display.trim() : '';
     if (!d || /^-+$/.test(d)) return;
     var u = typeof f.units === 'string' ? f.units : '';
-    m.rows.push([r[1], (u && d.slice(-u.length) !== u ? d + ' ' + u : d).slice(0, 24)]);
+    // A unit is added to a bare number only: the file writes some figures with theirs, and words ("Quiet") have none.
+    m.rows.push([r[1], (u && /^-?[\d.]+$/.test(d) ? d + ' ' + u : d).slice(0, 24)]);
   });
   return m.bands.length || m.rows.length ? m : null;
 }

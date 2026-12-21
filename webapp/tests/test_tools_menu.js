@@ -46,12 +46,12 @@ assert.strictEqual(model({ sfi: null, kp: null, wxAgo: '', wxLoaded: false }).wx
 // one, a figure the file has none for is left out, and a unit is added once.
 const cx = (j) => JSON.parse(JSON.stringify(ctx.ToolsUi.condxModel(j)));
 const SOLAR = {
-  schema_version: 1, observed_utc: '2026-12-21T17:30:00Z',
+  schema_version: 2, observed_utc: '2026-12-21T17:30:00Z',
   current: {
     solarflux: { value: 82.0, display: '82', units: 'SFU' }, sunspots: { value: 36, display: '36', units: null },
     aindex: { value: 6, display: '6', units: null }, kindex: { value: 1.0, display: '1', units: null },
     xray: { value: null, display: 'B1.5', units: null }, solarwind: { value: 368.8, display: '368.8', units: 'km/s' },
-    magneticfield: { value: -3.6, display: '-3.6 nT', units: 'nT' }, geomagfield: { value: null, display: 'Very Quiet', units: null },
+    magneticfield: { value: -3.6, display: '-3.6 nT', units: 'nT' }, geomagfield: { value: 0, display: 'Quiet', units: 'G-scale' },
     signalnoise: { value: null, display: 'S0-S1', units: null }, muf: { value: null, display: '--', units: 'MHz' },
   },
   bands: [
@@ -62,9 +62,9 @@ const SOLAR = {
 const got = cx(SOLAR);
 assert.deepStrictEqual(got.bands, [{ name: '80–40 m', day: 'Fair', night: 'Good' }, { name: '30–20 m', day: 'Good', night: 'Poor' }]);
 assert.deepStrictEqual(got.rows, [['Solar flux (SFI)', '82 SFU'], ['Sunspots', '36'], ['A-index', '6'], ['K-index', '1'], ['X-ray', 'B1.5'],
-  ['Solar wind', '368.8 km/s'], ['Bz', '-3.6 nT'], ['Geomagnetic field', 'Very Quiet'], ['Noise', 'S0-S1']]);
+  ['Solar wind', '368.8 km/s'], ['Bz', '-3.6 nT'], ['Geomagnetic field', 'Quiet'], ['Noise', 'S0-S1']]);
 assert.deepStrictEqual([got.sfi, got.kp, got.at], [82, 1, Date.parse('2026-12-21T17:30:00Z')]);
-// What hamqsl sends is broken several times a month (W5MMW, 2026-12-21): nothing odd becomes a verdict or a figure.
+// The file's shape is its author's to change: nothing odd becomes a verdict or a figure.
 const odd = cx({ observed_utc: 'soon', current: { solarflux: { value: '82', display: '--' }, kindex: { value: NaN, display: 7 } },
   bands: [{ name: '17m-15m', day: { conditions: '<b>Great</b>' }, night: null }, { name: 5 }, null] });
 assert.deepStrictEqual(odd.bands, [{ name: '17–15 m', day: '', night: '' }]);
