@@ -5,6 +5,8 @@
 // the list once, after the last (ROWS_SETTLE_MS); two switches tapped in quick succession never jump back while the
 // first one's re-read, which left the station before the second write landed, arrives. A tap on Sort's, Filter's or
 // Rows' pill while its panel is open closes it unchanged.
+// It times a tap to its frame and counts redraws in a settle window, so it runs with the processor to itself:
+// check.sh: alone
 'use strict';
 const { run, check, until, sleep } = require('./harness');
 

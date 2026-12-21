@@ -51,7 +51,9 @@ run(async (st) => {
     await A.textContent('#ciCountry'));
   await until(async () => /Heard \(\d+\)/.test(await A.textContent('#ciHeard')), 10000);
 
-  const total = await heard();
+  // The count the card itself drew, not the station's now: the script's QSO goes on, so the station can have heard one
+  // more by the time it is asked (rows 3 of 4 in one run on a busy runner, 2026-12-21).
+  const total = +(/Heard \((\d+)\)/.exec(await A.textContent('#ciHeard')) || [])[1];
   const rows = async () => A.evaluate(() => document.querySelectorAll('#ciHeardRows .ci-hrow').length);
   if (total > 10) {
     check('a page of ten', (await rows()) === 10, await rows());

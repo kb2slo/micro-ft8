@@ -66,6 +66,9 @@ run(async (st) => {
   check('the end says where the history starts', /The station’s history starts at \d\d:\d\d:\d\dz/.test(await A.textContent('#opDecodeMore')),
     await A.textContent('#opDecodeMore'));
   const ringRows = () => A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .drow .txt, #opDecodeOlder .drow .txt')).filter((e) => /^CQ R\d+A[BCDEF] FN20/.test(e.textContent)).length);
+  // Waited for: a slot that ages into the history as this is read is in both lists until the next redraw, five rows
+  // too many in one run on a busy runner (2026-12-21).
+  await until(async () => (await ringRows()) === SLOTS * 5, 10000);
   const rowsBefore = await ringRows();
   check('every older decode drawn, a slot split across pages whole', rowsBefore === SLOTS * 5, rowsBefore);
   check('none offers a reply', await A.evaluate(() => document.querySelectorAll('#opDecodeOlder .drow.tap').length === 0));

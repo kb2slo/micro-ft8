@@ -5,7 +5,7 @@
 // change them and is put back; the QRZ key is masked on every open config read, read whole only with the
 // token, and sent whole to the relay, which is stood in for, by a paired browser alone.
 'use strict';
-const { run, check, until, TOKEN } = require('./harness');
+const { run, check, until, TOKEN, CYCLE_MS } = require('./harness');
 
 const KEY1 = 'WXYZ-1234-5678-ABCD';
 const KEY2 = 'QQQQ-RRRR-SSSS-9876';
@@ -61,7 +61,7 @@ run(async (st) => {
   const rows = await until(async () => {
     const t = await B.textContent('#opDecodes');
     return / mi\b/.test(t) && /\d{3}°/.test(t);
-  }, 40000);
+  }, CYCLE_MS);
   check('B\'s decode rows show miles and the bearing', rows, (await B.textContent('#opDecodes')).slice(0, 200));
   check('fmtKm() and callinfo.js use miles', await B.evaluate(() => fmtKm(100) === '62 mi'));
 

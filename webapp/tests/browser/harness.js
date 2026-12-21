@@ -44,6 +44,13 @@ function freePort() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// How long to wait for anything a slot's clock moves: a transmission, a muted slot, a decode. The simulator runs 15
+// times real time unless a test asks for real time, but the page times its slots by its own clock, so what a slot's
+// end decides (a bar no longer muted, both bars receiving) can be a real 15 s slot away, and at real time a CQ's next
+// transmission two. This is two slots and a margin. Such a check is waited for with until(fn, CYCLE_MS), never read
+// once, and never asserted after a wait for something else (AGENTS.md, Judge by verifiability).
+const CYCLE_MS = 40000;
+
 // Polls fn until it returns something truthy, or ms run out; returns the last value either way.
 async function until(fn, ms) {
   const end = Date.now() + ms;
@@ -208,4 +215,4 @@ function run(body, opts) {
   })().catch((e) => { console.error(e); process.exit(2); });
 }
 
-module.exports = { run, check, until, sleep, TOKEN, findChrome };
+module.exports = { run, check, until, sleep, TOKEN, findChrome, CYCLE_MS };
