@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Map tab (docs/architecture/webapp.md, The map), in one browser on a simulated station, 320 px wide: the
 // tab bar's five tabs fit; the map's code and basemap are not fetched until the tab is first opened, and then
-// once; the map opens from the tab bar and Operate comes back with its decodes and queue as they were, the page
+// once; the map opens from the tab bar and Operate comes back with its decodes as they were, the page
 // never loaded again; Show on map opens the tab with the PSKReporter layer on; a grid link, on a decode row and
 // on the callsign card, opens it framed on that square; zoomed all the way out it shows the whole world across; and map.html is gone. PSKReporter's feed is stood in
 // for, as in test_tools.js: the page's socket goes nowhere.
@@ -67,7 +67,8 @@ run(async (st) => {
   const after = await listed();
   check('Operate is back, its decodes as they were', (await view()) === 'operate' && after.rows >= before.rows
     && before.slots.every((ts) => after.slots.includes(ts)), [before, after]);
-  check('and its queue', after.queue === before.queue, [before.queue, after.queue]);
+  // Not its queue: the script's QSO goes on while the map is shown, so the queue's text (a state, a try count, an
+  // age) is another by now on any but a quick machine. That the page was not loaded again is held below.
   check('with no reload', (await A.evaluate(() => window.__sameLoad === true && performance.getEntriesByType('navigation').length === 1))
     && fetched('app.html') === 1, fetched('app.html'));
   await A.click('#tabbar button[data-view=map]');

@@ -49,6 +49,8 @@ run(async (st) => {
   // ---- the menu's lines ----
   const wxLine = await until(async () => { const t = await line('wx'); return /^SFI/.test(t) ? t : null; }, 10000);
   check('the first show reads NOAA, and the menu says SFI and K with their age', /^SFI 151 · K 2\.3 · 5 ?m\w* ago$/.test(wxLine || ''), wxLine);
+  // Waited for: the line is drawn from the first two replies, with the last requests still to leave.
+  await until(() => noaa.length >= Object.keys(NOAA).length, 5000);
   check('each source read once', noaa.length === Object.keys(NOAA).length, noaa);
   check('Who hears me listens to the feed while Tools is shown, and its row says so', feeds.length === 1 && (await line('hears')) === 'Connecting…',
     [feeds, await line('hears')]);

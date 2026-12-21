@@ -351,6 +351,11 @@ check_browser() {
     [ "$rc" = 0 ] || failed=1
     [ "$n" = 1 ] && ran=$((ran + 1))
   done < "$dir/jobs"
+  # The slowest, so a test that grows is seen: a wait the page makes by its own clock is skipped with the
+  # harness's clock (webapp/tests/browser/harness.js, clock), not sat through. Printed, never a failure: a limit on
+  # time would fail on a busy machine, which is what these tests must not do.
+  echo "slowest: $(while read -r t n runs; do read -r rc secs < "$dir/$(basename "$t" .js).$n.rc"; echo "$secs $(basename "$t" .js)"; done < "$dir/jobs" |
+    sort -rn | awk '!seen[$2]++' | head -5 | awk '{printf "%s%s %ss", (NR > 1 ? ", " : ""), $2, $1}')"
   rm -rf "$dir"
   echo "ran $ran browser tests, $par at a time"
   return "$failed"
