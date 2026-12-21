@@ -137,6 +137,8 @@ function showView(name) {
     b.classList.toggle('on', b.getAttribute('data-view') === name);
   });
   setTrackTransform(trackPercentFor(viewIndex));
+  // Slot bars off: whether they show for a transmission differs by tab (slotBarsShown()), so not at the next tick.
+  if (typeof renderCountdown === 'function') renderCountdown();
   if (name === 'log') LogUi.logShown();
   if (name === 'log') QrzUi.qrzRun(false, false);
   if (name === 'tools') ToolsUi.toolsShown();

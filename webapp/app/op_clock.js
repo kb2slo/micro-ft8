@@ -358,7 +358,15 @@ function renderCountdown() {
     bars = slotBarsModel(lastCfg, slotState, onAir, now, slotMuted, txMode);
     slotMuted = slotMuteUntil(bars, now, slotMuted, txMode ? txKeyedAt : 0);
   }
-  applySlotBarsShown(slotBarsShown(showSlotBars, onAir, cue, bars));
+  // The ring is where the Decodes bar is: on Operate, once a decode is listed.
+  var ringHere = currentView === 'operate' && !document.getElementById('dvBar').hidden;
+  var busy = onAir || bars.some(function (b) { return !!b.muted; });
+  var barsShown = slotBarsShown(showSlotBars, cue, busy, ringHere);
+  applySlotBarsShown(barsShown);
+  renderSlotRing(!barsShown, bars, readout, !!(txHud && txHud.aborted));
+  // With a row of bars per band, the top row is the other tabs' alone, and says what is the station's, not one
+  // band's: each mode's slot, a transmission, a cue. Its activity and count would be the first band's only.
+  var plain = !!bandHeads(lastCfg);
   var hz = slotState && slotState.hz;
   var cursorAt = typeof hz === 'number' && hz >= PASSBAND_HZ_MIN && hz <= PASSBAND_HZ_MAX
     ? (((hz - PASSBAND_HZ_MIN) / (PASSBAND_HZ_MAX - PASSBAND_HZ_MIN)) * 100).toFixed(2) + '%' : null;
@@ -382,12 +390,12 @@ function renderCountdown() {
     var act = bar.mode === 'FT4' ? band.act4 : band.act;
     var myCue = i === 0 ? cue : '';
     text.textContent = bar.onAir ? (readout ? readout.text : '') : bar.muted ? 'RX muted' :
-      myCue || (live ? activityLabel(act, now, bar.period) : '');
+      myCue || (plain ? bar.mode : live ? activityLabel(act, now, bar.period) : '');
     text.className = 'slottext' + (bar.muted ? ' muted' : myCue && !bar.onAir ? ' warn' : '');
     fill.style.width = (bar.frac * 100).toFixed(1) + '%';
     fill.className = 'slotfill' + (bar.onAir && txHud && txHud.aborted ? ' halt' : bar.onAir && readout && readout.dead ? ' dead' :
                                    bar.onAir ? ' tx' : '');
-    drawActivity(bar.onAir || bar.muted || !live ? [] : activityStrip(act, now, bar.period), ids.act);
+    drawActivity(bar.onAir || bar.muted || !live || plain ? [] : activityStrip(act, now, bar.period), ids.act);
     tag.textContent = bar.parity ? 'O' : 'E';
     tag.className = 'slotpar' + (bar.onAir && !(txHud && txHud.aborted) ? ' tx' : '');
     tag.setAttribute('aria-label', (bars.length > 1 ? bar.mode + ' ' : '') + (bar.parity ? 'Odd' : 'Even') +
@@ -407,10 +415,48 @@ function decodeCols(cfg, wide) {
   var groups = channelGroups(cfg);
   return wide && groups.length === 2 ? groups : null;
 }
-// Whether the slot bars show: always with Rows' switch on (`pref`); with it off, only while they have something to
-// say that shows nowhere else, a transmission or a sweep (the readout), a slot muted by one, or a receive cue. Pure.
-function slotBarsShown(pref, onAir, cue, bars) {
-  return !!pref || !!onAir || !!cue || bars.some(function (b) { return !!b.muted; });
+// Whether the slot bars show: always with Rows' switch on (`pref`); with it off, for a receive cue, whose text the
+// ring has no room for, and for a transmission, a sweep or a slot one muted (`busy`) only where the ring is not there
+// to say it (`ring`: Operate, with the Decodes bar shown), so on Operate a transmission moves nothing. Pure.
+function slotBarsShown(pref, cue, busy, ring) {
+  return !!pref || !!cue || (!!busy && !ring);
+}
+// The ring beside Rows while the slot bars are off (webapp.md, Decode sort and filter): a ring per mode listened to,
+// FT8's outside and FT4's inside, each sweeping over its own slot, from slotBarsModel()'s bars; red while its mode is
+// on the air (amber when that transmission is halted or sends no RF), grey while its slot is muted. The text is the
+// readout, cut to what fits beside the pills: "4.9 W · 1.30" for "4.9 W · SWR 1.30"; `say` is the whole of it, for a
+// screen reader. Pure: webapp/tests/test_band_columns.js runs it.
+function slotRingModel(bars, readout, halted) {
+  var air = bars.some(function (b) { return b.onAir; });
+  var full = air && readout ? readout.text : '';
+  var text = /^SWR sweep/.test(full) ? 'Sweep' : full.replace(' \u00b7 SWR ', ' \u00b7 ');
+  return {
+    rings: bars.slice(0, 2).map(function (b) {
+      return { mode: b.mode, frac: b.blank ? 0 : b.frac,
+               state: b.blank ? 'rx' : b.onAir ? (halted ? 'halt' : readout && readout.dead ? 'dead' : 'tx') : b.muted ? 'muted' : 'rx' };
+    }),
+    text: text,
+    say: bars.map(function (b) {
+      return b.mode + (b.blank ? '' : b.onAir ? ' transmitting' : b.muted ? ' RX muted' : b.parity ? ' odd' : ' even');
+    }).join(', ') + (full ? '. ' + full : '')
+  };
+}
+var SLOT_RING_IDS = ['dvRingA', 'dvRingB'];
+function renderSlotRing(shown, bars, readout, halted) {
+  var el = document.getElementById('dvRing');
+  el.hidden = !shown;
+  if (!shown) return;
+  var m = slotRingModel(bars, readout, halted);
+  SLOT_RING_IDS.forEach(function (id, i) {
+    var c = document.getElementById(id), r = m.rings[i];
+    c.parentNode.style.display = r ? '' : 'none';
+    if (!r) return;
+    c.setAttribute('class', 'rp ' + r.state);
+    c.style.strokeDasharray = (r.frac * 100).toFixed(1) + ' 100';
+  });
+  var text = document.getElementById('dvRingText');
+  if (text.textContent !== m.text) text.textContent = m.text;
+  el.setAttribute('aria-label', m.say);
 }
 // Sets body.nobars from it, and the heights the page is laid out by when it changes.
 function applySlotBarsShown(shown) {
