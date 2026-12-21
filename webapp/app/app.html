@@ -284,7 +284,7 @@ body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2
   body.cols2 .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
   body.cols2 .dcol:first-child{border-left:0}
 }
-/* Slot bars off in Rows, and nothing for them to say (slotBarsShown(), op_clock.js): the room is the decodes'. The top
+/* Slot bars off in Rows, and nothing for them to say that the ring does not (slotBarsShown(), op_clock.js): the room is the decodes'. The top
    keeps the activation line when there is one. */
 body.nobars #opSlotRow,body.nobars #opColHeads{display:none}
 body.nobars #opTop:has(#opActLine[hidden]){display:none}
@@ -577,6 +577,18 @@ button{touch-action:manipulation}
 .dvfbtns{display:flex;gap:.5rem;margin-top:.6rem}
 .dvfbtns button{flex:1}
 #dvHidden{font-size:.7rem;color:GrayText;margin-left:auto;white-space:nowrap}
+/* The ring beside Rows while the slot bars are off (slotRingModel(), op_clock.js). Each ring starts at 12 o'clock;
+   the text gives way before the pills or the count do. */
+#dvRing{display:flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:1.4rem;margin-left:.25rem}
+#dvRing[hidden]{display:none}
+#dvRing svg{flex:none;width:1.4rem;height:1.4rem;transform:rotate(-90deg)}
+#dvRing circle{fill:none;stroke-width:3.2}
+#dvRing .rt{stroke:color-mix(in srgb, GrayText 25%, transparent)}
+#dvRing .rp{stroke:var(--accent);transition:stroke-dasharray .25s linear}
+#dvRing .rp.tx{stroke:var(--danger)}
+#dvRing .rp.halt,#dvRing .rp.dead{stroke:#c98a10}
+#dvRing .rp.muted{stroke:transparent}
+#dvRingText{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:.7rem;font-weight:700;color:var(--danger)}
 /* Sticky under the Decodes bar (--dvbar-h, layoutDock()), so the slot being read keeps its
    time and age in view; each sits in its .dslot box and lets go when that slot ends. */
 #opDecodes .day{position:sticky;top:var(--dvbar-h,2.45rem);z-index:1;padding:.35rem 1rem .25rem;align-items:center;background:color-mix(in srgb, GrayText 7%, Canvas)}
@@ -940,6 +952,11 @@ function bootDone() {
         <button id=dvSort type=button aria-pressed=false aria-haspopup=dialog>Sort</button>
         <button id=dvFilter type=button aria-pressed=false aria-haspopup=dialog>Filter</button>
         <button id=dvRows type=button aria-pressed=false aria-haspopup=dialog>Rows</button>
+        <!-- The slot bars' stand-in while Rows has them off (slotRingModel()): FT8's slot outside, FT4's inside. -->
+        <span id=dvRing role=img hidden><svg viewBox="0 0 24 24" aria-hidden=true>
+          <g><circle class=rt r=10 cx=12 cy=12 /><circle id=dvRingA class=rp r=10 cx=12 cy=12 pathLength=100 /></g>
+          <g><circle class=rt r=5 cx=12 cy=12 /><circle id=dvRingB class=rp r=5 cx=12 cy=12 pathLength=100 /></g>
+        </svg><span id=dvRingText></span></span>
         <span id=dvHidden></span>
       </div>
       <div id=opColHeads hidden></div>
@@ -1957,7 +1974,7 @@ function bootDone() {
     <button type=button class=dvfopt data-pref=heard_marks role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>Heard you<small>Stations PSKReporter says heard you, and how long ago</small></span></button>
     <button type=button class=dvfopt data-pref=show_sent role=switch aria-checked=false><span class=dvfbox></span><span class=dvftext>What you sent<small>Your transmissions among the decodes. Not sent always shows</small></span></button>
     <p class=dvfnote>Saved on the station, so every phone shows the same.</p>
-    <button type=button class=dvfopt data-pref=slot_bars role=switch aria-checked=true><span class=dvfbox></span><span class=dvftext>Slot bars<small>Each channel's slot and band activity. Off leaves the room to decodes: the bars come back while you transmit, and to report a fault</small></span></button>
+    <button type=button class=dvfopt data-pref=slot_bars role=switch aria-checked=true><span class=dvfbox></span><span class=dvftext>Slot bars<small>Each channel's slot and band activity. Off leaves the room to decodes: a ring beside Rows counts each slot and reads power and SWR while you transmit, and the bars come back to report a fault</small></span></button>
     <p class=dvfnote>Saved on this device only.</p>
   </div>
 </div>

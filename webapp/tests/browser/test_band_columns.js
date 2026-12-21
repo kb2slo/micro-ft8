@@ -78,6 +78,14 @@ run(async (st) => {
   check('inside the screen at 320 px', await N.evaluate(() =>
     [...document.querySelectorAll('#opColHeads .colhead, #opColHeads .colbar')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= 320 && r.width > 40; })));
 
+  // Another tab's top row is the station's, not a band's: each mode's slot by name, no count of the first band's.
+  await N.evaluate(() => showView('log'));
+  check('on another tab the two bars read FT8 and FT4', await until(() => N.evaluate(() =>
+    document.getElementById('opSlotRow').offsetParent !== null &&
+    document.getElementById('opSlotText').textContent === 'FT8' && document.getElementById('opSlotText4').textContent === 'FT4'), 5000),
+    await N.evaluate(() => [document.getElementById('opSlotText').textContent, document.getElementById('opSlotText4').textContent]));
+  await N.evaluate(() => showView('operate'));
+
   // Slot bars off on the phone: its bars go and the list takes their room; the wide browser keeps its own.
   const listTop = () => N.evaluate(() => document.querySelector('#opDecodeRows').getBoundingClientRect().top);
   const before = await listTop();
@@ -89,24 +97,44 @@ run(async (st) => {
   await N.evaluate(() => document.querySelector('#dvRowsSheet [data-pref=slot_bars]').click());
   check('off: the phone has no bars, and the list moves up into their room',
     await until(async () => !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')) && (await listTop()) < before - 40, 40000), [before, await listTop()]);
+  check('a ring stands in beside Rows, FT8\'s and FT4\'s, inside the bar at 320 px', await until(() => N.evaluate(() => {
+    const ring = document.getElementById('dvRing'), bar = document.getElementById('dvBar');
+    const r = ring.getBoundingClientRect(), rows = document.getElementById('dvRows').getBoundingClientRect();
+    const on = (id) => document.getElementById(id).getBoundingClientRect().width > 0 && /\brx\b/.test(document.getElementById(id).getAttribute('class'));
+    return ring.offsetParent !== null && on('dvRingA') && on('dvRingB') && r.left >= rows.right && r.right <= 320 &&
+      bar.scrollWidth <= bar.clientWidth && document.getElementById('dvRingText').textContent === '';
+  }), 5000));
   check('the Rows pill is filled', await N.evaluate(() => document.getElementById('dvRows').getAttribute('aria-pressed') === 'true'));
   check('the other browser keeps its bars', await shown(W, '#opColHeads'));
   await N.reload();
   await until(() => N.evaluate(() => typeof showView === 'function' && !!document.querySelector('#opDecodeRows .drow')), 30000);
   await N.evaluate(() => showView('operate'));
   check('still off after a reload: this browser keeps it', await until(async () => !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')), 5000));
-  await N.evaluate(() => showView('qsos'));
+  await N.evaluate(() => showView('log'));
   check('and off on another tab too', !(await shown(N, '#opSlotRow')));
   await N.evaluate(() => showView('operate'));
+  const offTop = await listTop();
 
   // A CQ on 40 m's FT8: its bar red, every other muted, the Sending line in 40 m's column.
   await W.click('#cqCallBtn');
   await W.click('#cqCallRows .cqchan:nth-child(1)');
   check("40 m's FT8 bar turns red and the others are muted",
     await until(async () => (await heads(W)).join(' | ') === '40m: FT8! FT4~ | 20m: FT8~ FT4~', 40000), await heads(W));
-  check('the phone, its bars off: the transmission brings them back, 40 m\'s red',
-    await until(async () => (await shown(N, '#opColHeads')) && (await heads(N))[0] === '40m: FT8! FT4~', 40000), await heads(N));
+  const ring = () => N.evaluate(() => [document.getElementById('dvRingA').getAttribute('class'),
+    document.getElementById('dvRingB').getAttribute('class'), document.getElementById('dvRingText').textContent].join(' | '));
+  check('the phone, its bars off: FT8\'s ring turns red with power and SWR, FT4\'s is muted',
+    await until(async () => /^rp tx \| rp muted \| .* W \u00b7 /.test(await ring()), 40000), await ring());
+  check('and nothing moved: no bars, the list where it was',
+    !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')) && Math.abs((await listTop()) - offTop) < 1, [offTop, await listTop()]);
+  // Another tab has no ring: there the transmission brings the top row back, as it is the way to Stop.
+  await until(async () => /^rp tx /.test(await ring()), 40000);
+  await N.evaluate(() => showView('log'));
+  check('on another tab the transmission brings the top row back, FT8\'s red', await N.evaluate(() =>
+    document.getElementById('opSlotRow').offsetParent !== null && !!document.querySelector('#opSlotBarFill.tx')));
+  await N.evaluate(() => showView('operate'));
+  check('and back on Operate the bars are gone again at once', !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')));
   await N.evaluate(() => setRowPref('slot_bars', true));
+  check('bars on again: no ring', await until(async () => !(await shown(N, '#dvRing')) && (await shown(N, '#opColHeads')), 5000));
   // Its own line by the CQ's next slot: one keyed in the slot the script's QSO was stopped in shares that slot's line.
   check("what we send is in 40 m's column", await until(() => W.evaluate(() =>
     [...document.querySelectorAll('#opDecodeRows .dcol[data-band="40m"] .senttxt')].some((t) => /^CQ /.test(t.textContent)) &&
