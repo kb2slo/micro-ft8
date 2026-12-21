@@ -37,7 +37,9 @@ run(async (st) => {
   });
   const call = (await st.station()).call;
 
-  check('NOAA is not read, nor the feed listened to, before Tools is shown', noaa.length === 0 && feeds.length === 0, [noaa, feeds]);
+  // NOAA alone: the feed is also wanted on any tab for a while after the station transmits (PskrCore.wanted()), and
+  // the script's QSO keys when it will, so the feed was open here in one run of four on a slow runner (2026-12-21).
+  check('NOAA is not read before Tools is shown', noaa.length === 0, noaa);
   await A.click('button[data-view=tools]');
   const line = (page) => A.textContent('#toolsRoot .navrow[data-page=' + page + '] .navtext');
   const showing = () => A.evaluate(() => [...document.querySelectorAll('#view-tools .setpage')].filter((p) => !p.hidden).map((p) => p.getAttribute('data-page')).join(' '));
