@@ -26,14 +26,13 @@ What 1.0 is not cut without, in the order it is built. Rows other epics and the 
 
 **Wanted, not gating:** [qauk](../ROADMAP.md#qauk), [kkap](../ROADMAP.md#kkap), [ks5m](../ROADMAP.md#ks5m).
 
-**Not in 1.0:** HL2 transmit and the park ([abkw](hl2-support.md#abkw), [kgyh](hl2-support.md#kgyh)); epic [I18](activator-mode.md) ([rrsp](activator-mode.md#rrsp) included); epic [qxy5](smart-queue.md) past [m7kp](smart-queue.md#m7kp); epic [u8mc](several-channels.md) past the channel chips (more than two channels, the CQ on any channel, a CQ on each of two channels); band conditions ([B80](../ROADMAP.md#B80), [znhm](../ROADMAP.md#znhm), [qdje](../ROADMAP.md#qdje)); a limit in front of the Worker's routes; [nxyk](ideas.md#nxyk), [syb2](ideas.md#syb2).
+**Not in 1.0:** HL2 transmit and the park ([abkw](hl2-support.md#abkw), [kgyh](hl2-support.md#kgyh)); epic [I18](activator-mode.md) ([rrsp](activator-mode.md#rrsp) included); epic [qxy5](smart-queue.md) past [m7kp](smart-queue.md#m7kp); epic [u8mc](several-channels.md) past the channel chips (more than two channels, the CQ on any channel, a CQ on each of two channels); band conditions from spots and decodes ([znhm](../ROADMAP.md#znhm), [qdje](../ROADMAP.md#qdje)); a limit in front of the Worker's routes; [nxyk](ideas.md#nxyk), [syb2](ideas.md#syb2).
 
 ## Decided
 
 * **1.0 is `v1.0.0`,** after the `0.x` betas that began at `v0.1.0` ([RELEASE_PROCESS.md](../RELEASE_PROCESS.md), **Cutting a versioned release**).
 * **1.0 leads with FT8 and FT4 at once on a QMX** (epic [u8mc](several-channels.md), **FT8 and FT4 on one QMX**).
 * **The HL2 ships labelled experimental;** the site pass says so ([pn83](#pn83)). It transmits (maintainer, 2026-12-15; epic [knpp](hl2-support.md), **Safety**, 1).
-* **The space-weather card ships as it is** (maintainer, 2026-12-07); per-band conditions ([B80](../ROADMAP.md#B80)) replace it after 1.0.
 * **No limit stands in front of the Worker's routes** (maintainer, 2026-12-07): the downloads, the QRZ relay and PSKReporter reporting share the free plan's 100,000 requests a day ([system.md](../architecture/system.md), **Third-party services**), the busiest day so far used 5,030 (2026-11-18), and the plan is raised if use grows. What is wanted is word when it nears, which an alert on the account gives ([maintainer/README.md](../maintainer/README.md), **Hosted services**).
 * **Bug reports stay as they are** (maintainer, 2026-12-07): the issue template, which asks for both boards' versions, and the link and the email filled in with them on Help & about ([webapp.md](../architecture/webapp.md), **Settings › Help & about**). No report sent from the app through the Worker: it needs a token on the Worker and spam protection, and opens a public issue for the operator.
 * **Port A may keep changing after 1.0.** Both boards update together, version pairing refuses a mismatched pair ([webapp.md](../architecture/webapp.md), **Settings › Software update**), and the `FW_*` messages are frozen ([updates.md](../architecture/updates.md), **Decided**). So a Port A message, the QSO row's 255 bytes included ([syb2](ideas.md#syb2)), is not part of [n75z](#n75z).

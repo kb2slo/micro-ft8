@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Tools (docs/architecture/webapp.md, Tools), in one browser on a simulated station: a menu of three rows,
-// each with a line saying what its page holds, and a page each for Who hears me and space weather, walked
-// there and back as Settings' are. The first time Tools is shown space weather reads NOAA (answered here from
-// canned replies, so it is the same with or without internet) and the menu's line and the page draw each
-// value; Who hears me names the station's call; a spot on the live copy (PskrLive.state(), as
+// each with a line saying what its page holds, and a page each for Who hears me and band conditions, walked
+// there and back as Settings' are. The first time Tools is shown band conditions read solar.w5mmw.net's solar.json
+// (answered here from a canned file, so it is the same with or without internet) and the menu's line and the page
+// draw it; Who hears me names the station's call; a spot on the live copy (PskrLive.state(), as
 // test_heard_marks.js adds one) lists on its page with a band chip and counts on the menu, and a sort chip is
 // kept on the phone. SWR sweep's row is a link to its own page, amber while a sweep runs. PSKReporter's feed
 // is stood in for: the page's socket goes nowhere, so neither this test nor CI subscribes to the real one.
@@ -12,46 +12,49 @@
 'use strict';
 const { run, check, until } = require('./harness');
 
-const T = new Date(Date.now() - 5 * 60000).toISOString().slice(0, 19);  // five minutes ago, UTC, no offset, as NOAA writes it
-const NOAA = {
-  '/products/noaa-planetary-k-index.json': [{ time_tag: T, Kp: 2.33, a_running: 9 }],
-  '/products/summary/10cm-flux.json': [{ time_tag: T, flux: 151.4 }],
-  '/json/goes/primary/xray-flares-latest.json': [{ time_tag: T + 'Z', current_class: 'B3.8' }],
-  '/products/summary/solar-wind-speed.json': [{ time_tag: T, proton_speed: 412.6 }],
-  '/products/summary/solar-wind-mag-field.json': [{ time_tag: T, bz_gsm: -3, bt: 5 }],
-  '/products/noaa-scales.json': { 0: { DateStamp: T.slice(0, 10), TimeStamp: T.slice(11), R: { Scale: '0' }, S: { Scale: '0' }, G: { Scale: '1' } } },
+const T = new Date(Date.now() - 5 * 60000).toISOString().slice(0, 19) + 'Z';  // observed five minutes ago
+const fig = (value, display, units) => ({ value, display, units: units || null });
+const SOLAR = {
+  schema_version: 2, observed_utc: T,
+  current: {
+    solarflux: fig(151.4, '151', 'SFU'), sunspots: fig(36, '36'), aindex: fig(9, '9'), kindex: fig(2.33, '2.33'), xray: fig(null, 'B3.8'),
+    solarwind: fig(412.6, '412.6', 'km/s'), magneticfield: fig(-3, '-3.0 nT', 'nT'), geomagfield: fig(0, 'Quiet', 'G-scale'),
+    signalnoise: fig(null, 'S1-S2'), muf: fig(null, '--', 'MHz'),
+  },
+  bands: [['80m-40m', 'Fair', 'Good'], ['30m-20m', 'Good', 'Good'], ['17m-15m', 'Good', 'Poor'], ['12m-10m', 'Fair', 'Bogus']]
+    .map(([name, day, night]) => ({ name, day: { conditions: day }, night: { conditions: night } })),
 };
 
 run(async (st) => {
-  const noaa = [], feeds = [];
+  const solar = [], noaa = [], feeds = [];
   const A = await st.browser('A', {
     route: async (ctx) => {
-      await ctx.route('https://services.swpc.noaa.gov/**', (r) => {
+      await ctx.route('https://solar.w5mmw.net/**', (r) => {
         const p = new URL(r.request().url()).pathname;
-        noaa.push(p);
-        return NOAA[p] ? r.fulfill({ contentType: 'application/json', body: JSON.stringify(NOAA[p]) }) : r.fulfill({ status: 404, body: '' });
+        solar.push(p);
+        return p === '/solar.json' ? r.fulfill({ contentType: 'application/json', body: JSON.stringify(SOLAR) }) : r.fulfill({ status: 404, body: '' });
       });
+      // The NOAA requests the card made before it read this file: none remains.
+      await ctx.route('https://services.swpc.noaa.gov/**', (r) => { noaa.push(r.request().url()); return r.fulfill({ status: 404, body: '' }); });
       // Never connected to the server: the socket opens and hears nothing, so the page stays "connecting…".
       await ctx.routeWebSocket(/mqtt\.pskreporter\.info/, (ws) => { feeds.push(ws.url()); });
     },
   });
   const call = (await st.station()).call;
 
-  // NOAA alone: the feed is also wanted on any tab for a while after the station transmits (PskrCore.wanted()), and
+  // The file alone: the feed is also wanted on any tab for a while after the station transmits (PskrCore.wanted()), and
   // the script's QSO keys when it will, so the feed was open here in one run of four on a slow runner (2026-12-21).
-  check('NOAA is not read before Tools is shown', noaa.length === 0, noaa);
+  check('band conditions are not read before Tools is shown', solar.length === 0, solar);
   await A.click('button[data-view=tools]');
   const line = (page) => A.textContent('#toolsRoot .navrow[data-page=' + page + '] .navtext');
   const showing = () => A.evaluate(() => [...document.querySelectorAll('#view-tools .setpage')].filter((p) => !p.hidden).map((p) => p.getAttribute('data-page')).join(' '));
-  check('Tools opens on its menu: Who hears me, Space weather, SWR sweep', (await showing()) === 'root'
-    && (await A.evaluate(() => [...document.querySelectorAll('#toolsRoot .navmain')].map((e) => e.textContent).join('|'))) === 'Who hears me|Space weather|SWR sweep');
+  check('Tools opens on its menu: Who hears me, Band conditions, SWR sweep', (await showing()) === 'root'
+    && (await A.evaluate(() => [...document.querySelectorAll('#toolsRoot .navmain')].map((e) => e.textContent).join('|'))) === 'Who hears me|Band conditions|SWR sweep');
 
   // ---- the menu's lines ----
   const wxLine = await until(async () => { const t = await line('wx'); return /^SFI/.test(t) ? t : null; }, 10000);
-  check('the first show reads NOAA, and the menu says SFI and K with their age', /^SFI 151 · K 2\.3 · 5 ?m\w* ago$/.test(wxLine || ''), wxLine);
-  // Waited for: the line is drawn from the first two replies, with the last requests still to leave.
-  await until(() => noaa.length >= Object.keys(NOAA).length, 5000);
-  check('each source read once', noaa.length === Object.keys(NOAA).length, noaa);
+  check('the first show reads the file, and the menu says SFI and K with their age', /^SFI 151 · K 2\.3 · 5 ?m\w* ago$/.test(wxLine || ''), wxLine);
+  check('one file, read once, and nothing from NOAA', solar.join() === '/solar.json' && noaa.length === 0, [solar, noaa]);
   check('Who hears me listens to the feed while Tools is shown, and its row says so', feeds.length === 1 && (await line('hears')) === 'Connecting…',
     [feeds, await line('hears')]);
   check('SWR sweep is a link to its own page', await A.evaluate(() => {
@@ -67,29 +70,34 @@ run(async (st) => {
   });
   check('and is amber, in words and a glyph, while a sweep runs', sweeping[0] === 'Sweep running' && sweeping[1] && sweeping[2] === '!', sweeping);
 
-  // ---- Space weather, and back ----
+  // ---- Band conditions, and back ----
   await A.click('#toolsRoot .navrow[data-page=wx]');
-  check('its row opens the Space weather page, focus on its title', (await showing()) === 'wx'
+  check('its row opens the Band conditions page, focus on its title', (await showing()) === 'wx'
     && await A.evaluate(() => document.activeElement === document.querySelector('#toolsp-wx h2')));
-  // Each row: its label, its value, and its age, read from the API's own time.
   const wx = await until(() => A.evaluate(() => {
-    const rows = [...document.querySelectorAll('#spaceWxRow .swrow')].map((r) => {
-      const v = r.querySelector('.v'), age = v.querySelector('.toolsnote');
-      return [r.firstChild.textContent, v.firstChild.textContent.trim(), age.textContent];
-    });
-    return rows.length === 7 ? rows : null;
+    const cells = (sel) => [...document.querySelectorAll(sel)].map((r) => [...r.children].map((c) => c.textContent));
+    const bands = cells('#condxBands .cxrow'), rows = cells('#condxRows .swrow');
+    return bands.length === 5 && rows.length ? { bands, rows, note: document.getElementById('condxNote').textContent } : null;
   }), 10000);
-  check('the page draws what NOAA gave', !!wx, wx);
-  [['SFI (10.7cm flux)', '151'], ['A-index (running)', '9'], ['Planetary K-index', '2.3'], ['X-ray flux', 'B3.8'],
-    ['Solar wind speed', '413 km/s'], ['Solar wind Bz', '-3 nT'], ['NOAA scale (R/S/G)', 'R0 S0 G1']].forEach(([label, value], i) =>
-    check('space weather shows ' + label + ' ' + value, !!wx && wx[i][0] === label && wx[i][1] === value, wx && wx[i]));
-  check('each with its age from NOAA\'s own time', !!wx && wx.every((r) => /^5 ?m\w* ago$/.test(r[2])), wx && wx.map((r) => r[2]));
+  check('the page draws each band by day and night, under its heads', !!wx && JSON.stringify(wx.bands) === JSON.stringify(
+    [['Band', 'Day', 'Night'], ['80–40 m', 'Fair', 'Good'], ['30–20 m', 'Good', 'Good'], ['17–15 m', 'Good', 'Poor'], ['12–10 m', 'Fair', '–']]), wx && wx.bands);
+  check('a verdict that is not Good, Fair or Poor is not shown as one', await A.evaluate(() =>
+    [...document.querySelectorAll('#condxBands .cx')].map((c) => c.className.replace('cx cx-', '')).join(' ')) === 'fair good good good good poor fair none');
+  check('and the indices, a unit added once and a figure the file has none for left out', !!wx && JSON.stringify(wx.rows) === JSON.stringify(
+    [['Solar flux (SFI)', '151 SFU'], ['Sunspots', '36'], ['A-index', '9'], ['K-index', '2.33'], ['X-ray', 'B3.8'], ['Solar wind', '412.6 km/s'],
+      ['Bz', '-3.0 nT'], ['Geomagnetic field', 'Quiet'], ['Noise', 'S1-S2']]), wx && wx.rows);
+  check('with their age, from when they were observed', !!wx && /^5 ?m\w* ago$/.test(wx.note), wx && wx.note);
+  check('and who they are from, with a link', await A.evaluate(() => {
+    const p = document.querySelector('#toolsp-wx .cxcredit');
+    return p.textContent === 'Band conditions by W5MMW (solar.w5mmw.net), from NOAA SWPC data.'
+      && [...p.querySelectorAll('a')].map((a) => a.getAttribute('href') + ' ' + a.target + ' ' + a.rel).join('|') === 'https://solar.w5mmw.net/ _blank noopener';
+  }));
   await A.click('#toolsp-wx .setback');
   check('Back returns to the menu, focus on the row it came from', (await showing()) === 'root'
     && await A.evaluate(() => document.activeElement === document.querySelector('#toolsRoot .navrow[data-page=wx]')));
   await A.evaluate(() => showView('operate'));
   await A.click('button[data-view=tools]');
-  check('a second show does not read NOAA again', noaa.length === Object.keys(NOAA).length, noaa);
+  check('a second show does not read the file again', solar.length === 1 && noaa.length === 0, [solar, noaa]);
 
   // ---- Who hears me, and back ----
   await A.click('#toolsRoot .navrow[data-page=hears]');

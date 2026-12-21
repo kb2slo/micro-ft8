@@ -39,7 +39,7 @@ state. What has and has not been checked on hardware is in [docs/TEST_PLAN.md](d
 The phone is the only screen, the sidekick is a peripheral, and the main board is the station. The
 main board talks to the radio, a QMX over USB (I/Q in, CAT control and tones out) or a Hermes-Lite 2 over
 Ethernet (I/Q both ways), and runs everything that keys the transmitter. The sidekick talks to the main board over a serial link on the Grove cable, and serves the web app and its API to the browser over its own access point or your home WiFi.
-The browser reaches the internet for optional extras (QRZ lookups, space weather, POTA/SOTA spots,
+The browser reaches the internet for optional extras (QRZ lookups, band conditions, POTA/SOTA spots,
 PSKReporter) and the station never needs it.
 
 ```mermaid
@@ -126,6 +126,8 @@ project either firmware image links ([`tools/licences.py`](tools/licences.py) ch
 - **[qmx-panadapter](https://github.com/SteffenLav/qmx-panadapter)**, by SteffenLav, showed that an
   ESP32-P4 can run FT8 with a live QMX, and was the working reference for driving the QMX over USB audio
   and CAT.
+- **[solar.w5mmw.net](https://solar.w5mmw.net/)**, by Matt Manjos W5MMW, works out the band conditions the app's
+  Tools tab shows, from NOAA SWPC's data. He opened the file to the app at our asking.
 - **[Inter](https://github.com/rsms/inter)**, by Rasmus Andersson and the Inter Project Authors (SIL Open Font
   License 1.1), sets the app's wordmark; `webapp/app/wordmark.css` embeds two weights cut down to its letters.
 - **[Hermes-Lite 2](https://github.com/softerhardware/Hermes-Lite2)**, by Steve Haynal KF7O and contributors.

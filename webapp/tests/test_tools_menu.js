@@ -11,7 +11,7 @@ const assert = require('assert');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8');
 // tools_ui.js loaded whole: loading it only defines, so it needs no page.
-const ctx = {};
+const ctx = { parseUtcIso: (s) => Date.parse(/Z$/.test(s) ? s : s + 'Z') };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'tools_ui.js'), 'utf8'), ctx);
 const model = (over) => ctx.ToolsUi.toolsMenuModel(Object.assign({
@@ -22,7 +22,7 @@ const row = (r) => [r.text, r.tone, r.glyph];
 // Everything reachable, nothing running: every row quiet.
 const m = model();
 assert.deepStrictEqual(row(m.hears), ['14 stations · last hour', '', '']);
-assert.deepStrictEqual(row(m.wx), ['SFI 148 · K 2.0 · 6m ago', '', '']);
+assert.deepStrictEqual(row(m.wx), ['SFI 148 · K 2 · 6m ago', '', '']);
 assert.deepStrictEqual(row(m.swr), ['Tune an antenna · keys the radio', '', '']);
 
 // Who hears me: the count, or why there is none. A source that cannot be reached says so over a count that
@@ -36,11 +36,40 @@ assert.deepStrictEqual(row(model({ hearsStatus: 'refused' }).hears), ['PSKReport
 assert.deepStrictEqual(row(model({ call: '' }).hears), ['Set your call in Settings', '', '']);
 assert.strictEqual(model({ call: undefined }).hears.text, 'Stations that report hearing you', 'no config read yet says nothing of the call');
 
-// Space weather: what NOAA gave, with its age; a value never shows without one.
+// Band conditions: the solar flux and K-index, with their age; a value never shows without one.
 assert.strictEqual(model({ kp: null }).wx.text, 'SFI 148 · 6m ago');
 assert.strictEqual(model({ sfi: null, kp: 2.33 }).wx.text, 'K 2.3 · 6m ago');
-assert.deepStrictEqual(row(model({ sfi: null, kp: null, wxAgo: '' }).wx), ['Can’t reach NOAA', '', '']);
+assert.deepStrictEqual(row(model({ sfi: null, kp: null, wxAgo: '' }).wx), ['Can’t reach solar.w5mmw.net', '', '']);
 assert.strictEqual(model({ sfi: null, kp: null, wxAgo: '', wxLoaded: false }).wx.text, 'Loading…');
+
+// The page's model, from solar.json as solar.w5mmw.net writes it: a verdict is Good, Fair or Poor or is not shown as
+// one, a figure the file has none for is left out, and a unit is added once.
+const cx = (j) => JSON.parse(JSON.stringify(ctx.ToolsUi.condxModel(j)));
+const SOLAR = {
+  schema_version: 2, observed_utc: '2026-12-21T17:30:00Z',
+  current: {
+    solarflux: { value: 82.0, display: '82', units: 'SFU' }, sunspots: { value: 36, display: '36', units: null },
+    aindex: { value: 6, display: '6', units: null }, kindex: { value: 1.0, display: '1', units: null },
+    xray: { value: null, display: 'B1.5', units: null }, solarwind: { value: 368.8, display: '368.8', units: 'km/s' },
+    magneticfield: { value: -3.6, display: '-3.6 nT', units: 'nT' }, geomagfield: { value: 0, display: 'Quiet', units: 'G-scale' },
+    signalnoise: { value: null, display: 'S0-S1', units: null }, muf: { value: null, display: '--', units: 'MHz' },
+  },
+  bands: [
+    { name: '80m-40m', day: { conditions: 'Fair', class: 'status fair' }, night: { conditions: 'Good', class: 'status good' } },
+    { name: '30m-20m', day: { conditions: 'Good' }, night: { conditions: 'Poor' } },
+  ],
+};
+const got = cx(SOLAR);
+assert.deepStrictEqual(got.bands, [{ name: '80–40 m', day: 'Fair', night: 'Good' }, { name: '30–20 m', day: 'Good', night: 'Poor' }]);
+assert.deepStrictEqual(got.rows, [['Solar flux (SFI)', '82 SFU'], ['Sunspots', '36'], ['A-index', '6'], ['K-index', '1'], ['X-ray', 'B1.5'],
+  ['Solar wind', '368.8 km/s'], ['Bz', '-3.6 nT'], ['Geomagnetic field', 'Quiet'], ['Noise', 'S0-S1']]);
+assert.deepStrictEqual([got.sfi, got.kp, got.at], [82, 1, Date.parse('2026-12-21T17:30:00Z')]);
+// The file's shape is its author's to change: nothing odd becomes a verdict or a figure.
+const odd = cx({ observed_utc: 'soon', current: { solarflux: { value: '82', display: '--' }, kindex: { value: NaN, display: 7 } },
+  bands: [{ name: '17m-15m', day: { conditions: '<b>Great</b>' }, night: null }, { name: 5 }, null] });
+assert.deepStrictEqual(odd.bands, [{ name: '17–15 m', day: '', night: '' }]);
+assert.deepStrictEqual([odd.rows, odd.sfi, odd.kp, odd.at], [[], null, null, null], 'an unreadable time is no time');
+for (const junk of [null, 'x', [], {}, { bands: [] }, { current: {} }, { bands: 'Good' }]) assert.strictEqual(ctx.ToolsUi.condxModel(junk), null, JSON.stringify(junk));
 
 // SWR sweep: the one row that wants the operator, while a carrier is going out.
 assert.deepStrictEqual(row(model({ sweep: true }).swr), ['Sweep running', 'amber', '!']);
