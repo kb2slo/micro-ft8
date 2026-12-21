@@ -14,19 +14,21 @@ run(async (st) => {
   };
   const posts = (page) => page.relayCalls.filter((c) => c.path === '/pskr/report');
 
-  const A = await st.browser('A', { relay });
+  const A = await st.browser('A', { relay, clock: true });
   await A.settings('station');
   check('off to start', (await A.inputValue('#pskr_report')) === '0' && (await st.station()).pskr_report === '0');
   check('no line while off', await A.isHidden('#pskrReportLine'));
 
   await A.selectOption('#pskr_report', '1');
   check('the station holds it on', await until(async () => (await st.station()).pskr_report === '1', 5000), await st.station());
-  const B = await st.browser('B', { relay });
+  const B = await st.browser('B', { relay, clock: true });
   await B.settings('station');
   check('another browser shows it on', (await B.inputValue('#pskr_report')) === '1');
 
-  // A first post comes within 30 s of the first spot, on a 10 s tick.
-  check('A posts what it decoded', await until(async () => posts(A).length > 0, 60000), A.relayCalls);
+  // A first post comes within 30 s of the first spot, on a 10 s tick: by the page's clock, moved on 10 s a look
+  // so the test does not sit through it.
+  const hurry = (page, ok, ms) => until(async () => { if (await ok()) return true; await page.clock.fastForward(10000); return false; }, ms);
+  check('A posts what it decoded', await hurry(A, () => posts(A).length > 0, 60000), A.relayCalls);
   const cfg = await st.station();
   const body = posts(A)[0].body;
   check('under the station\'s call and grid', body.call === cfg.call && body.grid === cfg.grid, [body.call, body.grid]);
@@ -36,14 +38,18 @@ run(async (st) => {
   check('one spot a sender', new Set(body.spots.map((s) => s.c)).size === body.spots.length);
   const line = await until(async () => /^Sent \d+ spots?, just now\.$/.test(await A.textContent('#pskrReportLine')), 12000);
   check('the line says what went', line, await A.textContent('#pskrReportLine'));
-  check('B posts too: the route makes them one report', await until(async () => posts(B).length > 0, 60000), B.relayCalls);
+  check('B posts too: the route makes them one report', await hurry(B, () => posts(B).length > 0, 60000), B.relayCalls);
 
   // Turned off: the line goes, and nothing more is posted.
   await B.selectOption('#pskr_report', '0');
   check('the station holds it off', await until(async () => (await st.station()).pskr_report === '0', 5000));
-  check('A\'s line goes', await until(() => A.isHidden('#pskrReportLine'), 20000));
+  check('A\'s line goes', await hurry(A, () => A.isHidden('#pskrReportLine'), 20000));
   const n = posts(A).length + posts(B).length;
-  await sleep(25000);
+  // Eight minutes on each page's clock, then a moment for a post to leave: past the station's five-minute window
+  // (pskr_report_core.js, WINDOW_MS), inside which a page left on posts nothing either. The 25 s this once slept
+  // was inside the minute between two posts, and could not have failed.
+  for (let k = 0; k < 48; k++) { await A.clock.fastForward(10000); await B.clock.fastForward(10000); }
+  await sleep(1500);
   check('nothing more is posted', posts(A).length + posts(B).length === n);
 
   // A browser that is not paired cannot turn it on: its switch goes back to what the station holds.

@@ -34,11 +34,20 @@ function findChrome() {
   return null;
 }
 
+// A port nothing listens on, from a block that is this test's own. Asking the system for any free port and then
+// closing it leaves a gap before the server binds it, and with several tests at once another takes it in that gap:
+// its simulator then fails to bind, and this test's server proxies to the other test's station. So each process
+// takes its ports from its own hundred, by its pid, below the range a system hands out by itself.
+let nextPort = 10000 + (process.pid % 200) * 100;
 function freePort() {
   return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+    const tryNext = (left) => {
+      const port = nextPort++;
+      const srv = net.createServer();
+      srv.once('error', (e) => (left > 0 ? tryNext(left - 1) : reject(e)));
+      srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(port)));
+    };
+    tryNext(50);
   });
 }
 
@@ -154,10 +163,20 @@ async function start(opts) {
     });
     // init: a script run before each load's own (to stand in for the Home Screen, say); route(ctx): routes of
     // the test's own. wait false: return as soon as the page has started loading, without waiting for it to boot.
+    // clock: the page's clock and timers are Playwright's, running as the real ones do until the test moves them on
+    // with page.clock.fastForward(ms): a wait the page makes by its own clock (a first post within 30 s, nothing
+    // more in the next minutes) is then skipped, not sat through.
+    if (bopts.clock) await ctx.clock.install();
     if (bopts.init) await ctx.addInitScript(bopts.init);
     if (bopts.route) await bopts.route(ctx);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(name + ': ' + e.message));
+    // BROWSER_SLOW=<n>: each page's processor n times slower (Chrome's own throttle), to find a check that only a
+    // quick machine passes before a busy runner does. With BROWSER_JOBS=8 it is the stress run (TEST_PLAN, Browser).
+    if (+process.env.BROWSER_SLOW > 1) {
+      const cdp = await ctx.newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: +process.env.BROWSER_SLOW });
+    }
     if (bopts.wait === false) {
       await page.goto(origin + '/app/app.html', { waitUntil: 'commit' });
       pages.push(page);
