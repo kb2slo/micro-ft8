@@ -1,0 +1,569 @@
+// Listen's logic, without the page (docs/architecture/listen.md): which stretch of a band to ask the station
+// for, what its stream's bytes mean, where the signals in a waterfall are and how each would be tuned, and the
+// audio's way from 6 kHz mu-law bytes to the samples a browser plays. listen.html draws and plays what this
+// returns; webapp/tests/test_listen_core.js runs this file under node.
+//
+// Needs bands.js first (BANDS, BAND_EDGES_KHZ). Plain global, like swr_core.js: no module system.
+var ListenCore = (function () {
+  'use strict';
+
+  // ---- The stream's shape: components/porta_proto (the Listen section) and components/listen_dsp, whose
+  // headers the test reads, failing if these drift from them.
+  var AUDIO_RATE = 6000;
+  var RATES = [48000, 96000, 192000, 384000];
+  var KIND_STATUS = 1, KIND_ROW = 2, KIND_AUDIO = 3;
+  var STATUS_LEN = 29, ROW_HEADER = 6, AUDIO_HEADER = 5;
+  var FLAG_OVERLOAD = 1, FLAG_AUDIO = 2;
+  var REPLY_HEADER = 5, REPLY_LOST = 1;
+  var STEPS_PER_DB = 2;
+  // The audio is one sideband's 150 to 2,850 Hz (iq_frontend.h's channel at 6 kHz).
+  var AUDIO_LOW = 150, AUDIO_HIGH = 2850;
+
+  // The part of a stream's width that is flat: its last few percent at each edge fall away into the
+  // decimating filter (bench, 2026-12-22: 5 dB down in the last 1% of a 384 kHz stream).
+  var USABLE = 0.92;
+  var MIN_SPAN_HZ = 6000;
+
+  // CW is heard as a tone of this pitch: the carrier asked for sits that far below the signal.
+  var CW_PITCH = 600;
+  var CW_WIDTH = 300;
+
+  // ---- Where to listen ------------------------------------------------------------------------------------------
+  //
+  // A band's stretches, in kHz: where phone is, and the rest, which is CW and data. The edges are the US
+  // band plan's (ARRL), a guide to where to look and to which mode a tap means, never a limit on what is
+  // heard: the view pans anywhere. Phone is the lower sideband below 10 MHz and the upper above, by
+  // convention, but for 60 m, upper by rule.
+  var PHONE_FROM = { 160: 1843, 80: 3600, 60: 5330, 40: 7125, 20: 14150, 17: 18110, 15: 21200, 12: 24930, 10: 28300 };
+
+  function sections(n) {
+    var e = BAND_EDGES_KHZ[n];
+    if (!e) return [];
+    var from = PHONE_FROM[n], out = [];
+    if (from === undefined) return [{ key: 'cw', name: 'CW & data', lo: e[0], hi: e[1] }];
+    if (from > e[0]) out.push({ key: 'cw', name: 'CW & data', lo: e[0], hi: from });
+    out.push({ key: 'phone', name: 'Phone', lo: from, hi: e[1] });
+    return out;
+  }
+
+  function bandOfHz(hz) {
+    var b = khzToBand(hz / 1000);
+    return b ? b.n : 0;
+  }
+
+  // The mode a signal at hz is most likely in: 'usb', 'lsb' or 'cw'.
+  function modeAt(hz) {
+    var n = bandOfHz(hz), from = PHONE_FROM[n];
+    if (n && (from === undefined || hz / 1000 < from)) return 'cw';
+    return hz < 10000000 && n !== 60 ? 'lsb' : 'usb';
+  }
+
+  // The stream for a stretch lo..hi (Hz), on a station that streams no faster than maxRate: the slowest
+  // rate whose flat part holds it, which gives the finest waterfall, or the fastest there is. The view starts
+  // as the stretch, or as much of its low end as the stream holds.
+  function planSection(loHz, hiHz, maxRate) {
+    var rate = RATES[RATES.length - 1];
+    for (var i = RATES.length - 1; i >= 0; i--) {
+      if (RATES[i] <= maxRate && RATES[i] * USABLE >= hiHz - loHz) rate = RATES[i];
+    }
+    if (rate > maxRate) rate = maxRate;
+    var span = Math.min(hiHz - loHz, Math.floor(rate * USABLE));
+    return placeView({ rate: rate, center: 0, viewLo: loHz, viewHi: loHz + span });
+  }
+
+  // A view's stream: the receiver stays where it is while its flat part holds the view, and otherwise
+  // moves to the view's middle, on a whole kilohertz. A view wider than the stream is cut to it.
+  function placeView(v) {
+    var flat = Math.floor(v.rate * USABLE);
+    var lo = Math.round(v.viewLo), hi = Math.round(v.viewHi);
+    if (hi - lo > flat) {
+      var mid = (lo + hi) / 2;
+      lo = Math.round(mid - flat / 2);
+      hi = lo + flat;
+    }
+    if (hi - lo < MIN_SPAN_HZ) {
+      var m = (lo + hi) / 2;
+      lo = Math.round(m - MIN_SPAN_HZ / 2);
+      hi = lo + MIN_SPAN_HZ;
+    }
+    if (lo < 0) { hi -= lo; lo = 0; }
+    var center = v.center;
+    if (!center || lo < center - flat / 2 || hi > center + flat / 2) {
+      center = Math.round((lo + hi) / 2000) * 1000;
+    }
+    if (center < v.rate / 2) center = v.rate / 2;
+    return { rate: v.rate, center: center, viewLo: lo, viewHi: hi };
+  }
+
+  // The view moved by a share of its width (dragging right shows lower frequencies: share < 0).
+  function panView(v, share) {
+    var d = Math.round((v.viewHi - v.viewLo) * share);
+    return placeView({ rate: v.rate, center: v.center, viewLo: v.viewLo + d, viewHi: v.viewHi + d });
+  }
+
+  // The view made `factor` times as wide (under 1: closer), the frequency at `at` (a share of the width,
+  // 0 to 1) staying where it is on the screen.
+  function zoomView(v, factor, at) {
+    var span = v.viewHi - v.viewLo, flat = Math.floor(v.rate * USABLE);
+    var next = Math.max(MIN_SPAN_HZ, Math.min(flat, Math.round(span * factor)));
+    var pivot = v.viewLo + span * at;
+    var lo = Math.round(pivot - next * at);
+    return placeView({ rate: v.rate, center: v.center, viewLo: lo, viewHi: lo + next });
+  }
+
+  // What POST /api/listen takes (sidekick/main/host_link.c, post_listen()). CW is the upper sideband of a
+  // carrier a pitch below the signal.
+  function requestBody(v, tune) {
+    var carrier = 0, side = 'usb';
+    if (tune) {
+      carrier = carrierOf(tune);
+      side = tune.mode === 'lsb' ? 'lsb' : 'usb';
+    }
+    return 'on ' + v.rate + ' ' + v.center + ' ' + v.viewLo + ' ' + v.viewHi + ' ' + carrier + ' ' + side;
+  }
+
+  // A tune is { hz, mode }: hz the carrier of a sideband signal, or the signal itself for CW.
+  function carrierOf(tune) {
+    return Math.round(tune.mode === 'cw' ? tune.hz - CW_PITCH : tune.hz);
+  }
+
+  // The stretch of spectrum a tune is heard from, for the mark on the waterfall.
+  function heardBand(tune) {
+    switch (tune.mode) {
+      case 'lsb':
+        return { lo: tune.hz - AUDIO_HIGH, hi: tune.hz - AUDIO_LOW };
+      case 'cw':
+        return { lo: tune.hz - CW_WIDTH / 2, hi: tune.hz + CW_WIDTH / 2 };
+      default:
+        return { lo: tune.hz + AUDIO_LOW, hi: tune.hz + AUDIO_HIGH };
+    }
+  }
+
+  // The steps the page's tuning buttons move by: a nudge and a jump.
+  function tuneSteps(mode) {
+    return mode === 'cw' ? [20, 200] : [100, 1000];
+  }
+
+  function fmtKhz(hz) {
+    var k = Math.round(hz / 100) / 10;
+    var whole = Math.floor(k), text = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return text + '.' + Math.round((k - whole) * 10);
+  }
+
+  // ---- The stream -----------------------------------------------------------------------------------------------
+
+  function u32(b, at) {
+    return (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
+  }
+  function u16(b, at) { return b[at] | (b[at + 1] << 8); }
+  function i8(v) { return v > 127 ? v - 256 : v; }
+
+  function parseStatus(p) {
+    var floor = u16(p, 22);
+    return {
+      gen: p[1], rate: RATES[p[2]] || 0, center: u32(p, 3), viewLo: u32(p, 7), viewHi: u32(p, 11),
+      carrier: u32(p, 15), lower: p[19] === 1, bins: u16(p, 20), floorDb: floor > 32767 ? floor - 65536 : floor,
+      levelDb: i8(p[24]), lnaDb: i8(p[25]), overload: (p[26] & FLAG_OVERLOAD) !== 0, audio: (p[26] & FLAG_AUDIO) !== 0,
+      lost: u16(p, 27)
+    };
+  }
+
+  // A reader of GET /api/listen/data: its place in the sidekick's ring, the status the rows belong to and the
+  // row being put together.
+  function newReader() {
+    return { since: null, status: null, row: null, audioNext: null };
+  }
+
+  // The query for the reader's next read. Its first asks from a place no ring holds, so it starts at the
+  // oldest the ring has.
+  function readerQuery(r) {
+    return 'since=' + (r.since === null ? 4294967280 : r.since);
+  }
+
+  // Takes a reply and keeps none of it, moving the reader past it: what the ring holds before Listen starts
+  // is the last run's. True while there is more to pass over.
+  function readerSkip(r, bytes) {
+    if (bytes.length < REPLY_HEADER) return false;
+    r.since = u32(bytes, 0);
+    r.row = null;
+    r.audioNext = null;
+    return bytes.length >= 3500;
+  }
+
+  // Takes one reply's bytes (a Uint8Array) and returns what it completed: { rows, audio, status, lost, full }.
+  //   rows:  each { gen, viewLo, viewHi, bytes }, whole, in order, with the view its status gave it; a row
+  //          whose status never arrived, or with a part missing, is dropped.
+  //   audio: each { gap, ulaw }: mu-law samples, and how many samples went missing before them.
+  //   lost:  the reader had fallen out of the ring (not on its first read, which always starts there).
+  //   full:  the reply was as long as one gets, so more is waiting: read again at once.
+  function readReply(r, bytes) {
+    var out = { rows: [], audio: [], status: null, lost: false, full: bytes.length >= 3500 };
+    if (bytes.length < REPLY_HEADER) return out;
+    out.lost = r.since !== null && (bytes[4] & REPLY_LOST) !== 0;
+    if (out.lost || r.since === null) r.row = null;
+    r.since = u32(bytes, 0);
+    for (var at = REPLY_HEADER; at < bytes.length;) {
+      var n = bytes[at], p = bytes.subarray(at + 1, at + 1 + n);
+      at += 1 + n;
+      if (p.length !== n || n < 1) break;
+      switch (p[0]) {
+        case KIND_STATUS:
+          if (n === STATUS_LEN) {
+            r.status = out.status = parseStatus(p);
+          }
+          break;
+        case KIND_ROW: {
+          var st = r.status, gen = p[1], number = u16(p, 2), offset = u16(p, 4), len = n - ROW_HEADER;
+          if (!st || st.gen !== gen || !st.bins) break;
+          if (!r.row || r.row.gen !== gen || r.row.number !== number) {
+            r.row = { gen: gen, number: number, filled: 0, bytes: new Uint8Array(st.bins) };
+          }
+          if (offset !== r.row.filled || offset + len > st.bins) {
+            r.row = null;  // a part went missing: the row is dropped
+            break;
+          }
+          r.row.bytes.set(p.subarray(ROW_HEADER), offset);
+          r.row.filled += len;
+          if (r.row.filled === st.bins) {
+            out.rows.push({ gen: gen, viewLo: st.viewLo, viewHi: st.viewHi, bytes: r.row.bytes });
+            r.row = null;
+          }
+          break;
+        }
+        case KIND_AUDIO: {
+          var first = u32(p, 1), gap = 0;
+          if (r.audioNext !== null && first !== r.audioNext) {
+            gap = first > r.audioNext && first - r.audioNext < 10 * AUDIO_RATE ? first - r.audioNext : -1;
+          }
+          r.audioNext = (first + n - AUDIO_HEADER) >>> 0;
+          out.audio.push({ gap: gap, ulaw: p.subarray(AUDIO_HEADER) });
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    return out;
+  }
+
+  // ---- The waterfall's signals ----------------------------------------------------------------------------------
+
+  // A waterfall's memory for finding signals: each bin's strongest reading over the last `depth` rows, which
+  // holds a voice between its syllables and a CW signal between its dits.
+  function newHold(bins, depth) {
+    return { bins: bins, depth: depth, rows: [], peak: new Uint8Array(bins) };
+  }
+
+  function holdRow(h, bytes) {
+    h.rows.push(bytes);
+    if (h.rows.length > h.depth) h.rows.shift();
+    var peak = h.peak;
+    peak.fill(0);
+    for (var r = 0; r < h.rows.length; r++) {
+      var row = h.rows[r];
+      for (var j = 0; j < h.bins; j++) if (row[j] > peak[j]) peak[j] = row[j];
+    }
+  }
+
+  // The noise floor of a row or a hold, as its byte: a low quantile, which a crowded band's signals do not
+  // lift. Bins the stream does not hold (0) are left out.
+  function floorOf(bytes) {
+    var counts = new Uint32Array(256), total = 0, j;
+    for (j = 0; j < bytes.length; j++) {
+      if (bytes[j]) { counts[bytes[j]]++; total++; }
+    }
+    if (!total) return 0;
+    var want = total * 0.3, seen = 0;
+    for (j = 1; j < 256; j++) {
+      seen += counts[j];
+      if (seen >= want) return j;
+    }
+    return 255;
+  }
+
+  var SIGNAL_OVER_DB = 7;       // a signal is this far over the floor
+  var SIGNAL_GAP_HZ = 350;      // a dip no wider than this is inside one signal: a voice has them
+  var NARROW_HZ = 600;          // no wider: a carrier, or CW
+  var VOICE_MIN_HZ = 1200, VOICE_MAX_HZ = 4500;
+  var VOICE_EDGE_HZ = 250;      // a voice's energy starts about this far from its carrier
+
+  // The signals in a hold's peaks across viewLo..viewHi (Hz), strongest first, at most `most`: each
+  // { lo, hi, db (over the floor), kind, tune }.
+  //   kind 'voice': as wide as speech, in a band's phone stretch. Its tune is the sideband the band uses, the
+  //     carrier put just outside the signal's edge and on a whole kilohertz, where nearly every station sits.
+  //   kind 'cw': narrow, outside the phone stretch. Its tune is CW, on its strongest bin.
+  //   kind 'data': wide, outside the phone stretch (FT8, RTTY): the upper sideband from a whole kilohertz below it.
+  // A narrow signal in a phone stretch is a carrier and is left out, as is anything too wide to be one voice.
+  function findSignals(h, viewLo, viewHi, most) {
+    var peak = h.peak, bins = h.bins, binHz = (viewHi - viewLo) / bins;
+    var floor = floorOf(peak);
+    if (!floor || binHz <= 0) return [];
+    var over = floor + SIGNAL_OVER_DB * STEPS_PER_DB;
+    var gapBins = Math.max(1, Math.floor(SIGNAL_GAP_HZ / binHz));
+    var found = [], start = -1, last = -1, top = 0, topAt = 0;
+    var close = function () {
+      if (start < 0) return;
+      var lo = viewLo + start * binHz, hi = viewLo + (last + 1) * binHz, width = hi - lo;
+      var mid = (lo + hi) / 2, mode = modeAt(mid), kind = null, tune = null;
+      if (mode === 'cw') {
+        if (width <= Math.max(NARROW_HZ, 2 * binHz)) {
+          kind = 'cw';
+          tune = { hz: Math.round(viewLo + (topAt + 0.5) * binHz), mode: 'cw' };
+        } else if (width <= VOICE_MAX_HZ) {
+          kind = 'data';
+          tune = { hz: Math.floor((lo - AUDIO_LOW) / 1000 + 0.3) * 1000, mode: 'usb' };
+        }
+      } else if (width >= Math.max(VOICE_MIN_HZ, 3 * binHz) && width <= VOICE_MAX_HZ + 2 * binHz) {
+        kind = 'voice';
+        var carrier = mode === 'lsb' ? hi + VOICE_EDGE_HZ : lo - VOICE_EDGE_HZ;
+        tune = { hz: Math.round(carrier / 1000) * 1000, mode: mode };
+      }
+      if (kind) found.push({ lo: Math.round(lo), hi: Math.round(hi), db: (top - floor) / STEPS_PER_DB, kind: kind, tune: tune });
+      start = -1;
+    };
+    for (var j = 0; j < bins; j++) {
+      if (peak[j] >= over) {
+        if (start >= 0 && j - last - 1 > gapBins) close();
+        if (start < 0) { start = j; top = 0; }
+        last = j;
+        if (peak[j] > top) { top = peak[j]; topAt = j; }
+      }
+    }
+    close();
+    found.sort(function (a, b) { return b.db - a.db; });
+    return most ? found.slice(0, most) : found;
+  }
+
+  // What a tap at hz means: the signal tapped, if it is on one (or within a nudge of one), and otherwise the
+  // mode the band uses there, with the tap taken as the middle of a voice or as a CW signal itself.
+  function tapTune(hz, signals) {
+    var best = null;
+    for (var i = 0; i < (signals || []).length; i++) {
+      var s = signals[i], slack = Math.max(300, (s.hi - s.lo) * 0.15);
+      if (hz >= s.lo - slack && hz <= s.hi + slack && (!best || s.db > best.db)) best = s;
+    }
+    if (best) return { hz: best.tune.hz, mode: best.tune.mode };
+    var mode = modeAt(hz), mid = (AUDIO_LOW + AUDIO_HIGH) / 2;
+    if (mode === 'cw') return { hz: Math.round(hz), mode: 'cw' };
+    return { hz: Math.round((mode === 'lsb' ? hz + mid : hz - mid) / 1000) * 1000, mode: mode };
+  }
+
+  // A signal's strength for the list, as bars 1 to 5.
+  function bars(db) {
+    return db >= 40 ? 5 : db >= 30 ? 4 : db >= 21 ? 3 : db >= 13 ? 2 : 1;
+  }
+
+  // ---- The waterfall's colours ----------------------------------------------------------------------------------
+
+  // 256 colours, dark to bright, as bytes r, g, b, a: black, indigo, magenta, orange, pale yellow. One ramp
+  // of rising lightness, so strength reads the same to every eye and on any theme.
+  function palette() {
+    var stops = [[0, 0, 0, 8], [0.18, 30, 16, 80], [0.42, 130, 30, 120], [0.66, 225, 85, 55], [0.86, 250, 180, 50], [1, 255, 250, 205]];
+    var out = new Uint8ClampedArray(256 * 4);
+    for (var i = 0; i < 256; i++) {
+      var t = i / 255, k = 1;
+      while (k < stops.length - 1 && t > stops[k][0]) k++;
+      var a = stops[k - 1], b = stops[k], f = (t - a[0]) / (b[0] - a[0]);
+      for (var c = 0; c < 3; c++) out[i * 4 + c] = Math.round(a[c + 1] + (b[c + 1] - a[c + 1]) * f);
+      out[i * 4 + 3] = 255;
+    }
+    return out;
+  }
+
+  // The colour index of each of a row's bytes: the floor a little above black, 36 dB over it at the top, which
+  // is where a strong voice's peaks are on the air (bench, 2026-12-22: most are 15 to 30 dB over).
+  // `floor` is the row's own (floorOf()), smoothed by the page so the picture does not flicker.
+  function colourRow(bytes, floor, out) {
+    var lo = floor - 4 * STEPS_PER_DB, range = 40 * STEPS_PER_DB;
+    for (var j = 0; j < bytes.length; j++) {
+      var v = bytes[j] ? (bytes[j] - lo) * 255 / range : 0;
+      out[j] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+    return out;
+  }
+
+  // ---- The audio ------------------------------------------------------------------------------------------------
+
+  var ULAW = (function () {
+    var t = new Float32Array(256);
+    for (var b = 0; b < 256; b++) {
+      var u = ~b & 0xFF, x = ((((u & 0x0F) << 3) + 0x84) << ((u >> 4) & 7)) - 0x84;
+      t[b] = (u & 0x80 ? -x : x) / 32768;
+    }
+    return t;
+  })();
+
+  // A band-pass for CW about the pitch: two second-order sections (the Audio EQ Cookbook's constant-peak
+  // band-pass), which leaves a signal on the pitch as loud as it was and takes the rest of the 2.7 kHz down.
+  function newCwFilter() {
+    var w = 2 * Math.PI * CW_PITCH / AUDIO_RATE, q = CW_PITCH / CW_WIDTH * 1.55;
+    var alpha = Math.sin(w) / (2 * q), a0 = 1 + alpha;
+    return { b0: alpha / a0, a1: -2 * Math.cos(w) / a0, a2: (1 - alpha) / a0, z: [0, 0, 0, 0] };
+  }
+
+  function cwFilter(f, x) {
+    for (var s = 0; s < 2; s++) {
+      // Transposed direct form II; b1 is 0 and b2 is -b0.
+      var y = f.b0 * x + f.z[2 * s];
+      f.z[2 * s] = f.z[2 * s + 1] - f.a1 * y;
+      f.z[2 * s + 1] = -f.b0 * x - f.a2 * y;
+      x = y;
+    }
+    return x;
+  }
+
+  // The player: mu-law bytes in at 6 kHz, samples out at the browser's rate, whenever it asks.
+  //
+  // Between the two is a queue of 6 kHz samples. The stream arrives in bursts, a poll's worth at a time, over
+  // WiFi, so playing waits until `target` seconds are queued, and after running dry waits for that again
+  // rather than stutter; more than `most` seconds queued (a stall that then caught up) is cut back to the
+  // target, since audio a second and more late is worse than a skip. The station's clock and the browser's
+  // differ by a little, so the rate out is trimmed by up to one percent toward keeping the queue at its target.
+  //
+  // Out of the queue the samples go through one windowed-sinc interpolator, 48 taps at any of 256 phases,
+  // straight to the output rate: no second resampling, and the browser plays the buffer as it is.
+  var TAPS = 48, PHASES = 256;
+  var KERNEL = (function () {
+    var k = new Float32Array((PHASES + 1) * TAPS), half = TAPS / 2, beta = 8;
+    var i0 = function (x) {
+      var sum = 1, term = 1;
+      for (var n = 1; n < 30; n++) { term *= (x / (2 * n)) * (x / (2 * n)); sum += term; }
+      return sum;
+    };
+    for (var p = 0; p <= PHASES; p++) {
+      var frac = p / PHASES, sum = 0, t;
+      for (t = 0; t < TAPS; t++) {
+        // Tap t weighs the input sample (t - half + 1) from the one just before the output's place.
+        var x = t - half + 1 - frac;
+        var r = x / half;
+        var win = Math.abs(r) >= 1 ? 0 : i0(beta * Math.sqrt(1 - r * r)) / i0(beta);
+        var sinc = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+        k[p * TAPS + t] = sinc * win;
+        sum += sinc * win;
+      }
+      for (t = 0; t < TAPS; t++) k[p * TAPS + t] /= sum;
+    }
+    return k;
+  })();
+
+  function newPlayer(outRate, opts) {
+    opts = opts || {};
+    var cap = 8 * AUDIO_RATE;
+    return {
+      outRate: outRate, step: AUDIO_RATE / outRate,
+      target: Math.round((opts.target || 0.45) * AUDIO_RATE), most: Math.round((opts.most || 1.6) * AUDIO_RATE),
+      q: new Float32Array(cap), cap: cap, head: 0, count: 0,   // the queue: head is the oldest sample
+      fill: 0,                // the queue's length, averaged: what the rate is trimmed by
+      pos: 0,                 // the output's place between q[head + half - 1] and the next, 0 to 1
+      playing: false, cw: false, filter: newCwFilter(),
+      envelope: 0, gain: 1,   // CW's own levelling, after its filter
+      underruns: 0, skipped: 0
+    };
+  }
+
+  function playerMode(p, cw) {
+    if (p.cw !== cw) {
+      p.cw = cw;
+      p.filter = newCwFilter();
+      p.envelope = 0;
+      p.gain = 1;
+    }
+  }
+
+  // Empties the queue: after a retune, what is queued is the last frequency's.
+  function playerFlush(p) {
+    p.count = 0;
+    p.pos = 0;
+    p.playing = false;
+  }
+
+  function playerPush(p, ulaw, gap) {
+    var n = ulaw.length, i;
+    if (gap) {
+      // Missing samples: a short gap is filled with silence, so what follows is on time; after a long one
+      // the queue starts again.
+      if (gap > 0 && gap <= AUDIO_RATE / 2) {
+        for (i = 0; i < gap && p.count < p.cap; i++) { p.q[(p.head + p.count) % p.cap] = 0; p.count++; }
+      } else {
+        playerFlush(p);
+      }
+    }
+    for (i = 0; i < n; i++) {
+      var x = ULAW[ulaw[i]];
+      if (p.cw) {
+        // The station levelled all 2.7 kHz to the byte; what is left after the filter is levelled again.
+        x = cwFilter(p.filter, x);
+        var mag = Math.abs(x);
+        p.envelope = mag > p.envelope ? mag : p.envelope * 0.9997;
+        var want = 0.5 / Math.max(p.envelope, 0.02);
+        p.gain = want < p.gain ? want : p.gain + (want - p.gain) * 0.003;
+        x *= p.gain;
+      }
+      if (p.count === p.cap) { p.head = (p.head + 1) % p.cap; p.count--; }
+      p.q[(p.head + p.count) % p.cap] = x;
+      p.count++;
+    }
+    if (p.count > p.most) {
+      var drop = p.count - p.target;
+      p.head = (p.head + drop) % p.cap;
+      p.count -= drop;
+      p.skipped++;
+    }
+  }
+
+  // Fills `out` (a Float32Array at the output rate). Silence while the queue fills.
+  function playerPull(p, out) {
+    var n = out.length, i = 0, q = p.q, cap = p.cap;
+    if (!p.playing && p.count >= p.target) {
+      p.playing = true;
+      p.fill = p.count;
+    }
+    if (p.playing) {
+      // Up to one percent fast or slow, in proportion to how far the queue is from its target: the queue as
+      // averaged over a few seconds, since each poll's burst lifts it and a trim that followed those would
+      // be heard as a warble.
+      p.fill += (p.count - p.fill) * Math.min(1, n / (p.outRate * 4));
+      var err = (p.fill - p.target) / p.target;
+      var step = p.step * (1 + Math.max(-0.01, Math.min(0.01, err * 0.05)));
+      for (; i < n; i++) {
+        if (p.count < TAPS + 1) {
+          p.playing = false;
+          p.underruns++;
+          break;
+        }
+        var phase = Math.round(p.pos * PHASES) * TAPS, acc = 0, at = p.head;
+        for (var t = 0; t < TAPS; t++) {
+          acc += q[at] * KERNEL[phase + t];
+          if (++at === cap) at = 0;
+        }
+        out[i] = acc;
+        p.pos += step;
+        while (p.pos >= 1) {
+          p.pos -= 1;
+          if (++p.head === cap) p.head = 0;
+          p.count--;
+        }
+      }
+    }
+    for (; i < n; i++) out[i] = 0;
+    return out;
+  }
+
+  function playerQueuedMs(p) {
+    return Math.round(p.count * 1000 / AUDIO_RATE);
+  }
+
+  return {
+    AUDIO_RATE: AUDIO_RATE, RATES: RATES, USABLE: USABLE, MIN_SPAN_HZ: MIN_SPAN_HZ, CW_PITCH: CW_PITCH, CW_WIDTH: CW_WIDTH,
+    AUDIO_LOW: AUDIO_LOW, AUDIO_HIGH: AUDIO_HIGH, STEPS_PER_DB: STEPS_PER_DB,
+    KIND_STATUS: KIND_STATUS, KIND_ROW: KIND_ROW, KIND_AUDIO: KIND_AUDIO, STATUS_LEN: STATUS_LEN,
+    ROW_HEADER: ROW_HEADER, AUDIO_HEADER: AUDIO_HEADER,
+    sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
+    requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz,
+    newReader: newReader, readerQuery: readerQuery, readerSkip: readerSkip, readReply: readReply, parseStatus: parseStatus,
+    newHold: newHold, holdRow: holdRow, floorOf: floorOf, findSignals: findSignals, tapTune: tapTune, bars: bars,
+    palette: palette, colourRow: colourRow,
+    ULAW: ULAW, newPlayer: newPlayer, playerMode: playerMode, playerFlush: playerFlush, playerPush: playerPush,
+    playerPull: playerPull, playerQueuedMs: playerQueuedMs
+  };
+})();

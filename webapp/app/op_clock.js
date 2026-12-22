@@ -157,7 +157,8 @@ function rxCue(cfg, usb) {
   if (String(cfg.radio) === '6') {
     var why = {
       off: 'HL2 starting', nolink: 'no Ethernet link', silent: 'HL2 not answering',
-      busy: 'HL2 busy, another program has it', found: 'HL2 found, starting', lost: 'stream lost'
+      busy: 'HL2 busy, another program has it', found: 'HL2 found, starting', lost: 'stream lost',
+      listening: 'Listen has the radio'
     }[String(cfg.hl2 || 'off')];
     if (why && String(cfg.hl2) !== 'streaming') return 'No audio · ' + why;
     if (!audio) return 'No audio · HL2 starting';

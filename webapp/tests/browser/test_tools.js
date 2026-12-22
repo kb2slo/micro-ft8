@@ -48,8 +48,10 @@ run(async (st) => {
   await A.click('button[data-view=tools]');
   const line = (page) => A.textContent('#toolsRoot .navrow[data-page=' + page + '] .navtext');
   const showing = () => A.evaluate(() => [...document.querySelectorAll('#view-tools .setpage')].filter((p) => !p.hidden).map((p) => p.getAttribute('data-page')).join(' '));
+  // Listen's row is a Hermes-Lite 2's, and this station's radio is a QMX (test_listen.js has the other case).
   check('Tools opens on its menu: Who hears me, Band conditions, SWR sweep', (await showing()) === 'root'
-    && (await A.evaluate(() => [...document.querySelectorAll('#toolsRoot .navmain')].map((e) => e.textContent).join('|'))) === 'Who hears me|Band conditions|SWR sweep');
+    && (await A.evaluate(() => [...document.querySelectorAll('#toolsRoot .navrow')].filter((r) => !r.hidden)
+      .map((r) => r.querySelector('.navmain').textContent).join('|'))) === 'Who hears me|Band conditions|SWR sweep');
 
   // ---- the menu's lines ----
   const wxLine = await until(async () => { const t = await line('wx'); return /^SFI/.test(t) ? t : null; }, 10000);

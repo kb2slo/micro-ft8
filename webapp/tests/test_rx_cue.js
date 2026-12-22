@@ -22,6 +22,8 @@ assert.strictEqual(ctx.rxCue(hl2('silent')), 'No audio · HL2 not answering');
 assert.strictEqual(ctx.rxCue(hl2('busy')), 'No audio · HL2 busy, another program has it');
 assert.strictEqual(ctx.rxCue(hl2('lost')), 'No audio · stream lost');
 assert.strictEqual(ctx.rxCue(hl2('found')), 'No audio · HL2 found, starting');
+assert.strictEqual(ctx.rxCue(hl2('listening')), 'No audio · Listen has the radio');
+assert.strictEqual(ctx.radioChipState(hl2('listening')), 'busy', 'Listen has the receiver: busy, not gone');
 assert.strictEqual(ctx.rxCue(hl2('streaming', { audio_rx: '1' })), '', 'streaming and decoding: nothing to say');
 assert.strictEqual(ctx.rxCue(hl2('streaming', { audio_rx: '1', hl2_overload: '1' })), 'Overload · ADC clipping');
 assert.strictEqual(ctx.rxCue(hl2('streaming', { audio_rx: '1', decode_failed: '1', hl2_overload: '1' })),

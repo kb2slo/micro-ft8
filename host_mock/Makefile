@@ -124,9 +124,11 @@ porta_event_json.o: ../components/porta_proto/porta_event_json.c
 
 SIM_OBJ = sim_station.o scenario.o host_mocks.o json_parser.o \
           ../components/autoseq/autoseq.o porta_proto.o porta_event_json.o swr_sweep.o heard_grid.o station.o heard_ring.o \
-          station_file.o cJSON.o qmx_iq_channel.o
+          station_file.o cJSON.o qmx_iq_channel.o sim_listen.o listen_dsp.o listen_ring.o iq_frontend.o
+sim_listen.o: sim_listen.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -O2 -I../components/listen_dsp/include -I../components/iq_frontend/include -I../sidekick/main -c $< -o $@
 $(SIM_TARGET): $(SIM_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lm -pthread
 
 UNIQUE_OBJ = ../components/autoseq/autoseq.o host_mocks.o test_unique_callsign.o
 $(UNIQUE_TARGET): $(UNIQUE_OBJ)
@@ -706,7 +708,7 @@ heard_reply_clean:
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
 clean:
-	rm -f *.d $(OBJ) porta_event_json.o sim_station.o $(SIM_TARGET) \
+	rm -f *.d $(OBJ) porta_event_json.o sim_station.o sim_listen.o $(SIM_TARGET) \
 	      $(UNIQUE_OBJ) $(CQ_TRIES_OBJ) $(ADIF_OBJ) $(STATION_OBJ) \
 	      $(DECODE_SORT_OBJ) $(QSO_BROWSE_OBJ) \
 	      $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARGET) \

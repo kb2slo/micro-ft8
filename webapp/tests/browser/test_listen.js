@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Listen (docs/architecture/listen.md), in a browser on a simulated station, whose band is made up and
+// always the same (host_mock/sim_listen.cpp): Tools offers it for a Hermes-Lite 2 and no other radio; Start
+// asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
+// offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
+// asks for that signal's audio, which arrives and plays; another browser's Tools says Listen has the radio;
+// 40 m's voice is the lower sideband and its CW is CW; and Stop gives the radio back.
+// node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
+'use strict';
+const { run, check, until } = require('./harness');
+
+const WAIT = 20000;  // a waterfall's first rows, and three seconds of them to find a signal in
+
+run(async (st) => {
+  const A = await st.browser('A');
+  await A.evaluate(() => showView('tools'));
+  check('a QMX has no Listen row', await A.evaluate(() => document.getElementById('toolsListenLink').hidden));
+  await st.put('radio=6');
+  check('the station is a Hermes-Lite 2', await until(async () => (await st.station()).radio === '6', 5000));
+  check('and its Tools offers Listen', await until(() => A.evaluate(() => !document.getElementById('toolsListenLink').hidden), 10000));
+
+  const asked = [];
+  A.on('request', (r) => { if (new URL(r.url()).pathname === '/api/listen' && r.method() === 'POST') asked.push(r.postData()); });
+  await A.click('#toolsListenLink');
+  await A.waitForSelector('#sections button');
+  const dbg = () => A.evaluate(() => window.listenDebug());
+  const pressed = (sel) => A.evaluate((s) => [...document.querySelectorAll(s)].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent), sel);
+  check('it opens on the station\'s band', (await pressed('#bands button')).join() === '20 m', await pressed('#bands button'));
+  check('and that band\'s phone stretch', /^Phone/.test((await pressed('#sections button'))[0] || ''), await pressed('#sections button'));
+  check('nothing is asked of the station before Start', asked.length === 0, asked);
+
+  await A.click('#start');
+  check('Start asks for 20 m phone, and no audio', await until(() => asked.length >= 1, 5000) && asked[0] === 'on 384000 14250000 14150000 14350000 0 usb', asked[0]);
+  check('a waterfall arrives', await until(async () => (await dbg()).rows > 0, WAIT), await dbg());
+  const tunes = async () => (await dbg()).signals.map((s) => s.tune.hz / 1000 + ' ' + s.tune.mode + ' ' + s.kind);
+  check('the strong voice is found, as the upper sideband of 14,200',
+    await until(async () => (await tunes()).includes('14200 usb voice'), WAIT), await tunes());
+  check('and the weak one, of 14,250', await until(async () => (await tunes()).includes('14250 usb voice'), WAIT), await tunes());
+  check('a steady carrier is not offered', !(await tunes()).some((t) => /^14300 /.test(t)), await tunes());
+  check('the station says Listen has the radio', await until(async () => (await st.station()).listen === '1', 5000));
+
+  // The list: a tap asks for that signal.
+  const row = A.locator('#signals button', { hasText: '14,200.0' });
+  check('the list offers 14,200.0 USB', /14,200\.0\s*USB\s*Voice/.test(await row.textContent()), await row.textContent());
+  await row.click();
+  check('a tap on it asks for its audio', await until(() => asked.some((b) => / 14200000 usb$/.test(b)), 5000), asked);
+  check('the page shows what is heard', (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '14,200.0 kHz' &&
+    (await pressed('#modes button')).join() === 'USB', await A.textContent('#freq'));
+  check('audio arrives', await until(async () => { const d = await dbg(); return d.status && d.status.audio && d.queuedMs > 0; }, WAIT), await dbg());
+  check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
+
+  // The waterfall: a tap on the other voice tunes it.
+  const box = await A.locator('#wf').boundingBox();
+  const v = (await dbg()).view;
+  await A.mouse.click(box.x + box.width * (14251300 - v.viewLo) / (v.viewHi - v.viewLo), box.y + box.height * 0.6);
+  check('a tap on the waterfall asks for the signal there', await until(() => asked.some((b) => / 14250000 usb$/.test(b)), 5000), asked.slice(-3));
+
+  // Another browser's Tools says why FT8 has stopped.
+  const B = await st.browser('B');
+  await B.evaluate(() => showView('tools'));
+  check('another browser\'s Tools says Listen is on',
+    await until(() => B.evaluate(() => document.querySelector('#toolsListenLink .navtext').textContent === 'Listening · FT8 is stopped'), 15000),
+    await B.evaluate(() => document.querySelector('#toolsListenLink .navtext').textContent));
+
+  // 40 m: the lower sideband, and CW in the band's other stretch.
+  await A.locator('#bands button', { hasText: '40 m' }).click();
+  check('40 m phone is asked for, at a rate that fits it', await until(() => asked.some((b) => /^on 192000 \d+ 7125000 7300000 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('its voice is the lower sideband of 7,200', await until(async () => (await tunes()).includes('7200 lsb voice'), WAIT), await tunes());
+  await A.locator('#signals button', { hasText: '7,200.0' }).click();
+  check('and is asked for as that', await until(() => asked.some((b) => / 7200000 lsb$/.test(b)), 5000), asked.slice(-3));
+  await A.locator('#sections button', { hasText: 'CW' }).click();
+  check('in the CW stretch the keyed signal is found as CW',
+    await until(async () => (await dbg()).signals.some((s) => s.kind === 'cw' && Math.abs(s.tune.hz - 7030000) < 150), WAIT), await tunes());
+  await A.locator('#signals button', { hasText: 'CW' }).first().click();
+  check('and asked for as a sideband from a pitch below it',
+    await until(() => asked.some((b) => { const m = / (\d+) usb$/.exec(b); return m && Math.abs(+m[1] - (7030000 - 600)) < 150; }), 5000), asked.slice(-3));
+
+  await A.click('#stop');
+  check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));
+  check('and the station has the radio back', await until(async () => (await st.station()).listen === '0', 5000));
+  check('no page raised an error', st.errors.length === 0, st.errors);
+});

@@ -1,0 +1,727 @@
+<!doctype html>
+<meta charset=utf-8>
+<meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<title>micro-FT8 Listen</title>
+<!--
+  Listen (docs/architecture/listen.md): a receiver for voice and CW. While it runs, the main board gives
+  a Hermes-Lite 2's whole receiver to one wide stretch of a band and sends this page a waterfall of it and
+  the audio of one signal; FT8 stops, and comes back when the page lets go. All of the logic (the stretch
+  asked for, the stream's bytes, the signals found, the audio's resampling) is in listen_core.js so it can be
+  tested without a page; this file is the markup, the polling, the drawing and the sound.
+  Reached from Tools. Same origin as app.html, so it shares the pairing token and the theme.
+-->
+<style>
+:root{
+  color-scheme:light dark;
+  --accent:#1d4ed8;
+  --danger:#b91c1c;
+  --warn:#b45309;
+  --grid:rgba(120,120,120,.28);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]){ --accent:#7aa2f7; --danger:#f87171; --warn:#fbbf24; --grid:rgba(160,160,160,.3); }
+}
+:root[data-theme="light"]{ color-scheme:light; }
+:root[data-theme="dark"]{ color-scheme:dark; --accent:#7aa2f7; --danger:#f87171; --warn:#fbbf24; --grid:rgba(160,160,160,.3); }
+[hidden]{display:none!important}
+body{font-family:system-ui;background:Canvas;color:CanvasText;margin:0;padding:0 16px calc(24px + env(safe-area-inset-bottom));padding-top:env(safe-area-inset-top)}
+#top{display:flex;align-items:baseline;gap:.8rem;padding:.5rem 0 .1rem}
+#back{color:var(--accent);text-decoration:none;font-size:.9rem;white-space:nowrap}
+h1{font-size:1.1rem;margin:0}
+.note{font-size:.78rem;color:GrayText;margin:.25rem 0}
+/* One row each, scrolled sideways: the waterfall is what the screen is for. */
+.chips{display:flex;gap:.4rem;margin:.4rem -16px .3rem;padding:0 16px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;white-space:nowrap}
+.chips button,.seg button,#tuneRow button,#zoomRow button{font:inherit;font-size:.85rem;font-weight:400;padding:.35rem .7rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
+.chips button[aria-pressed=true],.seg button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
+#runRow{margin-left:auto;align-self:center}
+#top button{padding:.4rem .9rem;min-height:38px}
+button{font:inherit;padding:.55rem 1rem;border-radius:.5rem;border:1px solid var(--accent);background:var(--accent);color:Canvas;font-weight:700;min-height:44px}
+button:disabled{opacity:.45}
+button#stop{border-color:var(--danger);background:var(--danger)}
+#status{font-size:.9rem;min-height:1.3rem;margin:.2rem 0}
+#status.err{color:var(--danger)}
+#status.warn{color:var(--warn);font-weight:600}
+#tuned{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin:.3rem 0 .2rem}
+#freq{font-family:ui-monospace,monospace;font-size:1.5rem;font-weight:700;letter-spacing:.02em}
+#freq small{font-size:.8rem;font-weight:400;color:GrayText}
+.seg{display:inline-flex;gap:.3rem}
+#tuneRow,#zoomRow{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
+#tuneRow button,#zoomRow button{font-family:ui-monospace,monospace;min-width:3.2rem}
+#volRow{display:flex;align-items:center;gap:.5rem;font-size:.85rem;margin:.3rem 0}
+#vol{flex:1;max-width:16rem;min-height:36px}
+#wfWrap{position:relative;margin:.4rem -16px;touch-action:none;user-select:none;-webkit-user-select:none}
+#wf{display:block;width:100%;height:50vh;min-height:230px;background:#000;cursor:crosshair}
+#map{position:relative;height:18px;margin:.3rem 0;border:1px solid var(--grid);border-radius:4px;overflow:hidden;cursor:pointer}
+#map span{position:absolute;top:0;bottom:0;font-size:.62rem;line-height:18px;padding-left:4px;color:GrayText;white-space:nowrap;overflow:hidden;box-sizing:border-box;border-left:1px solid var(--grid)}
+#map span.phone{background:color-mix(in srgb, var(--accent) 12%, transparent)}
+#map i{position:absolute;top:0;bottom:0;border:2px solid var(--accent);border-radius:3px;box-sizing:border-box;pointer-events:none;min-width:5px}
+.sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
+#signals{display:flex;flex-direction:column;gap:.3rem;margin:.4rem 0}
+#signals button{display:flex;align-items:center;gap:.7rem;text-align:left;font-weight:400;background:transparent;color:CanvasText;border:1px solid var(--grid);padding:.4rem .7rem}
+#signals button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 14%, transparent)}
+#signals .f{font-family:ui-monospace,monospace;font-weight:700;min-width:5.6em}
+#signals .m{min-width:2.6em;font-size:.8rem;font-weight:700}
+#signals .k{font-size:.8rem;color:GrayText;flex:1}
+.barsig{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
+.barsig b{width:4px;background:GrayText;opacity:.3;border-radius:1px}
+.barsig b.on{background:var(--accent);opacity:1}
+#diag{font-size:.72rem;color:GrayText;font-family:ui-monospace,monospace;margin:.6rem 0 0}
+</style>
+
+<div id=top>
+  <a id=back href=app.html>&larr; Tools</a>
+  <h1>Listen</h1>
+  <div id=runRow>
+    <button id=start type=button>Start listening</button>
+    <button id=stop type=button hidden>Stop</button>
+  </div>
+</div>
+<div class=chips id=bands></div>
+<div class=chips id=sections></div>
+<div id=map title="The band: tap to look there"></div>
+<p class=note id=takes>Listen takes the radio: FT8 stops while it runs, and starts again when you stop or leave.</p>
+<div id=status></div>
+
+<div id=tuned hidden>
+  <span id=freq></span>
+  <span class=seg id=modes>
+    <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button>
+  </span>
+</div>
+<div id=tuneRow hidden></div>
+<div id=wfWrap><canvas id=wf></canvas></div>
+<div id=zoomRow>
+  <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
+  <button type=button id=zoomIn aria-label="Zoom in">+</button>
+  <button type=button id=zoomAll>All</button>
+  <span class=note id=spanNote></span>
+</div>
+<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70></div>
+<p class=note>Tap a signal to hear it. Drag to move along the band; pinch, or + and &minus;, to zoom.</p>
+
+<div class=sechd>Signals now</div>
+<div id=signals></div>
+<p class=note id=noSignals>Nothing found yet: signals show here, strongest first, once Listen runs.</p>
+<p id=diag></p>
+
+<script src=/pairing.js></script>
+<script src=bands.js></script>
+<script src=listen_core.js></script>
+<script>
+'use strict';
+var THEME_KEY = 'microft8_theme_v1';
+(function loadTheme() {
+  try {
+    var v = localStorage.getItem(THEME_KEY);
+    if (v === 'light' || v === 'dark') document.documentElement.setAttribute('data-theme', v);
+  } catch (e) { /* the system theme stands */ }
+})();
+
+var L = ListenCore;
+var VOL_KEY = 'microft8_listen_vol_v1';
+var KEEP_ALIVE_MS = 3000;   // the main board lets go after PORTA_LISTEN_HOLD_MS (10 s) without a request
+var WF_ROWS = 300;          // the waterfall kept: a minute at five rows a second
+var HOLD_ROWS = 15;         // three seconds of rows find a signal
+var AXIS_PX = 26;
+var REFUSALS = {
+  'a QSO is queued': 'A QSO is in progress or queued. Finish or clear it on Operate first.',
+  'a CQ is queued': 'A CQ is queued. Stop it on Operate first.',
+  'transmitting': 'The station is transmitting.',
+  'Tune is on': 'Tune is on.',
+  'Listen needs a Hermes-Lite 2': 'Listen needs a Hermes-Lite 2 for now.',
+  'the radio is not streaming': 'The radio is not connected.',
+  'an update is running': 'An update is running.'
+};
+
+var $ = function (id) { return document.getElementById(id); };
+var elBands = $('bands'), elSections = $('sections'), elMap = $('map'), elStart = $('start'), elStop = $('stop');
+var elStatus = $('status'), elTuned = $('tuned'), elFreq = $('freq'), elModes = $('modes'), elTuneRow = $('tuneRow');
+var elCanvas = $('wf'), elSignals = $('signals'), elNoSignals = $('noSignals'), elDiag = $('diag'), elVol = $('vol');
+
+var maxRate = 384000;
+var isHl2 = true;
+var band = 20, sectionKey = 'phone';
+var view = null;            // { rate, center, viewLo, viewHi }: what is asked for and drawn
+var tune = null;            // { hz, mode }: the signal heard, or null
+var running = false;
+var reader = null, hold = null, signals = [], lastStatus = null;
+var rowsSinceFind = 0, floorSmooth = 0;
+var sendTimer = null, keepTimer = null, pollTimer = null, runId = 0;
+var statusAt = 0;
+
+// The waterfall kept, one pixel a bin and a row, in the view its rows were made for; drawn stretched
+// into whatever view is wanted now, so a drag moves the picture at once and the rows catch up.
+var wf = document.createElement('canvas'), wfCtx = wf.getContext('2d'), wfView = null, wfSpare = document.createElement('canvas');
+var palette = L.palette(), rowPixels = null, rowIndex = new Uint8Array(1024);
+var dirty = true;
+
+// The sound: made on Start, which is a tap, as browsers require.
+var audioCtx = null, gainNode = null, scriptNode = null, player = null;
+
+function setStatus(text, kind) {
+  elStatus.textContent = text || '';
+  elStatus.className = kind || '';
+}
+
+// ---------------------------------------------------------------- bands and stretches
+
+function listenBands() {
+  return BANDS.filter(function (b) { return b.n >= 10 && L.sections(b.n).length; });
+}
+
+function renderBands() {
+  elBands.textContent = '';
+  listenBands().forEach(function (b) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = b.name.replace('m', ' m');
+    btn.setAttribute('aria-pressed', String(b.n === band));
+    btn.onclick = function () { chooseBand(b.n, null); };
+    elBands.appendChild(btn);
+  });
+  elSections.textContent = '';
+  L.sections(band).forEach(function (s) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = s.name + ' · ' + L.fmtKhz(s.lo * 1000).replace(/\.0$/, '') + '–' + L.fmtKhz(s.hi * 1000).replace(/\.0$/, '');
+    btn.setAttribute('aria-pressed', String(s.key === sectionKey));
+    btn.dataset.section = s.key;
+    btn.onclick = function () { chooseBand(band, s.key); };
+    elSections.appendChild(btn);
+  });
+  renderMap();
+}
+
+function sectionNow() {
+  var all = L.sections(band);
+  for (var i = 0; i < all.length; i++) if (all[i].key === sectionKey) return all[i];
+  return all[all.length - 1];
+}
+
+// A band and one of its stretches: phone where the band has it, unless told otherwise.
+function chooseBand(n, key) {
+  band = n;
+  var all = L.sections(n);
+  sectionKey = key || (all.some(function (s) { return s.key === 'phone'; }) ? 'phone' : all[0].key);
+  var s = sectionNow();
+  view = L.planSection(s.lo * 1000, s.hi * 1000, maxRate);
+  setTune(null, true);
+  renderBands();
+  viewChanged(true);
+}
+
+// The band as a strip: its stretches, and the part in view. A tap looks there.
+function renderMap() {
+  var e = BAND_EDGES_KHZ[band];
+  elMap.textContent = '';
+  if (!e) return;
+  var pct = function (khz) { return (khz - e[0]) * 100 / (e[1] - e[0]); };
+  L.sections(band).forEach(function (s) {
+    var span = document.createElement('span');
+    span.className = s.key;
+    span.style.left = pct(s.lo) + '%';
+    span.style.width = (pct(s.hi) - pct(s.lo)) + '%';
+    span.textContent = s.name;
+    elMap.appendChild(span);
+  });
+  if (view) {
+    var box = document.createElement('i');
+    var lo = Math.max(0, pct(view.viewLo / 1000)), hi = Math.min(100, pct(view.viewHi / 1000));
+    box.style.left = lo + '%';
+    box.style.width = Math.max(0, hi - lo) + '%';
+    elMap.appendChild(box);
+  }
+}
+
+elMap.onclick = function (ev) {
+  var e = BAND_EDGES_KHZ[band];
+  if (!e || !view) return;
+  var r = elMap.getBoundingClientRect();
+  var hz = (e[0] + (ev.clientX - r.left) / r.width * (e[1] - e[0])) * 1000, half = (view.viewHi - view.viewLo) / 2;
+  view = L.placeView({ rate: view.rate, center: view.center, viewLo: hz - half, viewHi: hz + half });
+  viewChanged(true);
+};
+
+// ---------------------------------------------------------------- the view and the tune
+
+function viewChanged(now) {
+  // A tune the stream no longer holds cannot be heard.
+  if (tune && view) {
+    var flat = view.rate * L.USABLE / 2, c = L.carrierOf(tune);
+    if (c < view.center - flat || c > view.center + flat) setTune(null, true);
+  }
+  renderMap();
+  $('spanNote').textContent = view ? Math.round((view.viewHi - view.viewLo) / 1000) + ' kHz across' : '';
+  dirty = true;
+  if (running) sendSoon(now ? 0 : 150);
+}
+
+function setTune(t, quiet) {
+  var was = tune;
+  tune = t;
+  if (player && (!t || !was || t.hz !== was.hz || t.mode !== was.mode)) {
+    L.playerFlush(player);
+    L.playerMode(player, !!t && t.mode === 'cw');
+  }
+  renderTune();
+  dirty = true;
+  if (running && !quiet) sendSoon(0);
+}
+
+function renderTune() {
+  elTuned.hidden = elTuneRow.hidden = !tune;
+  if (!tune) return;
+  elFreq.innerHTML = '';
+  elFreq.appendChild(document.createTextNode(L.fmtKhz(tune.hz) + ' '));
+  var unit = document.createElement('small');
+  unit.textContent = 'kHz';
+  elFreq.appendChild(unit);
+  Array.prototype.forEach.call(elModes.children, function (b) {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === tune.mode));
+  });
+  var steps = L.tuneSteps(tune.mode);
+  elTuneRow.textContent = '';
+  [-steps[1], -steps[0], steps[0], steps[1]].forEach(function (d) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = (d > 0 ? '+' : '\u2212') + (Math.abs(d) >= 1000 ? Math.abs(d) / 1000 + 'k' : Math.abs(d));
+    b.setAttribute('aria-label', 'Tune ' + (d > 0 ? 'up ' : 'down ') + Math.abs(d) + ' hertz');
+    b.onclick = function () { nudge(d); };
+    elTuneRow.appendChild(b);
+  });
+}
+
+function nudge(d) {
+  if (!tune) return;
+  var t = { hz: tune.hz + d, mode: tune.mode };
+  // Keep what is heard in view.
+  var h = L.heardBand(t), span = view.viewHi - view.viewLo;
+  if (h.lo < view.viewLo) view = L.placeView({ rate: view.rate, center: view.center, viewLo: h.lo - span * 0.2, viewHi: h.lo + span * 0.8 });
+  else if (h.hi > view.viewHi) view = L.placeView({ rate: view.rate, center: view.center, viewLo: h.hi - span * 0.8, viewHi: h.hi + span * 0.2 });
+  setTune(t, true);
+  viewChanged(true);
+}
+
+Array.prototype.forEach.call(elModes.children, function (b) {
+  b.onclick = function () { if (tune) setTune({ hz: tune.hz, mode: b.dataset.mode }); };
+});
+
+$('zoomIn').onclick = function () { view = L.zoomView(view, 0.5, zoomPivot()); viewChanged(true); };
+$('zoomOut').onclick = function () { view = L.zoomView(view, 2, zoomPivot()); viewChanged(true); };
+$('zoomAll').onclick = function () {
+  var s = sectionNow();
+  var all = L.planSection(s.lo * 1000, s.hi * 1000, maxRate);
+  view = L.placeView({ rate: view.rate, center: view.center, viewLo: all.viewLo, viewHi: all.viewHi });
+  viewChanged(true);
+};
+// Zoom about what is heard when it is in view, and otherwise the middle.
+function zoomPivot() {
+  if (tune && tune.hz > view.viewLo && tune.hz < view.viewHi) return (tune.hz - view.viewLo) / (view.viewHi - view.viewLo);
+  return 0.5;
+}
+
+// ---------------------------------------------------------------- talking to the station
+
+async function post(body) {
+  if (!MicroFT8Pairing.getToken()) {
+    MicroFT8Pairing.needsReauth();
+    return { ok: false, why: 'Press the button on the sidekick first.' };
+  }
+  var r;
+  try { r = await MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: body }); } catch (e) { return { ok: false, why: 'No answer from the station.', quiet: true }; }
+  if (r.status === 401) {
+    MicroFT8Pairing.needsReauth();
+    return { ok: false, why: 'Press the button on the sidekick.' };
+  }
+  var j = await r.json().catch(function () { return {}; });
+  if (!r.ok && j.ok === undefined) j = { ok: false, why: 'HTTP ' + r.status };
+  return j;
+}
+
+// The whole of what is wanted, sent on every change and every few seconds: the request is also what
+// keeps the main board listening.
+var sending = false, sendAgain = false, missed = 0;
+function sendSoon(ms) {
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(send, ms);
+}
+async function send() {
+  if (!running) return;
+  if (sending) { sendAgain = true; return; }
+  sending = true;
+  var id = runId, j = await post(L.requestBody(view, tune));
+  sending = false;
+  if (!running || id !== runId) return;
+  if (j.ok === false) {
+    // One request lost on the way is not the station saying no: three in a row is the station gone.
+    if (j.quiet && ++missed < 3) { sendSoon(1000); return; }
+    stopLocally('Listen stopped: ' + (REFUSALS[j.why] || j.why || 'the station refused.'));
+    return;
+  }
+  missed = 0;
+  if (sendAgain) { sendAgain = false; sendSoon(0); return; }
+  sendSoon(KEEP_ALIVE_MS);
+}
+
+async function start() {
+  elStart.disabled = true;
+  setStatus('Starting…');
+  startAudio();
+  // What the station's ring still holds is the last run's: pass over it before asking for this one.
+  var fresh = L.newReader();
+  try {
+    for (var more = true, n = 0; more && n < 8; n++) {
+      var old = await fetch('/api/listen/data?' + L.readerQuery(fresh), { cache: 'no-store' });
+      more = L.readerSkip(fresh, new Uint8Array(await old.arrayBuffer()));
+    }
+  } catch (e) { /* the first read starts where it can */ }
+  var j = await post(L.requestBody(view, tune));
+  elStart.disabled = false;
+  if (j.ok === false) {
+    setStatus('Listen did not start: ' + (REFUSALS[j.why] || j.why || 'the station refused.'), 'err');
+    return;
+  }
+  running = true;
+  runId++;
+  missed = 0;
+  reader = fresh;
+  hold = null;
+  signals = [];
+  lastStatus = null;
+  statusAt = Date.now();
+  elStart.hidden = true;
+  elStop.hidden = false;
+  $('takes').hidden = true;
+  setStatus(tune ? '' : 'Tap a signal on the waterfall, or one in the list, to hear it.');
+  sendSoon(KEEP_ALIVE_MS);
+  poll(runId);
+}
+
+function stopLocally(why) {
+  running = false;
+  runId++;
+  clearTimeout(sendTimer);
+  clearTimeout(pollTimer);
+  elStart.hidden = false;
+  elStop.hidden = true;
+  $('takes').hidden = false;
+  if (player) L.playerFlush(player);
+  setStatus(why || '', why ? 'err' : '');
+}
+
+async function stop() {
+  stopLocally('');
+  await post('off');
+}
+
+elStart.onclick = start;
+elStop.onclick = stop;
+// Leaving gives the radio back at once; a page that just vanishes gives it back when the hold lapses.
+window.addEventListener('pagehide', function () {
+  if (!running) return;
+  try { MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: 'off', keepalive: true }); } catch (e) { /* the hold lapses */ }
+});
+
+async function poll(id) {
+  if (!running || id !== runId) return;
+  var wait = 150;
+  try {
+    var r = await fetch('/api/listen/data?' + L.readerQuery(reader), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var got = L.readReply(reader, new Uint8Array(await r.arrayBuffer()));
+    if (!running || id !== runId) return;
+    took(got);
+    if (got.full) wait = 0;
+  } catch (e) {
+    wait = 600;
+  }
+  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn');
+  pollTimer = setTimeout(function () { poll(id); }, wait);
+}
+
+function took(got) {
+  var i;
+  if (got.status) {
+    lastStatus = got.status;
+    statusAt = Date.now();
+    renderDiag();
+    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn');
+    else if (elStatus.className === 'warn') setStatus('');
+  }
+  for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
+  if (player) {
+    for (i = 0; i < got.audio.length; i++) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap);
+  }
+}
+
+function renderDiag() {
+  var s = lastStatus;
+  if (!s) { elDiag.textContent = ''; return; }
+  elDiag.textContent = Math.round(s.rate / 1000) + ' kHz stream at ' + L.fmtKhz(s.center) + ' · gain ' +
+      (s.lnaDb >= 0 ? '+' : '') + s.lnaDb + ' dB' + (s.lost ? ' · ' + s.lost + ' lost' : '') +
+      (player ? ' · audio ' + L.playerQueuedMs(player) + ' ms' + (player.underruns ? ', ' + player.underruns + ' gaps' : '') : '');
+}
+
+// ---------------------------------------------------------------- the waterfall
+
+function addRow(row) {
+  var bins = row.bytes.length;
+  if (wf.width !== bins || wf.height !== WF_ROWS) {
+    wf.width = wfSpare.width = bins;
+    wf.height = wfSpare.height = WF_ROWS;
+    wfView = null;
+    rowPixels = wfCtx.createImageData(bins, 1);
+    rowIndex = new Uint8Array(bins);
+  }
+  if (!wfView || wfView.lo !== row.viewLo || wfView.hi !== row.viewHi) {
+    // The view moved: what is kept is redrawn where the new view puts it, and the signals are looked for afresh.
+    if (wfView) {
+      var sp = wfSpare.getContext('2d');
+      sp.clearRect(0, 0, bins, WF_ROWS);
+      sp.drawImage(wf, 0, 0);
+      var scale = bins / (row.viewHi - row.viewLo);
+      wfCtx.fillStyle = '#000';
+      wfCtx.fillRect(0, 0, bins, WF_ROWS);
+      wfCtx.imageSmoothingEnabled = false;
+      wfCtx.drawImage(wfSpare, (wfView.lo - row.viewLo) * scale, 0, (wfView.hi - wfView.lo) * scale, WF_ROWS);
+    }
+    wfView = { lo: row.viewLo, hi: row.viewHi };
+    hold = L.newHold(bins, HOLD_ROWS);
+    floorSmooth = 0;
+  }
+  var floor = L.floorOf(row.bytes);
+  floorSmooth = floorSmooth ? floorSmooth + (floor - floorSmooth) * 0.1 : floor;
+  L.colourRow(row.bytes, floorSmooth, rowIndex);
+  var px = rowPixels.data;
+  for (var j = 0; j < bins; j++) {
+    var c = rowIndex[j] * 4;
+    px[j * 4] = palette[c]; px[j * 4 + 1] = palette[c + 1]; px[j * 4 + 2] = palette[c + 2]; px[j * 4 + 3] = 255;
+  }
+  wfCtx.globalCompositeOperation = 'copy';
+  wfCtx.drawImage(wf, 0, 1);
+  wfCtx.globalCompositeOperation = 'source-over';
+  wfCtx.putImageData(rowPixels, 0, 0);
+  L.holdRow(hold, row.bytes);
+  if (++rowsSinceFind >= 5) {
+    rowsSinceFind = 0;
+    signals = L.findSignals(hold, wfView.lo, wfView.hi, 8);
+    renderSignals();
+  }
+  dirty = true;
+}
+
+function renderSignals() {
+  elSignals.textContent = '';
+  elNoSignals.hidden = signals.length > 0;
+  var names = { voice: 'Voice', cw: 'CW', data: 'Data' };
+  signals.slice().sort(function (a, b) { return a.tune.hz - b.tune.hz; }).forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(!!tune && tune.hz === s.tune.hz && tune.mode === s.tune.mode));
+    var f = document.createElement('span'); f.className = 'f'; f.textContent = L.fmtKhz(s.tune.hz);
+    var m = document.createElement('span'); m.className = 'm'; m.textContent = s.tune.mode.toUpperCase();
+    var k = document.createElement('span'); k.className = 'k'; k.textContent = names[s.kind];
+    var bars = document.createElement('span'); bars.className = 'barsig';
+    bars.setAttribute('aria-label', L.bars(s.db) + ' of 5');
+    for (var i = 1; i <= 5; i++) {
+      var bar = document.createElement('b');
+      bar.style.height = (3 + i * 2.2) + 'px';
+      if (i <= L.bars(s.db)) bar.className = 'on';
+      bars.appendChild(bar);
+    }
+    b.appendChild(f); b.appendChild(m); b.appendChild(k); b.appendChild(bars);
+    b.onclick = function () { listenTo({ hz: s.tune.hz, mode: s.tune.mode }); };
+    elSignals.appendChild(b);
+  });
+}
+
+function listenTo(t) {
+  setTune(t);
+  if (running && elStatus.className === '') setStatus('');
+  if (!running) setStatus('Press Start listening to hear it.');
+}
+
+function niceStep(span, most) {
+  var raw = span / most, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!dirty || !view) return;
+  dirty = false;
+  var dpr = window.devicePixelRatio || 1, w = elCanvas.clientWidth, h = elCanvas.clientHeight;
+  if (elCanvas.width !== Math.round(w * dpr) || elCanvas.height !== Math.round(h * dpr)) {
+    elCanvas.width = Math.round(w * dpr);
+    elCanvas.height = Math.round(h * dpr);
+  }
+  var g = elCanvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, w, h);
+  var span = view.viewHi - view.viewLo, x = function (hz) { return (hz - view.viewLo) * w / span; };
+
+  // The rows, two pixels each, newest at the top, stretched from the view they were made for.
+  if (wfView && wf.width) {
+    var rows = Math.min(WF_ROWS, Math.ceil((h - AXIS_PX) / 2));
+    g.imageSmoothingEnabled = span < (wfView.hi - wfView.lo) / 2;
+    g.drawImage(wf, 0, 0, wf.width, rows, x(wfView.lo), AXIS_PX, x(wfView.hi) - x(wfView.lo), rows * 2);
+  }
+
+  // What is heard: its stretch lit, its carrier (or, for CW, the signal) a line.
+  if (tune) {
+    var hb = L.heardBand(tune);
+    g.fillStyle = 'rgba(255,255,255,.12)';
+    g.fillRect(x(hb.lo), AXIS_PX, Math.max(2, x(hb.hi) - x(hb.lo)), h - AXIS_PX);
+    g.fillStyle = '#fff';
+    g.fillRect(Math.round(x(tune.hz)) - 1, AXIS_PX - 6, 2, h - AXIS_PX + 6);
+  }
+
+  // The axis: kilohertz, with the band's phone stretch marked along its foot.
+  g.fillStyle = '#111';
+  g.fillRect(0, 0, w, AXIS_PX);
+  var step = niceStep(span, Math.max(3, Math.floor(w / 80)));
+  g.font = '11px system-ui';
+  g.textBaseline = 'top';
+  g.textAlign = 'center';
+  for (var f = Math.ceil(view.viewLo / step) * step; f <= view.viewHi; f += step) {
+    g.fillStyle = 'rgba(255,255,255,.5)';
+    g.fillRect(Math.round(x(f)), AXIS_PX - 7, 1, 7);
+    g.fillStyle = '#ddd';
+    var label = step >= 1000 ? L.fmtKhz(f).replace(/\.0$/, '') : L.fmtKhz(f);
+    if (x(f) > 24 && x(f) < w - 24) g.fillText(label, x(f), 3);
+  }
+  L.sections(band).forEach(function (s) {
+    if (s.key !== 'phone') return;
+    g.fillStyle = 'rgba(122,162,247,.9)';
+    g.fillRect(Math.max(0, x(s.lo * 1000)), AXIS_PX - 2, Math.min(w, x(s.hi * 1000)) - Math.max(0, x(s.lo * 1000)), 2);
+  });
+  // The signals found: a mark each, on the axis, where a tap would tune.
+  g.fillStyle = '#fbbf24';
+  signals.forEach(function (s) {
+    var sx = x(s.tune.hz);
+    g.beginPath();
+    g.moveTo(sx - 5, AXIS_PX - 9); g.lineTo(sx + 5, AXIS_PX - 9); g.lineTo(sx, AXIS_PX - 1);
+    g.fill();
+  });
+}
+
+// ---------------------------------------------------------------- touch: tap, drag, pinch
+
+var pointers = {}, gesture = null;
+function pointerCount() { return Object.keys(pointers).length; }
+function pinchSpread() {
+  var k = Object.keys(pointers);
+  return { d: Math.abs(pointers[k[0]].x - pointers[k[1]].x), mid: (pointers[k[0]].x + pointers[k[1]].x) / 2 };
+}
+elCanvas.addEventListener('pointerdown', function (ev) {
+  elCanvas.setPointerCapture(ev.pointerId);
+  pointers[ev.pointerId] = { x: ev.clientX };
+  if (pointerCount() === 1) gesture = { kind: 'tap', x0: ev.clientX, last: ev.clientX, t0: Date.now() };
+  else if (pointerCount() === 2) { var p = pinchSpread(); gesture = { kind: 'pinch', d: Math.max(20, p.d) }; }
+});
+elCanvas.addEventListener('pointermove', function (ev) {
+  if (!pointers[ev.pointerId] || !gesture || !view) return;
+  pointers[ev.pointerId].x = ev.clientX;
+  var w = elCanvas.clientWidth, left = elCanvas.getBoundingClientRect().left;
+  if (gesture.kind === 'pinch' && pointerCount() === 2) {
+    var p = pinchSpread(), d = Math.max(20, p.d);
+    view = L.zoomView(view, gesture.d / d, Math.max(0, Math.min(1, (p.mid - left) / w)));
+    gesture.d = d;
+    viewChanged(false);
+    return;
+  }
+  if (gesture.kind === 'tap' && Math.abs(ev.clientX - gesture.x0) > 8) gesture.kind = 'drag';
+  if (gesture.kind === 'drag') {
+    view = L.panView(view, -(ev.clientX - gesture.last) / w);
+    gesture.last = ev.clientX;
+    viewChanged(false);
+  }
+});
+function pointerEnd(ev) {
+  if (!pointers[ev.pointerId]) return;
+  delete pointers[ev.pointerId];
+  if (gesture && gesture.kind === 'tap' && ev.type === 'pointerup' && view) {
+    var r = elCanvas.getBoundingClientRect();
+    var hz = view.viewLo + (ev.clientX - r.left) / r.width * (view.viewHi - view.viewLo);
+    listenTo(L.tapTune(hz, signals));
+  } else if (gesture && gesture.kind !== 'tap' && running) {
+    sendSoon(0);
+  }
+  if (pointerCount() === 0) gesture = null;
+  else if (pointerCount() === 1) { var k = Object.keys(pointers)[0]; gesture = { kind: 'drag', x0: pointers[k].x, last: pointers[k].x }; }
+}
+elCanvas.addEventListener('pointerup', pointerEnd);
+elCanvas.addEventListener('pointercancel', pointerEnd);
+elCanvas.addEventListener('wheel', function (ev) {
+  if (!view) return;
+  ev.preventDefault();
+  var r = elCanvas.getBoundingClientRect();
+  view = L.zoomView(view, ev.deltaY > 0 ? 1.25 : 0.8, (ev.clientX - r.left) / r.width);
+  viewChanged(false);
+}, { passive: false });
+window.addEventListener('resize', function () { dirty = true; });
+
+// ---------------------------------------------------------------- the sound
+
+// The page is served over plain HTTP, where a browser offers no AudioWorklet, so the samples are handed
+// over in a ScriptProcessorNode's callback: old, but everywhere, and the work in it is small.
+function startAudio() {
+  try {
+    if (!audioCtx) {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx({ latencyHint: 'playback' });
+      player = L.newPlayer(audioCtx.sampleRate);
+      L.playerMode(player, !!tune && tune.mode === 'cw');
+      gainNode = audioCtx.createGain();
+      scriptNode = audioCtx.createScriptProcessor(2048, 0, 1);
+      scriptNode.onaudioprocess = function (ev) { L.playerPull(player, ev.outputBuffer.getChannelData(0)); };
+      scriptNode.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      setVolume();
+    }
+    if (audioCtx.state !== 'running') audioCtx.resume();
+  } catch (e) {
+    player = null;
+    setStatus('This browser gave no sound: the waterfall still runs.', 'warn');
+  }
+}
+
+function setVolume() {
+  var v = Number(elVol.value) / 100;
+  if (gainNode) gainNode.gain.value = v * v;
+  try { localStorage.setItem(VOL_KEY, elVol.value); } catch (e) { /* not kept */ }
+}
+elVol.oninput = setVolume;
+try { var keptVol = localStorage.getItem(VOL_KEY); if (keptVol !== null) elVol.value = keptVol; } catch (e) { /* the default stands */ }
+
+// Seen by the browser tests: what is asked for, drawn and queued, without reading pixels.
+window.listenDebug = function () {
+  return { running: running, view: view, tune: tune, signals: signals, status: lastStatus,
+           rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null,
+           playing: !!(player && player.playing) };
+};
+
+// ---------------------------------------------------------------- start
+
+(async function init() {
+  var khz = 14200;
+  try {
+    var j = await (await fetch('/api/config', { cache: 'no-store' })).json();
+    isHl2 = String(j.radio) === '6';
+    if (Number(j.freq_khz) > 0) khz = Number(j.freq_khz);
+    if (j.listen === '1') setStatus('Listen is already on, from this or another browser: Start takes it over.');
+  } catch (e) { setStatus('Could not read the station\'s settings.', 'err'); }
+  var b = khzToBand(khz);
+  band = b && L.sections(b.n).length && b.n >= 10 ? b.n : 20;
+  if (!isHl2) {
+    elStart.disabled = true;
+    setStatus('Listen needs a Hermes-Lite 2 for now: this station\'s radio is not one.', 'warn');
+  }
+  chooseBand(band, null);
+  MicroFT8Pairing.boot({ status: null, onPaired: function () {} });
+  requestAnimationFrame(draw);
+})();
+</script>
