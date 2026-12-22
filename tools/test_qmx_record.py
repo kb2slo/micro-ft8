@@ -117,6 +117,18 @@ class AlternateTest(unittest.TestCase):
         self.assertEqual(qr.switch_plan(T0, 5, "iq", None), [])
 
 
+    def test_dial_turns_share_the_schedule(self):
+        plan = list(qr.dial_plan(T0, 5, (14_074_000, 14_084_000), 2))
+        self.assertEqual([t for t, _ in plan], [t for t, _ in qr.switch_plan(T0, 5, "iq", 2)])
+        self.assertEqual([d for _, d in plan], [14_074_000, 14_084_000, 14_074_000])
+
+    def test_set_dial_is_eleven_digits(self):
+        cat, sent = qr.Cat.__new__(qr.Cat), []
+        cat.query = lambda cmd, wait=0.5: sent.append(cmd)
+        cat.set_dial(14_084_000)
+        self.assertEqual(sent, ["FA00014084000;"])
+
+
 class PickDeviceTest(unittest.TestCase):
     APIS = ["ALSA", "PulseAudio", "MME", "Windows WASAPI"]
 
@@ -191,6 +203,13 @@ class SlotWriterTest(unittest.TestCase):
         self.assertEqual([r["mode_tag"] for r in w.written], ["iq", "iq", "audio", "audio"])
         warned = [m for m in self.logs if m.startswith("warning: Q9;")]
         self.assertEqual(len(warned), 2)  # the two audio slots, while the fake radio stays in IQ
+
+    def test_alternate_dial_keeps_the_mode_and_warns_when_the_dial_did_not_move(self):
+        w = self.writer(slots=3, alternate=1, dials=(14_074_000, 14_084_000))
+        self.feed_all(w, 3 * qr.FRAMES_PER_SLOT)  # FakeCat's dial stays on 14.074
+        self.assertEqual([r["mode_tag"] for r in w.written], ["iq"] * 3)
+        self.assertEqual([r["dial_hz"] for r in w.written], [14_074_000] * 3)
+        self.assertEqual(len([m for m in self.logs if "the dial reads 14074000" in m]), 1)
 
     def test_24_bit_wav_headers(self):
         w = self.writer(slots=1)
