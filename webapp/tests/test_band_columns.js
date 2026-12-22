@@ -109,7 +109,7 @@ const act = (ch, md, si, level) => ({ d: 8, ch, md, si, bm: 160, b: 5, lo: 200, 
   assert.strictEqual(ctx.slotBarsShown(true, '', false, false), true, 'on: shown');
   assert.strictEqual(ctx.slotBarsShown(false, '', false, true), false, 'off, receiving: hidden');
   assert.strictEqual(ctx.slotBarsShown(false, '', true, true), false, 'off, on the air beside the ring: still hidden');
-  assert.strictEqual(ctx.slotBarsShown(false, '', true, false), true, 'off, on the air with no ring (another tab): the readout shows');
+  assert.strictEqual(ctx.slotBarsShown(false, '', true, false), true, 'off, on the air with no ring yet: the readout shows');
   assert.strictEqual(ctx.slotBarsShown(false, 'No audio · HL2 starting', false, true), true, 'off, a receive cue: it shows, ring or not');
 }
 // The ring: FT8's slot outside and FT4's inside; the mode on the air red with the readout cut short, the other grey.
@@ -118,14 +118,20 @@ const act = (ch, md, si, level) => ({ d: 8, ch, md, si, bm: 160, b: 5, lo: 200, 
   let m = ctx.slotRingModel(rx, null, false);
   assert.deepStrictEqual(m.rings.map((r) => [r.mode, r.frac, r.state]), [['FT8', 0.5, 'rx'], ['FT4', 0.25, 'rx']], 'receiving: a ring a mode');
   assert.strictEqual(m.text, '', 'and no text');
+  assert.strictEqual(m.air, '', 'nothing on the air: the other tabs\' row is not coloured');
   assert.strictEqual(m.say, 'FT8 odd, FT4 even', 'a screen reader hears each parity');
   const tx = [{ mode: 'FT8', frac: 0.5, onAir: true }, { mode: 'FT4', frac: 0.25, muted: true }];
   m = ctx.slotRingModel(tx, { text: '4.9 W \u00b7 SWR 1.30', dead: false }, false);
   assert.deepStrictEqual(m.rings.map((r) => r.state), ['tx', 'muted'], 'on the air: its ring red, the other muted');
   assert.strictEqual(m.text, '4.9 W \u00b7 1.30', 'power and SWR, without the word');
+  assert.strictEqual(m.air, 'tx', 'and the other tabs\' row is red');
   assert.strictEqual(m.say, 'FT8 transmitting, FT4 RX muted. 4.9 W \u00b7 SWR 1.30', 'said whole');
   assert.strictEqual(ctx.slotRingModel(tx, { text: '0.0 W \u00b7 no RF', dead: true }, false).rings[0].state, 'dead', 'keyed with no RF: amber');
   assert.strictEqual(ctx.slotRingModel(tx, null, true).rings[0].state, 'halt', 'halted: amber');
+  assert.strictEqual(ctx.slotRingModel(tx, null, true).air, 'halt', 'and the row with it');
+  m = ctx.slotRingModel(rx, null, false, 'No audio \u00b7 HL2 starting');
+  assert.deepStrictEqual([m.text, m.air], ['No audio \u00b7 HL2 starting', ''], 'a receive cue is the text, on no colour');
+  assert.strictEqual(m.say, 'FT8 odd, FT4 even. No audio \u00b7 HL2 starting', 'and said');
   assert.strictEqual(ctx.slotRingModel(tx, { text: 'SWR sweep running', dead: false }, false).text, 'Sweep', 'a sweep is named');
   assert.strictEqual(ctx.slotRingModel([{ mode: 'FT8', frac: 0.1 }], null, false).rings.length, 1, 'FT8 alone: one ring');
   assert.strictEqual(ctx.slotRingModel([{ mode: 'FT8', blank: true }], null, false).rings[0].frac, 0, 'no word from the station: empty');

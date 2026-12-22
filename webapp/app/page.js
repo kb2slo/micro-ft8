@@ -137,8 +137,6 @@ function showView(name) {
     b.classList.toggle('on', b.getAttribute('data-view') === name);
   });
   setTrackTransform(trackPercentFor(viewIndex));
-  // Slot bars off: whether they show for a transmission differs by tab (slotBarsShown()), so not at the next tick.
-  if (typeof renderCountdown === 'function') renderCountdown();
   if (name === 'log') LogUi.logShown();
   if (name === 'log') QrzUi.qrzRun(false, false);
   if (name === 'tools') ToolsUi.toolsShown();
@@ -242,7 +240,7 @@ function tabTap(name) {
   showView(name);
 }
 
-// The slot bar's row, on every tab: a tap goes to Operate, where Stop is, and on Operate brings
+// The top row, on every tab: a tap on the ring goes to Operate, where Stop is, and on Operate's bars brings
 // the decode list back to its newest slot (webapp.md, Operate's pinned regions).
 function slotRowTap() {
   if (currentView !== 'operate') { showView('operate'); return; }
@@ -266,7 +264,7 @@ function layoutDock() {
   root.setProperty('--tabbar-h', document.getElementById('tabbar').offsetHeight + 'px');
   var dockH = document.getElementById('opDock').offsetHeight;
   if (dockH) root.setProperty('--dock-h', dockH + 'px');
-  // With the slot bars off the top is no height at all, or the activation line's alone.
+  // On Operate with the slot bars off the top is no height at all, or the activation line's alone.
   var topH = document.getElementById('opTop').offsetHeight;
   if (topH || document.body.classList.contains('nobars')) root.setProperty('--optop-h', topH + 'px');
   var barH = document.getElementById('dvBar').offsetHeight;
@@ -632,13 +630,16 @@ function pageInitTabs() {
     b.onclick = function () { tabTap(b.getAttribute('data-view')); };
   });
 
-  document.getElementById('opSlotRow').addEventListener('click', slotRowTap);
   document.getElementById('opColHeads').addEventListener('click', slotRowTap);  // a column's bars are the slot row there
 
-  document.getElementById('opSlotRow').addEventListener('keydown', function (ev) {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    ev.preventDefault();
-    slotRowTap();
+  ['opSlotRow', 'opRingRow'].forEach(function (id) {
+    var row = document.getElementById(id);
+    row.addEventListener('click', slotRowTap);
+    row.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      slotRowTap();
+    });
   });
 }
 
