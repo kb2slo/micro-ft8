@@ -5,7 +5,8 @@
       --out dist/manifest.json \\
       --asset poe_p4=dist/<dated>.bin --ota poe_p4=dist/<dated-ota>.bin \\
       --asset sidekick=dist/<dated>.bin --ota sidekick=dist/<dated-ota>.bin \\
-      --asset source=dist/<dated>.tar.gz --asset getting_started=dist/<dated>.pdf
+      --asset source=dist/<dated>.tar.gz --asset getting_started=dist/<dated>.pdf \\
+      --asset getting_started_hl2=dist/<dated>.pdf
 
 One file per channel, each written by one CI job: /download/manifest.json
 for dev, /download/manifest-stable.json for stable. `--version` is the
@@ -57,6 +58,7 @@ ASSETS = {
     "sidekick": ("microft8-sidekick", ".bin", {"chip": "esp32s3", "flash_offset": "0x0"}),
     "source": ("microft8-source", ".tar.gz", {}),
     "getting_started": ("microft8-getting-started", ".pdf", {}),
+    "getting_started_hl2": ("microft8-getting-started-hl2", ".pdf", {}),
 }
 # board -> the project name its app image carries (project() in its CMakeLists.txt).
 OTA_PROJECT = {"poe_p4": "poe_p4", "sidekick": "sidekick"}

@@ -143,25 +143,29 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
 
-  # The printed getting-started sheet (webapp/getting-started.md), printed by
-  # headless Chrome on every push: it fails when the sheet runs past its page
-  # limit or quotes a label the station's UI no longer has. Both release jobs
-  # post the PDF with the firmware images (docs/RELEASE_PROCESS.md).
+  # The printed getting-started sheets, a QMX's (webapp/getting-started.md) and a
+  # Hermes-Lite 2's (webapp/getting-started-hl2.md), printed by headless Chrome
+  # on every push: it fails when a sheet runs past its page limit or quotes a
+  # label the station's UI no longer has. Both release jobs post the PDFs with
+  # the firmware images (docs/RELEASE_PROCESS.md).
   getting-started-sheet:
     name: Getting-started sheet (PDF)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
-      - name: Print the sheet
+      - name: Print the sheets
         run: tools/check.sh --only getting_started
 
-      - name: Upload the sheet
+      - name: Upload the sheets
         uses: actions/upload-artifact@v6
         with:
           name: getting-started-sheet
           retention-days: 30
-          path: webapp/dist/getting-started.pdf
+          if-no-files-found: error
+          path: |
+            webapp/dist/getting-started.pdf
+            webapp/dist/getting-started-hl2.pdf
 
   sidekick-firmware:
     name: Sidekick (ESP32-S3)
@@ -340,6 +344,8 @@ jobs:
           cp dist-sidekick/sidekick.bin "dist/microft8-sidekick-ota-${number}.bin"
           test -s dist-sheet/getting-started.pdf
           cp dist-sheet/getting-started.pdf "dist/microft8-getting-started-${number}.pdf"
+          test -s dist-sheet/getting-started-hl2.pdf
+          cp dist-sheet/getting-started-hl2.pdf "dist/microft8-getting-started-hl2-${number}.pdf"
           ./tools/make_source_archive.sh dist "${short}"
           mv "dist/microft8-source-${short}.tar.gz" "dist/microft8-source-${number}.tar.gz"
 
@@ -354,7 +360,8 @@ jobs:
             --asset "poe_p4=dist/microft8-poe-p4-${NUMBER}.bin" --ota "poe_p4=dist/microft8-poe-p4-ota-${NUMBER}.bin" \
             --asset "sidekick=dist/microft8-sidekick-${NUMBER}.bin" --ota "sidekick=dist/microft8-sidekick-ota-${NUMBER}.bin" \
             --asset "source=dist/microft8-source-${NUMBER}.tar.gz" \
-            --asset "getting_started=dist/microft8-getting-started-${NUMBER}.pdf"
+            --asset "getting_started=dist/microft8-getting-started-${NUMBER}.pdf" \
+            --asset "getting_started_hl2=dist/microft8-getting-started-hl2-${NUMBER}.pdf"
           cat dist/manifest-stable.json
 
       # The release's text: its note for operators (docs/releases/<number>.md, which make_manifest.py
@@ -383,7 +390,9 @@ jobs:
 
           **Source** — `microft8-source-@NUMBER@.tar.gz`: history-free tree at this tag, including vendored `ft8_lib` (no `.git`).
 
-          **Getting-started sheet** — `microft8-getting-started-@NUMBER@.pdf`: the one-page US Letter sheet that goes in the box with a unit, the same text as https://micro-ft8.kalikstein.com/getting-started at this tag.
+          **Getting-started sheet, QMX** — `microft8-getting-started-@NUMBER@.pdf`: the one-page US Letter sheet that goes in the box with a unit, the same text as https://micro-ft8.kalikstein.com/getting-started at this tag.
+
+          **Getting-started sheet, Hermes-Lite 2** — `microft8-getting-started-hl2-@NUMBER@.pdf`: the same for a Hermes-Lite 2, the text of https://micro-ft8.kalikstein.com/getting-started-hl2 at this tag.
           EOF
           } > dist/release-body.md
           cat dist/release-body.md
@@ -398,6 +407,7 @@ jobs:
             dist/microft8-sidekick-ota-${{ env.NUMBER }}.bin
             dist/microft8-source-${{ env.NUMBER }}.tar.gz
             dist/microft8-getting-started-${{ env.NUMBER }}.pdf
+            dist/microft8-getting-started-hl2-${{ env.NUMBER }}.pdf
             dist/manifest-stable.json
           body_path: dist/release-body.md
 
@@ -423,6 +433,7 @@ jobs:
           put microft8-sidekick-stable.bin "dist/microft8-sidekick-${NUMBER}.bin" application/octet-stream
           put microft8-source-stable.tar.gz "dist/microft8-source-${NUMBER}.tar.gz" application/gzip
           put microft8-getting-started-stable.pdf "dist/microft8-getting-started-${NUMBER}.pdf" application/pdf
+          put microft8-getting-started-hl2-stable.pdf "dist/microft8-getting-started-hl2-${NUMBER}.pdf" application/pdf
           put microft8-poe-p4-stable-ota.bin "dist/microft8-poe-p4-ota-${NUMBER}.bin" application/octet-stream
           put microft8-sidekick-stable-ota.bin "dist/microft8-sidekick-ota-${NUMBER}.bin" application/octet-stream
           # Each OTA image again under its own name, which is never overwritten: what an update downloads.
@@ -503,12 +514,17 @@ jobs:
           mv "dist/${asset_src}" "dist/${dated_src}"
           echo "ASSET_SRC=${dated_src}" >> "$GITHUB_ENV"
 
-      - name: Name the getting-started sheet
+      - name: Name the getting-started sheets
         run: |
           asset_gs="${DAY}-microft8-getting-started-${SHORT_SHA}.pdf"
           test -s dist-sheet/getting-started.pdf
           cp dist-sheet/getting-started.pdf "dist/${asset_gs}"
           echo "ASSET_GS=${asset_gs}" >> "$GITHUB_ENV"
+
+          asset_gs_hl2="${DAY}-microft8-getting-started-hl2-${SHORT_SHA}.pdf"
+          test -s dist-sheet/getting-started-hl2.pdf
+          cp dist-sheet/getting-started-hl2.pdf "dist/${asset_gs_hl2}"
+          echo "ASSET_GS_HL2=${asset_gs_hl2}" >> "$GITHUB_ENV"
 
       # Before anything is published: it refuses an OTA image a board would
       # refuse (tools/make_manifest.py), and then nothing below runs.
@@ -520,7 +536,8 @@ jobs:
             --asset "poe_p4=dist/${ASSET_P4}" --ota "poe_p4=dist/${ASSET_P4_OTA}" \
             --asset "sidekick=dist/${ASSET_SK}" --ota "sidekick=dist/${ASSET_SK_OTA}" \
             --asset "source=dist/${ASSET_SRC}" \
-            --asset "getting_started=dist/${ASSET_GS}"
+            --asset "getting_started=dist/${ASSET_GS}" \
+            --asset "getting_started_hl2=dist/${ASSET_GS_HL2}"
           cat dist/manifest.json
 
       - name: Mirror dev assets to Cloudflare R2
@@ -537,6 +554,7 @@ jobs:
           cp "dist/${ASSET_SK_OTA}" dist/microft8-sidekick-dev-ota.bin
           cp "dist/${ASSET_SRC}" dist/microft8-source-dev.tar.gz
           cp "dist/${ASSET_GS}" dist/microft8-getting-started-dev.pdf
+          cp "dist/${ASSET_GS_HL2}" dist/microft8-getting-started-hl2-dev.pdf
 
           put() {
             local key="$1" file="$2" ctype="$3"
@@ -550,6 +568,7 @@ jobs:
           put microft8-sidekick-dev.bin dist/microft8-sidekick-dev.bin application/octet-stream
           put microft8-source-dev.tar.gz dist/microft8-source-dev.tar.gz application/gzip
           put microft8-getting-started-dev.pdf dist/microft8-getting-started-dev.pdf application/pdf
+          put microft8-getting-started-hl2-dev.pdf dist/microft8-getting-started-hl2-dev.pdf application/pdf
           put microft8-poe-p4-dev-ota.bin dist/microft8-poe-p4-dev-ota.bin application/octet-stream
           put microft8-sidekick-dev-ota.bin dist/microft8-sidekick-dev-ota.bin application/octet-stream
           # Each OTA image again under its dated name, which is never overwritten: an update in the

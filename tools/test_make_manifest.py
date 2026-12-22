@@ -62,6 +62,7 @@ class ManifestTest(unittest.TestCase):
                 "sidekick": self.put("20261110-microft8-sidekick-c6374c9.bin", b"merged sk"),
                 "source": self.put("20261110-microft8-source-c6374c9.tar.gz", b"src"),
                 "getting_started": self.put("20261110-microft8-getting-started-c6374c9.pdf", b"pdf"),
+                "getting_started_hl2": self.put("20261110-microft8-getting-started-hl2-c6374c9.pdf", b"hl2 pdf"),
             },
             {
                 "poe_p4": self.put("20261110-microft8-poe-p4-ota-c6374c9.bin", p4_ota),
@@ -83,6 +84,7 @@ class ManifestTest(unittest.TestCase):
             "sha256": hashlib.sha256(b"src").hexdigest(),
         })
         self.assertEqual(a["getting_started"]["stable"], "microft8-getting-started-dev.pdf")
+        self.assertEqual(a["getting_started_hl2"]["stable"], "microft8-getting-started-hl2-dev.pdf")
         self.assertEqual(a["poe_p4"]["ota"], {
             "stable": "microft8-poe-p4-dev-ota.bin",
             "filename": "20261110-microft8-poe-p4-ota-c6374c9.bin",
