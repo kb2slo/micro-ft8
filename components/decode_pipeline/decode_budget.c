@@ -25,6 +25,13 @@ int decode_cost_search(int ft4)
     return ft4 ? DECODE_COST_SEARCH_FT4 : DECODE_COST_SEARCH;
 }
 
+int decode_plan_shared(const int* ft4, int n, int streams_differ)
+{
+    int of_mode[2] = {0, 0};
+    for (int i = 0; i < n; ++i) ++of_mode[ft4[i] ? 1 : 0];
+    return n > 1 && (streams_differ || of_mode[0] > 1 || of_mode[1] > 1);
+}
+
 // The first m channels' units a cycle, split evenly with each held to its mode's most. 1 if every period
 // reaches its floor.
 static int shares_for(const int* ft4, int m, int capacity_units, int* cycle_units)

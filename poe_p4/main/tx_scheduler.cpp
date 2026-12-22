@@ -810,7 +810,7 @@ static void check_slot_boundary(void) {
     // order: the decode task publishes before it marks (decode_pipeline.cpp).
     // A transmission is gated by its own channel's previous slot, in that channel's units: FT4's by its
     // previous period. An entry on no channel of the plan (-1) is never keyed: we transmit where we listen.
-    // The station's own decode in progress holds only a transmission on the station's channel (the plan's first):
+    // The station's own decode in progress holds only a transmission on the station's channel:
     // a reply on another channel has its decode first (ft8_audio_pipeline.h, reply_channel) and the station's
     // after it, past the boundary when the channels share a budget, and would key seconds late waiting for it
     // (bench, 2026-12-17: 18 tones late on 20 m beside 40 m).
@@ -820,7 +820,7 @@ static void check_slot_boundary(void) {
         now_ms >= s_tx_skip_until_ms &&
         slot_ms < (slot_period * 4 / 15) && !decode_tx_state_get_tx_active() &&
         !amp_band_prime_busy() && radio_control_tx_settled() &&
-        !(gate_channel == 0 && decode_tx_state_get_decode_in_progress()) &&
+        !(gate_channel == rx_plan_station_channel() && decode_tx_state_get_decode_in_progress()) &&
         applied >= slot_idx - 1 &&
         !decode_pipeline_result_pending(gate_channel)) {
 

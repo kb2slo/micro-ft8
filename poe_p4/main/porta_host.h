@@ -25,13 +25,12 @@ bool porta_p4_tune_active(void);  // Tune is keying the radio (it never sets tx_
 // The one stop control (Port A TX_CANCEL): the transmission, Tune, an amplifier prime and an SWR sweep. Main loop.
 void porta_host_tx_cancel(void);
 bool porta_p4_station_amp_swr_guard(void);  // handle the QMX's SWR-protection trips
-// The operating band's plan: the radio's dial, the channels heard there and FT4's dial beside FT8's
-// (station_plan(), station_channel.h). Main loop.
+// The operating band's plan: the radio's dial and the channels heard there (station_plan(), station_channel.h). Main loop.
 StationPlan porta_p4_station_plan(void);
-// The same plan as the list of channels the radio's source places (station_rx_channels()); returns how many.
+// Every band's channels as the list the radio's source places, the operating band's first; returns how many.
 // Main loop.
 int porta_p4_rx_plan(RxChannel *out, int max);
-// The station's dials now: the FT8 dial set for the band, the one the radio reports, and FT4's beside it
+// The station's dials now: the operating band's plan and the dial the radio reports
 // (station_channel.h). Main loop.
 StationDials porta_p4_station_dials(void);
 // Why the station does not key on the band `dial_hz` is in: "20m is receive only" (the operator's rx_only_bands),

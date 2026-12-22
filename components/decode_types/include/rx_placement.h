@@ -25,7 +25,8 @@ struct RxPlaced {
 struct RxPlacement {
     int n = 0;
     RxPlaced placed[RX_MAX_CHANNELS];
-    // The dial the station sets the radio to and reports: the plan's first channel's.
+    // The dial the station sets the radio to and reports: on an HL2 the plan's first channel's, on a QMX wherever
+    // every channel fits, which may be no channel's.
     uint32_t radio_dial_hz = 0;
     // Null when every channel is placed; else why not, in words the web app shows, and which channel did not fit.
     const char* refusal = nullptr;

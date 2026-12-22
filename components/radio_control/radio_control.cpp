@@ -175,24 +175,31 @@ int radio_control_tone_lead_ms(void) {
     return current_ops() ? kTxToneLeadMs : 0;
 }
 
-static esp_err_t set_carrier(bool enable, int freq_hz, int tone_hz, bool prime) {
+static esp_err_t set_carrier(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz, bool prime) {
     if (!enable) note_keyed(RADIO_KEYED_NONE);
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->set_tune) return ESP_ERR_INVALID_STATE;
     if (enable && s_tx_held.load()) return ESP_ERR_INVALID_STATE;
-    if (enable) note_keyed(RADIO_KEYED_TUNE);
-    const esp_err_t err = ops->set_tune(enable, freq_hz, tone_hz, prime);
+    if (enable) {
+        s_tx_retuned_hz.store(tx_dial_hz != rx_dial_hz ? tx_dial_hz : 0);  // before the radio is told, as a message's
+        note_keyed(RADIO_KEYED_TUNE);
+    }
+    const esp_err_t err = ops->set_tune(enable, tx_dial_hz, tone_hz, rx_dial_hz, prime);
+    if (!enable) s_tx_retuned_hz.store(0);
     // Not yet on the band asked for: nothing was keyed (radio_control_backend.h), so nothing for the watchdog.
-    if (enable && err == ESP_ERR_NOT_FINISHED) note_keyed(RADIO_KEYED_NONE);
+    if (enable && err == ESP_ERR_NOT_FINISHED) {
+        s_tx_retuned_hz.store(0);
+        note_keyed(RADIO_KEYED_NONE);
+    }
     return err;
 }
 
-esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz) {
-    return set_carrier(enable, freq_hz, tone_hz, false);
+esp_err_t radio_control_set_tune(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz) {
+    return set_carrier(enable, tx_dial_hz, tone_hz, rx_dial_hz, false);
 }
 
-esp_err_t radio_control_set_prime(bool enable, int freq_hz, int tone_hz) {
-    return set_carrier(enable, freq_hz, tone_hz, true);
+esp_err_t radio_control_set_prime(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz) {
+    return set_carrier(enable, tx_dial_hz, tone_hz, rx_dial_hz, true);
 }
 
 bool radio_control_has_tune(void) {

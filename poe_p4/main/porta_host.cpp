@@ -88,9 +88,9 @@ static void set_station_call(void) {
 // The settings of a station nothing has been saved for, and of a kind of radio never yet chosen.
 static StationSettings station_defaults(void) {
     StationSettings s;
-    station_settings_init(&s);  // every band on its standard dials
+    station_settings_init(&s);
+    station_parse("channels=FT8@3573\n", &s);
     s.offset_hz = 1500;
-    s.band_sel = 1;  // 80m's FT8 alone: channels=FT8@3573
     s.cq_mod.clear();
     s.skip_tx1 = false;
     s.call = "YOURCALL";
@@ -122,8 +122,20 @@ static void persist_station(void) { station_storage_save(s_station); }
 
 static uint16_t radio_band_mask(int radio);
 
+// The first `max` channels of the list in `st`, in its order, whether or not the radio places them. Returns how many.
+static int listed_channels(const StationSettings &st, RxChannel *out, int max) {
+    int n = 0;
+    for (const StationChannel &c : st.channels) {
+        if (n < max) {
+            out[n++] = RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8};
+        }
+    }
+    return n;
+}
+
 static int rx_plan_wanted(const StationSettings &st, const StationPlan &operating, RxChannel *out, int max);
 static StationPlan station_current_plan(void);
+static StationPlan band_plan(const StationSettings &st, int band);
 
 // A list read from the file, or carried to another radio, on a band that radio does not have (one a channels write
 // refuses, channels_refusal()) is cut to the bands it has, so receive does not stop on it; then to the channels
@@ -138,7 +150,7 @@ static void keep_radio_bands(const char *when) {
     }
     const rx_source_ops_t *source = rx_source_for_radio(s_station.radio);
     RxChannel wanted[RX_MAX_CHANNELS];
-    const int n = std::min(rx_plan_wanted(s_station, station_current_plan(), wanted, RX_MAX_CHANNELS), RX_MAX_CHANNELS);
+    const int n = listed_channels(s_station, wanted, RX_MAX_CHANNELS);
     RxPlacement placement;
     if (!source || n < 1) {
         return;
@@ -161,65 +173,38 @@ static void load_station_from_storage(void) {
              station_radio_section(s_station.radio));
 }
 
-// The radio's band's FT8 dial (station.h, band_freq), in Hz by the station's one conversion (station_dial_hz()),
-// which every dial below goes through, so a dial is the same Hz wherever it is read and the page's.
-static int station_ft8_dial_hz(void) {
-    return (int)station_band_ft8_hz(s_station, s_station.band_sel);
-}
-
-// Band `idx`'s FT4 dial minus its FT8 dial in `st`.
-static int32_t band_ft4_minus_ft8_hz(const StationSettings &st, int idx) {
-    return station_band_apart_hz(st, idx);
-}
-
-static int32_t station_ft4_minus_ft8_hz(void) {
-    return band_ft4_minus_ft8_hz(s_station, s_station.band_sel);
-}
-
-// The radio's receive source places FT8 and FT4 on this band (rx_source.h): a QMX's I/Q while FT4's channel fits
-// it (qmx_iq_channel.h); an HL2 always, on one receiver while the two dials are close enough and on a receiver
-// each when they are not (hl2_rx_frontend.h). Placing depends on how far apart the dials are, not on where the
-// band is. Whether the receivers a whole list needs are there is the list's placement to say (channels_refusal()).
-static bool station_both_fit(int radio, int32_t ft4_minus_ft8_hz) {
-    const rx_source_ops_t *source = rx_source_for_radio(radio);
-    if (!source) {
-        return false;
+// Band `band`'s channels in `st`, each dial in Hz by the station's one conversion (station_dial_hz()), so a dial is the
+// same Hz wherever it is read and the page's. Returns how many, at most `max`. No heap: the main loop works the plan out
+// each pass.
+static int band_channels(const StationSettings &st, int band, RxChannel *out, int max) {
+    int n = 0;
+    for (const StationChannel &c : st.channels) {
+        if (c.band == band && n < max) {
+            out[n++] = RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8};
+        }
     }
-    const uint32_t ft8_hz = 14074000u;
-    const RxChannel pair[2] = {{ft8_hz, RxMode::FT8}, {(uint32_t)((int64_t)ft8_hz + ft4_minus_ft8_hz), RxMode::FT4}};
-    RxPlacement placement;
-    source->place(pair, 2, &placement);
-    return placement.refusal == nullptr;
+    return n;
 }
 
 // The radio's band's plan: the radio's dial and the channels heard there (station_channel.h).
 static StationPlan station_current_plan(void) {
-    return station_plan((uint32_t)station_ft8_dial_hz(), station_ft4_minus_ft8_hz(),
-                        station_listen(s_station, s_station.band_sel),
-                        station_both_fit(s_station.radio, station_ft4_minus_ft8_hz()));
+    return band_plan(s_station, station_radio_band(s_station));
 }
 
-// Where the station puts the radio's dial: FT8's, or FT4's while the band listens to FT4 alone.
+// Where the station puts the radio's dial (StationPlan): on a QMX, where it hears every channel, which may be on none.
 static int station_freq_hz(void) {
     return (int)station_current_plan().radio_dial_hz;
 }
 
-static StationPlan band_plan(const StationSettings &st, int band);
-
-// Band `band`'s dial in force: the radio's own dial on its band, else that band's plan's (FT8's, or FT4's alone).
-static int band_dial_hz(int band) {
-    return band == s_station.band_sel ? station_freq_hz() : (int)band_plan(s_station, band).radio_dial_hz;
+// The dial band `band` is primed on with no transmission to name one: its first channel's, never the radio's own, which
+// may be no channel's. A band not listened to, its standard FT8's.
+static uint32_t band_channel_hz(int band) {
+    RxChannel first{};
+    return band_channels(s_station, band, &first, 1) ? first.dial_hz : station_dial_hz(kStationFt8DefaultKhz[band]);
 }
 
-// The channel Tune was pressed on (porta_host_tune()): its dial is the carrier's on an HL2.
+// The channel Tune was pressed on (porta_host_tune()): its dial is the carrier's.
 static RxChannel s_tune_channel{};
-
-// Where Tune's carrier goes: on an HL2, which keys on any band it listens to, the channel's own dial; on a QMX, whose
-// channels are all within one window of its dial, the radio's own dial whatever the channel.
-static int tune_dial_hz(void) {
-    return s_station.radio == kStationRadioHl2 && s_tune_channel.dial_hz ? (int)s_tune_channel.dial_hz
-                                                                          : station_freq_hz();
-}
 
 // The tone of Tune and the amplifier prime: the operator's own offset when the cursor sets it, else 1500 Hz.
 static int tune_tone_hz(void) {
@@ -228,20 +213,19 @@ static int tune_tone_hz(void) {
 
 // The carrier Tune uses, on its channel's dial, whatever radio is chosen (radio_control_set_tune()).
 static esp_err_t tune_carrier_on(void) {
-    return radio_control_set_tune(true, tune_dial_hz(), tune_tone_hz());
+    return radio_control_set_tune(true, (int)s_tune_channel.dial_hz, tune_tone_hz(), station_freq_hz());
 }
 
-// The band the prime's pulse under way is for (request_amp_band_prime()).
-static std::atomic<int> s_prime_band{-1};
+// The dial the prime's pulse under way is on (request_amp_band_prime()).
+static std::atomic<uint32_t> s_prime_dial_hz{0};
 
-// The amplifier prime's pulse, on the dial of the band it is for.
+// The amplifier prime's pulse, on the dial of the channel it is for.
 static esp_err_t prime_carrier_on(void) {
-    const int band = s_prime_band.load();
-    return radio_control_set_prime(true, band >= 0 ? band_dial_hz(band) : station_freq_hz(), tune_tone_hz());
+    return radio_control_set_prime(true, (int)s_prime_dial_hz.load(), tune_tone_hz(), station_freq_hz());
 }
 
 static esp_err_t tune_carrier_off(void) {
-    return radio_control_set_tune(false, 0, 0);
+    return radio_control_set_tune(false, 0, 0, 0);
 }
 
 static const amp_band_prime_io_t k_amp_prime_io = {prime_carrier_on, tune_carrier_off};
@@ -297,8 +281,9 @@ static int amp_prime_lead_ms(void) {
     return tune_start_to_rf_ms(porta_p4_station_tx_min_delay_ms(), caps->key_to_rf_ms, caps->handover_ms);
 }
 
-// A pulse on `band`, so an RF-sensing amplifier is on it before the transmission that wants it.
-static void request_amp_band_prime(int band) {
+// A pulse on `dial_hz`, a channel's, so an RF-sensing amplifier is on its band before the transmission that wants it.
+static void request_amp_band_prime(uint32_t dial_hz) {
+    const int band = band_of_dial(dial_hz);
     if (!station_amp_prime_on_band_change(s_station)) {
         return;
     }
@@ -315,7 +300,7 @@ static void request_amp_band_prime(int band) {
         return;
     }
     const int lead_ms = amp_prime_lead_ms();
-    s_prime_band.store(band);
+    s_prime_dial_hz.store(dial_hz);
     switch (amp_band_prime_request_start(radio_control_has_tune() ? &k_amp_prime_io : nullptr, lead_ms,
                                          amp_band_prime_event, nullptr)) {
         case AMP_BAND_PRIME_START_OK:
@@ -346,7 +331,7 @@ void porta_p4_amp_prime_ahead(uint32_t dial_hz, int slot_ms) {
         return;
     }
     ESP_LOGI(TAG, "amplifier band prime ahead of the next TX on %s, in the slot's quiet end", band_name(band));
-    request_amp_band_prime(band);
+    request_amp_band_prime(dial_hz);
 }
 
 bool porta_p4_amp_prime_before_tx(uint32_t dial_hz) {
@@ -355,7 +340,7 @@ bool porta_p4_amp_prime_before_tx(uint32_t dial_hz) {
         return false;
     }
     ESP_LOGI(TAG, "amplifier band prime before the TX on %s: it comes late in its slot", band_name(band));
-    request_amp_band_prime(band);
+    request_amp_band_prime(dial_hz);
     return amp_band_prime_busy();
 }
 
@@ -376,6 +361,7 @@ int porta_p4_amp_primed_band(void) {
 static std::atomic<int> s_syncing{0};
 static std::atomic<uint32_t> s_sync_end_ms{0};
 static constexpr uint32_t kRadioPushQuietMs = 150;
+static constexpr uint32_t kRadioStateAskMs = 1000;  // between asks for a state the radio has not said
 
 static uint32_t uptime_ms() {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -437,14 +423,14 @@ static const char *sync_vfo(const char *reason) {
     // What the radio says of itself, for the radio bar (docs/architecture/webapp.md, The radio bar); the reply
     // lands in the config snapshot. Not an error if the radio cannot say.
     (void)radio_control_query_state();
+    // And its state whenever that changes, a knob turn above all; the read above and on panel open stay for firmware
+    // that does not answer AI2;. At every sync, since the QMX forgets it when it is power cycled, a query at link-up
+    // can go unanswered, and asking again changes nothing. There is no AI0; here: the P4 has no clean stop to send it.
+    (void)radio_control_set_push(true);
     // Once per connection: the version does not change, and the parser keeps it until the radio goes.
     char fw[16];
     if (!radio_control_get_version(fw, sizeof(fw))) {
         (void)radio_control_query_version();
-        // The radio then sends its state when it changes; the read above and on panel open stay
-        // for firmware that does not answer AI2;. There is no AI0; here: the P4 has no clean stop
-        // to send it from, and the QMX forgets AI2; when it is power cycled.
-        (void)radio_control_set_push(true);
     }
     return nullptr;
 }
@@ -484,7 +470,7 @@ static bool log_adif_entry(const std::string &dxcall, const std::string &dxgrid,
     // And its own band: a QSO on another band the station listens to is logged there.
     station.band_name = adif_band_for_hz(channel.dial_hz);
     if (station.band_name.empty()) {
-        const int idx = s_station.band_sel;
+        const int idx = station_radio_band(s_station);
         station.band_name = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
     }
     station.raw_comment = s_station.comment1;
@@ -513,7 +499,7 @@ StationDials porta_p4_station_dials(void) {
 // references at an activation.
 static uint8_t station_worked(const char *call, uint32_t dial_hz) {
     ensure_seeded();
-    const int idx = s_station.band_sel;
+    const int idx = station_radio_band(s_station);
     const char *band = adif_band_for_hz(dial_hz);
     if (!band[0]) {
         band = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
@@ -578,29 +564,29 @@ StationPlan porta_p4_station_plan(void) {
     return station_current_plan();
 }
 
-// Band `band`'s plan in `st`, as if it were the radio's band: its dials, its modes.
+// Band `band`'s plan in `st`, as if it were the radio's band.
 static StationPlan band_plan(const StationSettings &st, int band) {
-    const int32_t apart_hz = band_ft4_minus_ft8_hz(st, band);
-    return station_plan(station_band_ft8_hz(st, band), apart_hz, station_listen(st, band),
-                        station_both_fit(st.radio, apart_hz));
+    RxChannel channels[RX_MAX_CHANNELS];
+    const int n = band_channels(st, band, channels, RX_MAX_CHANNELS);
+    const rx_source_ops_t *source = rx_source_for_radio(st.radio);
+    return station_plan(channels, n, source ? source->place : nullptr);
 }
 
-// Every channel `st` wants: the radio's band's first, then each other band listened to (rx_bands), in band
-// order. Returns how many there are, which may be more than the `max` written.
+// Every channel `st` wants: the radio's band's first, then each other band listened to, in band order. Returns how
+// many there are, which may be more than the `max` written.
 static int rx_plan_wanted(const StationSettings &st, const StationPlan &operating, RxChannel *out, int max) {
-    RxChannel one[2];
     int n = 0;
     const auto add = [&](const StationPlan &plan) {
-        const int k = station_rx_channels(plan, one, 2);
-        for (int i = 0; i < k; ++i, ++n) {
+        for (int i = 0; i < plan.n; ++i, ++n) {
             if (n < max) {
-                out[n] = one[i];
+                out[n] = plan.channels[i];
             }
         }
     };
     add(operating);
+    const int own = station_radio_band(st);
     for (int band = 0; n > 0 && band < kStationBandCount; ++band) {
-        if (band != st.band_sel && station_rx_band(st, band)) {
+        if (band != own && station_band_listened(st, band)) {
             add(band_plan(st, band));
         }
     }
@@ -737,6 +723,17 @@ void porta_p4_radio_push_tick(void) {
         (s_retune_seen && now_ms - s_retuned_seen_ms < kRadioPushQuietMs)) {
         return;
     }
+    // Every transmission's end clears what the radio last said (qmx_end_tx()) and counts on its report of RX; to say it
+    // again. That does not always come (bench, 2026-12-21: missing after 3 of 4 transmissions with no retune), and the
+    // page then has no dial to show, so an unknown state is asked for, never under a carrier.
+    static uint32_t s_asked_ms = 0;
+    radio_state_t known;
+    if (radio_control_ready() && !radio_control_get_state(&known) && !decode_tx_state_get_tx_active() && !s_tune &&
+        !swr_sweep_busy() && now_ms - s_asked_ms >= kRadioStateAskMs) {
+        s_asked_ms = now_ms;
+        (void)radio_control_query_state();
+        return;
+    }
     const uint32_t changes = radio_control_state_changes();
     if (changes == s_seen) {
         return;
@@ -812,11 +809,15 @@ void porta_p4_tx_hud_tick(void) {
         return;
     }
 
-    radio_control_poll_tx_power_swr();
+    int64_t tune_since_ms = 0;
+    if (!s_tune || (radio_control_keyed(&tune_since_ms) == RADIO_KEYED_TUNE &&
+                    swr_tune_settled(esp_timer_get_time() / 1000 - tune_since_ms))) {
+        radio_control_poll_tx_power_swr();
+    }
     if (s_tune && tx_scheduler_swr_tripped()) {
         // The lock stays set: the next Tune press clears it (tx_scheduler_swr_operator_start()).
         s_tune = false;
-        radio_control_set_tune(false, 0, 0);
+        radio_control_set_tune(false, 0, 0, 0);
         tx_scheduler_swr_abort_note();
         ESP_LOGW(TAG, "tune: stopped by the radio's SWR protection");
         porta_emit_tx_hud(true, true, false, tx_text, -1.f, -1.f, -1, offset_hz,
@@ -830,7 +831,7 @@ void porta_p4_tx_hud_tick(void) {
         // A radio that ends a carrier by itself (an HL2: its latches, a hot board, a lost stream; hl2.md, Safety).
         // A latch stays set: the next Tune press, CQ or reply clears it (tx_scheduler_swr_operator_start()).
         s_tune = false;
-        radio_control_set_tune(false, 0, 0);
+        radio_control_set_tune(false, 0, 0, 0);
         snprintf(s_tune_stop_reason, sizeof(s_tune_stop_reason), "%s", status.reason ? status.reason : "radio stopped TX");
         s_tune_stop_until_ms = now_ms + kTuneStopShownMs;
         ESP_LOGW(TAG, "tune: stopped by the radio (%s)", s_tune_stop_reason);
@@ -842,7 +843,7 @@ void porta_p4_tx_hud_tick(void) {
     if (s_tune && swr_tune_over(swr)) {
         // The radio's protection did not stop Tune into a bad antenna (radio.md, SWR protection trips on a QMX).
         s_tune = false;
-        radio_control_set_tune(false, 0, 0);
+        radio_control_set_tune(false, 0, 0, 0);
         snprintf(s_tune_stop_reason, sizeof(s_tune_stop_reason), "Tune: SWR %.*f over %.1f", swr < 10.f ? 2 : 1,
                  (double)swr, (double)kSwrTuneLimit);
         s_tune_stop_until_ms = now_ms + kTuneStopShownMs;
@@ -899,7 +900,7 @@ void porta_host_tx_cancel(void) {
     tx_scheduler_cancel();
     if (s_tune) {
         s_tune = false;
-        (void)radio_control_set_tune(false, 0, 0);
+        (void)radio_control_set_tune(false, 0, 0, 0);
     }
     amp_band_prime_request_cancel();
     // A sweep is a transmission too: the one stop control ends it (docs/architecture/radio.md, The SWR sweep). The ticking
@@ -1081,39 +1082,26 @@ static uint16_t radio_band_mask(int radio) {
 
 // Why the station would not take `after`'s channels, beyond their shape (station_channels_refusal()): a band the radio
 // does not have (station_radio_bands_refusal(), the one rule for every radio), more than it
-// decodes at once, a band's FT8 and FT4 that the source cannot place beside each other (a QMX's window), or a
-// channel the source cannot place, an HL2's receivers run out among them. Written into `buf`, or a constant; nullptr when it would.
+// decodes at once, or a channel the source cannot place beside those before it: outside a QMX's window, or an HL2's
+// receivers run out. Written into `buf`, or a constant; nullptr when it would.
 static const char *channels_refusal(const StationSettings &after, char *buf, size_t cap) {
     if (const char *why = station_radio_bands_refusal(after, radio_band_mask(after.radio), buf, cap)) {
         return why;
     }
-    int n = 0;
-    for (int band = 0; band < kStationBandCount; ++band) {
-        if (station_band_listened(after, band)) {
-            n += station_listen(after, band) == kStationListenBoth ? 2 : 1;
-        }
-    }
+    const int n = (int)after.channels.size();
     if (n > RX_MAX_CHANNELS) {
         snprintf(buf, cap, "that is %d channels, and the station decodes %d at once", n, RX_MAX_CHANNELS);
         return buf;
     }
     const rx_source_ops_t *source = rx_source_for_radio(after.radio);
-    for (int band = 0; band < kStationBandCount; ++band) {
-        const int32_t apart_hz = band_ft4_minus_ft8_hz(after, band);
-        if (station_band_listened(after, band) && station_listen(after, band) == kStationListenBoth &&
-            !station_both_fit(after.radio, apart_hz)) {
-            snprintf(buf, cap, "FT4 is %+.1f kHz from FT8 on %s; %s", apart_hz / 1000.0, kStationBandNames[band],
-                     source ? source->pair_window : "no radio is chosen");
-            return buf;
-        }
-    }
     RxChannel wanted[RX_MAX_CHANNELS];
-    const int k = rx_plan_wanted(after, band_plan(after, after.band_sel), wanted, RX_MAX_CHANNELS);
+    // The list itself, not its plan: a plan leaves out what the source cannot place (station_plan()).
+    listed_channels(after, wanted, RX_MAX_CHANNELS);
     RxPlacement placement;
-    if (source && k > 0) {
-        source->place(wanted, k, &placement);
+    if (source && n > 0) {
+        source->place(wanted, n, &placement);
         if (placement.refusal) {
-            const int at = placement.refused >= 0 && placement.refused < k ? placement.refused : 0;
+            const int at = placement.refused >= 0 && placement.refused < n ? placement.refused : 0;
             snprintf(buf, cap, "%.3f MHz: %s", wanted[at].dial_hz / 1e6, placement.refusal);
             return buf;
         }
@@ -1145,10 +1133,10 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
                     : std::string()) +
             "\n";
 
-    const int idx = s_station.band_sel;
+    const int idx = station_radio_band(s_station);
     const char *band_name =
         (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "?";
-    // Where the radio's dial is: FT8's, or FT4's while the band listens to FT4 alone.
+    // Where the station puts the radio's dial, which may be no channel's.
     const int freq_khz = (station_freq_hz() + 500) / 1000;
 
     char live[320];
@@ -1256,15 +1244,14 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
 // `after` moves the radio's own dial: another band, or another dial or set of modes on its band.
 static bool radio_plan_moves(const StationSettings &after) {
     const StationPlan now = station_current_plan();
-    const StationPlan then = band_plan(after, after.band_sel);
-    return after.band_sel != s_station.band_sel || then.radio_dial_hz != now.radio_dial_hz ||
-           then.listen != now.listen || then.ft4_offset_hz != now.ft4_offset_hz;
+    const StationPlan then = band_plan(after, station_radio_band(after));
+    return !(then == now);
 }
 
 // `st` keeps `channel`: one it listens to, on a band that is not receive only.
 static bool station_keeps(const StationSettings &st, RxChannel channel) {
     RxChannel wanted[RX_MAX_CHANNELS];
-    const int n = std::min(rx_plan_wanted(st, band_plan(st, st.band_sel), wanted, RX_MAX_CHANNELS), RX_MAX_CHANNELS);
+    const int n = std::min(rx_plan_wanted(st, band_plan(st, station_radio_band(st)), wanted, RX_MAX_CHANNELS), RX_MAX_CHANNELS);
     if (station_rx_only_refusal(st, adif_band_for_hz(channel.dial_hz))) {
         return false;
     }
@@ -1488,7 +1475,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
     const int tx_band = station_tx_band(s_station);
     if ((channels_key || rx_only_key) && station_tx_band_count(s_station) == 1 && tx_band != tx_band_was &&
         amp_prime_wanted(tx_band)) {
-        request_amp_band_prime(tx_band);
+        request_amp_band_prime(band_channel_hz(tx_band));
     }
 
     // The console is not the place for the QRZ key either (station_key_secret()).
@@ -1532,8 +1519,8 @@ static const char *tune_channel_for(uint32_t dial_hz, RxChannel *out) {
     return nullptr;
 }
 
-// Tune on a channel the station listens to (`dial_hz` its dial; 0 the first that may key, tune_channel_for()): on an
-// HL2 the carrier goes out on that channel's dial, on a QMX on the radio's own (tune_dial_hz()). Refused before
+// Tune on a channel the station listens to (`dial_hz` its dial; 0 the first that may key, tune_channel_for()): the
+// carrier goes out on that channel's dial, whichever radio, and the radio is back on its own after. Refused before
 // anything is touched while Tune is on another channel (the operator stops it first; on its own channel it answers ok
 // and does nothing) and while a transmission is on the air or handed to the radio to key: on an HL2 taking Tune's
 // dial would move the transmit NCO under it (take_tx_dial(), hl2_radio.cpp).
@@ -1591,7 +1578,7 @@ const char *porta_host_tune(bool on, uint32_t dial_hz) {
             return why;
         }
         if (on) {
-            porta_p4_amp_rf_on((uint32_t)tune_dial_hz());  // the amplifier senses Tune's band
+            porta_p4_amp_rf_on(s_tune_channel.dial_hz);  // the amplifier senses Tune's band
         }
         ESP_LOGI(TAG, "tune: %s", s_tune ? "TX" : "RX");
     } else {
@@ -1868,7 +1855,14 @@ void fill_browse_bands(void) {
     s_porta_read_bands.clear();
     s_porta_read_bands.reserve(kStationBandCount);
     for (int i = 0; i < kStationBandCount; ++i) {
-        s_porta_read_bands.push_back({kStationBandNames[i], s_station.band_freq[i]});
+        float khz = kStationFt8DefaultKhz[i];
+        for (const StationChannel &c : station_band_channels(s_station, i)) {
+            if (!c.ft4) {
+                khz = c.khz;
+                break;
+            }
+        }
+        s_porta_read_bands.push_back({kStationBandNames[i], khz});
     }
 }
 

@@ -1,7 +1,7 @@
 # QMX moved-dial corpus, 2026-12-21
 
-Does a QMX hear FT8 on 14.074 as well with its dial on 14.084 as with it on 14.074? Row
-[btnc](../../../../docs/roadmap/several-channels.md#btnc) moves the dial there to hear 14.090 too, which puts
+Does a QMX hear FT8 on 14.074 as well with its dial on 14.084 as with it on 14.074? The
+station moves the dial there to hear 14.090 too ([radio.md](../../../../docs/architecture/radio.md)), which puts
 14.074's audio 2 to 5 kHz from the LO in place of 12 to 15 kHz. **It does:** no loss found, in SNR or in decodes.
 
 The audio, 240 WAVs (1 GB), is not published; the maintainer has it. The manifest here is a copy (`20m.jsonl`), so

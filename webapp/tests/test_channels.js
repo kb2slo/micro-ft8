@@ -88,11 +88,6 @@ assert.strictEqual(toks(ctx.channelsRemove(list, ft8(14074))), 'FT4@14080 FT8@28
 assert.strictEqual(toks(ctx.channelsRemove(L('FT8@14074 FT8@28074'), ft8(14074))), 'FT8@28074', 'and the next band is the radio\'s then');
 assert.strictEqual(toks(ctx.channelsRetune(list, ft4(14080), 14081.5)), 'FT8@14074 FT4@14081.5 FT8@28074', 'a new frequency, in place');
 assert.strictEqual(toks(ctx.channelsReplace(list, ft8(28074), ft4(28180))), 'FT8@14074 FT4@14080 FT4@28180', "+'s replace");
-// A band tap where the station has no room: the new band takes a band's place, first where that was the radio's.
-assert.strictEqual(toks(ctx.channelsReplaceBand(list, band(10), ft8(7074))), 'FT8@14074 FT4@14080 FT8@7074', 'in place of 10m');
-assert.strictEqual(toks(ctx.channelsReplaceBand(list, band(20), ft8(7074))), 'FT8@7074 FT8@28074',
-  "in place of the radio's band: the new band first, so the radio moves to it");
-assert.strictEqual(toks(ctx.channelsReplaceBand(L('FT8@14074 FT4@14080'), band(20), ft8(21074))), 'FT8@21074', 'a QMX\'s one band');
 
 // ---- What a change ends: what is on a channel it removes, by dial and mode, and nothing else ----
 {
@@ -195,15 +190,22 @@ assert.strictEqual(ctx.channelAmbiguous({ channels: 'FT8@14074 FT8@14090 FT8@707
 
 // ---- The VFO line: the radio's dial, and where each channel on its band sits from it ----
 assert.strictEqual(ctx.vfoLine(one2, null), null, 'nothing reported yet: no line');
-assert.deepStrictEqual(plain(ctx.vfoLine(one2, { hz: 14074000 })), { vfo: '14.074', notes: ['FT4 is heard 6 kHz above it'] });
+assert.deepStrictEqual(plain(ctx.vfoLine(one2, { hz: 14074000 })), { vfo: '14.074', notes: ['FT4 is heard 6 kHz above it'], placed: false });
 assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@7074 FT4@7047.5' }, { hz: 7074000 })),
-  { vfo: '7.074', notes: ['FT4 is heard 26.5 kHz below it'] }, "40 m: FT4 below FT8's dial");
+  { vfo: '7.074', notes: ['FT4 is heard 26.5 kHz below it'], placed: false }, "40 m: FT4 below FT8's dial");
 assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074 FT8@28074' }, { hz: 14074000 })).notes, [],
   "another band's channel is not the VFO's to explain");
 assert.strictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074' }, { hz: 0, want: 14074000 })).vfo, '14.074',
   'before the radio reports, the dial the main board set');
 assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074 FT8@14090' }, { hz: 14074000 })).notes,
   ['FT8 14.090 is heard 16 kHz above it'], 'two of a mode: the one meant, by its frequency');
+{
+  const placed = (channels, hz, want) => plain(ctx.vfoLine({ channels }, { hz, want })).placed;
+  assert.strictEqual(placed('FT8@7074 FT8@7090', 7084000, 7084000), true, 'set on no channel, to hear them all');
+  assert.strictEqual(placed('FT8@7056 FT8@7074', 7074000, 7074000), false, 'on one of them');
+  assert.strictEqual(placed('FT8@7074', 7080000, 7074000), false, 'a knob turned is not the station placing it');
+  assert.strictEqual(placed('FT8@7074 FT8@7090', 7074000, 7074000), false, "a transmission's retune is on its channel");
+}
 
 // ---- A typed frequency, in either drawer: a plain number, MHz under 1000, on an active amateur band ----
 {
@@ -277,6 +279,11 @@ assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074 FT8@14090' }, { 
   assert.deepStrictEqual(chips({ channels: 'FT8@14074 FT4@14080' }), ['20m', 'FT8 14074*, FT4 14080*', 'Both fit in the radio\u2019s window on 20m.']);
   assert.deepStrictEqual(chips({ channels: 'FT4@21140', band_room: '15:0' }),
     ['15m', 'FT8 21074, FT4 21140*', 'On 15m the radio hears one channel at a time.'], 'no room for both: one at a time');
+  assert.strictEqual(chips({ channels: 'FT8@7074 FT8@7090', band_room: '40:0' })[2], 'FT4 doesn\u2019t fit beside these on 40m.',
+    'two of a mode are heard at once: what does not fit is the other mode');
+  assert.strictEqual(chips({ channels: 'FT8@7090 FT8@7100', band_room: '40:0' })[2],
+    'FT8 7.074 and FT4 don\u2019t fit beside these on 40m.', 'neither standard channel fits');
+  assert.strictEqual(chips({ channels: 'FT8@14074 FT8@14090', band_room: '20:1' })[2], 'Tap the other to listen to both.', 'FT4 still fits');
   assert.deepStrictEqual(chips({ channels: 'FT8@14090.5' }), ['20m', 'FT8 14074, FT8 14090.5*, FT4 14080', 'Tap the other to listen to both.'],
     "a channel at its own dial, beside its mode's standard chip");
   assert.deepStrictEqual(chips({ channels: 'FT8@14074 FT8@14090' }), ['20m', 'FT8 14074*, FT8 14090*, FT4 14080', 'Tap the other to listen to both.'],

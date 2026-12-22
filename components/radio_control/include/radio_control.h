@@ -193,7 +193,7 @@ void radio_control_dial_tick(void);
 esp_err_t radio_control_begin_tx(int tx_dial_hz, int tx_base_hz, int rx_dial_hz);
 esp_err_t radio_control_set_tone_hz(float tone_hz);
 esp_err_t radio_control_end_tx(void);
-// The dial a transmission retuned the radio to, from radio_control_begin_tx() until radio_control_end_tx(); 0 when
+// The dial a transmission or a carrier retuned the radio to, from its key until it is ended; 0 when
 // it is on its receive dial. What the radio reports meanwhile is ours, not the operator's.
 int radio_control_tx_retuned_hz(void);
 // RF off with PTT still held (QMX TA0;); ESP_ERR_NOT_SUPPORTED where end_tx() is the only stop.
@@ -201,15 +201,16 @@ esp_err_t radio_control_key_up(void);
 // How long after the slot boundary a radio's first tone is due (tx_timing.h): WSJT-X's 0.5 s, whichever radio
 // is selected; 0 with none.
 int radio_control_tone_lead_ms(void);
-// A steady carrier at freq_hz + tone_hz until it is taken off: Tune, and the amplifier prime's pulse
+// A steady carrier at tx_dial_hz + tone_hz until it is taken off, the radio then back on rx_dial_hz where that is
+// another dial (as a transmission's, radio_control_begin_tx()): Tune, and the amplifier prime's pulse
 // (amp_band_prime.h). Every radio's, by whatever it has: a QMX's SWR Tune mode (MD8;, at its own Tune power, the
 // tone ignored), an HL2's own waveform under everything that guards a message (docs/architecture/hl2.md, Tune).
 // ESP_ERR_INVALID_STATE with no radio or one that has no carrier (radio_control_has_tune()); any other error is
 // the radio's refusal, and radio_control_tx_status() may say why.
-esp_err_t radio_control_set_tune(bool enable, int freq_hz, int tone_hz);
+esp_err_t radio_control_set_tune(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz);
 // The same carrier for the amplifier prime, at the least level a sensing amplifier reads where the radio has a
 // level (an HL2: docs/architecture/radio.md, Prime an RF-sensing amplifier on a band change); a QMX's is its Tune.
-esp_err_t radio_control_set_prime(bool enable, int freq_hz, int tone_hz);
+esp_err_t radio_control_set_prime(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz);
 // Whether the selected radio has that carrier at all: false for none, and for an HL2 on firmware that does not
 // transmit on one.
 bool radio_control_has_tune(void);

@@ -269,7 +269,7 @@ esp_err_t op_end_tx(void)
 // transmission like any other to the session, so it is keyed as far ahead of its RF as a message is (the
 // operator's minimum TX delay, or the HL2's own, whichever is more: tx_timing.h) and stopped by the same faults,
 // which radio_control_tx_status() then reports.
-esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz, bool prime)
+esp_err_t op_set_tune(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz, bool prime)
 {
     if (!enable) {
         return op_end_tx();
@@ -278,7 +278,7 @@ esp_err_t op_set_tune(bool enable, int freq_hz, int tone_hz, bool prime)
     // The carrier's dial may be another band's than the receivers' first (Tune on that band's channel, or the
     // amplifier prime on the band of the transmission it is for: porta_host.cpp), as a reply's
     // is: its low-pass is moved for it the same way (begin_waveform()).
-    const esp_err_t err = take_tx_dial(freq_hz, porta_p4_station_freq_hz());
+    const esp_err_t err = take_tx_dial(tx_dial_hz, rx_dial_hz);
     if (err != ESP_OK) {
         return err;
     }

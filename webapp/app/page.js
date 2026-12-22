@@ -361,8 +361,6 @@ var writesEnabled = false;
 function enableWrites(on) {
   writesEnabled = on;
   document.getElementById('opRadioRetune').disabled = !on;
-  document.getElementById('opRadioRetuneReady').disabled = !on;
-  document.getElementById('opRadioUse').disabled = !on;
   document.getElementById('opTune').disabled = !on;
   document.getElementById('rbStop').disabled = !on;
   ['cqCallFt8', 'cqCallFt4', 'cqCallBtn', 'cqParityBtn', 'cqTriesBtn', 'cqCancelBtn',

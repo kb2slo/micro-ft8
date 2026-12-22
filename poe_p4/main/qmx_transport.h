@@ -25,7 +25,7 @@ bool qmx_audio_ready(void);
 // directly. `ctx` is unused (nullptr is fine).
 int qmx_audio_read_ft8_samples(void *ctx, float *const *out, int n_channels, int max_samples);
 // The placement the read fills (qmx_rx_place(), qmx_iq_channel.h): each channel's centre in the I/Q. Set
-// before a pipeline run starts; the read sets the front ends of the channels past the first up from it.
+// before a pipeline run starts; the read sets every channel's front end up from it.
 void qmx_audio_set_placement(const RxPlacement* placement);
 bool qmx_audio_should_stop(void *ctx);
 

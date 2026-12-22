@@ -7,9 +7,10 @@
 // and leaves the drawer open, seen lit in the other browser. FT8's chip drops FT8; on 15 m FT4's takes FT8's place and says
 // why. FT8's frequency row's + moves it 1 kHz with the drawer open, and a frequency on another band asks "Change band
 // to 20m?". The one Tune on Ready's line posts the radio's channel, and the other browser marks that chip alone. No
-// band is dimmed, no TX chip is shown. node webapp/tests/test_channels.js holds the model; this holds the wiring.
+// band is dimmed, no TX chip is shown. A second FT8, 14.090, puts the radio's dial on 14.084, no channel's: Ready and the
+// drawer say so in both browsers, Call CQ calls on it, and the note goes with it. node webapp/tests/test_channels.js holds the model; this holds the wiring.
 'use strict';
-const { run, check, until } = require('./harness');
+const { run, check, until, CYCLE_MS } = require('./harness');
 
 const lit = (p) => p.evaluate(() => [...document.querySelectorAll('#opBandGrid .bandbtn.on')].map((b) => b.textContent).join(' '));
 const chips = (p) => p.evaluate(() => [...document.querySelectorAll('#opListenChips .lsnchip')]
@@ -156,5 +157,48 @@ run(async (st) => {
   check('and no chip is marked', await until(async () => !(await tuned(B)) && !(await tuned(A)), 3000));
   check('still nothing of several bands', await noSeveral(A));
   await A.evaluate(() => setDrawerOpen(false));
-  check('a QMX never shows Call CQ', !(await A.isVisible('#cqCallBtn')));
+  check('a QMX with a channel of each mode has no Call CQ', !(await A.isVisible('#cqCallBtn')));
+
+  // A second FT8 puts the radio's dial between them, on neither: said on Ready's line and in the drawer.
+  const sub = (p) => p.textContent('#rbSub');
+  const vfo = (p) => p.textContent('#opVfoLine');
+  const PLACED = 'VFO 14.084 MHz \u00b7 set there to hear all your channels. You still transmit on the channel you pick.';
+  await st.put('channels=FT8@14074 FT4@14080\n');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  await A.evaluate(() => setDrawerOpen(true));
+  check('on a channel, Ready says nothing of the VFO', await until(async () => /QMX ready/.test(await sub(A)), CYCLE_MS)
+    && !/VFO/.test(await sub(A)), await sub(A));
+  check('and the drawer says where FT4 is heard', /14\.074 MHz \u00b7 the radio\u2019s dial; FT4 is heard 6 kHz above it/.test(await vfo(A)), await vfo(A));
+  await A.click('#opListenChips .lsnplus');
+  await A.fill('#opPlusInput', '14.090');
+  await A.keyboard.press('Enter');
+  check('a second FT8 is added', await until(async () => (await channels(st)) === 'FT8@14074 FT8@14090 FT4@14080', 5000), await channels(st));
+  for (const [p, who] of [[A, 'Ready'], [B, "the other browser's Ready"]]) {
+    await p.evaluate(() => { setDrawerOpen(false); setDrawerOpen(true); });  // opening asks the radio for its dial
+    check(who + ' says where the VFO is', await until(async () => /^\W*QMX ready \u00b7 VFO on 14\.084$/.test(await sub(p)), CYCLE_MS), await sub(p));
+    check('and the drawer why', (await vfo(p)) === PLACED, await vfo(p));
+  }
+  check('all of it on the line at 320 px', await A.evaluate(() => { const e = document.getElementById('rbSub'); return e.scrollWidth <= e.clientWidth; }));
+  check('the drawer inside the screen', await inside(A, '#opDrawer'));
+  check('no Retune VFO in Ready and no Use it', await A.evaluate(() => ![...document.querySelectorAll('#opDrawer button')]
+    .some((b) => b.offsetParent !== null && /Retune VFO|Use it/.test(b.textContent))));
+  await A.evaluate(() => setDrawerOpen(false));
+  await A.click('#cqCallBtn');
+  await A.locator('.cqchan', { hasText: '14.090' }).first().click();
+  check('Call CQ calls on the second', await until(() => posts.includes('/api/cq FT8 14090000'), 3000), posts);
+  // On 40 m FT4's dial is too far from 7.090: the note says so, and its chip is refused, both FT8s staying.
+  await st.put('channels=FT8@7074 FT8@7090\n');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  await A.evaluate(() => setDrawerOpen(true));
+  check('the note says FT4 does not fit beside two FT8s', await until(async () =>
+    (await A.textContent('#opListenNote')) === 'FT4 doesn\u2019t fit beside these on 40m.', 5000), await A.textContent('#opListenNote'));
+  puts.length = 0;
+  await A.click('#opListenChips .lsnchip[data-mode=FT4]');
+  check("its chip asks the station, which refuses in its words", await until(async () =>
+    alerts.some((m) => /up to 39 kHz apart/.test(m)), 5000), alerts);
+  check('and both FT8s stay', (await channels(st)) === 'FT8@7074 FT8@7090', await channels(st));
+  await st.put('channels=FT8@14074 FT4@14080\n');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  await A.evaluate(() => setDrawerOpen(true));
+  check('without it the note goes', await until(async () => /QMX ready/.test(await sub(A)) && !/VFO/.test(await sub(A)), CYCLE_MS), await sub(A));
 });

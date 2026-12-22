@@ -68,15 +68,9 @@ bool radio_select_hl2_feeds_decode(void)
     return s_hl2_active;
 }
 
-// Each radio's receive source (rx_source.h). A pair window ends a refusal that crosses Port A in
-// PORTA_EVENT_TEXT_MAX characters, so each is held to kRxPairWindowMax.
-static const char kQmxPairWindow[] = "a QMX hears -33 to +6 kHz";
-static const char kHl2PairWindow[] = "an HL2 hears up to 34 kHz";
-static_assert(sizeof kQmxPairWindow - 1 <= kRxPairWindowMax, "the QMX's pair window is cut off in a refusal");
-static_assert(sizeof kHl2PairWindow - 1 <= kRxPairWindowMax, "the HL2's pair window is cut off in a refusal");
+// Each radio's receive source (rx_source.h).
 static const rx_source_ops_t kQmxRxSource = {
     .name = "QMX",
-    .pair_window = kQmxPairWindow,
     .place = qmx_rx_place,
     .ready = qmx_audio_ready,
     .set_placement = qmx_audio_set_placement,
@@ -87,7 +81,6 @@ static const rx_source_ops_t kQmxRxSource = {
 
 static const rx_source_ops_t kHl2RxSource = {
     .name = "HL2",
-    .pair_window = kHl2PairWindow,
     .place = hl2_rx_place,
     .ready = hl2_audio_ready,
     .set_placement = hl2_audio_set_placement,

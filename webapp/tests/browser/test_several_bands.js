@@ -190,14 +190,14 @@ run(async (st) => {
   await A.evaluate(() => setDrawerOpen(true));
   check('its chip reads its frequency, lit, beside the standard FT4 chip', await until(async () =>
     (await lines(A)) === '40: FT8 7.074*, FT4 7.0475 | 20: FT8 14.074*, FT4 14.080, FT4 14.082*', 3000), await lines(A));
-  // A second FT8 on 20 m: tried beside the first, and the station's refusal shown in the box, in its words.
+  // An FT8 too near the one on 20 m: tried beside it, and the station's refusal shown in the box, in its words.
   puts.length = 0;
   await A.click(line(20) + ' .lsnplus');
-  await A.fill('#opPlusInput', '14.090');
+  await A.fill('#opPlusInput', '14.076');
   await A.keyboard.press('Enter');
-  check('a second FT8 is tried beside the first', await until(() => puts.includes('channels=FT8@14074 FT8@14090 FT4@14082 FT8@7074'), 3000), puts);
+  check('a second FT8 is tried beside the first', await until(() => puts.includes('channels=FT8@14074 FT8@14076 FT4@14082 FT8@7074'), 3000), puts);
   check("the box stays open with the station's reason", await until(async () =>
-    (await A.textContent('#opPlusNote')) === '20m already has an FT8 channel; a second is not built yet', 5000)
+    (await A.textContent('#opPlusNote')) === 'Two FT8 channels on 20m are at least 3 kHz apart', 5000)
     && (await A.isVisible('#opPlusBox')) && alerts.length === 1, [await A.textContent('#opPlusNote'), alerts]);
   check('and offers to replace the FT8 there', (await A.isVisible('#opPlusReplace')) && (await A.textContent('#opPlusReplace')) === 'Replace FT8 14.074',
     await A.textContent('#opPlusReplace'));
@@ -210,18 +210,31 @@ run(async (st) => {
     && /^This ends your QSO with N6HAN( and stops the transmission on the air)?\.$/.test(await A.textContent('#askText')),
     await A.textContent('#askText'));
   await A.click('#askOk');
-  check('Replace puts FT8 14.090 in its place', await until(async () => (await channels(st)) === 'FT8@14090 FT4@14082 FT8@7074', 5000), await channels(st));
+  check('Replace puts FT8 14.076 in its place', await until(async () => (await channels(st)) === 'FT8@14076 FT4@14082 FT8@7074', 5000), await channels(st));
   check('and closes the box, the drawer still open', await until(async () => !(await A.isVisible('#opPlusBox')), 3000) && await drawerOpen(A));
+  await A.evaluate(() => setDrawerOpen(true));
+  // A second FT8 far enough from the first is a channel beside it, with its own chip, which turns it off.
+  await A.click(line(20) + ' .lsnplus');
+  await A.fill('#opPlusInput', '14.090');
+  await A.keyboard.press('Enter');
+  check('a second FT8 is added beside the first', await until(async () => (await channels(st)) === 'FT8@14076 FT8@14090 FT4@14082 FT8@7074', 5000), await channels(st));
+  check('each has its chip, lit', await until(async () => /FT8 14\.076\*.*FT8 14\.090\*/.test((await lines(A)).split(' | ')[1]), 3000), await lines(A));
+  await A.evaluate(() => setDrawerOpen(true));
+  await A.click(line(20) + ' .lsnplus');
+  check('the line inside the screen at 320 px', await inside(A, line(20)));
+  await A.click('#opPlusCancel');
+  await A.locator(line(20) + ' button', { hasText: '14.090' }).click();
+  check('its chip turns it off, and only it', await until(async () => (await channels(st)) === 'FT8@14076 FT4@14082 FT8@7074', 5000), await channels(st));
   await A.evaluate(() => setDrawerOpen(true));
   await A.click(line(40) + ' .lsnplus');
   await A.click('#opPlusCancel');
-  check('Cancel closes the box, writing nothing', !(await A.isVisible('#opPlusBox')) && (await channels(st)) === 'FT8@14090 FT4@14082 FT8@7074');
+  check('Cancel closes the box, writing nothing', !(await A.isVisible('#opPlusBox')) && (await channels(st)) === 'FT8@14076 FT4@14082 FT8@7074');
 
   // Tune: a pick list of the channels that transmit, the one picked tuned; Tune: On stops it.
   check('Tune is on Ready\'s line', await until(() => A.isVisible('#opRadioMore #opTune'), 5000));
   await A.click('#opTune');
   check('Tune opens a pick list', await until(() => A.isVisible('#tuneSheet.open'), 3000)
-    && (await menuRows(A, 'tuneRows')) === '40m FT8 7.074, 20m FT8 14.090, 20m FT4 14.082', await menuRows(A, 'tuneRows'));
+    && (await menuRows(A, 'tuneRows')) === '40m FT8 7.074, 20m FT8 14.076, 20m FT4 14.082', await menuRows(A, 'tuneRows'));
   check('inside the screen at 320 px', await inside(A, '#tuneSheet .dvpcard'));
   await A.click('#tuneRows .cqchan:nth-child(3)');
   check('a row tunes its channel', await until(() => posts.includes('/api/radio/tune 1 14082000'), 3000) && !(await A.isVisible('#tuneSheet')), posts);
@@ -240,7 +253,7 @@ run(async (st) => {
   check('its line still one row at 320 px', await oneRow(A, line(40)));
   posts.length = 0;
   await A.click('#opTune');
-  check('one band transmits: Tune tunes its first channel at once', await until(() => posts.includes('/api/radio/tune 1 14090000'), 3000)
+  check('one band transmits: Tune tunes its first channel at once', await until(() => posts.includes('/api/radio/tune 1 14076000'), 3000)
     && !(await A.isVisible('#tuneSheet')), posts);
   await A.click('#opTune');
   await until(async () => (await st.station()).tune === '0', 3000);

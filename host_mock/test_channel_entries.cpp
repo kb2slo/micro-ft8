@@ -20,10 +20,14 @@
  */
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "autoseq.h"
+#include "hl2_rx_frontend.h"
 #include "host_mocks.h"
+#include "qmx_iq_channel.h"
 #include "queue_event.h"
+#include "station.h"
 #include "station_channel.h"
 #include "tx_timing.h"
 
@@ -239,68 +243,78 @@ static void test_queue_event_carries_channel() {
           "a gone entry's event is IDLE and nothing else");
 }
 
-static StationDials dials_on(uint32_t dial, int listen, int32_t ft4_offset) {
+static StationDials dials_on(std::vector<RxChannel> channels) {
     StationDials d;
-    d.plan.radio_dial_hz = dial;
-    d.plan.listen = listen;
-    d.plan.ft4_offset_hz = ft4_offset;
-    d.reported_dial_hz = dial;
+    d.plan = station_plan(channels.data(), (int)channels.size(), qmx_rx_place);
+    d.reported_dial_hz = d.plan.radio_dial_hz;
     return d;
 }
 
 static void test_station_plan() {
+    const RxChannel both20[] = {{14074000u, RxMode::FT8}, {14080000u, RxMode::FT4}};
+    const RxChannel both15[] = {{21074000u, RxMode::FT8}, {21140000u, RxMode::FT4}};
+    const RxChannel both40[] = {{7074000u, RxMode::FT8}, {7047500u, RxMode::FT4}};
     // 20 m: FT4's dial 6 kHz above FT8's, both in a QMX's window.
-    StationPlan p = station_plan(14074000u, 6000, kListenFt8, true);
-    check(p.radio_dial_hz == 14074000u && p.listen == kListenFt8 && p.ft4_offset_hz == 0, "FT8 alone: FT8's dial");
-    p = station_plan(14074000u, 6000, kListenBoth, true);
-    check(p.radio_dial_hz == 14074000u && p.listen == kListenBoth && p.ft4_offset_hz == 6000,
-          "both where they fit: FT8's dial, FT4 6 kHz beside it");
-    p = station_plan(14074000u, 6000, kListenFt4, true);
-    check(p.radio_dial_hz == 14080000u && p.listen == kListenFt4 && p.ft4_offset_hz == 0,
-          "FT4 alone: the dial at FT4's, no offset");
-    // 15 m and 10 m: 66 and 106 kHz apart, outside a QMX's window; FT4 alone still works there.
-    p = station_plan(21074000u, 66000, kListenFt4, false);
-    check(p.radio_dial_hz == 21140000u && p.listen == kListenFt4, "FT4 alone on 15 m: the dial at 21.140");
-    p = station_plan(28074000u, 106000, kListenFt4, false);
-    check(p.radio_dial_hz == 28180000u && p.listen == kListenFt4, "FT4 alone on 10 m: the dial at 28.180");
-    p = station_plan(21074000u, 66000, kListenBoth, false);
-    check(p.radio_dial_hz == 21074000u && p.listen == kListenFt8 && p.ft4_offset_hz == 0,
+    StationPlan p = station_plan(both20, 1, qmx_rx_place);
+    check(p.radio_dial_hz == 14074000u && p.n == 1 && p.channels[0] == both20[0], "FT8 alone: FT8's dial");
+    p = station_plan(both20, 2, qmx_rx_place);
+    check(p.radio_dial_hz == 14074000u && p.n == 2 && p.channels[0] == both20[0] && p.channels[1] == both20[1],
+          "both where they fit: FT8's dial, FT8 first, each channel at its own");
+    p = station_plan(both20 + 1, 1, qmx_rx_place);
+    check(p.radio_dial_hz == 14080000u && p.n == 1 && p.channels[0] == both20[1], "FT4 alone: the dial at FT4's");
+    // 15 m: 66 kHz apart, outside a QMX's window; FT4 alone still works there.
+    p = station_plan(both15 + 1, 1, qmx_rx_place);
+    check(p.radio_dial_hz == 21140000u && p.n == 1, "FT4 alone on 15 m: the dial at 21.140");
+    p = station_plan(both15, 2, qmx_rx_place);
+    check(p.radio_dial_hz == 21074000u && p.n == 1 && p.channels[0] == both15[0],
           "both where they do not fit falls back to FT8 alone");
     // 40 m: FT4 26.5 kHz below FT8.
-    p = station_plan(7074000u, -26500, kListenFt4, true);
-    check(p.radio_dial_hz == 7047500u, "FT4 alone on 40 m: the dial at 7.0475");
-    p = station_plan(0, 6000, kListenFt4, true);
-    check(p.radio_dial_hz == 0, "no dial set: none");
-
-    // The plan as the list a radio places (station_rx_channels()).
-    RxChannel list[2];
-    check(station_rx_channels(station_plan(14074000u, 6000, kListenFt8, true), list, 2) == 1 &&
-              list[0] == (RxChannel{14074000u, RxMode::FT8}),
-          "FT8 alone is one channel, FT8 at its dial");
-    check(station_rx_channels(station_plan(14074000u, 6000, kListenFt4, true), list, 2) == 1 &&
-              list[0] == (RxChannel{14080000u, RxMode::FT4}),
-          "FT4 alone is one channel, FT4 at its dial");
-    check(station_rx_channels(station_plan(7074000u, -26500, kListenBoth, true), list, 2) == 2 &&
-              list[0] == (RxChannel{7074000u, RxMode::FT8}) && list[1] == (RxChannel{7047500u, RxMode::FT4}),
-          "both are two, FT8 first, each at its own dial");
-    check(station_rx_channels(station_plan(21074000u, 66000, kListenBoth, false), list, 2) == 1 &&
-              list[0].mode == RxMode::FT8,
-          "both where they do not fit is FT8 alone");
-    check(station_rx_channels(station_plan(0, 6000, kListenBoth, true), list, 2) == 0, "no dial, no channel");
-    check(station_rx_channels(station_plan(14074000u, 6000, kListenBoth, true), list, 1) == 1, "never more than asked for");
+    p = station_plan(both40, 2, qmx_rx_place);
+    check(p.radio_dial_hz == 7074000u && p.n == 2 && p.channels[1] == both40[1], "both on 40 m: FT4 below the dial");
+    // A list of any length, two of a mode among them.
+    const RxChannel three[] = {{14074000u, RxMode::FT8}, {14090000u, RxMode::FT8}, {14080000u, RxMode::FT4}};
+    p = station_plan(three, 3, qmx_rx_place);
+    check(p.radio_dial_hz == 14084000u, "the dial where a QMX hears them all, on none of them");
+    check(p.n == 3 && p.channels[1] == three[1] && p.channels[2] == three[2], "two FT8 channels and FT4 are three");
+    // Off the dial below, a transmission goes out on its own; above it, as a far tone.
+    const TxPlan low = tx_plan(1500, station_tx_dial_offset_hz(three[0], p.radio_dial_hz), 50.0f);
+    check(low.dial_shift_hz == -10000 && low.base_hz == 1500, "14.074 from a dial on 14.084 retunes");
+    const TxPlan high = tx_plan(1500, station_tx_dial_offset_hz(three[1], p.radio_dial_hz), 50.0f);
+    check(high.dial_shift_hz == 0 && high.base_hz == 7500, "14.090 from it is a far tone");
+    p = station_plan(three, 3, hl2_rx_place);
+    check(p.radio_dial_hz == 14074000u && p.n == 3, "an HL2's dial is the first channel's");
+    // A list no dial holds keeps the channels before the one refused, on the dial they give.
+    const RxChannel wide[] = {{14074000u, RxMode::FT8}, {14090000u, RxMode::FT8}, {14200000u, RxMode::FT4}};
+    p = station_plan(wide, 3, qmx_rx_place);
+    check(p.radio_dial_hz == 14084000u && p.n == 2, "a list that does not fit is cut to what does");
+    RxChannel many[RX_MAX_CHANNELS + 2];
+    for (int i = 0; i < RX_MAX_CHANNELS + 2; ++i) many[i] = RxChannel{14000000u + 5000u * i, RxMode::FT8};
+    check(station_plan(many, RX_MAX_CHANNELS + 2, hl2_rx_place).n == RX_MAX_CHANNELS, "never more than the image decodes");
+    const RxChannel none{};
+    check(station_plan(&none, 1, qmx_rx_place).n == 0 && station_plan(&none, 1, qmx_rx_place).radio_dial_hz == 0, "no dial, no channel");
+    check(station_plan(nullptr, 0, qmx_rx_place).n == 0, "no channels, no plan");
+    // What a write that moves the radio is told by (radio_plan_moves()).
+    check(station_plan(both20, 2, qmx_rx_place) == station_plan(both20, 2, qmx_rx_place), "the same list is the same plan");
+    check(!(station_plan(both20, 1, qmx_rx_place) == station_plan(both20, 2, qmx_rx_place)), "a channel more is another");
+    const RxChannel moved[] = {{14074000u, RxMode::FT8}, {14081000u, RxMode::FT4}};
+    check(!(station_plan(both20, 2, qmx_rx_place) == station_plan(moved, 2, qmx_rx_place)), "and so is one on another dial");
 }
 
 // The station's own channels as the radio's receive side carries them, and `more` beside them (another band's).
 static bool listens(const StationDials& d, RxChannel channel, const RxChannel* more = nullptr, int n_more = 0) {
     RxChannel rx[4];
-    int n = station_rx_channels(d.plan, rx, 2);
+    int n = 0;
+    while (n < d.plan.n) {
+        rx[n] = d.plan.channels[n];
+        ++n;
+    }
     for (int i = 0; i < n_more; ++i) rx[n++] = more[i];
     return station_listens(d, rx, n, channel);
 }
 
 static void test_other_band() {
     const RxChannel k40{7074000u, RxMode::FT8}, k40ft4{7047500u, RxMode::FT4};
-    StationDials d = dials_on(14074000u, kListenFt8, 0);
+    StationDials d = dials_on({kFt8});
     check(!listens(d, k40), "another band is not listened to by itself");
     check(listens(d, k40, &k40, 1) && listens(d, kFt8, &k40, 1), "with a receiver on it, it is, beside the station's own");
     check(!listens(d, k40ft4, &k40, 1), "but only the channels received there");
@@ -317,37 +331,37 @@ static void test_other_band() {
 }
 
 static void test_station_channels() {
-    StationDials d = dials_on(14074000u, kListenFt8, 0);
+    StationDials d = dials_on({kFt8});
     RxChannel c;
     check(station_channel(d, RxMode::FT8, &c) && c == kFt8, "FT8's channel is the dial set");
     check(!station_channel(d, RxMode::FT4, &c), "FT4's is not listened to while FT8 is alone");
-    d = dials_on(14074000u, kListenBoth, 6000);
+    d = dials_on({kFt8, kFt4});
     check(station_channel(d, RxMode::FT4, &c) && c == kFt4, "beside FT8, FT4's is FT8's dial plus its offset");
     check(listens(d, kFt8) && listens(d, kFt4), "both listened to");
     check(!listens(d, kFt8b), "a channel the station does not run is not");
     check(!listens(d, RxChannel{14080000u, RxMode::FT8}), "nor FT8 on FT4's dial");
-    d = dials_on(14080000u, kListenFt4, 0);
+    d = dials_on({kFt4});
     check(station_channel(d, RxMode::FT4, &c) && c == kFt4, "FT4 alone: its channel is the radio's dial");
     check(!listens(d, kFt8), "and FT8's is not listened to");
-    d = dials_on(21140000u, kListenFt4, 0);
+    d = dials_on({{21140000u, RxMode::FT4}});
     check(listens(d, RxChannel{21140000u, RxMode::FT4}), "FT4 alone on 15 m is a channel like any other");
     char buf[40];
-    d = dials_on(14074000u, kListenBoth, 6000);
+    d = dials_on({kFt8, kFt4});
     check(station_off_dial_refusal(d, buf, sizeof buf) == nullptr, "on its dial, nothing refuses");
 
     d.reported_dial_hz = 14074500u;  // the knob turned
     check(!station_on_dial(d) && !listens(d, kFt8) && !listens(d, kFt4),
           "a dial moved by hand belongs to no channel");
     const char* why = station_off_dial_refusal(d, buf, sizeof buf);
-    check(why && std::string(why) == "Radio not on 14.074 MHz", "and says why in the bar's words");
-    d = dials_on(14080000u, kListenFt4, 0);
+    check(why && std::string(why) == "Radio's dial was moved off 14.074 MHz", "and says why");
+    d = dials_on({kFt4});
     d.reported_dial_hz = 14074000u;  // a radio that did not move to FT4's dial
     why = station_off_dial_refusal(d, buf, sizeof buf);
-    check(why && std::string(why) == "Radio not on 14.08 MHz", "FT4 alone names FT4's dial");
+    check(why && std::string(why) == "Radio's dial was moved off 14.08 MHz", "FT4 alone names FT4's dial");
     d.reported_dial_hz = 0;
     check(!station_on_dial(d), "a dial not yet reported is not the station's");
 
-    d = dials_on(0, kListenFt8, 0);
+    d = dials_on({RxChannel{0, RxMode::FT8}});
     check(!station_on_dial(d) && station_off_dial_refusal(d, buf, sizeof buf) == nullptr,
           "with no dial set there is no channel, and no dial to name");
 
@@ -355,20 +369,35 @@ static void test_station_channels() {
     const struct {
         uint32_t hz;
         const char* text;
-    } dials[] = {{7047500u, "Radio not on 7.0475 MHz"}, {50313000u, "Radio not on 50.313 MHz"},
-                 {3573000u, "Radio not on 3.573 MHz"}, {14000000u, "Radio not on 14 MHz"},
-                 {10136000u, "Radio not on 10.136 MHz"}};
+    } dials[] = {{7047500u, "Radio's dial was moved off 7.0475 MHz"}, {50313000u, "Radio's dial was moved off 50.313 MHz"},
+                 {3573000u, "Radio's dial was moved off 3.573 MHz"}, {14000000u, "Radio's dial was moved off 14 MHz"},
+                 {10136000u, "Radio's dial was moved off 10.136 MHz"}};
     for (const auto& t : dials) {
-        StationDials e = dials_on(t.hz, kListenFt8, 0);
+        StationDials e = dials_on({RxChannel{t.hz, RxMode::FT8}});
         e.reported_dial_hz = t.hz + 1;
         why = station_off_dial_refusal(e, buf, sizeof buf);
         check(why && std::string(why) == t.text, t.text);
     }
-    check(queue_mode_dial_hz(RxMode::FT4, 0, 6000) == 0, "an unknown dial stays unknown in FT4");
-    check(queue_mode_dial_hz(RxMode::FT4, 7074000u, -26500) == 7047500u, "40 m's FT4 dial is below FT8's");
+}
+
+// The station's channel, which steps the clock: FT8 on the band's standard dial wherever it sits in the list.
+static void test_lead_channel() {
+    const auto lead = [](std::vector<RxChannel> c) {
+        return station_lead_channel(c.data(), (int)c.size(), station_standard_ft8_dial);
+    };
+    const RxChannel low{7056000u, RxMode::FT8}, std40{7074000u, RxMode::FT8}, high{7090000u, RxMode::FT8};
+    const RxChannel ft4{7047500u, RxMode::FT4};
+    check(lead({low, std40, ft4}) == 1, "a quiet FT8 below the standard one does not step the clock");
+    check(lead({std40, high, ft4}) == 0, "nor one above it");
+    check(lead({low, high}) == 0, "with neither standard, the first");
+    check(lead({ft4}) == 0, "FT4 alone: its own");
+    check(lead({RxChannel{7074000u, RxMode::FT4}}) == 0 && lead({low, RxChannel{7074000u, RxMode::FT4}}) == 0,
+          "FT4 on FT8's dial is not FT8");
+    check(lead({}) == 0, "no channel");
 }
 
 int main() {
+    test_lead_channel();
     test_station_plan();
     test_station_channels();
     test_other_band();

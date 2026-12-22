@@ -50,6 +50,8 @@ int main()
     expect(swr_tune_over(3.01f), "SWR over the limit stops Tune");
     expect(swr_tune_over(9.98f), "the antenna off (SWR 9.98, 2026-11-02) stops Tune");
     expect(kSwrTuneLimit == 3.0f, "the limit is the QMX's default SWR threshold");
+    expect(!swr_tune_settled(0) && !swr_tune_settled(299), "no reading is asked for as Tune keys");
+    expect(swr_tune_settled(300), "one is once the carrier has settled");
 
     if (g_fails) {
         fprintf(stderr, "%d failure(s)\n", g_fails);

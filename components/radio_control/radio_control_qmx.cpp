@@ -49,8 +49,12 @@ static esp_err_t qmx_sync_frequency_mode(int freq_hz) {
     return err;
 }
 
-// The receive dial to return to after a transmission that retuned (radio.md, TX timing on a QMX); 0 when none did.
+// The receive dial to return to after a transmission or a Tune that retuned (radio.md, TX timing on a QMX); 0 when
+// none did.
 static int s_restore_dial_hz = 0;
+// In SWR Tune (MD8;) since qmx_set_tune(). The radio refuses FA there (radio.md, QMX SWR Tune over CAT), so whatever
+// ends a Tune sends MD6; before the dial goes back.
+static bool s_in_swr_tune = false;
 
 static esp_err_t qmx_begin_tx(int tx_dial_hz, int tx_base_hz, int rx_dial_hz) {
     (void)tx_base_hz;
@@ -93,6 +97,11 @@ static esp_err_t qmx_end_tx(void) {
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "QMX TX stop");
     }
+    if (s_in_swr_tune) {
+        s_in_swr_tune = false;
+        const esp_err_t digital = qmx_send_cmd("MD6;", 200);
+        if (err == ESP_OK) err = digital;
+    }
     // After RX;, so the dial never moves under RF. Sent even if RX; failed: the next link-up's sync sets FA again
     // either way (qmx_sync_frequency_mode()).
     if (s_restore_dial_hz > 0) {
@@ -111,14 +120,17 @@ static esp_err_t qmx_key_up(void) {
     return qmx_send_cmd("TA0;", 10);
 }
 
-static esp_err_t qmx_set_tune(bool enable, int freq_hz, int /*tone_hz*/, bool /*prime: SWR Tune has its own %*/) {
+static esp_err_t qmx_set_tune(bool enable, int tx_dial_hz, int /*tone_hz*/, int rx_dial_hz,
+                              bool /*prime: SWR Tune has its own %*/) {
+    // Off always sends MD6;, a Tune under way or not, so the radio is left in digital mode whatever state it was in.
+    s_in_swr_tune = true;
     if (!enable) {
-        esp_err_t err = qmx_end_tx();
-        if (err != ESP_OK) return err;
-        return qmx_send_cmd("MD6;", 200);
+        return qmx_end_tx();
     }
 
-    esp_err_t err = qmx_sync_frequency_mode(freq_hz);
+    // Set before the dial moves: a Tune that then fails is still undone by the off its caller sends.
+    s_restore_dial_hz = tx_dial_hz != rx_dial_hz ? rx_dial_hz : 0;
+    esp_err_t err = qmx_sync_frequency_mode(tx_dial_hz);
     if (err != ESP_OK) return err;
 
     return qmx_send_cmd("MD8;", 200);

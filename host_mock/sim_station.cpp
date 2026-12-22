@@ -21,6 +21,7 @@
 #include "station_file.h"
 #include "swr_sweep.h"
 #include "heard_ring.h"
+#include "hl2_rx_frontend.h"
 #include "qmx_iq_channel.h"
 #include "rx_placement.h"
 #include "station_channel.h"
@@ -138,15 +139,8 @@ static StationSettings held_settings()
 static std::vector<RxChannel> listened_channels(const StationSettings& s)
 {
     std::vector<RxChannel> out;
-    const std::string text = station_channels_text(s);
-    std::istringstream in(text);
-    std::string token;
-    while (in >> token) {
-        const size_t at = token.find('@');
-        if (at == std::string::npos) continue;
-        // In Hz by the station's one conversion (station_dial_hz()), as the main board derives every dial.
-        const double khz = std::strtod(token.c_str() + at + 1, nullptr);
-        out.push_back(RxChannel{station_dial_hz(khz), token.compare(0, at, "FT4") == 0 ? RxMode::FT4 : RxMode::FT8});
+    for (const StationChannel& c : s.channels) {
+        out.push_back(RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8});
     }
     return out;
 }
@@ -211,61 +205,25 @@ static const char* sim_tune_channel_for(const StationSettings& s, uint32_t dial_
     return nullptr;
 }
 
-// The radio's placing of a plan, as the main board's receive sources do it (porta_host.cpp, channels_refusal(); the
-// QMX's qmx_rx_place(), the HL2's hl2_rx_place()), written again here because the simulator links neither: a QMX
-// hears every channel on one I/Q stream around the first channel's dial; an HL2 puts channels within 34 kHz of each
-// other on a receiver, and has three. The reason for the channel refused, or nullptr.
-static const char* sim_place(int radio, const std::vector<RxChannel>& want, size_t* refused)
+// The radio's placing of a plan, by the main board's own code (radio_select.cpp's receive sources).
+static void sim_place(int radio, const RxChannel* want, int n, RxPlacement* out)
 {
-    if (radio == kStationRadioHl2) {
-        constexpr int64_t kSpan = 34000;
-        std::vector<std::pair<int64_t, int64_t>> rx;  // each receiver's lowest and highest dial
-        for (size_t c = 0; c < want.size(); ++c) {
-            const int64_t d = want[c].dial_hz;
-            bool placed = false;
-            for (auto& r : rx) {
-                const int64_t lo = std::min(r.first, d), hi = std::max(r.second, d);
-                if (hi - lo <= kSpan) {
-                    r = {lo, hi};
-                    placed = true;
-                    break;
-                }
-            }
-            if (placed) continue;
-            if (rx.size() == 3) {
-                *refused = c;
-                return "no receiver is free";
-            }
-            rx.push_back({d, d});
-        }
-        return nullptr;
-    }
-    for (size_t c = 0; c < want.size(); ++c) {
-        const double center = kQmxIqFt8CenterHz + ((double)want[c].dial_hz - (double)want[0].dial_hz);
-        if (center + kQmxIqChannelHalfHz > kQmxIqWindowEdgeHz || center - kQmxIqChannelHalfHz < -kQmxIqWindowEdgeHz) {
-            *refused = c;
-            return "outside the QMX's receive window on this band";
-        }
-        if (center - kQmxIqChannelHalfHz < 0.0 && center + kQmxIqChannelHalfHz > 0.0) {
-            *refused = c;
-            return "on the QMX's LO on this band";
-        }
-    }
-    return nullptr;
+    (radio == kStationRadioHl2 ? hl2_rx_place : qmx_rx_place)(want, n, out);
 }
 
-// Whether the radio places a band's FT8 and FT4, `apart_hz` apart: what the main board's station_both_fit() asks of
-// its receive source. An HL2 always does, on a receiver each when they are too far apart for one.
-static bool sim_both_fit(int radio, int32_t apart_hz)
+// Band `band`'s channels in `s` (porta_host.cpp, band_channels()).
+static std::vector<RxChannel> sim_band_channels(const StationSettings& s, int band)
 {
-    const std::vector<RxChannel> pair = {{14074000u, RxMode::FT8}, {(uint32_t)(14074000 + apart_hz), RxMode::FT4}};
-    size_t refused = 0;
-    return sim_place(radio, pair, &refused) == nullptr;
+    std::vector<RxChannel> out;
+    for (const StationChannel& c : station_band_channels(s, band)) {
+        out.push_back(RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8});
+    }
+    return out;
 }
 
 // Why the station would not take `after`'s channels beyond their shape, in the main board's words
-// (porta_host.cpp, channels_refusal()), or nullptr: more channels than it decodes, a band's pair the radio does not
-// place, or a channel the radio cannot place, an HL2's receivers run out among them.
+// (porta_host.cpp, channels_refusal()), or nullptr: a band the radio does not have, more channels than it decodes, or
+// one the radio cannot place beside those before it.
 static uint16_t sim_radio_band_mask(const StationSettings& s);
 
 static const char* sim_channels_refusal(const StationSettings& after, char* buf, size_t cap)
@@ -276,18 +234,10 @@ static const char* sim_channels_refusal(const StationSettings& after, char* buf,
         snprintf(buf, cap, "that is %d channels, and the station decodes %d at once", (int)want.size(), RX_MAX_CHANNELS);
         return buf;
     }
-    for (int band = 0; band < kStationBandCount; ++band) {
-        if (!station_band_listened(after, band) || station_listen(after, band) != kStationListenBoth) continue;
-        const int32_t apart = station_band_apart_hz(after, band);
-        if (!sim_both_fit(after.radio, apart)) {
-            snprintf(buf, cap, "FT4 is %+.1f kHz from FT8 on %s; %s", apart / 1000.0, kStationBandNames[band],
-                     after.radio == kStationRadioHl2 ? "an HL2 hears up to 34 kHz" : "a QMX hears -33 to +6 kHz");
-            return buf;
-        }
-    }
-    size_t refused = 0;
-    if (const char* why = sim_place(after.radio, want, &refused)) {
-        snprintf(buf, cap, "%.3f MHz: %s", want[refused].dial_hz / 1e6, why);
+    RxPlacement at;
+    sim_place(after.radio, want.data(), (int)want.size(), &at);
+    if (at.refusal) {
+        snprintf(buf, cap, "%.3f MHz: %s", want[at.refused].dial_hz / 1e6, at.refusal);
         return buf;
     }
     return nullptr;
@@ -297,15 +247,13 @@ static const char* sim_channels_refusal(const StationSettings& after, char* buf,
 // `before`'s: another band, or another dial or set of modes on its band (radio_plan_moves()).
 static StationPlan sim_band_plan(const StationSettings& s, int band)
 {
-    const int32_t apart = station_band_apart_hz(s, band);
-    return station_plan(station_band_ft8_hz(s, band), apart, station_listen(s, band), sim_both_fit(s.radio, apart));
+    const std::vector<RxChannel> channels = sim_band_channels(s, band);
+    return station_plan(channels.data(), (int)channels.size(), s.radio == kStationRadioHl2 ? hl2_rx_place : qmx_rx_place);
 }
 
 static bool sim_plan_moves(const StationSettings& before, const StationSettings& after)
 {
-    const StationPlan now = sim_band_plan(before, before.band_sel), then = sim_band_plan(after, after.band_sel);
-    return after.band_sel != before.band_sel || then.radio_dial_hz != now.radio_dial_hz || then.listen != now.listen ||
-           then.ft4_offset_hz != now.ft4_offset_hz;
+    return !(sim_band_plan(before, station_radio_band(before)) == sim_band_plan(after, station_radio_band(after)));
 }
 
 static bool sim_channels_accepted(const StationSettings& after, void*)
@@ -1065,8 +1013,9 @@ static std::string handle(const std::string& method, const std::string& url,
     if (method == "POST" && (path == "/api/radio/read" || path == "/api/radio/connect")) {
         // The simulated radio is always where micro-FT8 put it.
         g_cfg["radio_fw"] = "1_04_004";
-        g_cfg["want_hz"] = "7074000";
-        g_cfg["radio_hz"] = "7074000";
+        const StationSettings s = held_settings();
+        g_cfg["want_hz"] = std::to_string(sim_band_plan(s, station_radio_band(s)).radio_dial_hz);
+        g_cfg["radio_hz"] = g_cfg["want_hz"];
         g_cfg["radio_tx"] = "0";
         g_cfg["radio_mode"] = "6";
         g_cfg["radio_split"] = "0";

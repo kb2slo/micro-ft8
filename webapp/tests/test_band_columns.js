@@ -47,6 +47,10 @@ assert(/@media \(min-width:52rem\)\{\s*body\.cols2/.test(fs.readFileSync(path.jo
 // The top bars' channels: the first FT8 and the first FT4 in the list.
 assert.deepStrictEqual(plain(ctx.barChannels(TWO)), { ft8: 0, ft4: 1, dial: 14074000 });
 assert.deepStrictEqual(plain(ctx.barChannels({ channels: 'FT4@14080 FT8@7074' })), { ft8: 1, ft4: 0, dial: 7074000 });
+assert.deepStrictEqual(plain(ctx.barChannels({ channels: 'FT8@7056 FT8@7074 FT4@7047.5 FT8@14074' })),
+  { ft8: 1, ft4: 2, dial: 7074000 }, "the band's standard FT8 dial before a lower one, and before another band's");
+assert.deepStrictEqual(plain(ctx.barChannels({ channels: 'FT8@7056 FT8@7090' })), { ft8: 0, ft4: -1, dial: 7056000 },
+  'neither standard: the first');
 
 // Activity: every channel keeps its own record; act, act4 and the tally are the top bars' channels' alone.
 const P = 15000, SI = 119267489, now = SI * P + 6000;

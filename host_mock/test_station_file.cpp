@@ -69,6 +69,12 @@ static bool fs_remove(const char* name)
 
 static const StationFs kFs = {fs_read, fs_write_atomic, fs_rename, fs_remove};
 
+// `s` listens to band `band`'s standard FT8 alone.
+static void put_on(StationSettings& s, int band)
+{
+    station_parse("channels=" + station_channel_token(false, kStationFt8DefaultKhz[band]) + "\n", &s);
+}
+
 // The defaults the firmware seeds before it reads the file (porta_host.cpp), in small.
 static StationSettings defaults()
 {
@@ -76,7 +82,7 @@ static StationSettings defaults()
     station_settings_init(&s);
     s.call = "YOURCALL";
     s.grid = "CM97";
-    s.band_sel = 1;
+    put_on(s, 1);
     s.offset_hz = 1500;
     s.tries = 5;
     s.cq_tries = 10;
@@ -172,7 +178,7 @@ int main()
         station_file_put(file, "qmx", qmx, "t");
         StationSettings hl2 = qmx;
         hl2.radio = kStationRadioHl2;
-        hl2.band_sel = 9;
+        put_on(hl2, 9);
         hl2.active_bands = "10";
         hl2.amp = false;
         hl2.call = "N0CALL";
@@ -181,14 +187,14 @@ int main()
         StationSettings a = defaults(), b = defaults();
         station_file_get(file, "qmx", &a);
         station_file_get(file, "hl2", &b);
-        CHECK(a.band_sel == 5 && a.active_bands == "40 20 15" && a.amp, "the QMX's section is its own");
-        CHECK(b.band_sel == 9 && b.active_bands == "10" && !b.amp, "the HL2's section is its own");
+        CHECK(station_radio_band(a) == 5 && a.active_bands == "40 20 15" && a.amp, "the QMX's section is its own");
+        CHECK(station_radio_band(b) == 9 && b.active_bands == "10" && !b.amp, "the HL2's section is its own");
         CHECK(a.call == "N0CALL" && b.call == "N0CALL", "the call is the station's, not a radio's");
 
         // A radio with no section keeps what the caller holds: it starts from the last radio's.
         StationSettings c = a;
         station_file_get(file, "other", &c);
-        CHECK(c.band_sel == 5 && c.active_bands == "40 20 15", "no section: the caller's settings stand");
+        CHECK(station_radio_band(c) == 5 && c.active_bands == "40 20 15", "no section: the caller's settings stand");
         station_file_free(file);
     }
 
@@ -198,13 +204,13 @@ int main()
         StationFile* file = station_file_new();
         StationSettings s = defaults();
         s.radio = kStationRadioHl2;
-        s.band_sel = 9;
+        put_on(s, 9);
         s.hl2_power_mw = 2000;
         station_file_put(file, "hl2", s, "t");
         station_file_use_section(file, "hl2", "hl2:AAA", &s, defaults(), "t");
-        CHECK(s.hl2_power_mw == 2000 && s.band_sel == 9, "the first HL2 to say who it is keeps its power");
+        CHECK(s.hl2_power_mw == 2000 && station_radio_band(s) == 9, "the first HL2 to say who it is keeps its power");
         station_file_use_section(file, "hl2:AAA", "hl2:BBB", &s, defaults(), "t");
-        CHECK(s.band_sel == 9, "a second HL2 starts as a copy of the first");
+        CHECK(station_radio_band(s) == 9, "a second HL2 starts as a copy of the first");
         CHECK(s.hl2_power_mw == kStationHl2PowerDefaultMw, "but at the bench level, not the first one's power");
         s.hl2_power_mw = 100;
         station_file_use_section(file, "hl2:BBB", "hl2:AAA", &s, defaults(), "t");
@@ -257,36 +263,36 @@ int main()
 
         // The first QMX to say who it is takes the unnamed section over.
         station_file_use_section(file, "qmx", "qmx:AAA", &s, defaults(), "t");
-        CHECK(s.band_sel == 5 && s.amp, "the first radio keeps the settings in force");
+        CHECK(station_radio_band(s) == 5 && s.amp, "the first radio keeps the settings in force");
         CHECK(station_file_has_radio(file, "qmx:AAA") && !station_file_has_radio(file, "qmx"), "under its own name");
         CHECK(station_file_section_in_use(file, kStationRadioQmx) == "qmx:AAA", "and is the last radio of its kind");
 
         // A second QMX starts as a copy of the first, then goes its own way.
         station_file_use_section(file, "qmx:AAA", "qmx:BBB", &s, defaults(), "t");
-        CHECK(s.band_sel == 5 && s.active_bands == "40 20 15" && s.amp, "a second radio starts from the last one's");
-        s.band_sel = 0;
+        CHECK(station_radio_band(s) == 5 && s.active_bands == "40 20 15" && s.amp, "a second radio starts from the last one's");
+        put_on(s, 0);
         s.active_bands = "160 80";
         s.amp = false;
         station_file_use_section(file, "qmx:BBB", "qmx:AAA", &s, defaults(), "t");
-        CHECK(s.band_sel == 5 && s.active_bands == "40 20 15" && s.amp, "the first radio's are as it left them");
+        CHECK(station_radio_band(s) == 5 && s.active_bands == "40 20 15" && s.amp, "the first radio's are as it left them");
         station_file_use_section(file, "qmx:AAA", "qmx:BBB", &s, defaults(), "t");
-        CHECK(s.band_sel == 0 && s.active_bands == "160 80" && !s.amp, "and the second's as it left them");
+        CHECK(station_radio_band(s) == 0 && s.active_bands == "160 80" && !s.amp, "and the second's as it left them");
         CHECK(station_file_section_in_use(file, kStationRadioQmx) == "qmx:BBB", "the last one attached is named");
 
         // The other kind, never seen: its own settings start from the defaults, the shared ones stay.
         s.call = "K1ABC";
         s.radio = kStationRadioHl2;  // CONFIG has just set radio=hl2
         station_file_use_section(file, "qmx:BBB", station_file_section_in_use(file, kStationRadioHl2), &s, defaults(), "t");
-        CHECK(s.band_sel == defaults().band_sel && s.active_bands == defaults().active_bands && !s.amp,
+        CHECK(station_radio_band(s) == station_radio_band(defaults()) && s.active_bands == defaults().active_bands && !s.amp,
               "another kind of radio starts from the defaults");
         CHECK(s.call == "K1ABC" && s.radio == kStationRadioHl2 && s.tries == 7, "what every radio shares stays");
-        s.band_sel = 9;
+        put_on(s, 9);
         s.radio = kStationRadioQmx;
         station_file_use_section(file, "hl2", station_file_section_in_use(file, kStationRadioQmx), &s, defaults(), "t");
-        CHECK(s.band_sel == 0 && s.active_bands == "160 80", "back to the QMX last in use");
+        CHECK(station_radio_band(s) == 0 && s.active_bands == "160 80", "back to the QMX last in use");
         s.radio = kStationRadioHl2;
         station_file_use_section(file, "qmx:BBB", station_file_section_in_use(file, kStationRadioHl2), &s, defaults(), "t");
-        CHECK(s.band_sel == 9, "and the HL2's are as it left them");
+        CHECK(station_radio_band(s) == 9, "and the HL2's are as it left them");
 
         // The file says which, through a save and a start.
         const std::string text = station_file_text(file);
@@ -313,7 +319,7 @@ int main()
         StationSettings s = defaults();
         station_file_get(file, "qmx", &s);
         CHECK(s.call == "K1ABC", "what this build knows is read from a newer file");
-        CHECK(s.band_sel == 5 && s.band_freq[5] == 14074.0f && station_listen(s, 5) == kStationListenBoth,
+        CHECK(station_channels_text(s) == "FT8@14074 FT4@14080",
               "the channels are read");
         station_parse("channels=FT8@14075 FT4@14080\n", &s);
         station_file_put(file, "qmx", s, "t");
@@ -391,7 +397,7 @@ int main()
         CHECK(save(first), "the first save");
         CHECK(g_files.count(kStationFileName) && !g_files.count(kStationFileLastGood), "no copy before a second");
         StationSettings second = first;
-        second.band_sel = 3;
+        put_on(second, 3);
         CHECK(save(second), "the second save");
         StationLoad how = StationLoad::Fresh;
         CHECK(lines(load(&how)) == lines(second) && how == StationLoad::File, "the newest is read");
@@ -402,7 +408,7 @@ int main()
         // And a save from there does not put the broken file over the good copy.
         const std::string copy = g_files[kStationFileLastGood];
         StationSettings third = first;
-        third.band_sel = 7;
+        put_on(third, 7);
         CHECK(save(third), "a save over a broken file");
         CHECK(g_files[kStationFileLastGood] == copy, "a broken file never becomes the copy");
         CHECK(lines(load(&how)) == lines(third) && how == StationLoad::File, "and the new file is read");
@@ -416,14 +422,14 @@ int main()
     {
         const StationSettings before = busy();
         StationSettings after = before;
-        after.band_sel = 3;
+        put_on(after, 3);
         after.call = "K1ABC";
         bool saw_old = false, saw_new = false;
         for (int cut = 0; cut <= 4; ++cut) {
             g_files.clear();
             g_ops_left = -1;
             StationSettings older = before;
-            older.band_sel = 9;
+            put_on(older, 9);
             save(older);
             save(before);  // a file and a last-good copy are both there
             g_ops_left = cut;

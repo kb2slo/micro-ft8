@@ -30,7 +30,8 @@ INCLUDES = -I. \
            -I../components/ft8_lib/vendor/ft8 \
            -I../components/porta_proto/include \
            -I../components/heard_ring/include \
-           -I../components/hl2_proto/include
+           -I../components/hl2_proto/include \
+           -I../components/iq_frontend/include
 
 CORE_SRC   = ../components/autoseq/autoseq.cpp
 MOCK_SRC   = host_main.cpp host_mocks.cpp json_parser.cpp scenario.cpp
@@ -97,6 +98,7 @@ HL2_PROTO_TARGET = host_test_hl2_proto
 HL2_TX_TARGET = host_test_hl2_tx
 HL2_FILTER_SEQ_TARGET = host_test_hl2_filter_seq
 RADIO_CONTROL_TARGET = host_test_radio_control
+RADIO_CONTROL_QMX_TARGET = host_test_radio_control_qmx
 HL2_FRONTEND_TARGET = host_test_hl2_frontend
 IQ_FRONTEND_TARGET = host_test_iq_frontend
 
@@ -109,7 +111,7 @@ all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARG
      $(SLOT_DEFICIT_TARGET) $(SAMPLE_RING_TARGET) $(BLOCK_ACTIVITY_TARGET) $(TX_SLOT_TARGET) $(CORE_BUSY_TARGET) \
      $(DECODE_RETRY_TARGET) $(DECODE_BUDGET_TARGET) $(DECODE_SYNC_TARGET) $(DECODE_SNR_TARGET) \
      $(PORTA_OUT_QUEUE_TARGET) $(HEARD_GRID_TARGET) $(DECODE_FIELDS_TARGET) $(RTC_CORE_TARGET) \
-     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
+     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(RADIO_CONTROL_QMX_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
      $(SIM_TARGET)
 
 $(TARGET): $(OBJ) porta_event_json.o heard_grid.o
@@ -120,7 +122,7 @@ porta_event_json.o: ../components/porta_proto/porta_event_json.c
 
 SIM_OBJ = sim_station.o scenario.o host_mocks.o json_parser.o \
           ../components/autoseq/autoseq.o porta_proto.o porta_event_json.o swr_sweep.o heard_grid.o station.o heard_ring.o \
-          station_file.o cJSON.o
+          station_file.o cJSON.o qmx_iq_channel.o
 $(SIM_TARGET): $(SIM_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
@@ -145,7 +147,7 @@ $(RECENT_QSO_TARGET): $(RECENT_QSO_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 QUEUE_HEAD_OBJ = ../components/autoseq/autoseq.o host_mocks.o test_queue_head.o
-CHANNEL_ENTRIES_OBJ = ../components/autoseq/autoseq.o host_mocks.o test_channel_entries.o
+CHANNEL_ENTRIES_OBJ = ../components/autoseq/autoseq.o host_mocks.o qmx_iq_channel.o station.o test_channel_entries.o
 HEARD_GRID_OBJ = ../components/autoseq/autoseq.o heard_grid.o decode_fields.o host_mocks.o test_heard_grid.o
 heard_grid.o: ../components/decode_pipeline/heard_grid.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
@@ -239,7 +241,7 @@ hl2_filter_seq.o: ../components/hl2_tx/hl2_filter_seq.cpp
 	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -c $< -o $@
 test_hl2_filter_seq.o: test_hl2_filter_seq.cpp
 	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -I../components/autoseq/include -I../components/radio_control/include \
-	    -I../components/decode_types/include -c $< -o $@
+	    -I../components/decode_types/include -I../components/protocol/include -c $< -o $@
 $(HL2_FILTER_SEQ_TARGET): $(HL2_FILTER_SEQ_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
@@ -251,7 +253,15 @@ test_radio_control.o: test_radio_control.cpp
 $(RADIO_CONTROL_TARGET): $(RADIO_CONTROL_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-QMX_IQ_CHANNEL_OBJ = qmx_iq_channel.o test_qmx_iq_channel.o
+RADIO_CONTROL_QMX_OBJ = radio_control_qmx.o test_radio_control_qmx.o
+radio_control_qmx.o: ../components/radio_control/radio_control_qmx.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+test_radio_control_qmx.o: test_radio_control_qmx.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+$(RADIO_CONTROL_QMX_TARGET): radio_control.o $(RADIO_CONTROL_QMX_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+QMX_IQ_CHANNEL_OBJ = qmx_iq_channel.o station.o test_qmx_iq_channel.o
 qmx_iq_channel.o: ../components/radio_control/qmx_iq_channel.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 test_qmx_iq_channel.o: test_qmx_iq_channel.cpp
@@ -717,6 +727,7 @@ clean:
 	      $(HL2_TX_OBJ) $(HL2_TX_TARGET) \
 	      $(HL2_FILTER_SEQ_OBJ) $(HL2_FILTER_SEQ_TARGET) \
 	      $(RADIO_CONTROL_OBJ) $(RADIO_CONTROL_TARGET) \
+	      $(RADIO_CONTROL_QMX_OBJ) $(RADIO_CONTROL_QMX_TARGET) \
 	      $(IQ_FRONTEND_OBJ) $(IQ_FRONTEND_TARGET) \
 	      $(HL2_FRONTEND_OBJ) $(HL2_FRONTEND_TARGET)
 

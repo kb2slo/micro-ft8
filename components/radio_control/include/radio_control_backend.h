@@ -20,7 +20,9 @@ typedef struct {
     // A steady carrier until taken off: Tune, and the amplifier prime (`prime`: at the radio's least level that
     // a sensing amplifier reads, where it has a level); null = no Tune. ESP_ERR_NOT_FINISHED from enable says
     // nothing was keyed because the radio is still taking a band change, and to ask again.
-    esp_err_t (*set_tune)(bool enable, int freq_hz, int tone_hz, bool prime);
+    // tx_dial_hz differs from rx_dial_hz when the carrier is not on the receive dial: the radio is back on rx_dial_hz
+    // after it, however it ends (a set_tune(false) or an end_tx()).
+    esp_err_t (*set_tune)(bool enable, int tx_dial_hz, int tone_hz, int rx_dial_hz, bool prime);
     esp_err_t (*set_time)(int hour, int minute, int second);
     void (*reset_tx_power_swr)(void);
     void (*poll_tx_power_swr)(void);

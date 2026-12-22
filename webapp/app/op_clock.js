@@ -240,12 +240,14 @@ function noteBandEvent(st, e, period, own) {
   }
   return st;
 }
-// The channels the top bars draw and the clock cue tallies: the first FT8 channel listened to and the first FT4,
-// each by its place in the list (ACTIVITY's ch), and the FT8 one's dial in Hz. Pure.
+// The channels the top bars draw and the clock cue tallies: the first FT8 channel listened to, or the one on its band's
+// standard dial where that is listened to too, as the main board steps its clock by (station_lead_channel()), and the
+// first FT4; each by its place in the list (ACTIVITY's ch), and the FT8 one's dial in Hz. Pure.
 function barChannels(cfg) {
   var list = listenedChannels(cfg), out = { ft8: -1, ft4: -1, dial: 0 };
   list.forEach(function (c, i) {
-    if (c.mode === 'FT8' && out.ft8 < 0) { out.ft8 = i; out.dial = c.dial_hz; }
+    var lead = out.ft8 < 0 || (c.band && c.band === list[out.ft8].band && c.khz === c.band.ft8);
+    if (c.mode === 'FT8' && lead) { out.ft8 = i; out.dial = c.dial_hz; }
     if (c.mode === 'FT4' && out.ft4 < 0) out.ft4 = i;
   });
   return out;
