@@ -97,6 +97,7 @@ HL2_PROTO_TARGET = host_test_hl2_proto
 HL2_TX_TARGET = host_test_hl2_tx
 HL2_FILTER_SEQ_TARGET = host_test_hl2_filter_seq
 RADIO_CONTROL_TARGET = host_test_radio_control
+RADIO_CONTROL_QMX_TARGET = host_test_radio_control_qmx
 HL2_FRONTEND_TARGET = host_test_hl2_frontend
 IQ_FRONTEND_TARGET = host_test_iq_frontend
 
@@ -109,7 +110,7 @@ all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARG
      $(SLOT_DEFICIT_TARGET) $(SAMPLE_RING_TARGET) $(BLOCK_ACTIVITY_TARGET) $(TX_SLOT_TARGET) $(CORE_BUSY_TARGET) \
      $(DECODE_RETRY_TARGET) $(DECODE_BUDGET_TARGET) $(DECODE_SYNC_TARGET) $(DECODE_SNR_TARGET) \
      $(PORTA_OUT_QUEUE_TARGET) $(HEARD_GRID_TARGET) $(DECODE_FIELDS_TARGET) $(RTC_CORE_TARGET) \
-     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
+     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(RADIO_CONTROL_QMX_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
      $(SIM_TARGET)
 
 $(TARGET): $(OBJ) porta_event_json.o heard_grid.o
@@ -249,6 +250,14 @@ radio_control.o: ../components/radio_control/radio_control.cpp
 test_radio_control.o: test_radio_control.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 $(RADIO_CONTROL_TARGET): $(RADIO_CONTROL_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+RADIO_CONTROL_QMX_OBJ = radio_control_qmx.o test_radio_control_qmx.o
+radio_control_qmx.o: ../components/radio_control/radio_control_qmx.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+test_radio_control_qmx.o: test_radio_control_qmx.cpp
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+$(RADIO_CONTROL_QMX_TARGET): radio_control.o $(RADIO_CONTROL_QMX_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 QMX_IQ_CHANNEL_OBJ = qmx_iq_channel.o test_qmx_iq_channel.o
@@ -717,6 +726,7 @@ clean:
 	      $(HL2_TX_OBJ) $(HL2_TX_TARGET) \
 	      $(HL2_FILTER_SEQ_OBJ) $(HL2_FILTER_SEQ_TARGET) \
 	      $(RADIO_CONTROL_OBJ) $(RADIO_CONTROL_TARGET) \
+	      $(RADIO_CONTROL_QMX_OBJ) $(RADIO_CONTROL_QMX_TARGET) \
 	      $(IQ_FRONTEND_OBJ) $(IQ_FRONTEND_TARGET) \
 	      $(HL2_FRONTEND_OBJ) $(HL2_FRONTEND_TARGET)
 

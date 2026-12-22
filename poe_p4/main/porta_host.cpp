@@ -202,21 +202,15 @@ static int station_freq_hz(void) {
     return (int)station_current_plan().radio_dial_hz;
 }
 
-// Band `band`'s dial in force: its plan's (FT8's, or FT4's alone), and a band not listened to its standard FT8's.
-static int band_dial_hz(int band) {
-    const int hz = (int)band_plan(s_station, band).radio_dial_hz;
-    return hz ? hz : (int)station_dial_hz(kStationFt8DefaultKhz[band]);
+// The dial band `band` is primed on with no transmission to name one: its first channel's, never the radio's own, which
+// may be no channel's. A band not listened to, its standard FT8's.
+static uint32_t band_channel_hz(int band) {
+    RxChannel first{};
+    return band_channels(s_station, band, &first, 1) ? first.dial_hz : station_dial_hz(kStationFt8DefaultKhz[band]);
 }
 
-// The channel Tune was pressed on (porta_host_tune()): its dial is the carrier's on an HL2.
+// The channel Tune was pressed on (porta_host_tune()): its dial is the carrier's.
 static RxChannel s_tune_channel{};
-
-// Where Tune's carrier goes: on an HL2, which keys on any band it listens to, the channel's own dial; on a QMX, whose
-// channels are all within one window of its dial, the radio's own dial whatever the channel.
-static int tune_dial_hz(void) {
-    return s_station.radio == kStationRadioHl2 && s_tune_channel.dial_hz ? (int)s_tune_channel.dial_hz
-                                                                          : station_freq_hz();
-}
 
 // The tone of Tune and the amplifier prime: the operator's own offset when the cursor sets it, else 1500 Hz.
 static int tune_tone_hz(void) {
@@ -225,20 +219,19 @@ static int tune_tone_hz(void) {
 
 // The carrier Tune uses, on its channel's dial, whatever radio is chosen (radio_control_set_tune()).
 static esp_err_t tune_carrier_on(void) {
-    return radio_control_set_tune(true, tune_dial_hz(), tune_tone_hz());
+    return radio_control_set_tune(true, (int)s_tune_channel.dial_hz, tune_tone_hz(), station_freq_hz());
 }
 
-// The band the prime's pulse under way is for (request_amp_band_prime()).
-static std::atomic<int> s_prime_band{-1};
+// The dial the prime's pulse under way is on (request_amp_band_prime()).
+static std::atomic<uint32_t> s_prime_dial_hz{0};
 
-// The amplifier prime's pulse, on the dial of the band it is for.
+// The amplifier prime's pulse, on the dial of the channel it is for.
 static esp_err_t prime_carrier_on(void) {
-    const int band = s_prime_band.load();
-    return radio_control_set_prime(true, band >= 0 ? band_dial_hz(band) : station_freq_hz(), tune_tone_hz());
+    return radio_control_set_prime(true, (int)s_prime_dial_hz.load(), tune_tone_hz(), station_freq_hz());
 }
 
 static esp_err_t tune_carrier_off(void) {
-    return radio_control_set_tune(false, 0, 0);
+    return radio_control_set_tune(false, 0, 0, 0);
 }
 
 static const amp_band_prime_io_t k_amp_prime_io = {prime_carrier_on, tune_carrier_off};
@@ -294,8 +287,9 @@ static int amp_prime_lead_ms(void) {
     return tune_start_to_rf_ms(porta_p4_station_tx_min_delay_ms(), caps->key_to_rf_ms, caps->handover_ms);
 }
 
-// A pulse on `band`, so an RF-sensing amplifier is on it before the transmission that wants it.
-static void request_amp_band_prime(int band) {
+// A pulse on `dial_hz`, a channel's, so an RF-sensing amplifier is on its band before the transmission that wants it.
+static void request_amp_band_prime(uint32_t dial_hz) {
+    const int band = band_of_dial(dial_hz);
     if (!station_amp_prime_on_band_change(s_station)) {
         return;
     }
@@ -312,7 +306,7 @@ static void request_amp_band_prime(int band) {
         return;
     }
     const int lead_ms = amp_prime_lead_ms();
-    s_prime_band.store(band);
+    s_prime_dial_hz.store(dial_hz);
     switch (amp_band_prime_request_start(radio_control_has_tune() ? &k_amp_prime_io : nullptr, lead_ms,
                                          amp_band_prime_event, nullptr)) {
         case AMP_BAND_PRIME_START_OK:
@@ -343,7 +337,7 @@ void porta_p4_amp_prime_ahead(uint32_t dial_hz, int slot_ms) {
         return;
     }
     ESP_LOGI(TAG, "amplifier band prime ahead of the next TX on %s, in the slot's quiet end", band_name(band));
-    request_amp_band_prime(band);
+    request_amp_band_prime(dial_hz);
 }
 
 bool porta_p4_amp_prime_before_tx(uint32_t dial_hz) {
@@ -352,7 +346,7 @@ bool porta_p4_amp_prime_before_tx(uint32_t dial_hz) {
         return false;
     }
     ESP_LOGI(TAG, "amplifier band prime before the TX on %s: it comes late in its slot", band_name(band));
-    request_amp_band_prime(band);
+    request_amp_band_prime(dial_hz);
     return amp_band_prime_busy();
 }
 
@@ -812,7 +806,7 @@ void porta_p4_tx_hud_tick(void) {
     if (s_tune && tx_scheduler_swr_tripped()) {
         // The lock stays set: the next Tune press clears it (tx_scheduler_swr_operator_start()).
         s_tune = false;
-        radio_control_set_tune(false, 0, 0);
+        radio_control_set_tune(false, 0, 0, 0);
         tx_scheduler_swr_abort_note();
         ESP_LOGW(TAG, "tune: stopped by the radio's SWR protection");
         porta_emit_tx_hud(true, true, false, tx_text, -1.f, -1.f, -1, offset_hz,
@@ -826,7 +820,7 @@ void porta_p4_tx_hud_tick(void) {
         // A radio that ends a carrier by itself (an HL2: its latches, a hot board, a lost stream; hl2.md, Safety).
         // A latch stays set: the next Tune press, CQ or reply clears it (tx_scheduler_swr_operator_start()).
         s_tune = false;
-        radio_control_set_tune(false, 0, 0);
+        radio_control_set_tune(false, 0, 0, 0);
         snprintf(s_tune_stop_reason, sizeof(s_tune_stop_reason), "%s", status.reason ? status.reason : "radio stopped TX");
         s_tune_stop_until_ms = now_ms + kTuneStopShownMs;
         ESP_LOGW(TAG, "tune: stopped by the radio (%s)", s_tune_stop_reason);
@@ -838,7 +832,7 @@ void porta_p4_tx_hud_tick(void) {
     if (s_tune && swr_tune_over(swr)) {
         // The radio's protection did not stop Tune into a bad antenna (radio.md, SWR protection trips on a QMX).
         s_tune = false;
-        radio_control_set_tune(false, 0, 0);
+        radio_control_set_tune(false, 0, 0, 0);
         snprintf(s_tune_stop_reason, sizeof(s_tune_stop_reason), "Tune: SWR %.*f over %.1f", swr < 10.f ? 2 : 1,
                  (double)swr, (double)kSwrTuneLimit);
         s_tune_stop_until_ms = now_ms + kTuneStopShownMs;
@@ -895,7 +889,7 @@ void porta_host_tx_cancel(void) {
     tx_scheduler_cancel();
     if (s_tune) {
         s_tune = false;
-        (void)radio_control_set_tune(false, 0, 0);
+        (void)radio_control_set_tune(false, 0, 0, 0);
     }
     amp_band_prime_request_cancel();
     // A sweep is a transmission too: the one stop control ends it (docs/architecture/radio.md, The SWR sweep). The ticking
@@ -1479,7 +1473,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
     const int tx_band = station_tx_band(s_station);
     if ((channels_key || rx_only_key) && station_tx_band_count(s_station) == 1 && tx_band != tx_band_was &&
         amp_prime_wanted(tx_band)) {
-        request_amp_band_prime(tx_band);
+        request_amp_band_prime(band_channel_hz(tx_band));
     }
 
     // The console is not the place for the QRZ key either (station_key_secret()).
@@ -1523,8 +1517,8 @@ static const char *tune_channel_for(uint32_t dial_hz, RxChannel *out) {
     return nullptr;
 }
 
-// Tune on a channel the station listens to (`dial_hz` its dial; 0 the first that may key, tune_channel_for()): on an
-// HL2 the carrier goes out on that channel's dial, on a QMX on the radio's own (tune_dial_hz()). Refused before
+// Tune on a channel the station listens to (`dial_hz` its dial; 0 the first that may key, tune_channel_for()): the
+// carrier goes out on that channel's dial, whichever radio, and the radio is back on its own after. Refused before
 // anything is touched while Tune is on another channel (the operator stops it first; on its own channel it answers ok
 // and does nothing) and while a transmission is on the air or handed to the radio to key: on an HL2 taking Tune's
 // dial would move the transmit NCO under it (take_tx_dial(), hl2_radio.cpp).
@@ -1582,7 +1576,7 @@ const char *porta_host_tune(bool on, uint32_t dial_hz) {
             return why;
         }
         if (on) {
-            porta_p4_amp_rf_on((uint32_t)tune_dial_hz());  // the amplifier senses Tune's band
+            porta_p4_amp_rf_on(s_tune_channel.dial_hz);  // the amplifier senses Tune's band
         }
         ESP_LOGI(TAG, "tune: %s", s_tune ? "TX" : "RX");
     } else {
