@@ -353,11 +353,11 @@ static void test_station_channels() {
     check(!station_on_dial(d) && !listens(d, kFt8) && !listens(d, kFt4),
           "a dial moved by hand belongs to no channel");
     const char* why = station_off_dial_refusal(d, buf, sizeof buf);
-    check(why && std::string(why) == "Radio not on 14.074 MHz", "and says why in the bar's words");
+    check(why && std::string(why) == "Radio's dial was moved off 14.074 MHz", "and says why");
     d = dials_on({kFt4});
     d.reported_dial_hz = 14074000u;  // a radio that did not move to FT4's dial
     why = station_off_dial_refusal(d, buf, sizeof buf);
-    check(why && std::string(why) == "Radio not on 14.08 MHz", "FT4 alone names FT4's dial");
+    check(why && std::string(why) == "Radio's dial was moved off 14.08 MHz", "FT4 alone names FT4's dial");
     d.reported_dial_hz = 0;
     check(!station_on_dial(d), "a dial not yet reported is not the station's");
 
@@ -369,9 +369,9 @@ static void test_station_channels() {
     const struct {
         uint32_t hz;
         const char* text;
-    } dials[] = {{7047500u, "Radio not on 7.0475 MHz"}, {50313000u, "Radio not on 50.313 MHz"},
-                 {3573000u, "Radio not on 3.573 MHz"}, {14000000u, "Radio not on 14 MHz"},
-                 {10136000u, "Radio not on 10.136 MHz"}};
+    } dials[] = {{7047500u, "Radio's dial was moved off 7.0475 MHz"}, {50313000u, "Radio's dial was moved off 50.313 MHz"},
+                 {3573000u, "Radio's dial was moved off 3.573 MHz"}, {14000000u, "Radio's dial was moved off 14 MHz"},
+                 {10136000u, "Radio's dial was moved off 10.136 MHz"}};
     for (const auto& t : dials) {
         StationDials e = dials_on({RxChannel{t.hz, RxMode::FT8}});
         e.reported_dial_hz = t.hz + 1;

@@ -1013,8 +1013,9 @@ static std::string handle(const std::string& method, const std::string& url,
     if (method == "POST" && (path == "/api/radio/read" || path == "/api/radio/connect")) {
         // The simulated radio is always where micro-FT8 put it.
         g_cfg["radio_fw"] = "1_04_004";
-        g_cfg["want_hz"] = "7074000";
-        g_cfg["radio_hz"] = "7074000";
+        const StationSettings s = held_settings();
+        g_cfg["want_hz"] = std::to_string(sim_band_plan(s, station_radio_band(s)).radio_dial_hz);
+        g_cfg["radio_hz"] = g_cfg["want_hz"];
         g_cfg["radio_tx"] = "0";
         g_cfg["radio_mode"] = "6";
         g_cfg["radio_split"] = "0";

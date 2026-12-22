@@ -108,12 +108,6 @@ function channelsRetune(list, ch, khz) {
 function channelsReplace(list, old, ch) {
   return normalizeChannels(list.map(function (c) { return sameChannel(c, old) ? ch : c; }));
 }
-// Every channel on `band` replaced by `ch`: first when that band was the radio's, so the radio moves to it.
-function channelsReplaceBand(list, band, ch) {
-  var rest = list.filter(function (c) { return c.band !== band; });
-  var wasRadio = !!list[0] && list[0].band === band;
-  return normalizeChannels(wasRadio || !rest.length ? [ch].concat(rest) : rest.concat([ch]));
-}
 
 // ---- What a change ends: what is on a channel it removes, and nothing else ----
 function channelsDropped(before, after) {
@@ -237,19 +231,22 @@ function txChannelOf(hud, cfg) {
 
 // The drawer's VFO line (webapp.md, Band and frequency): the radio's own dial, as it reports it (else as the main
 // board set it), and how far each channel on the radio's band sits from it, since a channel need not be at the VFO
-// (FT4 beside FT8 is heard 6 kHz above it on 20 m). { vfo, notes } for the page to draw; null before the radio reports.
+// (FT4 beside FT8 is heard 6 kHz above it on 20 m). `placed`: the dial is where the main board set it to hear every
+// channel, and that is no channel's own (radio.md, The QMX's receive output), so the frequency on the radio is not one
+// worked. { vfo, notes, placed } for the page to draw; null before the radio reports.
 function vfoLine(cfg, rs) {
   var hz = rs ? (rs.hz || rs.want) : 0;
   if (!(hz > 0)) return null;
   var idx = radioBandIdx(cfg);
-  var notes = listenedChannels(cfg)
-    .filter(function (c) { return c.band && c.band.i === idx && Math.abs(c.dial_hz - hz) >= 50; })
+  var here = listenedChannels(cfg).filter(function (c) { return c.band && c.band.i === idx; });
+  var off = here.filter(function (c) { return Math.abs(c.dial_hz - hz) >= 50; });
+  var notes = off
     .map(function (c) {
       var d = (c.dial_hz - hz) / 1000;
       return c.mode + (channelAmbiguous(cfg, c) ? ' ' + khzToMhzLabel(c.khz) : '') + ' is heard ' +
         (Math.round(Math.abs(d) * 10) / 10) + ' kHz ' + (d > 0 ? 'above' : 'below') + ' it';
     });
-  return { vfo: fmtHzMHz(hz), notes: notes };
+  return { vfo: fmtHzMHz(hz), notes: notes, placed: here.length > 0 && off.length === here.length && hz === rs.want };
 }
 
 // Stations store tenths of a kHz, so MHz needs at most 4 decimals -- trims

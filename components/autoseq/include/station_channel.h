@@ -103,8 +103,8 @@ inline int32_t station_tx_dial_offset_hz(RxChannel channel, uint32_t radio_dial_
     return (int32_t)((int64_t)channel.dial_hz - (int64_t)radio_dial_hz);
 }
 
-// The reason nothing may transmit while the radio is off the station's dial, in the radio bar's words, or
-// nullptr while it is on it. "Radio not on 14.074 MHz": the dial in MHz with its trailing zeros dropped.
+// The reason nothing may transmit while the radio is off the station's dial, or nullptr while it is on it. "Radio's
+// dial was moved off 14.074 MHz": the dial in MHz with its trailing zeros dropped, which may be no channel's.
 inline const char* station_off_dial_refusal(const StationDials& d, char* buf, size_t cap) {
     const uint32_t hz = d.plan.radio_dial_hz;
     if (hz == 0 || station_on_dial(d)) return nullptr;
@@ -114,6 +114,6 @@ inline const char* station_off_dial_refusal(const StationDials& d, char* buf, si
     while (mhz[n]) ++n;
     while (n > 0 && mhz[n - 1] == '0') mhz[--n] = '\0';
     if (n > 0 && mhz[n - 1] == '.') mhz[--n] = '\0';
-    snprintf(buf, cap, "Radio not on %s MHz", mhz);
+    snprintf(buf, cap, "Radio's dial was moved off %s MHz", mhz);
     return buf;
 }

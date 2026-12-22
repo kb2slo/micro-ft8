@@ -36,6 +36,8 @@ assert.strictEqual(s.state, 'ready');
 assert.strictEqual(s.tone, 'quiet');
 assert.strictEqual(s.main, '20m · 14.074 MHz');
 assert.strictEqual(s.sub, 'QMX ready');
+assert.strictEqual(bar('ready', null, { vfo: '7.084', act: ' · 3 refs · 0000Z 3h12m' }).sub, 'QMX ready · VFO on 7.084 · 3 refs · 0000Z 3h12m',
+  "a QMX's dial on no channel is said beside Ready");
 assert.strictEqual(s.label, 'Band & radio');
 assert.strictEqual(s.stop, '', 'nothing on the air, no Stop');
 assert.strictEqual(bar('ready', null, { act: ' · 3 refs · 0000Z 3h12m' }).sub, 'QMX ready · 3 refs · 0000Z 3h12m');

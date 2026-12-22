@@ -328,7 +328,8 @@ function radioBarState(chip, hud, ctx) {
     return { state: 'powerlow', tone: 'amber', main: where, sub: 'TX power low \u00b7 ' + ctx.powerLow + (ctx.temp ? ' \u00b7 ' + ctx.temp : ''), glyph: '!',
              label: 'Radio \u203a', stop: '' };
   }
-  return { state: 'ready', tone: 'quiet', main: where, sub: radio + ' ready' + (ctx.temp ? ' \u00b7 ' + ctx.temp : '') + (ctx.act || ''), glyph: '✓',
+  // A QMX's dial on no channel (vfoLine()'s `placed`): said here, since the radio's display shows it.
+  return { state: 'ready', tone: 'quiet', main: where, sub: radio + ' ready' + (ctx.vfo ? ' \u00b7 VFO on ' + ctx.vfo : '') + (ctx.temp ? ' \u00b7 ' + ctx.temp : '') + (ctx.act || ''), glyph: '✓',
            label: 'Band & radio', stop: '' };
 }
 
@@ -434,6 +435,7 @@ function renderRadioBar() {
   var chip = radioChipState(cfg);
   var khz = currentDockFreqKhz(cfg);
   var rs = radioReadBack(cfg);
+  var vfo = vfoLine(cfg, rs);
   var refs = SettingsUi.parseActRefs(cfg);
   var hud = txHud && txHud.active ? txHud : null;
   var ctx = {
@@ -442,7 +444,7 @@ function renderRadioBar() {
     freq: khz != null ? khzToMhzLabel(khz) : '', chans: listenedLabel(cfg), radio: radioNameOf(),
     txWhere: (function () { var c = onAirChannel(); return c ? channelBarLabel(c) : ''; })(), swrTrips: swrTrack.count, swrLatched: swrTrack.latched,
     act: refs.length ? ' · ' + refs.length + (refs.length === 1 ? ' ref' : ' refs') + ' · 0000Z ' + utcDayLeft(Date.now()) : '',
-    wantMHz: rs ? fmtHzMHz(rs.hz) : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
+    wantMHz: rs ? fmtHzMHz(rs.hz) : '', vfo: vfo && vfo.placed ? vfo.vfo : '', linkLost: linkLost(), unpaired: !paired(), noMain: mainBoardAway(),
     sweep: yn(cfg.swr_sweep) === 'yes', held: null, powerLow: SettingsUi.hl2PowerLowText(cfg),
     temp: hl2TempText(cfg)
   };
@@ -560,7 +562,8 @@ function renderRadioDrawer(cfg, st) {
     var vb = document.createElement('b');
     vb.textContent = vfo.vfo + ' MHz';
     vfoEl.appendChild(vb);
-    vfoEl.appendChild(document.createTextNode(vfo.notes.length ? ' \u00b7 the radio\u2019s dial; ' + vfo.notes.join(', ') : ' \u00b7 the radio\u2019s dial'));
+    vfoEl.appendChild(document.createTextNode(vfo.placed
+      ? ' \u00b7 set there to hear all your channels. You still transmit on the channel you pick.' : vfo.notes.length ? ' \u00b7 the radio\u2019s dial; ' + vfo.notes.join(', ') : ' \u00b7 the radio\u2019s dial'));
   }
   var dl = document.getElementById('opRadioRows');
   dl.innerHTML = rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('');
@@ -568,10 +571,9 @@ function renderRadioDrawer(cfg, st) {
   var retune = document.getElementById('opRadioRetune');
   retune.hidden = !(st === 'drift' || st === 'lost' || st === 'nodecode');
   retune.textContent = st === 'drift' ? 'Put it back' : (st === 'lost' ? 'Retry now' : 'Retune VFO');
-  document.getElementById('opRadioUse').hidden = st !== 'drift';
-  // A problem's note and actions come first; Ready keeps Retune VFO with the rest, below.
+  // A problem's note and actions come first.
   document.getElementById('opRadioProblem').hidden = !note && retune.hidden;
-  // An HL2 has a Tune carrier on firmware that transmits on one (hl2_tx_max_mw), and no VFO of its own to set again.
+  // An HL2 has a Tune carrier on firmware that transmits on one (hl2_tx_max_mw).
   // Tune is the one button on Ready's line, for every radio: on the channel that transmits, or, once the channels that
   // transmit span more than one band, on the one picked from its list (opRadioInitBar()).
   var hl2 = String(cfg.radio) === '6';
@@ -581,7 +583,6 @@ function renderRadioDrawer(cfg, st) {
   tune.hidden = !tuneOffered;
   tune.textContent = 'Tune: ' + (yn(cfg.tune) === 'yes' ? 'On' : 'Off');
   renderChannels(cfg);
-  document.getElementById('opRadioRetuneReady').hidden = hl2 || st !== 'ready';
 
   // Tune: power and SWR large enough to read while adjusting a tuner.
   var meter = document.getElementById('opRadioTuneMeter');
@@ -811,29 +812,6 @@ function opRadioInitBar() {
     radioPost('/api/radio/connect', undefined, 'Retuning the radio…')
       .then(function () { return readRadioBack(); })
       .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
-  };
-  document.getElementById('opRadioUse').onclick = function () {
-    var rs = radioReadBack(lastCfg);
-    if (!rs) return;
-    var khz = Math.round(rs.hz / 100) / 10;
-    var band = bandForKhz(khz);
-    if (!band) { failMsg(khzToMhzLabel(khz) + ' MHz is outside every amateur band.'); return; }
-    // The radio's dial is the first channel's: it takes the radio's frequency. On another band the radio's band is
-    // replaced by that channel's mode there, which always asks first.
-    var list = listenedChannels(lastCfg);
-    var first = list[0];
-    if (!first) return;
-    if (first.band === band) {
-      applyChannels(channelsRetune(list, first, khz), { title: 'Change frequency?', ok: 'Change frequency',
-                                                         busy: 'Setting frequency\u2026' });
-    } else {
-      applyChannels(channelsReplaceBand(list, first.band, makeChannel(first.mode, khz)), {
-        always: true, title: 'Change band to ' + band.name + '?', text: khzToMhzLabel(khz) + ' MHz is on ' + band.name + '.',
-        ok: 'Change band', busy: 'Changing band\u2026' });
-    }
-  };
-  document.getElementById('opRadioRetuneReady').onclick = function () {
-    document.getElementById('opRadioRetune').onclick();
   };
   // The bar's chevron, body and label open and close the drawer; opening asks
   // the radio for its state. Stop is a separate button (rbStop, below).
