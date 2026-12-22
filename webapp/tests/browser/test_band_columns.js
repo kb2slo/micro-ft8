@@ -2,7 +2,7 @@
 // A column of decodes per band (docs/architecture/webapp.md, A column per band), in two browsers on one simulated
 // station listening to FT8 and FT4 on 40 m and 20 m: one 1100 px wide, one a phone's width. The wide one shows a
 // column per band, in band order, each slot under its own band, and each column's own slot bars, a row per channel,
-// its bar the full width with its band's name, its parity and its count, in place of the top slot row on Operate; the other tabs keep the top row. A CQ called
+// its bar the full width with its band's name, its parity and its count, in place of the top slot row; every other tab has the ring's row there. A CQ called
 // on 40 m turns 40 m's FT8 bar red, mutes every other, and its Sending line is in 40 m's column. The phone shows one
 // column under the same bars, a row a channel, stacked; with one band both show the top row and no rows of bars, its
 // FT4 bar under its FT8 one. Rows' Slot bars switch, turned off on the phone, hides its bars and no other browser's,
@@ -15,6 +15,13 @@ const cols = (p) => p.evaluate(() => [...document.querySelectorAll('#opDecodeRow
 const heads = (p) => p.evaluate(() => [...document.querySelectorAll('#opColHeads .colhead')].map((h) => h.dataset.band + ': ' +
   [...h.querySelectorAll('.colbar')].map((b) => b.querySelector('.slottext').textContent.split(' ')[0] +
     (b.querySelector('.slotfill.tx') ? '!' : '') + (b.classList.contains('muted') ? '~' : '')).join(' ')));
+// The other tabs' top row: its colour, its height, the two rings' states and its text.
+const ringRow = (p) => p.evaluate(() => {
+  const row = document.getElementById('opRingRow'), c = (id) => document.getElementById(id).getAttribute('class').replace('rp ', '');
+  return { shown: row.offsetParent !== null, bars: document.getElementById('opSlotRow').offsetParent !== null, air: row.className,
+    h: document.getElementById('opTop').offsetHeight, rings: c('opRingA') + ' ' + c('opRingB'), text: document.getElementById('opRingText').textContent,
+    top: document.getElementById('view-log').getBoundingClientRect().top - document.getElementById('opTop').getBoundingClientRect().bottom };
+});
 const shown = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); return !!e && e.offsetParent !== null; }, sel);
 
 run(async (st) => {
@@ -50,7 +57,7 @@ run(async (st) => {
     return Math.abs(top - bar) < 3;
   }));
   await W.evaluate(() => showView('log'));
-  check('another tab keeps the top slot row', await until(() => shown(W, '#opSlotRow'), 3000));
+  check('another tab has the ring\'s row, no bars', await until(async () => { const r = await ringRow(W); return r.shown && !r.bars; }, 3000), await ringRow(W));
   await W.evaluate(() => showView('operate'));
 
   check('the phone: one column', (await cols(N)).length === 0
@@ -78,13 +85,14 @@ run(async (st) => {
   check('inside the screen at 320 px', await N.evaluate(() =>
     [...document.querySelectorAll('#opColHeads .colhead, #opColHeads .colbar')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= 320 && r.width > 40; })));
 
-  // Another tab's top row is the station's, not a band's: each mode's slot by name, no count of the first band's.
-  // Waited for: while the script's QSO transmits, a bar reads the readout or "RX muted".
+  // Another tab's top row is the ring: both modes' slots, no text while we receive, the page straight under it.
+  // Waited for: the script's QSO transmits meanwhile.
   await N.evaluate(() => showView('log'));
-  check('on another tab the two bars read FT8 and FT4', await until(() => N.evaluate(() =>
-    document.getElementById('opSlotRow').offsetParent !== null &&
-    document.getElementById('opSlotText').textContent === 'FT8' && document.getElementById('opSlotText4').textContent === 'FT4'), CYCLE_MS),
-    await N.evaluate(() => [document.getElementById('opSlotText').textContent, document.getElementById('opSlotText4').textContent]));
+  let rxRow;
+  check('on another tab a slim row holds the ring, FT8\'s and FT4\'s, and nothing else', await until(async () => {
+    rxRow = await ringRow(N);
+    return rxRow.shown && !rxRow.bars && rxRow.air === '' && rxRow.rings === 'rx rx' && rxRow.text === '' && rxRow.h < 40 && Math.abs(rxRow.top) < 1;
+  }, CYCLE_MS), rxRow);
   await N.evaluate(() => showView('operate'));
 
   // Slot bars off on the phone: its bars go and the list takes their room; the wide browser keeps its own.
@@ -112,7 +120,7 @@ run(async (st) => {
   await N.evaluate(() => showView('operate'));
   check('still off after a reload: this browser keeps it', await until(async () => !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')), 5000));
   await N.evaluate(() => showView('log'));
-  check('and off on another tab too', !(await shown(N, '#opSlotRow')));
+  check('another tab has its ring all the same', await until(async () => { const r = await ringRow(N); return r.shown && !r.bars; }, 3000), await ringRow(N));
   await N.evaluate(() => showView('operate'));
   const offTop = await listTop();
 
@@ -127,13 +135,17 @@ run(async (st) => {
     await until(async () => /^rp tx \| rp muted \| .* W \u00b7 /.test(await ring()), CYCLE_MS), await ring());
   check('and nothing moved: no bars, the list where it was',
     !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')) && Math.abs((await listTop()) - offTop) < 1, [offTop, await listTop()]);
-  // Another tab has no ring: there the transmission brings the top row back, as it is the way to Stop.
+  // Another tab: the whole row red, no taller, and a tap on it goes to Operate, where Stop is.
   // Waited for there: the transmission the ring showed may have ended by now, and the CQ's next is a slot away.
   await N.evaluate(() => showView('log'));
-  check('on another tab the transmission brings the top row back, FT8\'s red', await until(() => N.evaluate(() =>
-    document.getElementById('opSlotRow').offsetParent !== null && !!document.querySelector('#opSlotBarFill.tx')), CYCLE_MS));
-  await N.evaluate(() => showView('operate'));
-  check('and back on Operate the bars are gone again at once', !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')));
+  let txRow;
+  check('on another tab the row turns red with power and SWR, FT4\'s ring muted, and is no taller', await until(async () => {
+    txRow = await ringRow(N);
+    return txRow.air === 'tx' && txRow.rings === 'tx muted' && / W \u00b7 /.test(txRow.text) && txRow.h === rxRow.h && Math.abs(txRow.top) < 1;
+  }, CYCLE_MS), txRow);
+  await N.click('#opRingRow');
+  check('a tap on it goes to Operate, the bars still off', await until(async () => (await N.evaluate(() => currentView)) === 'operate' &&
+    !(await shown(N, '#opRingRow')) && !(await shown(N, '#opColHeads')) && !(await shown(N, '#opSlotRow')), 3000));
   await N.evaluate(() => setRowPref('slot_bars', true));
   check('bars on again: no ring', await until(async () => !(await shown(N, '#dvRing')) && (await shown(N, '#opColHeads')), 5000));
   // Its own line by the CQ's next slot: one keyed in the slot the script's QSO was stopped in shares that slot's line.
@@ -156,4 +168,14 @@ run(async (st) => {
   }), 5000));
   check('and the list starts under both', await N.evaluate(() =>
     document.getElementById('view-operate').getBoundingClientRect().top >= document.getElementById('opTop').getBoundingClientRect().bottom - 1));
+
+  // One band or several, the other tabs' row is the same; and a receive cue is its text, on no colour.
+  await N.evaluate(() => showView('log'));
+  check('one band: another tab has the same row', await until(async () => { const r = await ringRow(N); return r.shown && !r.bars && r.h === rxRow.h; }, 3000), await ringRow(N));
+  await st.put('hl2=nolink\n');
+  await N.evaluate(() => ConfigUi.loadConfig());
+  check('no audio: the row says so, no taller', await until(async () => {
+    const r = await ringRow(N);
+    return r.air === '' && r.text === 'No audio \u00b7 no Ethernet link' && r.h === rxRow.h;
+  }, CYCLE_MS), await ringRow(N));
 });

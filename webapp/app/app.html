@@ -247,6 +247,21 @@ button:disabled{opacity:.45}
 .slotpar{flex:none;width:1.5rem;height:1.5rem;border-radius:.35rem;display:flex;align-items:center;justify-content:center;font-size:.75rem;font-weight:700;background:var(--accent);color:Canvas}
 .slotpar.tx{background:var(--danger)}
 .slotpar:empty{background:color-mix(in srgb, GrayText 30%, transparent)}
+/* Every tab but Operate: the ring in place of the bars (slotRingModel(), op_clock.js), the whole row red while we
+   transmit, amber when that is halted or sends no RF. One height whatever it says, so the page under it never moves. */
+#opRingRow{display:none;align-items:center;justify-content:center;height:2.1rem;padding:0 1rem;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#opRingRow:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+body:not(.on-operate) #opTop{padding:0}
+body:not(.on-operate) #opSlotRow{display:none}
+body:not(.on-operate) #opRingRow{display:flex}
+body:not(.on-operate) #opActLine{margin:0;padding:.25rem 1rem .35rem}
+#opRingRow .slotringtext{font-size:.8rem;color:var(--warn)}
+#opRingRow.tx{background:#dc2626}
+#opRingRow.halt,#opRingRow.dead{background:#c98a10}
+#opRingRow.tx .slotringtext{color:#fff}
+#opRingRow.halt .slotringtext,#opRingRow.dead .slotringtext{color:#141428}
+#opRingRow.tx .rt,#opRingRow.halt .rt,#opRingRow.dead .rt{stroke:rgba(255,255,255,.35)}
+#opRingRow .rp.tx,#opRingRow .rp.halt,#opRingRow .rp.dead{stroke:#fff}
 #opActLine{margin-top:.35rem;font-family:ui-monospace,monospace;font-size:.72rem;display:flex;flex-wrap:wrap;gap:.15rem .9rem}
 #opActLine .ref{font-weight:700}
 #opActLine .cnt{color:GrayText}
@@ -269,7 +284,7 @@ button:disabled{opacity:.45}
 
 /* ---- more than one band listened to (webapp.md, A row of bars per band; body.heads and body.cols2 are set in
    op_clock.js): each channel has its own row, a slot bar the full width, its band's name before it, pinned over
-   the list, stacked. On Operate they are the slot bars; the top row is the other tabs'. ---- */
+   the list, stacked, in place of the top row's bars. ---- */
 body.heads #opColHeads{display:grid;grid-template-columns:1fr;row-gap:.3rem;position:sticky;top:var(--dvbar-h,2.45rem);z-index:2;background:Canvas;padding:.3rem 0 .35rem;cursor:pointer}
 body.heads #opColHeads[hidden]{display:none}
 body.heads.on-operate #opTop{display:none}
@@ -284,10 +299,10 @@ body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2
   body.cols2 .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
   body.cols2 .dcol:first-child{border-left:0}
 }
-/* Slot bars off in Rows, and nothing for them to say that the ring does not (slotBarsShown(), op_clock.js): the room is the decodes'. The top
+/* Slot bars off in Rows, and nothing for them to say that the ring does not (slotBarsShown(), op_clock.js): the room is the decodes'. Operate's top
    keeps the activation line when there is one. */
 body.nobars #opSlotRow,body.nobars #opColHeads{display:none}
-body.nobars #opTop:has(#opActLine[hidden]){display:none}
+body.nobars.on-operate #opTop:has(#opActLine[hidden]){display:none}
 body.nobars #opActLine{margin-top:0}
 .colhead{display:grid;row-gap:.3rem;min-width:0}
 .colrow{display:flex;align-items:center;gap:.4rem;padding:0 1rem;min-width:0}
@@ -577,18 +592,19 @@ button{touch-action:manipulation}
 .dvfbtns{display:flex;gap:.5rem;margin-top:.6rem}
 .dvfbtns button{flex:1}
 #dvHidden{font-size:.7rem;color:GrayText;margin-left:auto;white-space:nowrap}
-/* The ring beside Rows while the slot bars are off (slotRingModel(), op_clock.js). Each ring starts at 12 o'clock;
-   the text gives way before the pills or the count do. */
-#dvRing{display:flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:1.4rem;margin-left:.25rem}
-#dvRing[hidden]{display:none}
-#dvRing svg{flex:none;width:1.4rem;height:1.4rem;transform:rotate(-90deg)}
-#dvRing circle{fill:none;stroke-width:3.2}
-#dvRing .rt{stroke:color-mix(in srgb, GrayText 25%, transparent)}
-#dvRing .rp{stroke:var(--accent);transition:stroke-dasharray .25s linear}
-#dvRing .rp.tx{stroke:var(--danger)}
-#dvRing .rp.halt,#dvRing .rp.dead{stroke:#c98a10}
-#dvRing .rp.muted{stroke:transparent}
-#dvRingText{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:.7rem;font-weight:700;color:var(--danger)}
+/* The ring (slotRingModel(), op_clock.js): beside Rows while the slot bars are off, and every other tab's top row.
+   Each ring starts at 12 o'clock; the text gives way before the pills or the count do. */
+.slotring{display:flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:1.4rem}
+.slotring[hidden]{display:none}
+#dvRing{margin-left:.25rem}
+.slotring svg{flex:none;width:1.4rem;height:1.4rem;transform:rotate(-90deg)}
+.slotring circle{fill:none;stroke-width:3.2}
+.slotring .rt{stroke:color-mix(in srgb, GrayText 25%, transparent)}
+.slotring .rp{stroke:var(--accent);transition:stroke-dasharray .25s linear}
+.slotring .rp.tx{stroke:var(--danger)}
+.slotring .rp.halt,.slotring .rp.dead{stroke:#c98a10}
+.slotring .rp.muted{stroke:transparent}
+.slotringtext{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:.7rem;font-weight:700;color:var(--danger)}
 /* Sticky under the Decodes bar (--dvbar-h, layoutDock()), so the slot being read keeps its
    time and age in view; each sits in its .dslot box and lets go when that slot ends. */
 #opDecodes .day{position:sticky;top:var(--dvbar-h,2.45rem);z-index:1;padding:.35rem 1rem .25rem;align-items:center;background:color-mix(in srgb, GrayText 7%, Canvas)}
@@ -923,15 +939,14 @@ function bootDone() {
 <header id=appHead><h1 class=wordmark aria-label=micro-FT8><span class=wm-m>micro-</span><span class=wm-f>FT8</span></h1></header>
 <div class=wrap>
 <div id=viewport>
-<!-- The pinned top, on every tab (webapp.md, Operate's pinned regions): the slot bar with the
-     parity of the slot now, and at an activation each reference against its target. Outside
+<!-- The pinned top, on every tab (webapp.md, Operate's pinned regions): on Operate the slot bar with
+     the parity of the slot now, on every other tab a ring, and at an activation each reference against its target. Outside
      #viewTrack for the reason #opDock is: the track slides with a transform. -->
 <div id=opTop>
-  <!-- A tap on the row goes to Operate from any tab, and on Operate returns the decodes to the
-       newest slot (slotRowTap()). A button to a keyboard and a screen reader, which read the
-       parity and the bar's text and then what the tap does. -->
+  <!-- Operate's. A tap returns the decodes to the newest slot (slotRowTap()). A button to a
+       keyboard and a screen reader, which read what the tap does, the parity and the bar's text. -->
   <div class=slotrow id=opSlotRow role=button tabindex=0>
-    <span class=vh>Go to Operate.</span>
+    <span class=vh>Go to the newest decodes.</span>
     <!-- A bar per channel listened to (slotBarsModel()): FT8's, and FT4's under it, each the full width. -->
     <div class=slotchan id=opSlotChan>
       <span id=opParity class=slotpar aria-label="Slot parity"></span>
@@ -952,6 +967,14 @@ function bootDone() {
       </div>
     </div>
   </div>
+  <!-- The bars' stand-in on every other tab (slotRingModel()): FT8's slot outside, FT4's inside. A tap goes to Operate. -->
+  <div id=opRingRow role=button tabindex=0>
+    <span class=vh>Go to Operate.</span>
+    <span id=opRing class=slotring role=img><svg viewBox="0 0 24 24" aria-hidden=true>
+      <g><circle class=rt r=10 cx=12 cy=12 /><circle id=opRingA class=rp r=10 cx=12 cy=12 pathLength=100 /></g>
+      <g><circle class=rt r=5 cx=12 cy=12 /><circle id=opRingB class=rp r=5 cx=12 cy=12 pathLength=100 /></g>
+    </svg><span id=opRingText class=slotringtext></span></span>
+  </div>
   <div id=opActLine hidden></div>
 </div>
 <div id=viewTrack>
@@ -964,10 +987,10 @@ function bootDone() {
         <button id=dvFilter type=button aria-pressed=false aria-haspopup=dialog>Filter</button>
         <button id=dvRows type=button aria-pressed=false aria-haspopup=dialog>Rows</button>
         <!-- The slot bars' stand-in while Rows has them off (slotRingModel()): FT8's slot outside, FT4's inside. -->
-        <span id=dvRing role=img hidden><svg viewBox="0 0 24 24" aria-hidden=true>
+        <span id=dvRing class=slotring role=img hidden><svg viewBox="0 0 24 24" aria-hidden=true>
           <g><circle class=rt r=10 cx=12 cy=12 /><circle id=dvRingA class=rp r=10 cx=12 cy=12 pathLength=100 /></g>
           <g><circle class=rt r=5 cx=12 cy=12 /><circle id=dvRingB class=rp r=5 cx=12 cy=12 pathLength=100 /></g>
-        </svg><span id=dvRingText></span></span>
+        </svg><span id=dvRingText class=slotringtext></span></span>
         <span id=dvHidden></span>
       </div>
       <div id=opColHeads hidden></div>
