@@ -989,7 +989,8 @@ static void sweep_event_to_porta(const swr_sweep_event_t *event, void * /*user*/
 // is given back. So it starts only with nothing to send, and it is given back when the page says so or has said
 // nothing for PORTA_LISTEN_HOLD_MS (porta_p4_listen_tick()): a page that went away cannot keep the station off
 // FT8. The HL2 alone, for now: it is the radio whose receiver is ours to place and as wide as a band.
-static uint32_t s_listen_heard_ms = 0;  // when the page last asked; main loop only
+static bool s_listen_held = false;       // Listen was started and not yet given back; main loop only
+static uint32_t s_listen_heard_ms = 0;   // when the page last asked
 
 bool porta_host_listen_active(void) {
     return hl2_transport_listen_on();
@@ -1036,23 +1037,24 @@ const char *porta_host_listen(bool on, const porta_listen_t *want) {
     if (!hl2_transport_listen(want)) {
         return "Listen could not start";
     }
-    if (s_listen_heard_ms == 0) {
+    if (!s_listen_held) {
         debug_log_line("Listen on: the station's channels are not heard meanwhile");
     }
-    s_listen_heard_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1u;  // never the 0 that means off
+    s_listen_held = true;
+    s_listen_heard_ms = (uint32_t)(esp_timer_get_time() / 1000);
     return nullptr;
 }
 
 void porta_p4_listen_tick(void) {
-    if (s_listen_heard_ms == 0) {
+    if (!s_listen_held) {
         return;
     }
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
     if (!hl2_transport_listen_on()) {
-        s_listen_heard_ms = 0;  // stopped by the page, or by the transport itself
+        s_listen_held = false;  // stopped by the page, or by the transport itself
     } else if (now_ms - s_listen_heard_ms > PORTA_LISTEN_HOLD_MS || s_station.radio != kStationRadioHl2) {
         hl2_transport_listen(nullptr);
-        s_listen_heard_ms = 0;
+        s_listen_held = false;
         debug_log_line("Listen off: the page stopped asking; back to the station's channels");
     }
 }
