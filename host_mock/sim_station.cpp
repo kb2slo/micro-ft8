@@ -78,6 +78,7 @@ static void seed_config(const TestData& td)
     g_cfg["cq_mod"] = td.config.cq_mod;
     g_cfg["tries"] = std::to_string(td.config.tries);
     g_cfg["cq_tries"] = std::to_string(td.config.cq_tries > 0 ? td.config.cq_tries : td.config.tries);
+    g_cfg["comment1"] = "micro-FT8 / /Radio";  // a new station's (poe_p4/main/porta_host.cpp)
     g_cfg["offset"] = "1500";
     g_cfg["offset_src"] = "0";
     g_cfg["amp"] = "0";
