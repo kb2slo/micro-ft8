@@ -6,7 +6,7 @@
 'use strict';
 const { run, check, until } = require('./harness');
 
-const STANDARD = 'micro-FT8 /Radio';
+const STANDARD = 'micro-FT8 / /Radio';
 
 run(async (st) => {
   const A = await st.browser('A');
@@ -19,7 +19,7 @@ run(async (st) => {
   await A.settings('station');
   let s = await shows(A);
   check('a new station shows Standard, with no text to edit', s.choice === '' && !s.text, s);
-  check('and what a QSO will carry', s.line === 'Logged as: micro-FT8 QMX', s.line);
+  check('and what a QSO will carry', s.line === 'Logged as: micro-FT8 / QMX', s.line);
 
   await A.selectOption('#comment_sel', '*');
   s = await shows(A);
@@ -43,7 +43,7 @@ run(async (st) => {
   check('Standard puts the station\'s own back', await until(async () => (await comment()) === STANDARD, 5000), await comment());
   check('B shows Standard again', await until(async () => {
     const b = await shows(B);
-    return b.choice === '' && !b.text && b.line === 'Logged as: micro-FT8 QMX';
+    return b.choice === '' && !b.text && b.line === 'Logged as: micro-FT8 / QMX';
   }, 5000), await shows(B));
   await reload(A);
   s = await shows(A);
@@ -53,7 +53,7 @@ run(async (st) => {
   await st.put('radio=6\n');
   await reload(A);
   s = await shows(A);
-  check('on an HL2 Standard is logged as HL2', s.choice === '' && s.line === 'Logged as: micro-FT8 HL2', s);
+  check('on an HL2 Standard is logged as HL2', s.choice === '' && s.line === 'Logged as: micro-FT8 / HL2', s);
   check('with the same comment stored', (await comment()) === STANDARD, await comment());
 
   // A browser that is not paired cannot change it.

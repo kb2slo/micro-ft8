@@ -156,7 +156,7 @@ the station before asking about it**).
 
 | From | Steps owed |
 | --- | --- |
-| A QMX+ logs as QMX+ (`adif_radio_name()`, `components/qso_log/adif_logger.cpp`; `commentPreview()`, `webapp/app/settings_ui.js`; [logging.md](architecture/logging.md)) | The QMX+ on the Host port, `tools/p4_console.py` on PROG. Step 1: the console's `QMX menus: band version "…"` names the QMX+, and its first word is `QMX+`. Step 2: in Settings › Station choose **Standard** for Comment: the line under it reads **Logged as: micro-FT8 QMX+**. Step 3: save it and log a QSO: its comment on the QSOs tab, and at QRZ, reads `micro-FT8 QMX+`. |
+| A QMX+ logs as QMX+ (`adif_radio_name()`, `components/qso_log/adif_logger.cpp`; `commentPreview()`, `webapp/app/settings_ui.js`; [logging.md](architecture/logging.md)) | The QMX+ on the Host port, `tools/p4_console.py` on PROG. Step 1: the console's `QMX menus: band version "…"` names the QMX+, and its first word is `QMX+`. Step 2: in Settings › Station choose **Standard** for Comment: the line under it reads **Logged as: micro-FT8 / QMX+**. Step 3: save it and log a QSO: its comment on the QSOs tab, and at QRZ, reads `micro-FT8 / QMX+`. |
 
 ### Before the next release
 

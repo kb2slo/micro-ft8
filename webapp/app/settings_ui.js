@@ -812,7 +812,7 @@ function commentPreview(comment, hl2, model, grid) {
 }
 // The comment the main board starts a station with (defaults, poe_p4/main/porta_host.cpp), so it follows the radio:
 // what Standard stores. Any other is Custom. No setting says which: the comment itself does.
-var COMMENT_STANDARD = APP_NAME + ' /Radio';
+var COMMENT_STANDARD = APP_NAME + ' / /Radio';
 // Which Comment option shows: '' Standard, '*' Custom. `custom` is the operator having picked Custom and not yet
 // changed the text, which keeps it showing, as Type's Other does (cqModChoice()).
 function commentChoice(comment, custom) {

@@ -98,7 +98,7 @@ static StationSettings station_defaults(void) {
     s.offset_src = 0;  // RANDOM
     s.radio = 2;       // QMX (also station_settings_init)
     s.gps_baud = 115200;
-    s.comment1 = MICROFT8_APP_NAME " /Radio";
+    s.comment1 = MICROFT8_APP_NAME " / /Radio";
     s.active_bands = "80 40 30 20 17 15 12 10";
     s.tries = AUTOSEQ_TRIES;
     s.cq_tries = AUTOSEQ_CQ_TRIES;
