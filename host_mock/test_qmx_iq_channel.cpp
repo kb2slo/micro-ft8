@@ -1,6 +1,9 @@
-// qmx_iq_channel.h: an FT4 channel beside FT8 in the QMX's I/Q window, band by band.
+// qmx_iq_channel.h: an FT4 channel beside FT8 in the QMX's I/Q window, band by band, and where the radio's dial goes to
+// hold a list of channels.
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "qmx_iq_channel.h"
 
@@ -31,19 +34,19 @@ int main()
     for (const auto& b : fits) {
         char msg[80];
         snprintf(msg, sizeof msg, "FT4 at %.1f kHz beside FT8 at %.0f fits", b[0], b[1]);
-        expect(qmx_iq_channel_refusal(offset(b[0], b[1])) == nullptr, msg);
+        expect(qmx_iq_channel_fits(offset(b[0], b[1])), msg);
     }
     // 15 and 10 m: FT4 is 66 and 106 kHz from FT8, outside the 48 kHz window.
-    expect(qmx_iq_channel_refusal(offset(21140, 21074)) != nullptr, "15 m FT4 is refused");
-    expect(qmx_iq_channel_refusal(offset(28180, 28074)) != nullptr, "10 m FT4 is refused");
+    expect(!qmx_iq_channel_fits(offset(21140, 21074)), "15 m FT4 is refused");
+    expect(!qmx_iq_channel_fits(offset(28180, 28074)), "10 m FT4 is refused");
     // The edges: audio to 21.0 kHz either side, and never over the LO.
-    expect(qmx_iq_channel_refusal(6000) == nullptr, "19,500 + 1,500 reaches the edge exactly");
-    expect(qmx_iq_channel_refusal(6001) != nullptr, "a hertz past it does not");
-    expect(qmx_iq_channel_refusal(-33000) == nullptr, "audio down to -21,000 at the bottom edge fits");
-    expect(qmx_iq_channel_refusal(-33001) != nullptr, "a hertz below does not");
-    expect(qmx_iq_channel_refusal(-13500) != nullptr, "a channel centred on the LO is refused");
-    expect(qmx_iq_channel_refusal(-12000) == nullptr, "one that ends at the LO fits");
-    // Placing a plan (rx_placement.h): one stream, the LO 12 kHz below the first channel's dial.
+    expect(qmx_iq_channel_fits(6000), "19,500 + 1,500 reaches the edge exactly");
+    expect(!qmx_iq_channel_fits(6001), "a hertz past it does not");
+    expect(qmx_iq_channel_fits(-33000), "audio down to -21,000 at the bottom edge fits");
+    expect(!qmx_iq_channel_fits(-33001), "a hertz below does not");
+    expect(!qmx_iq_channel_fits(-13500), "a channel centred on the LO is refused");
+    expect(qmx_iq_channel_fits(-12000), "one that ends at the LO fits");
+    // Placing a plan (rx_placement.h): one stream, the LO 12 kHz below the radio's dial.
     {
         RxPlacement p;
         const RxChannel ft8{14074000, RxMode::FT8}, ft4{14080000, RxMode::FT4};
@@ -70,19 +73,67 @@ int main()
         const RxChannel fifteen[] = {{21074000, RxMode::FT8}, {21140000, RxMode::FT4}};
         qmx_rx_place(fifteen, 2, &p);
         expect(p.refusal != nullptr && p.refused == 1 && p.n == 0 &&
-                   strcmp(p.refusal, "outside the QMX's receive window on this band") == 0,
-               "15 m's pair is refused, with today's reason, at FT4's channel");
+                   strcmp(p.refusal, "a QMX hears channels up to 39 kHz apart") == 0,
+               "15 m's pair is refused at FT4's channel, saying what a QMX hears");
         const RxChannel ten[] = {{28074000, RxMode::FT8}, {28180000, RxMode::FT4}};
         qmx_rx_place(ten, 2, &p);
         expect(p.refusal != nullptr && p.refused == 1 &&
-                   strcmp(p.refusal, qmx_iq_channel_refusal(offset(28180, 28074))) == 0,
-               "10 m's pair is refused with the reason the window gives");
+                   strcmp(p.refusal, "a QMX hears channels up to 39 kHz apart") == 0,
+               "10 m's pair the same");
         qmx_rx_place(&fifteen[1], 1, &p);
         expect(p.refusal == nullptr && p.n == 1, "15 m's FT4 alone is placed");
         qmx_rx_place(both, 0, &p);
         expect(p.refusal != nullptr, "an empty plan is refused");
         qmx_rx_place(both, RX_MAX_CHANNELS + 1, &p);
         expect(p.refusal != nullptr, "and one longer than the build holds");
+    }
+    // Where the dial goes, whatever the list's order, and every channel's centre from it.
+    {
+        const struct {
+            const char* what;
+            std::vector<RxChannel> list;
+            uint32_t dial;  // 0: refused
+        } dials[] = {
+            {"14.074 and 14.090", {{14074000, RxMode::FT8}, {14090000, RxMode::FT8}}, 14084000},
+            {"with FT4 between", {{14074000, RxMode::FT8}, {14090000, RxMode::FT8}, {14080000, RxMode::FT4}}, 14084000},
+            {"7.074 and 7.056", {{7056000, RxMode::FT8}, {7074000, RxMode::FT8}}, 7074000},
+            {"with 40 m's FT4", {{7056000, RxMode::FT8}, {7074000, RxMode::FT8}, {7047500, RxMode::FT4}}, 7074000},
+            {"21.074 and 21.091", {{21074000, RxMode::FT8}, {21091000, RxMode::FT8}}, 21085000},
+            {"no standard dial: the lowest FT8's", {{14076000, RxMode::FT8}, {14071000, RxMode::FT8}, {14068000, RxMode::FT4}}, 14071000},
+            {"FT4 alone, two of them: the lowest's", {{14083000, RxMode::FT4}, {14080000, RxMode::FT4}}, 14080000},
+            {"a channel over the LO moves the dial off it", {{14074000, RxMode::FT8}, {14061000, RxMode::FT8}}, 14073000},
+            {"the widest pair", {{14035000, RxMode::FT8}, {14074000, RxMode::FT8}}, 14068000},
+            {"a tenth of a kHz wider", {{14034900, RxMode::FT8}, {14074000, RxMode::FT8}}, 0},
+            {"the widest, with one the LO then covers", {{14035000, RxMode::FT8}, {14054000, RxMode::FT4}, {14074000, RxMode::FT8}}, 0},
+            {"two bands", {{14074000, RxMode::FT8}, {7074000, RxMode::FT8}}, 0},
+        };
+        for (const auto& t : dials) {
+            std::vector<int> order(t.list.size());
+            for (size_t i = 0; i < order.size(); ++i) order[i] = (int)i;
+            do {
+                std::vector<RxChannel> list;
+                for (const int i : order) list.push_back(t.list[i]);
+                RxPlacement p;
+                qmx_rx_place(list.data(), (int)list.size(), &p);
+                expect(t.dial ? p.refusal == nullptr && p.radio_dial_hz == t.dial : p.refusal != nullptr && p.n == 0, t.what);
+                for (int c = 0; c < p.n; ++c) {
+                    expect((int64_t)p.placed[c].stream_hz + p.placed[c].center_hz == (int64_t)list[c].dial_hz + 1500 &&
+                               p.placed[c].stream_hz == p.radio_dial_hz - 12000,
+                           t.what);
+                }
+            } while (std::next_permutation(order.begin(), order.end()));
+        }
+        // The first channel no dial holds beside those before it is the one refused, so those before it can be kept.
+        const RxChannel three[] = {{14074000, RxMode::FT8}, {14090000, RxMode::FT8}, {7074000, RxMode::FT8}};
+        RxPlacement p;
+        qmx_rx_place(three, 3, &p);
+        expect(p.refused == 2, "the third is refused");
+        qmx_rx_place(three, p.refused, &p);
+        expect(p.refusal == nullptr && p.radio_dial_hz == 14084000, "and the two before it are placed");
+        const RxChannel lo[] = {{14035000, RxMode::FT8}, {14074000, RxMode::FT8}, {14054000, RxMode::FT4}};
+        qmx_rx_place(lo, 3, &p);
+        expect(p.refused == 2 && strcmp(p.refusal, "no QMX dial hears all these channels") == 0,
+               "one the LO covers is refused without blaming the distance");
     }
     if (g_fails == 0) printf("qmx_iq_channel: all checks passed\n");
     return g_fails ? 1 : 0;

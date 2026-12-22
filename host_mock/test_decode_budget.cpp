@@ -57,7 +57,17 @@ int main()
     expect(DECODE_TRIGGER_FT8 < 93 && DECODE_TRIGGER_FT4 < 156, "starts fit the waterfalls");
     expect_int(decode_cost_search(0), DECODE_COST_SEARCH, "FT8's search");
     expect_int(decode_cost_search(1), DECODE_COST_SEARCH_FT4, "FT4's search");
-    // A shared budget: channels on more than one stream split a cycle's units evenly, each held to its mode's most.
+    // Who shares: two of a mode end their slots together, on one stream or two; FT8 with FT4 beside it does not.
+    {
+        const int ft8_ft4[] = {0, 1}, two_ft8[] = {0, 0}, two_ft8_ft4[] = {0, 0, 1}, ft4_two[] = {0, 1, 1};
+        expect_int(decode_plan_shared(ft8_ft4, 1, 0), 0, "one channel has its own budget");
+        expect_int(decode_plan_shared(ft8_ft4, 2, 0), 0, "FT8 with FT4 on one stream keep theirs");
+        expect_int(decode_plan_shared(ft8_ft4, 2, 1), 1, "on two streams they share");
+        expect_int(decode_plan_shared(two_ft8, 2, 0), 1, "two FT8 on one stream share");
+        expect_int(decode_plan_shared(two_ft8_ft4, 3, 0), 1, "with FT4 too");
+        expect_int(decode_plan_shared(ft4_two, 3, 0), 1, "and two FT4 beside FT8");
+    }
+    // A shared budget: channels split a cycle's units evenly, each held to its mode's most.
     {
         int units[6];
         const int four[] = {0, 1, 0, 1};  // FT8 and FT4 on each of two bands

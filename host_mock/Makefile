@@ -30,7 +30,8 @@ INCLUDES = -I. \
            -I../components/ft8_lib/vendor/ft8 \
            -I../components/porta_proto/include \
            -I../components/heard_ring/include \
-           -I../components/hl2_proto/include
+           -I../components/hl2_proto/include \
+           -I../components/iq_frontend/include
 
 CORE_SRC   = ../components/autoseq/autoseq.cpp
 MOCK_SRC   = host_main.cpp host_mocks.cpp json_parser.cpp scenario.cpp
@@ -121,7 +122,7 @@ porta_event_json.o: ../components/porta_proto/porta_event_json.c
 
 SIM_OBJ = sim_station.o scenario.o host_mocks.o json_parser.o \
           ../components/autoseq/autoseq.o porta_proto.o porta_event_json.o swr_sweep.o heard_grid.o station.o heard_ring.o \
-          station_file.o cJSON.o
+          station_file.o cJSON.o qmx_iq_channel.o
 $(SIM_TARGET): $(SIM_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
@@ -146,7 +147,7 @@ $(RECENT_QSO_TARGET): $(RECENT_QSO_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 QUEUE_HEAD_OBJ = ../components/autoseq/autoseq.o host_mocks.o test_queue_head.o
-CHANNEL_ENTRIES_OBJ = ../components/autoseq/autoseq.o host_mocks.o test_channel_entries.o
+CHANNEL_ENTRIES_OBJ = ../components/autoseq/autoseq.o host_mocks.o qmx_iq_channel.o station.o test_channel_entries.o
 HEARD_GRID_OBJ = ../components/autoseq/autoseq.o heard_grid.o decode_fields.o host_mocks.o test_heard_grid.o
 heard_grid.o: ../components/decode_pipeline/heard_grid.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
@@ -260,7 +261,7 @@ test_radio_control_qmx.o: test_radio_control_qmx.cpp
 $(RADIO_CONTROL_QMX_TARGET): radio_control.o $(RADIO_CONTROL_QMX_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-QMX_IQ_CHANNEL_OBJ = qmx_iq_channel.o test_qmx_iq_channel.o
+QMX_IQ_CHANNEL_OBJ = qmx_iq_channel.o station.o test_qmx_iq_channel.o
 qmx_iq_channel.o: ../components/radio_control/qmx_iq_channel.cpp
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 test_qmx_iq_channel.o: test_qmx_iq_channel.cpp

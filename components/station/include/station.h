@@ -163,7 +163,8 @@ std::string station_channels_text(const StationSettings& s);
 
 // Why `value` is not a channels list the station holds, or nullptr: the shape alone, not what the radio can
 // place (porta_host.cpp checks that). An empty list, a token that is not <MODE>@<kHz> (FT8 or FT4, the kHz with at
-// most one decimal), a dial in no band, or a second channel of one mode on one band (a later row builds that).
+// most one decimal), a dial in no band, or two channels of one mode nearer than 3 kHz,
+// which would decode the same stations twice.
 // A refusal naming a dial or a band is written into `buf`, `cap` at least 64; the others are constants.
 const char* station_channels_refusal(const std::string& value, char* buf, std::size_t cap);
 

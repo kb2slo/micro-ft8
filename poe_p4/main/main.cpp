@@ -72,6 +72,7 @@ static void send_activity(void * /*ctx*/, int channel, int ft4, int64_t slot_idx
 // and ends when either changes.
 struct RxPlan {
     int n = 0;
+    uint32_t radio_dial_hz = 0;  // where the station puts the radio's dial for them (StationPlan)
     RxChannel channels[RX_MAX_CHANNELS];
 };
 static portMUX_TYPE s_rx_plan_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -83,7 +84,8 @@ static std::atomic<const rx_source_ops_t *> s_run_source{nullptr};  // and its s
 static void rx_plan_tick(void) {
     RxPlan plan;
     plan.n = porta_p4_rx_plan(plan.channels, RX_MAX_CHANNELS);
-    // A run is placed by each channel's mode and its dial's distance from the first's, so a plan on one band
+    plan.radio_dial_hz = porta_p4_station_plan().radio_dial_hz;
+    // A run is placed by each channel's mode and its dial's distance from the radio's, so a plan on one band
     // that moved whole (a band change with FT8 alone, or to a band where FT4 sits as far from FT8) keeps its
     // run: the radio follows the dial, and the slot in flight is not cut short. Channels on two bands are
     // placed by their dials themselves.
@@ -98,8 +100,8 @@ static void rx_plan_tick(void) {
         }
         moved = true;
         same = now.mode == was.mode &&
-               (int64_t)now.dial_hz - (int64_t)plan.channels[0].dial_hz ==
-                   (int64_t)was.dial_hz - (int64_t)s_rx_plan.channels[0].dial_hz &&
+               (int64_t)now.dial_hz - (int64_t)plan.radio_dial_hz ==
+                   (int64_t)was.dial_hz - (int64_t)s_rx_plan.radio_dial_hz &&
                band[0] && band_was && adif_band_for_hz(now.dial_hz) == band && adif_band_for_hz(was.dial_hz) == band_was;
     }
     if (same && s_rx_plan_gen.load() != 0) {
@@ -213,19 +215,19 @@ static void decode_audio_task(void * /*arg*/) {
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }
-            // Channels on more than one stream share a decode budget evenly, and one that would get too little
-            // is refused (decode_plan_shares(); docs/architecture/decode.md, The work budget). On one stream each
-            // keeps its mode's own budget.
+            // Channels on more than one stream, or two of a mode, share a decode budget evenly, and one that would
+            // get too little is refused (decode_plan_shares(); docs/architecture/decode.md, The work budget). One
+            // channel, and FT8 with FT4 on one stream, keep their mode's own budget.
             int shared_units[RX_MAX_CHANNELS] = {};
             bool streams_differ = false;
             for (int c = 1; c < plan.n; ++c) {
                 streams_differ = streams_differ || placement.placed[c].stream != placement.placed[0].stream;
             }
-            if (streams_differ) {
-                int ft4[RX_MAX_CHANNELS];
-                for (int c = 0; c < plan.n; ++c) {
-                    ft4[c] = plan.channels[c].mode == RxMode::FT4 ? 1 : 0;
-                }
+            int ft4[RX_MAX_CHANNELS] = {};
+            for (int c = 0; c < plan.n; ++c) {
+                ft4[c] = plan.channels[c].mode == RxMode::FT4 ? 1 : 0;
+            }
+            if (decode_plan_shared(ft4, plan.n, streams_differ ? 1 : 0)) {
                 const int admitted = decode_plan_shares(ft4, plan.n, DECODE_SHARED_UNITS, shared_units);
                 if (admitted < plan.n) {
                     ESP_LOGW(TAG, "%d of %d channels decoded: the rest would get too little of the shared budget",
@@ -245,7 +247,7 @@ static void decode_audio_task(void * /*arg*/) {
                     .mode = plan.channels[c].mode == RxMode::FT4 ? &kProtocolFT4 : &kProtocolFT8,
                     .time_osr = kRxTimeOsr,
                     .freq_osr = kRxFreqOsr,
-                    .dial_offset_hz = (int32_t)((int64_t)plan.channels[c].dial_hz - (int64_t)plan.channels[0].dial_hz),
+                    .dial_offset_hz = (int32_t)((int64_t)plan.channels[c].dial_hz - (int64_t)placement.radio_dial_hz),
                     .station = c == 0,
                     // A channel on another stream than the first is on another band (rx_placement.h).
                     .band_label = placement.placed[c].stream != placement.placed[0].stream
@@ -261,9 +263,8 @@ static void decode_audio_task(void * /*arg*/) {
                     ESP_LOGI(TAG, "%s on %s too, at %lu Hz", cfg.channels[c].mode->name, cfg.channels[c].band_label,
                              (unsigned long)plan.channels[c].dial_hz);
                 } else if (c > 0) {
-                    ESP_LOGI(TAG, "%s beside %s, its dial %+ld Hz from %s's", cfg.channels[c].mode->name,
-                             cfg.channels[0].mode->name, (long)cfg.channels[c].dial_offset_hz,
-                             cfg.channels[0].mode->name);
+                    ESP_LOGI(TAG, "%s beside %s, its dial %+ld Hz from the radio's", cfg.channels[c].mode->name,
+                             cfg.channels[0].mode->name, (long)cfg.channels[c].dial_offset_hz);
                 }
             }
             cfg.n_channels = plan.n;

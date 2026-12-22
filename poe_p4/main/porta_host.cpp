@@ -122,6 +122,17 @@ static void persist_station(void) { station_storage_save(s_station); }
 
 static uint16_t radio_band_mask(int radio);
 
+// The first `max` channels of the list in `st`, in its order, whether or not the radio places them. Returns how many.
+static int listed_channels(const StationSettings &st, RxChannel *out, int max) {
+    int n = 0;
+    for (const StationChannel &c : st.channels) {
+        if (n < max) {
+            out[n++] = RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8};
+        }
+    }
+    return n;
+}
+
 static int rx_plan_wanted(const StationSettings &st, const StationPlan &operating, RxChannel *out, int max);
 static StationPlan station_current_plan(void);
 static StationPlan band_plan(const StationSettings &st, int band);
@@ -139,7 +150,7 @@ static void keep_radio_bands(const char *when) {
     }
     const rx_source_ops_t *source = rx_source_for_radio(s_station.radio);
     RxChannel wanted[RX_MAX_CHANNELS];
-    const int n = std::min(rx_plan_wanted(s_station, station_current_plan(), wanted, RX_MAX_CHANNELS), RX_MAX_CHANNELS);
+    const int n = listed_channels(s_station, wanted, RX_MAX_CHANNELS);
     RxPlacement placement;
     if (!source || n < 1) {
         return;
@@ -162,23 +173,6 @@ static void load_station_from_storage(void) {
              station_radio_section(s_station.radio));
 }
 
-// The radio's receive source places these `n` channels together (rx_source.h): a QMX's I/Q while each fits its window
-// (qmx_iq_channel.h); an HL2 on one receiver while the dials are close enough and on a receiver each when they are not
-// (hl2_rx_frontend.h). One alone always fits. Whether the receivers a whole list needs are there is the list's
-// placement to say (channels_refusal()).
-static bool station_channels_fit(int radio, const RxChannel *channels, int n) {
-    if (n < 2) {
-        return true;
-    }
-    const rx_source_ops_t *source = rx_source_for_radio(radio);
-    if (!source) {
-        return false;
-    }
-    RxPlacement placement;
-    source->place(channels, n, &placement);
-    return placement.refusal == nullptr;
-}
-
 // Band `band`'s channels in `st`, each dial in Hz by the station's one conversion (station_dial_hz()), so a dial is the
 // same Hz wherever it is read and the page's. Returns how many, at most `max`. No heap: the main loop works the plan out
 // each pass.
@@ -197,7 +191,7 @@ static StationPlan station_current_plan(void) {
     return band_plan(s_station, station_radio_band(s_station));
 }
 
-// Where the station puts the radio's dial: FT8's, or FT4's while the band listens to FT4 alone.
+// Where the station puts the radio's dial (StationPlan): on a QMX, where it hears every channel, which may be on none.
 static int station_freq_hz(void) {
     return (int)station_current_plan().radio_dial_hz;
 }
@@ -573,7 +567,8 @@ StationPlan porta_p4_station_plan(void) {
 static StationPlan band_plan(const StationSettings &st, int band) {
     RxChannel channels[RX_MAX_CHANNELS];
     const int n = band_channels(st, band, channels, RX_MAX_CHANNELS);
-    return station_plan(channels, n, station_channels_fit(st.radio, channels, n));
+    const rx_source_ops_t *source = rx_source_for_radio(st.radio);
+    return station_plan(channels, n, source ? source->place : nullptr);
 }
 
 // Every channel `st` wants: the radio's band's first, then each other band listened to, in band order. Returns how
@@ -1075,8 +1070,8 @@ static uint16_t radio_band_mask(int radio) {
 
 // Why the station would not take `after`'s channels, beyond their shape (station_channels_refusal()): a band the radio
 // does not have (station_radio_bands_refusal(), the one rule for every radio), more than it
-// decodes at once, a band's FT8 and FT4 that the source cannot place beside each other (a QMX's window), or a
-// channel the source cannot place, an HL2's receivers run out among them. Written into `buf`, or a constant; nullptr when it would.
+// decodes at once, or a channel the source cannot place beside those before it: outside a QMX's window, or an HL2's
+// receivers run out. Written into `buf`, or a constant; nullptr when it would.
 static const char *channels_refusal(const StationSettings &after, char *buf, size_t cap) {
     if (const char *why = station_radio_bands_refusal(after, radio_band_mask(after.radio), buf, cap)) {
         return why;
@@ -1087,23 +1082,14 @@ static const char *channels_refusal(const StationSettings &after, char *buf, siz
         return buf;
     }
     const rx_source_ops_t *source = rx_source_for_radio(after.radio);
-    for (int band = 0; band < kStationBandCount; ++band) {
-        // FT8 and FT4: the shape lets a band hold no more (station_channels_refusal()).
-        RxChannel pair[2];
-        if (!station_channels_fit(after.radio, pair, band_channels(after, band, pair, 2))) {
-            const int32_t apart_hz = (int32_t)((int64_t)pair[1].dial_hz - (int64_t)pair[0].dial_hz);
-            snprintf(buf, cap, "FT4 is %+.1f kHz from FT8 on %s; %s", apart_hz / 1000.0, kStationBandNames[band],
-                     source ? source->pair_window : "no radio is chosen");
-            return buf;
-        }
-    }
     RxChannel wanted[RX_MAX_CHANNELS];
-    const int k = rx_plan_wanted(after, band_plan(after, station_radio_band(after)), wanted, RX_MAX_CHANNELS);
+    // The list itself, not its plan: a plan leaves out what the source cannot place (station_plan()).
+    listed_channels(after, wanted, RX_MAX_CHANNELS);
     RxPlacement placement;
-    if (source && k > 0) {
-        source->place(wanted, k, &placement);
+    if (source && n > 0) {
+        source->place(wanted, n, &placement);
         if (placement.refusal) {
-            const int at = placement.refused >= 0 && placement.refused < k ? placement.refused : 0;
+            const int at = placement.refused >= 0 && placement.refused < n ? placement.refused : 0;
             snprintf(buf, cap, "%.3f MHz: %s", wanted[at].dial_hz / 1e6, placement.refusal);
             return buf;
         }
@@ -1138,7 +1124,7 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
     const int idx = station_radio_band(s_station);
     const char *band_name =
         (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "?";
-    // Where the radio's dial is: FT8's, or FT4's while the band listens to FT4 alone.
+    // Where the station puts the radio's dial, which may be no channel's.
     const int freq_khz = (station_freq_hz() + 500) / 1000;
 
     char live[320];

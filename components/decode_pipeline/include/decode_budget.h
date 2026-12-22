@@ -21,6 +21,11 @@ int decode_trigger_blocks(int ft4, int64_t period_idx, int beside_other);
 // DECODE_COST_SEARCH for FT8, DECODE_COST_SEARCH_FT4 for FT4.
 int decode_cost_search(int ft4);
 
+// 1 when the plan's `n` channels share one budget (decode_plan_shares()): on more than one stream, or two of a mode,
+// whose slots end together. 0 for one channel, and for FT8 with FT4 beside it, whose starts and own budgets above keep
+// the two apart. `ft4[i]` is channel i's mode.
+int decode_plan_shared(const int* ft4, int n, int streams_differ);
+
 // A shared budget: `capacity_units` a 15 s cycle, split evenly between the plan's `n` channels, whatever their
 // band or mode. `ft4[i]` is channel i's mode (0 FT8, 1 FT4). A channel never gets more than its mode's budget
 // alone would be over the cycle (one FT8 slot, two FT4 periods); what it leaves is split evenly between the

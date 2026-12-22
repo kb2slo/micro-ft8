@@ -5,6 +5,7 @@
 
 #include "channel_limits.h"
 #include "decode_types.h"
+#include "rx_placement.h"
 
 // The station's channels, and whether the radio is on them (docs/architecture/autoseq.md, The queue). Header
 // only, so host_mock tests the rule the main board runs.
@@ -12,7 +13,7 @@
 // What a band's channels ask of the radio (docs/architecture/decode.md, Channels): the dial it is set to, and the
 // channels heard there, FT8's first, each at its own dial.
 struct StationPlan {
-    uint32_t radio_dial_hz = 0;
+    uint32_t radio_dial_hz = 0;  // the source's to choose (rx_placement.h); it may be no channel's
     int n = 0;
     RxChannel channels[RX_MAX_CHANNELS];
 };
@@ -24,15 +25,22 @@ inline bool operator==(const StationPlan& a, const StationPlan& b) {
     return true;
 }
 
-// The plan for a band listened to on the `n` channels at `want`, FT8's before FT4's: the radio's dial is the first
-// one's, so FT8's wherever FT8 is listened to and FT4's where it is alone. Channels the radio cannot place together
-// (`fit` false: rx_source.h, place()), a choice made before the radio changed, are the first alone: CONFIG refuses to
-// store them for the radio in use. No more than RX_MAX_CHANNELS; none without a dial.
-inline StationPlan station_plan(const RxChannel* want, int n, bool fit) {
+// The plan for a band listened to on the `n` channels at `want`, FT8's before FT4's, as the radio's source places
+// them (rx_source.h, place()). Channels it cannot place together, a choice made before the radio changed, are those
+// ahead of the first it refuses: CONFIG refuses to store them for the radio in use. No more than RX_MAX_CHANNELS;
+// none without a dial.
+inline StationPlan station_plan(const RxChannel* want, int n, void (*place)(const RxChannel*, int, RxPlacement*)) {
     StationPlan p;
-    if (n < 1 || want[0].dial_hz == 0) return p;
-    p.radio_dial_hz = want[0].dial_hz;
-    const int keep = !fit ? 1 : n > RX_MAX_CHANNELS ? RX_MAX_CHANNELS : n;
+    if (n < 1 || want[0].dial_hz == 0 || !place) return p;
+    int keep = n > RX_MAX_CHANNELS ? RX_MAX_CHANNELS : n;
+    RxPlacement at;
+    place(want, keep, &at);
+    if (at.refusal && at.refused > 0) {
+        keep = at.refused;
+        place(want, keep, &at);
+    }
+    if (at.refusal) return p;
+    p.radio_dial_hz = at.radio_dial_hz;
     while (p.n < keep) {
         p.channels[p.n] = want[p.n];
         ++p.n;

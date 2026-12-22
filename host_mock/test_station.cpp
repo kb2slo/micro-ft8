@@ -450,7 +450,7 @@ int main()
 
         // A list the shape refuses changes nothing.
         const std::string held = station_channels_text(s);
-        for (const char* bad : {"", "FT8@14500", "FT8@14074 FT8@14090", "FT8@14074.55", "JT65@14076"}) {
+        for (const char* bad : {"", "FT8@14500", "FT8@14074 FT8@14076", "FT8@14074.55", "JT65@14076"}) {
             station_parse(std::string("channels=") + bad + "\n", &s);
             expect_str(station_channels_text(s), held.c_str(), bad);
         }
@@ -471,12 +471,18 @@ int main()
                    "a dial in no band");
         expect_str(station_channels_refusal("FT8@14074 FT4@5300", buf, sizeof buf),
                    "5.300 MHz is outside every amateur band", "named to three decimals");
-        expect_str(station_channels_refusal("FT8@14074 FT8@14090", buf, sizeof buf),
-                   "20m already has an FT8 channel; a second is not built yet", "a second FT8 on a band");
-        expect_str(station_channels_refusal("FT4@1843 FT8@1840 FT4@1844", buf, sizeof buf),
-                   "160m already has an FT4 channel; a second is not built yet", "a second FT4 on a band");
+        expect_str(station_channels_refusal("FT8@14074 FT8@14076.9", buf, sizeof buf),
+                   "Two FT8 channels on 20m are at least 3 kHz apart", "two FT8 channels 2.9 kHz apart");
+        expect_str(station_channels_refusal("FT4@1843 FT8@1840 FT4@1841", buf, sizeof buf),
+                   "Two FT4 channels on 160m are at least 3 kHz apart", "two FT4 channels 2 kHz apart, the lower last");
         expect_str(station_channels_refusal("FT8@14074 FT8@14074", buf, sizeof buf),
-                   "20m already has an FT8 channel; a second is not built yet", "the same channel twice");
+                   "Two FT8 channels on 20m are at least 3 kHz apart", "the same channel twice");
+        expect_true(station_channels_refusal("FT8@14074 FT8@14090 FT4@14080", buf, sizeof buf) == nullptr,
+                    "a second FT8 on a band, with FT4");
+        expect_true(station_channels_refusal("FT8@14074 FT8@14077", buf, sizeof buf) == nullptr, "two FT8 3 kHz apart");
+        expect_true(station_channels_refusal("FT8@144174 FT8@144177", buf, sizeof buf) == nullptr, "and on 2 m");
+        expect_true(station_channels_refusal("FT8@14074 FT4@14074", buf, sizeof buf) == nullptr,
+                    "FT8 and FT4 on one dial");
         expect_true(station_channels_refusal("FT8@14074 FT4@14080 FT8@7074 FT4@7047.5", buf, sizeof buf) == nullptr,
                     "two bands with both modes");
         expect_true(station_channels_refusal("FT8@144174", buf, sizeof buf) == nullptr, "a six-digit dial");
@@ -538,8 +544,9 @@ int main()
         station_parse("channels=FT8@14074 FT4@14080\n", &r);
         expect_int(station_band_room(r, 5, upto, &four), 0, "a band holding both standard channels");
         station_parse("channels=FT8@14090\n", &r);
-        expect_int(station_band_room(r, 5, upto, &four), 1,
-                   "FT8 off its standard dial: the standard FT8 would be a second, FT4 fits");
+        expect_int(station_band_room(r, 5, upto, &four), 2, "FT8 off its standard dial: both standard channels beside it");
+        station_parse("channels=FT8@14075\n", &r);
+        expect_int(station_band_room(r, 5, upto, &four), 1, "but one too near it leaves room for FT4 alone");
         station_parse("channels=FT8@14074 FT8@7074\n", &r);
         expect_str(station_band_room_text(r, static_cast<std::uint16_t>((1u << 1) | (1u << 3) | (1u << 5) | (1u << 9)),
                                           upto, &four),

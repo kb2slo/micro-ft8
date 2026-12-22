@@ -199,13 +199,16 @@ async function checkChannels() {
     ['channels=FT8-14074\n', 'channels is a list like FT8@14074 FT4@14080'],
     ['channels=FT8@14074.25\n', 'channels is a list like FT8@14074 FT4@14080'],
     ['channels=FT8@6000\n', '6.000 MHz is outside every amateur band'],
-    ['channels=FT8@14074 FT8@14075\n', '20m already has an FT8 channel; a second is not built yet'],
-    ['channels=FT8@14074 FT4@14100\n', 'FT4 is +26.0 kHz from FT8 on 20m; a QMX hears -33 to +6 kHz'],
-    ['channels=FT8@14074 FT8@7074\n', '7.074 MHz: outside the QMX\'s receive window on this band'],
+    ['channels=FT8@14074 FT8@14075\n', 'Two FT8 channels on 20m are at least 3 kHz apart'],
+    ['channels=FT8@21074 FT4@21140\n', '21.140 MHz: a QMX hears channels up to 39 kHz apart'],
+    ['channels=FT8@14074 FT8@7074\n', '7.074 MHz: a QMX hears channels up to 39 kHz apart'],
   ];
   for (const [body, want] of refusals) pass = ok((await why(body)) === want, 'refused: ' + body.trim(), await why(body)) && pass;
   pass = ok((await get('/api/config')).channels === 'FT8@14074', 'a refused list changes nothing') && pass;
 
+  pass = ok((await put('channels=FT8@14074 FT8@14090 FT4@14080\n')).body.ok === true, 'a QMX takes a second FT8, with FT4') && pass;
+  cfg = await get('/api/config');
+  pass = ok(cfg.channels === 'FT8@14074 FT8@14090 FT4@14080', 'both FT8 channels are kept', cfg.channels) && pass;
   pass = ok((await put('radio=6\nchannels=FT8@7074 FT8@14074 FT4@14080\n')).body.ok === true, 'an HL2 takes two bands') && pass;
   cfg = await get('/api/config');
   pass = ok(cfg.channels === 'FT8@7074 FT8@14074 FT4@14080', 'kept with the radio\'s band first, the others in band order', cfg.channels) && pass;
@@ -226,8 +229,8 @@ async function checkChannels() {
   pass = ok((await put('channels=FT8@7074 FT8@14074 FT8@28074\n')).body.ok === true, 'and three bands, a channel each') && pass;
   pass = ok((await put('channels=FT8@7074 FT8@14074 FT4@14080\n')).body.ok === true, 'two bands again') && pass;
   pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT8@14090\n')) !== undefined, 'five channels are refused') && pass;
-  pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT4@7048\n')) === '40m already has an FT4 channel; a second is not built yet',
-            'a second FT4 on a band is refused') && pass;
+  pass = ok((await why('channels=FT8@7074 FT4@7047.5 FT8@14074 FT4@14080 FT4@7048\n')) === 'Two FT4 channels on 40m are at least 3 kHz apart',
+            'a second FT4 too near the first is refused') && pass;
   // The amplifier prime follows each transmission's band, so it is taken with two bands to key on.
   pass = ok((await put('amp=1\namp_prime_on_band_change=1\n')).body.ok === true, 'the prime with two bands to key on') && pass;
   pass = ok((await put('amp=0\namp_prime_on_band_change=0\n')).body.ok === true, 'the prime off again') && pass;

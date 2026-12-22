@@ -145,27 +145,24 @@ static QueueHandle_t s_uac_event_queue = nullptr;
 static constexpr int64_t kUacStartSettleMs = 400;
 static constexpr int kUacStartMaxAttempts = 8;
 
-// The receive path: the QMX in IQ mode, through one front end, one channel: FT8 at 13,500 Hz above the LO,
-// I on the left channel, Q not negated, no IF trim, 6 kHz out (the 2026-11-02 corpus's settings,
-// tools/decode_bench/corpus/qmx-2026-11-02). Internal RAM, .bss: sizeof(iq_frontend_t) plus the
-// conversion buffer, checked by tools/check_ram_budget.py. Used only by the ingest task, which
-// calls qmx_audio_read_ft8_samples(); initialised on the UAC task before a stream is published.
-static constexpr double kIqChannelHz = kQmxIqFt8CenterHz;
+// The receive path: the QMX in IQ mode, through a front end for each channel placed (docs/architecture/decode.md,
+// Channels): I on the left channel, Q not negated, no IF trim, 6 kHz out (the 2026-11-02 corpus's settings,
+// tools/decode_bench/corpus/qmx-2026-11-02), each at its channel's centre, which is 13,500 Hz above the LO only for one
+// on the radio's own dial (qmx_iq_channel.h). The first's is internal RAM, .bss: sizeof(iq_frontend_t) plus the
+// conversion buffer, checked by tools/check_ram_budget.py. The others' are PSRAM, since internal RAM is the budget
+// (memory.md), as the HL2's front ends are. All are set up by the reader, the ingest task, afresh for every pipeline
+// run (qmx_audio_set_placement()) and every stream, so all decimate in step and every read gives each channel the same
+// count. Not merely when a centre changes: a run of one channel between two runs of two would leave the second's
+// filters stale and the first's decimator wherever the reads left it.
 static iq_frontend_t s_iq_frontend;
-// The channels past the first, such as FT4 beside FT8 (docs/architecture/decode.md, FT4): PSRAM, since
-// internal RAM is the budget (memory.md), as the HL2's front ends are. Set up by the reader, the ingest task,
-// afresh for every pipeline run that places more than one channel (qmx_audio_set_placement()) and for every
-// stream, and the first channel's instance reset with them, so all decimate in step and every read gives each
-// channel the same count. Not merely when a centre changes: a run of one channel between two runs of two
-// leaves the second's filters stale and the first's decimator wherever the reads left it.
 static EXT_RAM_BSS_ATTR iq_frontend_t s_iq_frontend_more[RX_MAX_CHANNELS - 1];
-static std::atomic<int32_t> s_more_center_hz[RX_MAX_CHANNELS - 1];  // each one's centre in the I/Q
-static std::atomic<int> s_more_placed{0};         // how many of them the placement holds
-static std::atomic<uint32_t> s_more_request{0};   // bumped by each run that places more than one channel
-static std::atomic<uint32_t> s_stream_gen{0};  // bumped at each stream publish
-static uint32_t s_more_gen = 0;                // ingest task only: the stream and request they were set up for
-static uint32_t s_more_request_applied = 0;
-static bool s_more_ready = false;
+static std::atomic<int32_t> s_center_hz[RX_MAX_CHANNELS];  // each channel's centre in the I/Q
+static std::atomic<int> s_placed{0};                       // how many the placement holds
+static std::atomic<uint32_t> s_place_request{0};           // bumped by each run
+static std::atomic<uint32_t> s_stream_gen{0};              // bumped at each stream publish
+static uint32_t s_frontends_gen = 0;  // ingest task only: the stream and run they were set up for
+static uint32_t s_frontends_request = 0;
+static bool s_frontends_ready = false;
 static float s_iq_frames[2 * (UAC_READ_BUFFER_SIZE / 6)];  // one read's frames, I then Q, ±1
 static std::atomic<uint32_t> s_frontend_us;  // the front end's time, for BDRY's fe
 static DMA_ATTR uint8_t s_usb_buffer[UAC_READ_BUFFER_SIZE];
@@ -489,25 +486,7 @@ static void try_open_uac(uint8_t addr, uint8_t iface_num) {
         ESP_LOGW(TAG, "QMX UAC disconnected after start; abandoning publish");
         return;
     }
-    {
-        // A fresh stream starts with cleared filters and the NCO at phase 0.
-        const iq_frontend_config_t config = {
-            .input_rate_hz = kUacSampleRate,
-            .output_rate_hz = 6000,
-            .center_hz = kIqChannelHz,
-            .if_trim_hz = 0.0,
-            .swap_iq = false,
-            .negate_q = false,
-        };
-        const iq_frontend_status_t status = iq_frontend_init(&s_iq_frontend, &config);
-        if (status != IQ_FRONTEND_OK) {
-            ESP_LOGE(TAG, "I/Q front end init failed (%d): nothing will decode",
-                     (int)status);
-        }
-        // The init runs on this 4,096-byte task with soft-double libm, at every publish.
-        ESP_LOGI(TAG, "I/Q front end init: uac_lib stack high-water mark %u bytes free",
-                 (unsigned)uxTaskGetStackHighWaterMark(nullptr));
-    }
+    // The reader sets the front ends up afresh for it: cleared filters, the NCO at phase 0.
     s_stream_gen.fetch_add(1);
     // Before the handle is published: a reader may start the moment it is.
     s_uac_handle = handle;
@@ -795,51 +774,51 @@ bool qmx_audio_ready(void) {
     return s_uac_handle != nullptr;
 }
 
+static iq_frontend_t *frontend_of(int channel) {
+    return channel == 0 ? &s_iq_frontend : &s_iq_frontend_more[channel - 1];
+}
+
 void qmx_audio_set_placement(const RxPlacement *placement) {
-    // The first channel is the dial's (qmx_rx_place()), which is where its front end already sits.
-    const int more = placement && placement->n > 1 ? placement->n - 1 : 0;
-    for (int c = 0; c < more && c < RX_MAX_CHANNELS - 1; ++c) {
-        s_more_center_hz[c].store(placement->placed[c + 1].center_hz);
+    const int n = placement && placement->n <= RX_MAX_CHANNELS ? placement->n : 0;
+    for (int c = 0; c < n; ++c) {
+        s_center_hz[c].store(placement->placed[c].center_hz);
     }
-    s_more_placed.store(more);
-    if (more > 0) {
-        s_more_request.fetch_add(1);
-    }
+    s_placed.store(n);
+    s_place_request.fetch_add(1);
 }
 
-// Sets the front ends of the channels past the first up for the stream and placement now current, if they
-// are not already, and resets the first's with them. Ingest task.
-static bool ensure_more_frontends(int more) {
+// Sets every placed channel's front end up for the stream and run now current, if they are not already.
+// False when they could not be, or the run placed fewer than `n_channels`. Ingest task.
+static bool ensure_frontends(int n_channels) {
     const uint32_t gen = s_stream_gen.load();
-    const uint32_t request = s_more_request.load();
-    if (s_more_ready && gen == s_more_gen && request == s_more_request_applied) {
-        return true;
+    const uint32_t request = s_place_request.load();
+    const int placed = s_placed.load();
+    if (gen != s_frontends_gen || request != s_frontends_request) {
+        s_frontends_ready = placed > 0;
+        for (int c = 0; c < placed && s_frontends_ready; ++c) {
+            const iq_frontend_config_t config = {
+                .input_rate_hz = kUacSampleRate,
+                .output_rate_hz = 6000,
+                .center_hz = (double)s_center_hz[c].load(),
+                .if_trim_hz = 0.0,
+                .swap_iq = false,
+                .negate_q = false,
+            };
+            const iq_frontend_status_t status = iq_frontend_init(frontend_of(c), &config);
+            s_frontends_ready = status == IQ_FRONTEND_OK;
+            if (s_frontends_ready) {
+                ESP_LOGI(TAG, "channel %d front end at %.0f Hz from the LO", c, config.center_hz);
+            } else {
+                ESP_LOGE(TAG, "channel %d front end init failed (%d): nothing will decode", c, (int)status);
+            }
+        }
+        s_frontends_gen = gen;
+        s_frontends_request = request;
     }
-    if (more > s_more_placed.load()) {
-        return false;  // a read for more channels than were placed: the first alone
-    }
-    s_more_ready = true;
-    for (int c = 0; c < more && s_more_ready; ++c) {
-        const iq_frontend_config_t config = {
-            .input_rate_hz = kUacSampleRate,
-            .output_rate_hz = 6000,
-            .center_hz = (double)s_more_center_hz[c].load(),
-            .if_trim_hz = 0.0,
-            .swap_iq = false,
-            .negate_q = false,
-        };
-        s_more_ready = iq_frontend_init(&s_iq_frontend_more[c], &config) == IQ_FRONTEND_OK;
-        ESP_LOGI(TAG, "channel %d front end at %.0f Hz above the LO: %s", c + 1, config.center_hz,
-                 s_more_ready ? "ok" : "init failed");
-    }
-    iq_frontend_reset(&s_iq_frontend);
-    s_more_gen = gen;
-    s_more_request_applied = request;
-    return s_more_ready;
+    return s_frontends_ready && n_channels <= placed;
 }
 
-// The 24-bit stereo frames in s_usb_buffer as I/Q, through each channel's front end into out[] at 6 kHz:
-// the dial's first, then the others placed.
+// The 24-bit stereo frames in s_usb_buffer as I/Q, through each placed channel's front end into out[] at 6 kHz.
 static int read_iq_samples(int frames, float *const *out, int n_channels, int max_samples) {
     static_assert(kUacBitResolution == 24 && kUacChannels == 2, "the I/Q path reads 24-bit stereo");
     if (frames <= 0 || frames > (int)(sizeof(s_iq_frames) / sizeof(s_iq_frames[0]) / 2)) {
@@ -854,19 +833,19 @@ static int read_iq_samples(int frames, float *const *out, int n_channels, int ma
         }
         s_iq_frames[i] = (float)v / 8388608.0f;
     }
-    if (n_channels > RX_MAX_CHANNELS || (n_channels > 1 && !ensure_more_frontends(n_channels - 1))) {
-        n_channels = 1;
+    if (!ensure_frontends(n_channels)) {
+        return 0;
     }
     int n = iq_frontend_process(&s_iq_frontend, s_iq_frames, (size_t)frames, out[0], (size_t)max_samples);
     for (int c = 1; c < n_channels; ++c) {
-        const int nc = iq_frontend_process(&s_iq_frontend_more[c - 1], s_iq_frames, (size_t)frames, out[c],
+        const int nc = iq_frontend_process(frontend_of(c), s_iq_frames, (size_t)frames, out[c],
                                            (size_t)max_samples);
         if (nc != n) {
-            // Reset together, they decimate in step; a mismatch would slide one channel against the other.
+            // Set up together, they decimate in step; a mismatch would slide one channel against the other.
             static bool logged = false;
             if (!logged) {
                 logged = true;
-                ESP_LOGE(TAG, "channel %d gave %d samples to the dial's %d", c, nc, n);
+                ESP_LOGE(TAG, "channel %d gave %d samples to the first's %d", c, nc, n);
             }
             if (nc < n) n = nc;
         }

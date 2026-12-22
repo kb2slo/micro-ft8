@@ -371,9 +371,9 @@ const char* parse_channels(const std::string& value, std::vector<StationChannel>
             return buf;
         }
         for (const StationChannel& c : *out) {
-            if (c.band == t.band && c.ft4 == t.ft4) {
-                snprintf(buf, cap, "%s already has an %s channel; a second is not built yet", kStationBandNames[t.band],
-                         t.ft4 ? "FT4" : "FT8");
+            if (c.band == t.band && c.ft4 == t.ft4 && std::abs(c.khz - t.khz) < 2.95) {  // dials are in tenths
+                snprintf(buf, cap, "Two %s channels on %s are at least 3 kHz apart", t.ft4 ? "FT4" : "FT8",
+                         kStationBandNames[t.band]);
                 return buf;
             }
         }
