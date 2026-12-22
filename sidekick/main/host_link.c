@@ -15,6 +15,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "http_worker.h"
+#include "listen_ring.h"
 #include "mem_watch.h"
 #include "url_query.h"
 #include "gw_probe.h"
@@ -1295,6 +1296,128 @@ static esp_err_t post_swr_start(httpd_req_t *req)
     return wait_action_reply(req, PORTA_ACT_SWEEP_START);
 }
 
+static bool query_uint(httpd_req_t *req, const char *key, unsigned long dflt, unsigned long *out);
+
+// ---- Listen (docs/architecture/listen.md) ------------------------------------------------------------------------
+//
+// The main board's LISTEN messages (porta_proto.h), a hundred a second while a page listens, go into a ring of
+// their own (listen_ring.h) and never into the event ring, which holds the station's last 128 events. The page
+// reads it by position a few times a second. The ring's memory is taken when the first message arrives and
+// given back when none has for LISTEN_IDLE_MS: this board has no PSRAM, and nothing listens most of the time.
+// s_listen_lock covers the ring; it is never held with s_lock.
+#define LISTEN_RING_BYTES 16384u   // a power of two (listen_ring.h): a little over a second of stream
+#define LISTEN_IDLE_MS 5000u
+#define LISTEN_REPLY_HEADER 5u     // u32 next position, u8 flags
+#define LISTEN_REPLY_LOST 0x01u    // the reader's place had left the ring: this reply starts at the oldest it holds
+static SemaphoreHandle_t s_listen_lock;
+static listen_ring_t s_listen_ring;
+static uint32_t s_listen_frame_ms;       // when the last message arrived
+static volatile uint32_t s_listen_no_memory;
+
+// porta_rx's task.
+static void listen_note(const porta_frame_t *f)
+{
+    xSemaphoreTake(s_listen_lock, portMAX_DELAY);
+    if (!s_listen_ring.buf) {
+        uint8_t *buf = heap_caps_malloc(LISTEN_RING_BYTES, MALLOC_CAP_INTERNAL);
+        if (buf) {
+            listen_ring_init(&s_listen_ring, buf, LISTEN_RING_BYTES, s_listen_ring.head);
+        } else {
+            s_listen_no_memory++;
+        }
+    }
+    listen_ring_push(&s_listen_ring, f->payload, f->len);
+    s_listen_frame_ms = now_ms();
+    xSemaphoreGive(s_listen_lock);
+}
+
+// porta_rx's task, each time round: the ring's memory goes back once the stream has stopped.
+static void listen_idle_check(void)
+{
+    if (!s_listen_ring.buf || now_ms() - s_listen_frame_ms < LISTEN_IDLE_MS) {
+        return;
+    }
+    xSemaphoreTake(s_listen_lock, portMAX_DELAY);
+    uint8_t *buf = s_listen_ring.buf;
+    listen_ring_init(&s_listen_ring, NULL, 0, s_listen_ring.head);
+    xSemaphoreGive(s_listen_lock);
+    heap_caps_free(buf);
+}
+
+// GET /api/listen/data?since=<position>
+//
+// Listen's stream from a position on, as bytes: the position to ask from next (u32, little-endian), a flags
+// byte (LISTEN_REPLY_LOST), then records, each a length byte and a LISTEN payload (porta_proto.h, the Listen
+// section) as the main board sent it. One sender's buffer of them at most: a page that got a full reply asks
+// again at once. Open, as the event feed is: it is what is on the air.
+static esp_err_t get_listen_data(httpd_req_t *req)
+{
+    unsigned long since = 0;
+    query_uint(req, "since", 0, &since);
+    batch_t *b = batch_own();
+    uint8_t *out = (uint8_t *)b->buf;
+    uint32_t next = 0;
+    bool lost = false;
+    xSemaphoreTake(s_listen_lock, portMAX_DELAY);
+    const size_t n = listen_ring_read(&s_listen_ring, (uint32_t)since, out + LISTEN_REPLY_HEADER,
+                                      sizeof(b->buf) - LISTEN_REPLY_HEADER, &next, &lost);
+    xSemaphoreGive(s_listen_lock);
+    out[0] = (uint8_t)(next & 0xFFu);
+    out[1] = (uint8_t)((next >> 8) & 0xFFu);
+    out[2] = (uint8_t)((next >> 16) & 0xFFu);
+    out[3] = (uint8_t)((next >> 24) & 0xFFu);
+    out[4] = lost ? LISTEN_REPLY_LOST : 0;
+    httpd_resp_set_type(req, "application/octet-stream");
+    return httpd_resp_send(req, b->buf, (ssize_t)(n + LISTEN_REPLY_HEADER));
+}
+
+// POST /api/listen  body: "off", or "on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>"
+//
+// What Listen is to hear, whole, each time: the page sends it again every few seconds, and the main board
+// gives the radio back to FT8 when it stops (PORTA_LISTEN_HOLD_MS). carrier 0 is a waterfall and no audio.
+// Token required: it takes the station off its channels.
+static esp_err_t post_listen(httpd_req_t *req)
+{
+    char body[96] = {0};
+    const int received = httpd_req_recv(req, body, sizeof(body) - 1);
+    bool on = false, ok = false;
+    porta_listen_t want = {0};
+    if (received > 0 && strncmp(body, "off", 3) == 0) {
+        ok = true;
+    } else if (received > 0) {
+        unsigned long rate = 0, center = 0, lo = 0, hi = 0, carrier = 0;
+        char side[4] = {0};
+        if (sscanf(body, "on %lu %lu %lu %lu %lu %3s", &rate, &center, &lo, &hi, &carrier, side) == 6 &&
+            (strcmp(side, "usb") == 0 || strcmp(side, "lsb") == 0)) {
+            for (uint8_t r = PORTA_LISTEN_RATE_48K; r <= PORTA_LISTEN_RATE_384K; ++r) {
+                if (porta_listen_rate_hz(r) == rate) {
+                    want.rate = r;
+                    ok = true;
+                }
+            }
+            want.center_hz = (uint32_t)center;
+            want.view_lo_hz = (uint32_t)lo;
+            want.view_hi_hz = (uint32_t)hi;
+            want.carrier_hz = (uint32_t)carrier;
+            want.lower = side[0] == 'l';
+            on = true;
+        }
+    }
+    uint8_t frame[PORTA_PROTO_MAX_FRAME];
+    const size_t n = ok ? porta_proto_encode_listen(on, &want, frame, sizeof(frame)) : 0;
+    if (n == 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "want off, or on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>");
+        return ESP_FAIL;
+    }
+    reply_reset();
+    if (!porta_send(frame, n)) {
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"why\":\"host link busy\"}");
+    }
+    return wait_action_reply(req, PORTA_ACT_LISTEN);
+}
+
 // POST /api/cq  body: "<mode> <dial_hz>", the channel to call on (porta_proto_parse_cq_body(),
 // porta_proto.h). The main board refuses a channel it does not listen to, and picks the parity and
 // the tries (docs/architecture/autoseq.md, Tries). Token required: this keys the transmitter.
@@ -2164,12 +2287,17 @@ static void porta_rx_task(void *arg)
         } else {
             n = uart_read_bytes(PORTA_UART, buf, sizeof(buf), pdMS_TO_TICKS(wait_ms));
         }
+        listen_idle_check();
         for (int i = 0; i < n; ++i) {
             if (!porta_decoder_push(&s_rx_dec, buf[i], &frame)) {
                 continue;
             }
             if (frame.type == PORTA_MSG_LINK_TEST || frame.type == PORTA_MSG_LINK_DATA) {
                 link_on_frame(&s_rx_dec, &frame);
+                continue;
+            }
+            if (frame.type == PORTA_MSG_LISTEN) {
+                listen_note(&frame);
                 continue;
             }
             {
@@ -2474,6 +2602,7 @@ void host_link_start(void)
     }
     if (!s_tx_lock) {
         s_tx_lock = xSemaphoreCreateMutex();
+        s_listen_lock = xSemaphoreCreateMutex();
     }
     if (!s_fw_reply_sem) {
         s_fw_reply_sem = xSemaphoreCreateBinary();
@@ -2566,6 +2695,12 @@ void host_link_register_uris(httpd_handle_t server)
     static const httpd_uri_t log_import = {
         .uri = "/api/log/import", .method = HTTP_POST, .handler = post_log_import,
     };
+    static const httpd_uri_t listen_data = {
+        .uri = "/api/listen/data", .method = HTTP_GET, .handler = get_listen_data,
+    };
+    static const httpd_uri_t listen = {
+        .uri = "/api/listen", .method = HTTP_POST, .handler = post_listen,
+    };
     // The event feed (and /api/state, the same events) is a read of radio data: open on principle, since anyone
     // may listen to what is on the air. Setting the host clock or keying the
     // transmitter changes the device, so those need the token. Station config
@@ -2612,6 +2747,9 @@ void host_link_register_uris(httpd_handle_t server)
         { &station_file, PAIRING_OPEN, HTTP_WORKER_MAIN_BOARD },
         { &log_entry_patch, PAIRING_REQUIRED, HTTP_WORKER_MAIN_BOARD },
         { &log_import, PAIRING_REQUIRED, HTTP_WORKER_MAIN_BOARD },
+        // Listen's stream is read like the event feed, by the sender pool; what it hears is a write.
+        { &listen_data, PAIRING_OPEN, HTTP_WORKER_SENDERS },
+        { &listen, PAIRING_REQUIRED, HTTP_WORKER_MAIN_BOARD },
     };
     _Static_assert(sizeof(routes) / sizeof(routes[0]) == PAIRING_ROUTES_HOST_LINK,
                    "host_link route count");

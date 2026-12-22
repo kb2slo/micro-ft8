@@ -758,6 +758,148 @@ bool porta_proto_parse_tune(const porta_frame_t *f, bool *on_out, uint32_t *dial
     return true;
 }
 
+uint32_t porta_listen_rate_hz(uint8_t rate)
+{
+    switch (rate) {
+        case PORTA_LISTEN_RATE_48K:
+            return 48000u;
+        case PORTA_LISTEN_RATE_96K:
+            return 96000u;
+        case PORTA_LISTEN_RATE_192K:
+            return 192000u;
+        case PORTA_LISTEN_RATE_384K:
+            return 384000u;
+        default:
+            return 0u;
+    }
+}
+
+#define LISTEN_WANT_LEN 18u  // rate, four u32, lower
+
+static void put_listen(uint8_t *p, const porta_listen_t *w)
+{
+    p[0] = w->rate;
+    put_u32(&p[1], w->center_hz);
+    put_u32(&p[5], w->view_lo_hz);
+    put_u32(&p[9], w->view_hi_hz);
+    put_u32(&p[13], w->carrier_hz);
+    p[17] = w->lower ? 1u : 0u;
+}
+
+static bool get_listen(const uint8_t *p, porta_listen_t *w)
+{
+    w->rate = p[0];
+    w->center_hz = get_u32(&p[1]);
+    w->view_lo_hz = get_u32(&p[5]);
+    w->view_hi_hz = get_u32(&p[9]);
+    w->carrier_hz = get_u32(&p[13]);
+    w->lower = p[17];
+    return porta_listen_rate_hz(w->rate) != 0 && w->view_hi_hz > w->view_lo_hz && w->lower <= 1;
+}
+
+size_t porta_proto_encode_listen(bool on, const porta_listen_t *want, uint8_t *out, size_t out_cap)
+{
+    uint8_t payload[2 + LISTEN_WANT_LEN] = {PORTA_ACT_LISTEN, on ? 1u : 0u};
+    if (!on) {
+        return porta_proto_encode(PORTA_MSG_ACTION, payload, 2, out, out_cap);
+    }
+    porta_listen_t check;
+    if (!want) {
+        return 0;
+    }
+    put_listen(&payload[2], want);
+    if (!get_listen(&payload[2], &check)) {
+        return 0;  // never a frame the other end would refuse
+    }
+    return porta_proto_encode(PORTA_MSG_ACTION, payload, sizeof(payload), out, out_cap);
+}
+
+bool porta_proto_parse_listen(const porta_frame_t *f, bool *on_out, porta_listen_t *want_out)
+{
+    if (!f || f->type != PORTA_MSG_ACTION || f->len < 2 || f->payload[0] != PORTA_ACT_LISTEN) {
+        return false;
+    }
+    porta_listen_t want = {0};
+    const bool on = f->payload[1] != 0;
+    if (on ? (f->len != 2 + LISTEN_WANT_LEN || f->payload[1] != 1 || !get_listen(&f->payload[2], &want))
+           : f->len != 2) {
+        return false;
+    }
+    if (on_out) {
+        *on_out = on;
+    }
+    if (want_out) {
+        *want_out = want;
+    }
+    return true;
+}
+
+size_t porta_proto_encode_listen_status(const porta_listen_status_t *st, uint8_t *out, size_t out_cap)
+{
+    uint8_t p[PORTA_LISTEN_STATUS_LEN];
+    if (!st) {
+        return 0;
+    }
+    p[0] = PORTA_LISTEN_STATUS;
+    p[1] = st->gen;
+    put_listen(&p[2], &st->now);
+    put_u16(&p[20], st->bins);
+    put_u16(&p[22], (uint16_t)st->floor_db);
+    p[24] = (uint8_t)st->level_db;
+    p[25] = (uint8_t)st->lna_db;
+    p[26] = st->flags;
+    put_u16(&p[27], st->lost);
+    return porta_proto_encode(PORTA_MSG_LISTEN, p, sizeof(p), out, out_cap);
+}
+
+bool porta_proto_parse_listen_status(const porta_frame_t *f, porta_listen_status_t *out)
+{
+    if (!f || !out || f->type != PORTA_MSG_LISTEN || f->len != PORTA_LISTEN_STATUS_LEN ||
+        f->payload[0] != PORTA_LISTEN_STATUS) {
+        return false;
+    }
+    const uint8_t *p = f->payload;
+    out->gen = p[1];
+    if (!get_listen(&p[2], &out->now)) {
+        return false;
+    }
+    out->bins = get_u16(&p[20]);
+    out->floor_db = (int16_t)get_u16(&p[22]);
+    out->level_db = (int8_t)p[24];
+    out->lna_db = (int8_t)p[25];
+    out->flags = p[26];
+    out->lost = get_u16(&p[27]);
+    return true;
+}
+
+size_t porta_proto_encode_listen_row(uint8_t gen, uint16_t row, uint16_t offset, const uint8_t *bytes, size_t n,
+                                     uint8_t *out, size_t out_cap)
+{
+    uint8_t p[PORTA_PROTO_MAX_PAYLOAD];
+    if (!bytes || n == 0 || n > PORTA_LISTEN_ROW_BYTES_MAX) {
+        return 0;
+    }
+    p[0] = PORTA_LISTEN_ROW;
+    p[1] = gen;
+    put_u16(&p[2], row);
+    put_u16(&p[4], offset);
+    memcpy(&p[PORTA_LISTEN_ROW_HEADER], bytes, n);
+    return porta_proto_encode(PORTA_MSG_LISTEN, p, (uint8_t)(PORTA_LISTEN_ROW_HEADER + n), out, out_cap);
+}
+
+size_t porta_proto_encode_listen_audio(uint32_t first_sample, const uint8_t *ulaw, size_t n, uint8_t *out,
+                                       size_t out_cap)
+{
+    uint8_t p[PORTA_PROTO_MAX_PAYLOAD];
+    if (!ulaw || n == 0 || n > PORTA_LISTEN_AUDIO_BYTES_MAX) {
+        return 0;
+    }
+    p[0] = PORTA_LISTEN_AUDIO;
+    put_u32(&p[1], first_sample);
+    memcpy(&p[PORTA_LISTEN_AUDIO_HEADER], ulaw, n);
+    return porta_proto_encode(PORTA_MSG_LISTEN, p, (uint8_t)(PORTA_LISTEN_AUDIO_HEADER + n), out, out_cap);
+}
+
 size_t porta_proto_encode_factory_reset(uint8_t flags, uint8_t *out, size_t out_cap)
 {
     uint8_t payload[2] = {PORTA_ACT_FACTORY_RESET, flags};

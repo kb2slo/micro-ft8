@@ -102,6 +102,7 @@ RADIO_CONTROL_QMX_TARGET = host_test_radio_control_qmx
 HL2_FRONTEND_TARGET = host_test_hl2_frontend
 IQ_FRONTEND_TARGET = host_test_iq_frontend
 LISTEN_DSP_TARGET = host_test_listen_dsp
+LISTEN_RING_TARGET = host_test_listen_ring
 
 all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARGET) \
      $(DECODE_SORT_TARGET) $(QSO_BROWSE_TARGET) \
@@ -112,7 +113,7 @@ all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARG
      $(SLOT_DEFICIT_TARGET) $(SAMPLE_RING_TARGET) $(BLOCK_ACTIVITY_TARGET) $(TX_SLOT_TARGET) $(CORE_BUSY_TARGET) \
      $(DECODE_RETRY_TARGET) $(DECODE_BUDGET_TARGET) $(DECODE_SYNC_TARGET) $(DECODE_SNR_TARGET) \
      $(PORTA_OUT_QUEUE_TARGET) $(HEARD_GRID_TARGET) $(DECODE_FIELDS_TARGET) $(RTC_CORE_TARGET) \
-     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(RADIO_CONTROL_QMX_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) $(LISTEN_DSP_TARGET) \
+     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(RADIO_CONTROL_QMX_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) $(LISTEN_DSP_TARGET) $(LISTEN_RING_TARGET) \
      $(SIM_TARGET)
 
 $(TARGET): $(OBJ) porta_event_json.o heard_grid.o
@@ -302,6 +303,14 @@ test_listen_dsp.o: test_listen_dsp.cpp
 	$(CXX) $(CXXFLAGS) -O2 -I../components/listen_dsp/include -I../components/iq_frontend/include -c $< -o $@
 $(LISTEN_DSP_TARGET): $(LISTEN_DSP_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lm
+
+LISTEN_RING_OBJ = listen_ring.o test_listen_ring.o
+listen_ring.o: ../sidekick/main/listen_ring.c
+	$(CC) $(CFLAGS) -I../sidekick/main -c $< -o $@
+test_listen_ring.o: test_listen_ring.cpp
+	$(CXX) $(CXXFLAGS) -I../sidekick/main -c $< -o $@
+$(LISTEN_RING_TARGET): $(LISTEN_RING_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
 
 SLOT_DEFICIT_OBJ = ft8_slot_deficit.o test_slot_deficit.o
 ft8_slot_deficit.o: ../components/ft8_audio_pipeline/ft8_slot_deficit.c

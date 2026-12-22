@@ -83,6 +83,10 @@ const char* porta_host_factory_reset(uint8_t flags);
 // SWR sweep (docs/architecture/radio.md, The SWR sweep): nullptr = accepted, progress follows as porta_emit_sweep() events; a
 // non-null return is the refusal's reason and nothing was started.
 const char* porta_host_sweep_start(const porta_sweep_range_t* ranges, size_t count);
+// Listen (docs/architecture/listen.md): on with what is wanted, or off. nullptr = done; else why not.
+const char* porta_host_listen(bool on, const porta_listen_t* want);
+// Listen has the radio: nothing is queued to transmit meanwhile.
+bool porta_host_listen_active(void);
 #include "porta_proto.h"
 #include "porta_out_queue.h"
 
@@ -807,7 +811,38 @@ void handle_action(const porta_frame_t& f) {
       break;
     }
   }
+  // Listen has the receiver, and FT8's stream, which is what keys, is off: nothing is queued to transmit.
+  if (porta_host_listen_active()) {
+    switch (verb) {
+    case PORTA_ACT_TUNE:
+      if (f.len < 2 || f.payload[1] == 0) break;
+      [[fallthrough]];
+    case PORTA_ACT_CQ_CALL:
+    case PORTA_ACT_QUEUE_REPLY:
+    case PORTA_ACT_SWEEP_START:
+      enqueue(buf, porta_proto_encode_nak(verb, "Listen is on", buf, sizeof(buf)));
+      return;
+    default:
+      break;
+    }
+  }
   switch (verb) {
+  case PORTA_ACT_LISTEN: {
+    bool on = false;
+    porta_listen_t want = {};
+    if (!porta_proto_parse_listen(&f, &on, &want)) {
+      enqueue(buf, porta_proto_encode_nak(verb, "malformed", buf, sizeof(buf)));
+      return;
+    }
+    const char* why = on && testing ? "link test" : on && s_fw_hold.held ? "an update is running"
+                                                                           : porta_host_listen(on, &want);
+    if (why) {
+      enqueue(buf, porta_proto_encode_nak(verb, why, buf, sizeof(buf)));
+    } else {
+      enqueue(buf, porta_proto_encode_ack(verb, buf, sizeof(buf)));
+    }
+    return;
+  }
   case PORTA_ACT_UPDATE_MODE: {
     bool on = false;
     if (!porta_proto_parse_update_mode(&f, &on)) {
@@ -1364,6 +1399,24 @@ void porta_emit_undecoded(uint32_t slot_idx, uint8_t slot_len_ds, uint8_t why) {
   uint8_t buf[PORTA_PROTO_MAX_FRAME];
   const size_t len = porta_proto_encode_undecoded(&u, buf, sizeof(buf));
   enqueue(buf, len);
+}
+
+void porta_emit_listen_status(const porta_listen_status_t* status) {
+  if (!s_running) return;
+  uint8_t buf[PORTA_PROTO_MAX_FRAME];
+  enqueue(buf, porta_proto_encode_listen_status(status, buf, sizeof(buf)));
+}
+
+void porta_emit_listen_row(uint8_t gen, uint16_t row, uint16_t offset, const uint8_t* bytes, size_t n) {
+  if (!s_running) return;
+  uint8_t buf[PORTA_PROTO_MAX_FRAME];
+  enqueue(buf, porta_proto_encode_listen_row(gen, row, offset, bytes, n, buf, sizeof(buf)));
+}
+
+void porta_emit_listen_audio(uint32_t first_sample, const uint8_t* ulaw, size_t n) {
+  if (!s_running) return;
+  uint8_t buf[PORTA_PROTO_MAX_FRAME];
+  enqueue(buf, porta_proto_encode_listen_audio(first_sample, ulaw, n, buf, sizeof(buf)));
 }
 
 void porta_emit_sweep(uint8_t kind, uint8_t range_index, uint32_t freq_hz, int swr_hundredths,

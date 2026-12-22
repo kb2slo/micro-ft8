@@ -170,7 +170,11 @@ extern "C" {
 // v34 (2026-12-17): TX_HUD names the channel on the air, its mode and its dial, Tune's as a transmission's, so every
 // page shows the same channel rather than working it out from the queue. A v33 peer misreads the longer frame. Both
 // ends are flashed together.
-#define PORTA_PROTO_VERSION 34u
+// v35 (2026-12-22): Listen (docs/architecture/listen.md): the LISTEN action, which puts the radio's receiver on a
+// stretch of band and one sideband of a carrier in it, and the LISTEN message, the waterfall rows and audio that
+// come back. A v34 main board NAKs the action as unknown, and a v34 sidekick drops the message. Both ends are
+// flashed together.
+#define PORTA_PROTO_VERSION 35u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -224,6 +228,10 @@ typedef enum {
     // The station's settings file (sidekick -> host): FILE_DATA's TEXT rows, the file's text in order, then
     // ACK/NAK with this type as verb. See the STATION_FILE payloads section.
     PORTA_MSG_STATION_FILE = 0x17,
+    // Listen's stream (host -> sidekick), unasked once the LISTEN action started it: its status, a waterfall
+    // row's bytes, audio. Not an EVENT: there are a hundred a second, and the sidekick's event ring holds the
+    // station's last 128. See the Listen section.
+    PORTA_MSG_LISTEN       = 0x18,
 } porta_msg_type_t;
 
 typedef struct {
@@ -652,6 +660,7 @@ typedef enum {
     PORTA_ACT_RADIO_SET_SETTING = 0x12, // payload: "<key>=<value>" text, such as radio_tune_pct=40; progress in the config snapshot
     PORTA_ACT_LOG_SET      = 0x13,  // payload: u32 record ID, then ADIF fields to set on it
     PORTA_ACT_LOG_IMPORT   = 0x14,  // payload: ADIF fields of a record from the operator's QRZ logbook, by its QRZ ID
+    PORTA_ACT_LISTEN       = 0x15,  // payload: u8 on, then porta_listen_t's fields (the Listen section)
 } porta_action_verb_t;
 
 // FACTORY_RESET flags. Station settings are always reset; the QSO logs only when asked,
@@ -680,6 +689,75 @@ bool porta_proto_parse_set_clock(const porta_frame_t *f, uint32_t *epoch_secs_ou
 // Cancel: verb only.
 size_t porta_proto_encode_tx_cancel(uint8_t *out, size_t out_cap);
 bool porta_proto_parse_tx_cancel(const porta_frame_t *f);
+
+// ---- Listen (docs/architecture/listen.md) ------------------------------------------------------------------------
+//
+// The LISTEN action says the whole of what is wanted, every time: a retune, another view and a keep-alive are the
+// same message. The main board stops listening when none has come for PORTA_LISTEN_HOLD_MS, so a page that went
+// away, or a sidekick that restarted, cannot leave the station off FT8.
+
+#define PORTA_LISTEN_HOLD_MS 10000u
+
+// The stream's rate, as the HL2 numbers its own (hl2_proto.h, Hl2RxRate).
+typedef enum {
+    PORTA_LISTEN_RATE_48K = 0,
+    PORTA_LISTEN_RATE_96K = 1,
+    PORTA_LISTEN_RATE_192K = 2,
+    PORTA_LISTEN_RATE_384K = 3,
+} porta_listen_rate_t;
+uint32_t porta_listen_rate_hz(uint8_t rate);  // 0 for a number that is not a rate
+
+typedef struct {
+    uint8_t rate;         // porta_listen_rate_t
+    uint32_t center_hz;   // where the receiver sits: the middle of what is heard
+    uint32_t view_lo_hz;  // the waterfall's edges, anywhere: what the stream does not hold comes back empty
+    uint32_t view_hi_hz;
+    uint32_t carrier_hz;  // the carrier of the audio; 0 for a waterfall and no audio
+    uint8_t lower;        // 1: the lower sideband of it; 0: the upper
+} porta_listen_t;
+
+// on false is stop, verb and a 0 alone. On: verb, 1, rate, then center, view_lo, view_hi and carrier as u32
+// little-endian, then lower.
+size_t porta_proto_encode_listen(bool on, const porta_listen_t *want, uint8_t *out, size_t out_cap);
+bool porta_proto_parse_listen(const porta_frame_t *f, bool *on_out, porta_listen_t *want_out);
+
+// The LISTEN message's first byte.
+typedef enum {
+    PORTA_LISTEN_STATUS = 1,  // what the rows and the audio that follow are of: sent at each change and each second
+    PORTA_LISTEN_ROW = 2,     // part of one waterfall row
+    PORTA_LISTEN_AUDIO = 3,   // mu-law audio at 6 kHz
+} porta_listen_kind_t;
+
+#define PORTA_LISTEN_FLAG_OVERLOAD 0x01u  // the ADC clipped in the last second
+#define PORTA_LISTEN_FLAG_AUDIO    0x02u  // audio is being made (a carrier is set and the stream holds its sideband)
+
+typedef struct {
+    uint8_t gen;          // changes with the view: a ROW belongs to the STATUS of its gen
+    porta_listen_t now;   // as applied: the rate, the centre, the view and the carrier
+    uint16_t bins;        // a row's length
+    int16_t floor_db;     // a row byte's 0, in dBFS; each step above it is half a decibel
+    int8_t level_db;      // the audio's level before its gain, dBFS, -128 for none
+    int8_t lna_db;        // the receiver's gain
+    uint8_t flags;        // PORTA_LISTEN_FLAG_*
+    uint16_t lost;        // packets of the stream lost since it started, stopping at 65535
+} porta_listen_status_t;
+#define PORTA_LISTEN_STATUS_LEN 29u
+
+size_t porta_proto_encode_listen_status(const porta_listen_status_t *st, uint8_t *out, size_t out_cap);
+bool porta_proto_parse_listen_status(const porta_frame_t *f, porta_listen_status_t *out);
+
+// ROW: kind, gen, the row's number u16, the offset of these bytes in it u16, then the bytes.
+#define PORTA_LISTEN_ROW_HEADER 6u
+#define PORTA_LISTEN_ROW_BYTES_MAX (PORTA_PROTO_MAX_PAYLOAD - PORTA_LISTEN_ROW_HEADER)
+size_t porta_proto_encode_listen_row(uint8_t gen, uint16_t row, uint16_t offset, const uint8_t *bytes, size_t n,
+                                     uint8_t *out, size_t out_cap);
+
+// AUDIO: kind, the count of samples sent before these u32 (so a lost frame is a gap of known length), then
+// the samples.
+#define PORTA_LISTEN_AUDIO_HEADER 5u
+#define PORTA_LISTEN_AUDIO_BYTES_MAX (PORTA_PROTO_MAX_PAYLOAD - PORTA_LISTEN_AUDIO_HEADER)
+size_t porta_proto_encode_listen_audio(uint32_t first_sample, const uint8_t *ulaw, size_t n, uint8_t *out,
+                                       size_t out_cap);
 
 // Connect: verb only — same as STATUS → 2 (start RX audio + CAT sync).
 size_t porta_proto_encode_connect(uint8_t *out, size_t out_cap);
