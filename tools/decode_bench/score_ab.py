@@ -15,6 +15,16 @@ order they first appear, every slot converted by its own mode_tag: an HL2 run wi
 tools/hl2_record.py --lna-ab scores as --arm-field lna_arm_db, the first arm's turns paired against
 the second's.
 
+Turns of an even number of slots also get the same stations' SNR compared across the arms: a sender jt9 heard
+in one slot and, within 5 Hz, in the slot one turn later, which has the same parity and the other arm. Both
+directions are averaged, so a band rising or fading cancels. A station too weak to decode in one arm has no
+pair, which hides a loss, so the strong ones (mean -10 dB and up) are also given alone, and by audio frequency.
+
+With --channel-dial-hz HZ, each I/Q slot's channel is the one whose dial is HZ, wherever the radio's own dial
+was in that slot (its manifest line): a `qmx_record.py --alternate-dial` run scores as
+
+  python3 tools/decode_bench/score_ab.py BAND_DIR --arm-field dial_hz --channel-dial-hz 14074000
+
 Needs `jt9` (WSJT-X) on PATH and tools/iq_convert and tools/decode_recall built (`make -C`).
 Conversions go in BAND_DIR/CONV_DIR, so a run with other --iq-flag options keeps its own.
 How the 2026-11-02 corpus was scored with it: tools/decode_bench/corpus/qmx-2026-11-02/README.md.
@@ -46,6 +56,13 @@ def decode(cmd, cwd):
     return msgs
 
 
+def center_hz(rec, a):
+    """The channel's centre above the LO in this slot. --center-hz is where the radio's own dial is heard."""
+    if a.channel_dial_hz is None:
+        return a.center_hz
+    return a.center_hz + a.channel_dial_hz - rec["dial_hz"]
+
+
 def score_slot(job):
     band_dir, rec, a = job
     src = os.path.join(band_dir, rec["file"])
@@ -55,7 +72,7 @@ def score_slot(job):
     out = os.path.join(conv, base + "_12k.wav")
     level = ["--normalize-db", str(a.normalize_db)]
     if rec["mode_tag"] == "iq":
-        iq = ["--center-hz", str(a.center_hz)] + a.iq_flag
+        iq = ["--center-hz", str(center_hz(rec, a))] + a.iq_flag
         subprocess.run([CONV, *iq, *level, "-o", out, src], capture_output=True, check=True)
     else:
         subprocess.run([CONV, "--real", *level, "-o", out, src], capture_output=True, check=True)
@@ -66,11 +83,55 @@ def score_slot(job):
         image = None
         if rec["mode_tag"] == "iq":
             wrong = os.path.join(conv, base + "_image_12k.wav")
-            subprocess.run([CONV, "--center-hz", str(a.center_hz), "--swap-iq", *a.iq_flag, *level,
+            subprocess.run([CONV, "--center-hz", str(center_hz(rec, a)), "--swap-iq", *a.iq_flag, *level,
                             "-o", wrong, src], capture_output=True, check=True)
             ghosts = decode(["jt9", "-8", "-d", "3", wrong], tmp)
             image = [jt[t][0] - s for t, (s, _) in ghosts.items() if t in jt]
     return rec["file"], rec["mode_tag"], jt, ours, ours4, image
+
+
+def sender(text):
+    """The transmitting station of a standard message, or None."""
+    w = text.split()
+    if w and w[0] == "CQ":
+        w = [t for t in w[1:] if re.search(r"\d", t) and re.search(r"[A-Z]", t)
+             and not re.fullmatch(r"[A-R]{2}\d\d", t)]
+        return w[0] if w else None
+    return w[1] if len(w) > 1 and "<...>" not in w[1] else None
+
+
+def same_station(res, arm_of, first, turn):
+    """[(first arm's SNR minus the other's, their mean, audio Hz, slot index, 1 if the first arm came first)]."""
+    out = []
+    heard = [{sender(t): v for t, v in r[2].items() if sender(t)} for r in res]
+    for i in range(len(res) - turn):
+        if arm_of[res[i][0]] == arm_of[res[i + turn][0]]:
+            continue
+        lead = arm_of[res[i][0]] == first
+        x, y = (i, i + turn) if lead else (i + turn, i)
+        for call, (snr, hz) in heard[x].items():
+            other = heard[y].get(call)
+            if other and abs(other[1] - hz) <= 5:
+                out.append((snr - other[0], (snr + other[0]) / 2, hz, i, int(lead)))
+    return out
+
+
+def snr_line(label, pairs):
+    """Mean of the two directions, its error from the spread between slot pairs, since a slot's stations fade together."""
+    mean, var = [], 0.0
+    for lead in (0, 1):
+        slots = {}
+        for d, _, _, i, l in pairs:
+            if l == lead:
+                slots.setdefault(i, []).append(d)
+        n = sum(map(len, slots.values()))
+        if len(slots) < 2:
+            return
+        m = sum(map(sum, slots.values())) / n
+        mean.append(m)
+        var += sum((sum(v) - m * len(v)) ** 2 for v in slots.values()) / n ** 2 * len(slots) / (len(slots) - 1)
+    print(f"    {label:22s} {st.mean(mean):+.2f} ± {var ** 0.5 / 2:.2f} dB, {len(pairs)} pairs "
+          f"(median {st.median(p[0] for p in pairs):+.0f})")
 
 
 def main():
@@ -82,8 +143,12 @@ def main():
     ap.add_argument("--iq-flag", action="append", default=[], help="extra iq_convert flag for IQ slots (repeatable)")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--arm-field", help="split arms by this manifest field instead of IQ against audio")
+    ap.add_argument("--channel-dial-hz", type=int,
+                    help="score the channel on this dial, wherever each slot's own dial was (I/Q slots)")
     a = ap.parse_args()
     recs = [json.loads(l) for l in open(os.path.join(a.band_dir, "manifest.jsonl"))]
+    if a.channel_dial_hz is not None and any(r["dial_hz"] is None for r in recs):
+        ap.error("--channel-dial-hz needs every slot's dial in the manifest")
     with Pool(a.jobs) as p:
         res = sorted(p.map(score_slot, [(a.band_dir, r, a) for r in recs]))
 
@@ -125,6 +190,21 @@ def main():
         label = f"{first}−{second}" if a.arm_field else "IQ−audio"
         print(f"  paired {label} per turn ({len(dj)} pairs): jt9 {st.mean(dj):+.2f} ± {se(dj):.2f}, "
               f"ours {st.mean(do):+.2f} ± {se(do):.2f}  (± one standard error)")
+        for name, d, col in (("jt9", dj, 2), ("ours", do, 3)):
+            per_turn = [sum(len(r[col]) for r in t) for t in turns if arm_of[t[0][0]] == first]
+            if sum(per_turn):
+                m = st.mean(per_turn)
+                print(f"  {second} loses {100 * st.mean(d) / m:+.1f}% ± {100 * se(d) / m:.1f}% of {first}'s, {name}")
+    turn = len(turns[0]) if turns else 0
+    if second and turn % 2 == 0:
+        pairs = same_station(res, arm_of, first, turn)
+        if pairs:
+            print(f"  same station's jt9 SNR, {first} minus {second}:")
+            snr_line("all", pairs)
+            strong = [p for p in pairs if p[1] >= -10]
+            snr_line("-10 dB and up", strong)
+            for lo, hi in ((200, 1000), (1000, 2000), (2000, 3000)):
+                snr_line(f"  {lo}-{hi} Hz", [p for p in strong if lo <= p[2] < hi])
     if images:
         print(f"  image rejection from {len(images)} wrong-side decodes: median {st.median(images):.0f} dB, "
               f"range {min(images)}–{max(images)} dB")

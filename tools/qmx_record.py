@@ -7,11 +7,20 @@ whatever the QMX sends and never switches its mode: set IQ or audio mode on the 
 hand and say which with --mode-tag.
 
 With --alternate N (needs --port) it switches the mode itself, `Q9 1;` or `Q9 0;`, every N
-slots, starting with --mode-tag. The switch goes out 0.5 s before a slot boundary, in the
+slots, starting with --mode-tag. The switch goes out 1 s before a slot boundary, in the
 tail of a slot that FT8 does not use, so no slot starts mid-switch. N=2 gives each mode an
 even and an odd slot in turn, so both hear the same stations under the same conditions.
 Bench-verified 2026-11-02 on QMX 1_04_010: the switch applies at once and the USB audio
 stream keeps every frame across it.
+
+With --alternate N and --alternate-dial HZ it moves the dial instead, `FA`, between --dial-hz (the first
+turn's) and HZ, on the same schedule and in one mode, and leaves the radio on --dial-hz:
+
+  python3 tools/qmx_record.py --device QMX --port PORT --mode-tag iq --alternate 2 \
+      --dial-hz 14074000 --alternate-dial 14084000 --minutes 60 --out DIR
+
+It sets --mode-tag's mode once, at the start. Each slot's manifest line has the dial the radio read back, which
+is what tools/decode_bench/score_ab.py --channel-dial-hz scores by.
 
 Runs on any computer with the QMX's USB-C plugged straight in: it enumerates as an audio
 device and a serial port. Needs `sounddevice` (PortAudio) and `pyserial`:
@@ -109,7 +118,10 @@ def q9_mode(reply):
     return {"1": "iq", "0": "audio"}[m.group(1)] if m else None
 
 
-SWITCH_LEAD_S = 0.5  # --alternate: send Q9 this long before the boundary
+# --alternate: send the switch this long before the UTC boundary. A slot's file starts early by as much as the
+# QMX's sample clock has gained, about 0.55 s after an hour, and must not start before its switch; FT8 is over
+# by 13.2 s.
+SWITCH_LEAD_S = 1.0
 
 
 def mode_for(index, first_tag, alternate):
@@ -129,6 +141,17 @@ def switch_plan(start, slots, first_tag, alternate):
             for i in range(0, n, alternate)]
 
 
+def dial_for(index, dials, alternate):
+    """The dial slot `index` is recorded on: turns of `alternate` slots, dials[0] first."""
+    return dials[(index // alternate) % 2]
+
+
+def dial_plan(start, slots, dials, alternate):
+    """[(epoch seconds, dial_hz)] for each move, on switch_plan()'s schedule."""
+    n = slots if slots is not None else 10**9
+    return ((start + i * SLOT_S - SWITCH_LEAD_S, dial_for(i, dials, alternate)) for i in range(0, n, alternate))
+
+
 def recorder_version():
     here = os.path.dirname(os.path.abspath(__file__))
     try:
@@ -141,7 +164,7 @@ def recorder_version():
 
 class Cat:
     """CAT over the QMX's serial port, as tools/qmx_swr_probe.py talks to it. Reads only,
-    except set_iq(), which --alternate uses. Both threads share it, hence the lock."""
+    except set_iq() and set_dial(), which --alternate uses. Both threads share it, hence the lock."""
 
     def __init__(self, port):
         import serial  # pyserial; imported here so the host test needs neither dependency
@@ -152,6 +175,10 @@ class Cat:
     def set_iq(self, mode):
         """Q9 1; for 'iq', Q9 0; for 'audio'. The QMX sends no reply to a set."""
         self.query("Q9 1;" if mode == "iq" else "Q9 0;", wait=0.1)
+
+    def set_dial(self, hz):
+        """FA with a frequency. The QMX sends no reply to a set; each slot reads the dial back."""
+        self.query(f"FA{hz:011d};", wait=0.1)
 
     def query(self, cmd, wait=0.5):
         """Send one command; return the reply up to the last ';', or '' if none came."""
@@ -188,11 +215,13 @@ class SlotWriter:
     """
 
     def __init__(self, out_dir, first_start, slots, mode_tag, cat=None, dial_hz=None,
-                 version="unknown", log=print, alternate=None, extra=None):
+                 version="unknown", log=print, alternate=None, extra=None, dials=None):
         self.out_dir = out_dir
         self.first_start = first_start
         self.slots = slots  # None: until stopped
         self.mode_tag = mode_tag  # with alternate, the first turn's mode
+        # With dials, a pair, the turns are of the dial and the mode stays mode_tag.
+        self.dials = dials
         self.alternate = alternate
         # Optional: called as each slot closes; its dict joins that slot's manifest line
         # (tools/hl2_record.py adds the HL2's LNA and clip counts this way).
@@ -249,6 +278,9 @@ class SlotWriter:
         self.aborted = True
         self.finished = True
 
+    def _mode(self):
+        return mode_for(self.index, self.mode_tag, None if self.dials else self.alternate)
+
     def _open(self, arrived):
         import wave
         nominal = self.first_start + self.index * SLOT_S
@@ -271,11 +303,14 @@ class SlotWriter:
             else:
                 self.log(f"warning: no FA; reply at {slot_name(nominal)}; "
                          + ("recording --dial-hz as given" if self.dial_hz is not None else "dial unknown"))
-            want = mode_for(self.index, self.mode_tag, self.alternate)
+            if self.dials and dial is not None and dial != dial_for(self.index, self.dials, self.alternate):
+                self.log(f"warning: the dial reads {dial} but this slot is "
+                         f"{dial_for(self.index, self.dials, self.alternate)}")
+            want = self._mode()
             if q9_mode(q9) is not None and q9_mode(q9) != want:
                 self.log(f"warning: Q9; answered {q9!r} ({q9_mode(q9)}) but this slot is {want}")
         self.cur = {
-            "mode_tag": mode_for(self.index, self.mode_tag, self.alternate),
+            "mode_tag": self._mode(),
             "fh": fh, "wav": wav, "part": part, "final": final, "frames": 0, "overflows": 0,
             "nominal": nominal, "arrived": arrived, "q9": q9,
             "dial_hz": dial if dial is not None else self.dial_hz, "dial_source": dial_source,
@@ -376,12 +411,12 @@ class Recorder:
         finally:
             self.done.set()
 
-    def _switch_loop(self, plan, cat):
-        """--alternate: send each planned Q9 at its time, until recording is done."""
-        for when, mode in plan:
+    def _switch_loop(self, plan, send):
+        """--alternate: send each planned mode or dial at its time, until recording is done."""
+        for when, value in plan:
             if self.done.wait(max(0.0, when - self.clock())):
                 return
-            cat.set_iq(mode)
+            send(value)
 
     def run(self):
         """Record until the slot count is reached or Ctrl-C. Returns the manifest records."""
@@ -396,8 +431,11 @@ class Recorder:
         thread = threading.Thread(target=self._write_loop, name="qmx-record-writer", daemon=True)
         thread.start()
         if w.alternate:
-            plan = switch_plan(self.start_utc, w.slots, w.mode_tag, w.alternate)
-            threading.Thread(target=self._switch_loop, args=(plan, w.cat), name="qmx-record-switch",
+            if w.dials:
+                plan, send = dial_plan(self.start_utc, w.slots, w.dials, w.alternate), w.cat.set_dial
+            else:
+                plan, send = switch_plan(self.start_utc, w.slots, w.mode_tag, w.alternate), w.cat.set_iq
+            threading.Thread(target=self._switch_loop, args=(plan, send), name="qmx-record-switch",
                              daemon=True).start()
         stream.start()
         interrupts = 0
@@ -476,6 +514,8 @@ def main():
     ap.add_argument("--dial-hz", type=int, help="dial frequency, recorded as given when CAT gives none")
     ap.add_argument("--alternate", type=int, metavar="N",
                     help="switch IQ mode over CAT every N slots, starting with --mode-tag (needs --port)")
+    ap.add_argument("--alternate-dial", type=int, metavar="HZ",
+                    help="with --alternate, move the dial between --dial-hz and HZ instead of switching the mode")
     n = ap.add_mutually_exclusive_group()
     n.add_argument("--slots", type=int, help="stop after this many slots")
     n.add_argument("--minutes", type=float, help="stop after this many minutes of slots")
@@ -493,11 +533,17 @@ def main():
         ap.error("--slots/--minutes must give at least one slot")
     if args.alternate is not None and (args.alternate < 1 or not args.port):
         ap.error("--alternate needs N of 1 or more, and --port to switch the mode with")
+    if args.alternate_dial is not None and (args.alternate is None or args.dial_hz is None):
+        ap.error("--alternate-dial needs --alternate, and --dial-hz for the first turn's dial")
+    dials = (args.dial_hz, args.alternate_dial) if args.alternate_dial is not None else None
 
     import sounddevice as sd
     device = int(args.device) if args.device.isdigit() else find_device(args.device)
     os.makedirs(args.out, exist_ok=True)
     cat = Cat(args.port) if args.port else None
+
+    if dials:
+        cat.set_iq(args.mode_tag)
 
     def open_stream(callback):
         return sd.RawInputStream(samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="int24",
@@ -505,11 +551,13 @@ def main():
 
     rec = Recorder(open_stream, dict(out_dir=args.out, slots=slots, mode_tag=args.mode_tag, cat=cat,
                                      dial_hz=args.dial_hz, version=recorder_version(),
-                                     alternate=args.alternate))
+                                     alternate=args.alternate, dials=dials))
     try:
         written = rec.run()
     finally:
         if cat is not None:
+            if dials:
+                cat.set_dial(dials[0])
             cat.close()
     total_over = sum(r["overflows"] for r in written)
     print(f"{len(written)} slot(s) written to {args.out}, {total_over} overflow(s)")
