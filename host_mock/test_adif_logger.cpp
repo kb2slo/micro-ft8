@@ -142,12 +142,14 @@ int main() {
     }
 
     // "/Radio" names the radio as it names itself: the first word of its band version, so a QMX+
-    // logs as one; "QMX" before the radio has been read.
-    expect_true(adif_radio_name("QMX 60-15m") == "QMX", "a QMX");
-    expect_true(adif_radio_name("QMX+ 160-6m") == "QMX+", "a QMX+");
-    expect_true(adif_radio_name("") == "QMX", "not read yet: the QMX, the radio that transmits");
-    expect_true(adif_radio_name(nullptr) == "QMX", "no model at all");
-    expect_true(adif_radio_name("QMX") == "QMX", "a model of one word");
+    // logs as one; "QMX" before one has been read; "HL2" for an HL2, which reports no model.
+    expect_true(adif_radio_name(false, "QMX 60-15m") == "QMX", "a QMX");
+    expect_true(adif_radio_name(false, "QMX+ 160-6m") == "QMX+", "a QMX+");
+    expect_true(adif_radio_name(false, "") == "QMX", "a QMX not read yet");
+    expect_true(adif_radio_name(false, nullptr) == "QMX", "no model at all");
+    expect_true(adif_radio_name(false, "QMX") == "QMX", "a model of one word");
+    expect_true(adif_radio_name(true, "") == "HL2", "an HL2 logs as one, not as a QMX");
+    expect_true(adif_radio_name(true, "QMX 60-15m") == "HL2", "whatever a QMX read before said");
 
     // With the clock unset the QSO would be dated in 1970: it is not logged, and once the clock is set it is.
     {

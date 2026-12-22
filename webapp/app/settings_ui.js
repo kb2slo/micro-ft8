@@ -801,17 +801,17 @@ function updateGridHint() {
 
 // What a QSO's comment will read: /Radio and /Grid filled in as the main board fills them when it
 // logs (expand_comment_macros(), components/qso_log/adif_logger.cpp). /Radio is the first word of
-// the radio's band version, "QMX" before it is read (adif_radio_name()). Pure, so
+// a QMX's band version, "QMX" before it is read, and "HL2" on an HL2 (adif_radio_name()). Pure, so
 // webapp/tests/test_comment_hint.js runs it. '' when the comment has no macro to fill.
-function commentPreview(comment, model, grid) {
+function commentPreview(comment, hl2, model, grid) {
   var c = String(comment || '');
   if (c.indexOf('/Radio') < 0 && c.indexOf('/Grid') < 0) return '';
-  var radio = String(model || '').split(' ')[0] || 'QMX';
+  var radio = hl2 ? 'HL2' : String(model || '').split(' ')[0] || 'QMX';
   return c.split('/Radio').join(radio).split('/Grid').join(String(grid || ''));
 }
 function updateCommentHint(cfg) {
   var c = cfg && cfg.grid !== undefined ? cfg : lastCfg;
-  var shown = commentPreview(document.getElementById('comment1').value, c.radio_model, c.grid);
+  var shown = commentPreview(document.getElementById('comment1').value, String(c.radio) === '6', c.radio_model, c.grid);
   var hint = document.getElementById('commentHint');
   hint.hidden = !shown;
   hint.textContent = shown ? 'Logged as: ' + shown : '';

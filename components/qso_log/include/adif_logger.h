@@ -46,10 +46,10 @@ struct AdifStationSnapshot {
 };
 
 // The "/Radio" macro's value: the first word of the radio's band version, as the radio reports it
-// (radio_config_t::model, "QMX 60-15m", "QMX+ 160-6m"), so a QMX+ logs as one; "QMX" before the radio
-// has been read or for an empty model, since only the QMX transmits (row mg9c). webapp/app/app.html's
-// commentPreview() reads the same word for the line under Settings' Comment.
-std::string adif_radio_name(const char* model);
+// (radio_config_t::model, "QMX 60-15m", "QMX+ 160-6m"), so a QMX+ logs as one; "QMX" before one has
+// been read. "HL2" when the station's radio is one, which reports no model. commentPreview() (webapp/app/settings_ui.js)
+// fills the same word for the line under Settings' Comment.
+std::string adif_radio_name(bool hl2, const char* model);
 
 // Expands "/Radio"/"/Grid" in the comment
 // and calls adif_log_qso() above. Returns the same as adif_log_qso().

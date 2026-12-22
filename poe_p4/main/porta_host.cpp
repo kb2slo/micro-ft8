@@ -474,10 +474,11 @@ static bool log_adif_entry(const std::string &dxcall, const std::string &dxgrid,
         station.band_name = (idx >= 0 && idx < kStationBandCount) ? kStationBandNames[idx] : "";
     }
     station.raw_comment = s_station.comment1;
-    // The radio's own name for itself, so a QMX+ logs as one (adif_radio_name()).
+    // The radio the station is set to, a QMX by its own name for itself, so a QMX+ logs as one (adif_radio_name()).
     {
         radio_config_t rc;
-        station.radio_name = adif_radio_name(radio_control_get_config(&rc) ? rc.model : "");
+        station.radio_name = adif_radio_name(s_station.radio == kStationRadioHl2,
+                                             radio_control_get_config(&rc) ? rc.model : "");
     }
     // No GPS on the P4 (docs/architecture/main_board.md) -- nothing to
     // override the configured grid with for "/Grid".

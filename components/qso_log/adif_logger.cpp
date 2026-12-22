@@ -32,7 +32,8 @@ std::string expand_comment_macros(const std::string& src, const std::string& rad
 
 }  // namespace
 
-std::string adif_radio_name(const char* model) {
+std::string adif_radio_name(bool hl2, const char* model) {
+    if (hl2) return "HL2";
     std::string word;
     for (const char* p = model ? model : ""; *p && *p != ' '; ++p) word += *p;
     return word.empty() ? "QMX" : word;
