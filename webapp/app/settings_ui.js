@@ -754,7 +754,8 @@ function setForm(cfg) {
   });
   syncAmpDetail();
   renderHl2Power(cfg);
-  updateCommentHint(cfg);  // after the loop: it reads the Comment field the loop just filled
+  showCommentChoice();  // both after the loop: they read the comment's field the loop just filled
+  updateCommentHint(cfg);
 }
 
 // Settings › Amplifier shows its detail only while the switch is On, and of it what the radio chosen has: the
@@ -808,6 +809,20 @@ function commentPreview(comment, hl2, model, grid) {
   if (c.indexOf('/Radio') < 0 && c.indexOf('/Grid') < 0) return '';
   var radio = hl2 ? 'HL2' : String(model || '').split(' ')[0] || 'QMX';
   return c.split('/Radio').join(radio).split('/Grid').join(String(grid || ''));
+}
+// The comment the main board starts a station with (defaults, poe_p4/main/porta_host.cpp), so it follows the radio:
+// what Standard stores. Any other is Custom. No setting says which: the comment itself does.
+var COMMENT_STANDARD = APP_NAME + ' /Radio';
+// Which Comment option shows: '' Standard, '*' Custom. `custom` is the operator having picked Custom and not yet
+// changed the text, which keeps it showing, as Type's Other does (cqModChoice()).
+function commentChoice(comment, custom) {
+  return !custom && comment === COMMENT_STANDARD ? '' : '*';
+}
+var commentCustom = false;
+function showCommentChoice() {
+  var choice = commentChoice(document.getElementById('comment1').value, commentCustom);
+  document.getElementById('comment_sel').value = choice;
+  document.getElementById('commentRow').hidden = choice !== '*';
 }
 function updateCommentHint(cfg) {
   var c = cfg && cfg.grid !== undefined ? cfg : lastCfg;
@@ -1176,6 +1191,17 @@ function initForm() {
   document.getElementById('grid').addEventListener('input', updateGridHint);
 
   document.getElementById('comment1').addEventListener('input', function () { updateCommentHint(); });
+  document.getElementById('comment1').addEventListener('change', function () { commentCustom = false; });
+  // Custom writes nothing by itself: it shows the text, the comment as it is, and the comment changes when that does.
+  document.getElementById('comment_sel').onchange = function () {
+    commentCustom = this.value === '*';
+    if (commentCustom) {
+      showCommentChoice();
+      document.getElementById('comment1').focus();
+      return;
+    }
+    sheetPutLine('comment1=' + COMMENT_STANDARD, 'Setting comment\u2026');
+  };
 
   document.getElementById('actRefAddBtn').onclick = function () { addActRef(document.getElementById('actRefAdd')); };
   document.getElementById('refsSheetAddBtn').onclick = function () { addActRef(document.getElementById('refsSheetAdd')); };
@@ -1321,7 +1347,7 @@ return {
   openSettings: openSettings, showSetPage: showSetPage, renderSettingsMenu: renderSettingsMenu,
   openStationPage: openStationPage, openRefsSheet: openRefsSheet, actRefRowsHtml: actRefRowsHtml, setCqMod: setCqMod, setGrid: setGrid, locateGrid: locateGrid, gridFormatOk: gridFormatOk, renderHelp: renderHelp, loadLicences: loadLicences,
   // For webapp/tests/test_help.js and test_settings_menu.js.
-  settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, cqModOk: cqModOk, cqModChoice: cqModChoice,
+  settingsMenuModel: settingsMenuModel, commentPreview: commentPreview, commentChoice: commentChoice, COMMENT_STANDARD: COMMENT_STANDARD, cqModOk: cqModOk, cqModChoice: cqModChoice,
   CQ_MOD_PRESETS: CQ_MOD_PRESETS,
   radioKeptText: radioKeptText, hl2PowerModel: hl2PowerModel, hl2PowerLowText: hl2PowerLowText, HL2_POWERS_MW: HL2_POWERS_MW, versionLines: versionLines, helpEmail: helpEmail, loadHelpSettings: loadHelpSettings, settingsReport: settingsReport,
   settingsFileName: settingsFileName, emailSettings: emailSettings, HELP_MAIL_MAX: HELP_MAIL_MAX, radioReportText: radioReportText, reflowLicence: reflowLicence,

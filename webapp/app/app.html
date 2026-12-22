@@ -1192,7 +1192,19 @@ function bootDone() {
         <div class=setrow><label class=fld><span>Grid</span><input id=grid data-select=all autocomplete=off spellcheck=false maxlength=8></label></div>
         <p id=gridHint class=setnote>The CQ carries the first four characters.</p>
         <button id=gridLocateBtn type=button class="dlink setlink">Set from GPS &rarr;</button>
-        <div class=setrow><label class=fld><span>Comment</span><input id=comment1 data-select=off:prose autocomplete=off></label></div>
+        <div class=setrow>
+          <label class=fld><span>Comment</span>
+            <select id=comment_sel>
+              <option value="">Standard</option>
+              <option value="*">Custom&hellip;</option>
+            </select>
+          </label>
+        </div>
+        <!-- Shown only for Custom (commentChoice(), showCommentChoice()): the comment, as it is stored. -->
+        <div id=commentRow hidden>
+          <div class=setrow><label class=fld><span>Text</span><input id=comment1 data-select=off:prose autocomplete=off></label></div>
+          <p class=setnote>/Radio is filled in with the radio in use, /Grid with your grid.</p>
+        </div>
         <p id=commentHint class=setnote></p>
 
         <div class="hd sep">Calling CQ</div>

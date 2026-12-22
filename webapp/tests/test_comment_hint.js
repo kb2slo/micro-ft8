@@ -23,7 +23,19 @@ assert.strictEqual(p('/Radio /Radio', false, 'QMX 60-15m', ''), 'QMX QMX');
 assert.strictEqual(p('micro-ft8 / QMX', false, 'QMX 60-15m', 'EM10'), '', 'no macro: nothing to show, the comment is what logs');
 assert.strictEqual(p('', false, 'QMX 60-15m', 'EM10'), '', 'an empty comment');
 
+// Standard is the comment the main board starts a station with, by its own source; any other is Custom, and so is
+// Standard's own text once the operator has picked Custom to change it.
+const S = ctx.SettingsUi;
+const repo = path.join(__dirname, '..', '..');
+const name = /#define MICROFT8_APP_NAME "([^"]+)"/.exec(fs.readFileSync(path.join(repo, 'components/porta_proto/include/app_name.h'), 'utf8'))[1];
+const rest = /s\.comment1 = MICROFT8_APP_NAME "([^"]*)";/.exec(fs.readFileSync(path.join(repo, 'poe_p4/main/porta_host.cpp'), 'utf8'))[1];
+assert.strictEqual(S.COMMENT_STANDARD, name + rest, "Standard is the main board's default");
+assert.strictEqual(S.commentChoice(S.COMMENT_STANDARD, false), '', 'a new station shows Standard');
+assert.strictEqual(S.commentChoice(S.COMMENT_STANDARD, true), '*', 'Custom, picked and not typed in yet');
+assert.strictEqual(S.commentChoice('micro-ft8 / HL2', false), '*', 'a comment of its own is Custom');
+assert.strictEqual(S.commentChoice('', false), '*', 'so is an empty one');
+
 // The line sits under the Comment field.
 const i = src.indexOf('<input id=comment1');
-assert(i > 0 && src.indexOf('<p id=commentHint class=setnote></p>', i) - i < 200, 'the line is right under Comment');
+assert(i > 0 && src.indexOf('<p id=commentHint class=setnote></p>', i) - i < 300, 'the line is right under Comment');
 console.log('PASS: comment hint');
