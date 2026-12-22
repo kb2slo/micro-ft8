@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 // What the main board does when the QMX's SWR protection stops a transmission
 // (docs/architecture/radio.md, SWR protection trips on a QMX). A band change through an
 // amplifier trips it once and then transmits; an antenna fault trips every time, and the
@@ -57,4 +59,12 @@ constexpr float kSwrTuneLimit = 3.0f;
 // stray by 0.3 at most (radio.md, QMX SWR Tune over CAT), and a carrier into a bad antenna should not run on.
 inline bool swr_tune_over(float swr) {
     return swr > kSwrTuneLimit;
+}
+
+// Whether a radio `keyed_ms` into Tune may be asked for that reading. One asked for at key-down is of no power yet, and
+// says nothing of the antenna: 0.0 W and SWR 8.25 on a good one, which ended Tune (bench, 2026-12-21). The SWR sweep
+// discards as long (swr_sweep.cpp, kDiscardMs).
+constexpr int64_t kSwrTuneSettleMs = 300;
+inline bool swr_tune_settled(int64_t keyed_ms) {
+    return keyed_ms >= kSwrTuneSettleMs;
 }

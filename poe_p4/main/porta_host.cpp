@@ -802,7 +802,11 @@ void porta_p4_tx_hud_tick(void) {
         return;
     }
 
-    radio_control_poll_tx_power_swr();
+    int64_t tune_since_ms = 0;
+    if (!s_tune || (radio_control_keyed(&tune_since_ms) == RADIO_KEYED_TUNE &&
+                    swr_tune_settled(esp_timer_get_time() / 1000 - tune_since_ms))) {
+        radio_control_poll_tx_power_swr();
+    }
     if (s_tune && tx_scheduler_swr_tripped()) {
         // The lock stays set: the next Tune press clears it (tx_scheduler_swr_operator_start()).
         s_tune = false;
