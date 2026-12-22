@@ -422,14 +422,14 @@ static const char *sync_vfo(const char *reason) {
     // What the radio says of itself, for the radio bar (docs/architecture/webapp.md, The radio bar); the reply
     // lands in the config snapshot. Not an error if the radio cannot say.
     (void)radio_control_query_state();
+    // And its state whenever that changes, a knob turn above all; the read above and on panel open stay for firmware
+    // that does not answer AI2;. At every sync, since the QMX forgets it when it is power cycled, a query at link-up
+    // can go unanswered, and asking again changes nothing. There is no AI0; here: the P4 has no clean stop to send it.
+    (void)radio_control_set_push(true);
     // Once per connection: the version does not change, and the parser keeps it until the radio goes.
     char fw[16];
     if (!radio_control_get_version(fw, sizeof(fw))) {
         (void)radio_control_query_version();
-        // The radio then sends its state when it changes; the read above and on panel open stay
-        // for firmware that does not answer AI2;. There is no AI0; here: the P4 has no clean stop
-        // to send it from, and the QMX forgets AI2; when it is power cycled.
-        (void)radio_control_set_push(true);
     }
     return nullptr;
 }
