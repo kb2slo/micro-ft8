@@ -239,7 +239,7 @@ hl2_filter_seq.o: ../components/hl2_tx/hl2_filter_seq.cpp
 	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -c $< -o $@
 test_hl2_filter_seq.o: test_hl2_filter_seq.cpp
 	$(CXX) $(CXXFLAGS) $(HL2_TX_INC) -I../components/autoseq/include -I../components/radio_control/include \
-	    -I../components/decode_types/include -c $< -o $@
+	    -I../components/decode_types/include -I../components/protocol/include -c $< -o $@
 $(HL2_FILTER_SEQ_TARGET): $(HL2_FILTER_SEQ_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 

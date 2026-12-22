@@ -3,64 +3,41 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "channel_limits.h"
 #include "decode_types.h"
 
 // The station's channels, and whether the radio is on them (docs/architecture/autoseq.md, The queue). Header
 // only, so host_mock tests the rule the main board runs.
 
-// The dial of the station's channel in `mode` on one QMX: FT8's dial on the band, and FT4's beside it is FT8's
-// plus the band's FT4 offset, as WSJT-X logs it. An unknown dial (0) stays unknown.
-inline uint32_t queue_mode_dial_hz(RxMode mode, uint32_t ft8_dial_hz, int32_t ft4_dial_offset_hz) {
-    if (mode != RxMode::FT4 || ft8_dial_hz == 0) {
-        return ft8_dial_hz;
-    }
-    return (uint32_t)((int64_t)ft8_dial_hz + ft4_dial_offset_hz);
-}
-
-// The modes a band is listened to in, as station.h has them (kStationListen*), so this header needs no station.h.
-constexpr int kListenFt8 = 1;
-constexpr int kListenFt4 = 2;
-constexpr int kListenBoth = kListenFt8 | kListenFt4;
-
-// What a band's channels ask of the radio (docs/architecture/decode.md, Channels): the dial it is set to, the
-// channels heard there (kListen*), and FT4's dial minus that dial while FT4 is heard beside FT8.
+// What a band's channels ask of the radio (docs/architecture/decode.md, Channels): the dial it is set to, and the
+// channels heard there, FT8's first, each at its own dial.
 struct StationPlan {
     uint32_t radio_dial_hz = 0;
-    int listen = kListenFt8;
-    int32_t ft4_offset_hz = 0;
+    int n = 0;
+    RxChannel channels[RX_MAX_CHANNELS];
 };
-
-// The plan for a band whose FT8 dial is `ft8_dial_hz` and FT4 dial `ft8_dial_hz + ft4_minus_ft8_hz`, listening to
-// `listen`. FT8 alone, or FT8 and FT4 where `both_fit` (the radio's window holds both: qmx_iq_channel_refusal()
-// on a QMX), keeps the dial at FT8's; FT4 alone puts it at FT4's, on any band. Both where they do not fit, a
-// choice made before the radio changed, is FT8 alone: CONFIG refuses to store it for the radio in use.
-inline StationPlan station_plan(uint32_t ft8_dial_hz, int32_t ft4_minus_ft8_hz, int listen, bool both_fit) {
-    StationPlan p;
-    p.radio_dial_hz = ft8_dial_hz;
-    if (listen == kListenFt4) {
-        p.radio_dial_hz = queue_mode_dial_hz(RxMode::FT4, ft8_dial_hz, ft4_minus_ft8_hz);
-        p.listen = kListenFt4;
-    } else if (listen == kListenBoth && both_fit) {
-        p.listen = kListenBoth;
-        p.ft4_offset_hz = ft4_minus_ft8_hz;
+inline bool operator==(const StationPlan& a, const StationPlan& b) {
+    if (a.radio_dial_hz != b.radio_dial_hz || a.n != b.n) return false;
+    for (int i = 0; i < a.n; ++i) {
+        if (a.channels[i] != b.channels[i]) return false;
     }
-    return p;
+    return true;
 }
 
-// The plan as the list of channels the radio is asked to place (rx_placement.h), FT8's first where the band
-// listens to both, so the radio's dial is the first channel's. Returns how many, at most `max`.
-inline int station_rx_channels(const StationPlan& p, RxChannel* out, int max) {
-    int n = 0;
-    if (p.radio_dial_hz == 0 || max < 1) return 0;
-    if (p.listen == kListenFt4) {
-        out[n++] = RxChannel{p.radio_dial_hz, RxMode::FT4};
-        return n;
+// The plan for a band listened to on the `n` channels at `want`, FT8's before FT4's: the radio's dial is the first
+// one's, so FT8's wherever FT8 is listened to and FT4's where it is alone. Channels the radio cannot place together
+// (`fit` false: rx_source.h, place()), a choice made before the radio changed, are the first alone: CONFIG refuses to
+// store them for the radio in use. No more than RX_MAX_CHANNELS; none without a dial.
+inline StationPlan station_plan(const RxChannel* want, int n, bool fit) {
+    StationPlan p;
+    if (n < 1 || want[0].dial_hz == 0) return p;
+    p.radio_dial_hz = want[0].dial_hz;
+    const int keep = !fit ? 1 : n > RX_MAX_CHANNELS ? RX_MAX_CHANNELS : n;
+    while (p.n < keep) {
+        p.channels[p.n] = want[p.n];
+        ++p.n;
     }
-    out[n++] = RxChannel{p.radio_dial_hz, RxMode::FT8};
-    if (p.listen == kListenBoth && n < max) {
-        out[n++] = RxChannel{(uint32_t)((int64_t)p.radio_dial_hz + p.ft4_offset_hz), RxMode::FT4};
-    }
-    return n;
+    return p;
 }
 
 // What the main board knows when it asks: the band's plan, and the dial the radio last reported (dial_history).
@@ -75,14 +52,17 @@ inline bool station_on_dial(const StationDials& d) {
     return d.plan.radio_dial_hz != 0 && d.reported_dial_hz == d.plan.radio_dial_hz;
 }
 
-// The station's channel in `mode`, if it listens to one: the plan's, at the radio's dial, or for FT4 beside FT8
-// at FT4's beside it; none while the radio is off the station's dial.
+// The station's first channel in `mode`, if it listens to one on the radio's band; none while the radio is off the
+// station's dial.
 inline bool station_channel(const StationDials& d, RxMode mode, RxChannel* out) {
     if (!station_on_dial(d)) return false;
-    if (!(d.plan.listen & (mode == RxMode::FT4 ? kListenFt4 : kListenFt8))) return false;
-    const int32_t off = (mode == RxMode::FT4 && d.plan.listen == kListenBoth) ? d.plan.ft4_offset_hz : 0;
-    if (out) *out = RxChannel{(uint32_t)((int64_t)d.plan.radio_dial_hz + off), mode};
-    return true;
+    for (int i = 0; i < d.plan.n; ++i) {
+        if (d.plan.channels[i].mode == mode) {
+            if (out) *out = d.plan.channels[i];
+            return true;
+        }
+    }
+    return false;
 }
 
 // Whether the station listens to `channel` now: one of the `n` channels the radio's receive side carries (`rx`,

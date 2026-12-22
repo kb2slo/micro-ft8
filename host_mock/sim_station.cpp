@@ -138,15 +138,8 @@ static StationSettings held_settings()
 static std::vector<RxChannel> listened_channels(const StationSettings& s)
 {
     std::vector<RxChannel> out;
-    const std::string text = station_channels_text(s);
-    std::istringstream in(text);
-    std::string token;
-    while (in >> token) {
-        const size_t at = token.find('@');
-        if (at == std::string::npos) continue;
-        // In Hz by the station's one conversion (station_dial_hz()), as the main board derives every dial.
-        const double khz = std::strtod(token.c_str() + at + 1, nullptr);
-        out.push_back(RxChannel{station_dial_hz(khz), token.compare(0, at, "FT4") == 0 ? RxMode::FT4 : RxMode::FT8});
+    for (const StationChannel& c : s.channels) {
+        out.push_back(RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8});
     }
     return out;
 }
@@ -254,13 +247,22 @@ static const char* sim_place(int radio, const std::vector<RxChannel>& want, size
     return nullptr;
 }
 
-// Whether the radio places a band's FT8 and FT4, `apart_hz` apart: what the main board's station_both_fit() asks of
-// its receive source. An HL2 always does, on a receiver each when they are too far apart for one.
-static bool sim_both_fit(int radio, int32_t apart_hz)
+// Band `band`'s channels in `s` (porta_host.cpp, band_channels()).
+static std::vector<RxChannel> sim_band_channels(const StationSettings& s, int band)
 {
-    const std::vector<RxChannel> pair = {{14074000u, RxMode::FT8}, {(uint32_t)(14074000 + apart_hz), RxMode::FT4}};
+    std::vector<RxChannel> out;
+    for (const StationChannel& c : station_band_channels(s, band)) {
+        out.push_back(RxChannel{station_dial_hz(c.khz), c.ft4 ? RxMode::FT4 : RxMode::FT8});
+    }
+    return out;
+}
+
+// Whether the radio places a band's channels together: what the main board's station_channels_fit() asks of its
+// receive source. An HL2 always does a pair, on a receiver each when they are too far apart for one.
+static bool sim_channels_fit(int radio, const std::vector<RxChannel>& channels)
+{
     size_t refused = 0;
-    return sim_place(radio, pair, &refused) == nullptr;
+    return channels.size() < 2 || sim_place(radio, channels, &refused) == nullptr;
 }
 
 // Why the station would not take `after`'s channels beyond their shape, in the main board's words
@@ -277,9 +279,9 @@ static const char* sim_channels_refusal(const StationSettings& after, char* buf,
         return buf;
     }
     for (int band = 0; band < kStationBandCount; ++band) {
-        if (!station_band_listened(after, band) || station_listen(after, band) != kStationListenBoth) continue;
-        const int32_t apart = station_band_apart_hz(after, band);
-        if (!sim_both_fit(after.radio, apart)) {
+        const std::vector<RxChannel> pair = sim_band_channels(after, band);
+        if (!sim_channels_fit(after.radio, pair)) {
+            const int32_t apart = (int32_t)((int64_t)pair.back().dial_hz - (int64_t)pair.front().dial_hz);
             snprintf(buf, cap, "FT4 is %+.1f kHz from FT8 on %s; %s", apart / 1000.0, kStationBandNames[band],
                      after.radio == kStationRadioHl2 ? "an HL2 hears up to 34 kHz" : "a QMX hears -33 to +6 kHz");
             return buf;
@@ -297,15 +299,13 @@ static const char* sim_channels_refusal(const StationSettings& after, char* buf,
 // `before`'s: another band, or another dial or set of modes on its band (radio_plan_moves()).
 static StationPlan sim_band_plan(const StationSettings& s, int band)
 {
-    const int32_t apart = station_band_apart_hz(s, band);
-    return station_plan(station_band_ft8_hz(s, band), apart, station_listen(s, band), sim_both_fit(s.radio, apart));
+    const std::vector<RxChannel> channels = sim_band_channels(s, band);
+    return station_plan(channels.data(), (int)channels.size(), sim_channels_fit(s.radio, channels));
 }
 
 static bool sim_plan_moves(const StationSettings& before, const StationSettings& after)
 {
-    const StationPlan now = sim_band_plan(before, before.band_sel), then = sim_band_plan(after, after.band_sel);
-    return after.band_sel != before.band_sel || then.radio_dial_hz != now.radio_dial_hz || then.listen != now.listen ||
-           then.ft4_offset_hz != now.ft4_offset_hz;
+    return !(sim_band_plan(before, station_radio_band(before)) == sim_band_plan(after, station_radio_band(after)));
 }
 
 static bool sim_channels_accepted(const StationSettings& after, void*)

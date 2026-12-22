@@ -35,14 +35,6 @@ static void expect_str(const std::string& got, const char* want, const char* msg
     }
 }
 
-static void expect_float(float got, float want, const char* msg)
-{
-    if (got != want) {
-        fprintf(stderr, "FAIL: %s (got %f want %f)\n", msg, got, want);
-        ++g_fails;
-    }
-}
-
 int main()
 {
     {
@@ -207,7 +199,7 @@ int main()
             &s);
         expect_str(s.call, "KB2SLO", "call upper");
         expect_str(s.grid, "FN30pr", "grid maidenhead");
-        expect_float(s.band_freq[5], 14075.0f, "channels sets 20 m's FT8 dial");
+        expect_str(station_channels_text(s), "FT8@14075", "channels sets 20 m's FT8 dial");
         expect_int(s.radio, 2, "radio=QDX reads as the QMX: no QDX backend");
         expect_str(s.cq_mod, "DX", "cq_mod trimmed and upper");
         {
@@ -284,8 +276,8 @@ int main()
         station_parse(text, &round);
         expect_str(round.call, "KB2SLO", "round-trip call");
         expect_str(round.grid, "FN30", "round-trip grid");
-        expect_float(round.band_freq[0], 1841.0f, "round-trip 160 m's dial");
-        expect_int(round.band_sel, 0, "round-trip the radio's band");
+        expect_str(station_channels_text(round), "FT8@1841", "round-trip 160 m's dial");
+        expect_int(station_radio_band(round), 0, "round-trip the radio's band");
         expect_int(round.radio, 2, "round-trip radio");
     }
 
@@ -428,10 +420,14 @@ int main()
 
         // The first entry's band is the radio's own; the rest are listened to beside it.
         station_parse("channels=FT8@28074 FT4@14080 FT8@14074 FT4@28180\n", &s);
-        expect_int(s.band_sel, 9, "the first token's band, 10 m, is the radio's");
-        expect_str(s.rx_bands, "20", "20 m is listened to beside it");
-        expect_true(station_listen(s, 9) == kStationListenBoth && station_listen(s, 5) == kStationListenBoth,
-                    "both modes on each band");
+        expect_int(station_radio_band(s), 9, "the first token's band, 10 m, is the radio's");
+        const auto both = [&s](int band) {
+            const std::vector<StationChannel> c = station_band_channels(s, band);
+            return c.size() == 2 && !c[0].ft4 && c[1].ft4 && c[0].band == band && c[1].band == band;
+        };
+        expect_true(both(9) && both(5), "both modes on each band, FT8 first");
+        expect_true(station_band_channels(s, 3).empty() && station_band_channels(s, -1).empty(),
+                    "none on a band not listened to, nor on no band");
         expect_true(station_band_listened(s, 5) && station_band_listened(s, 9) && !station_band_listened(s, 3),
                     "20 and 10 m are listened to, 40 m is not");
         // Normalized: the radio's band first, FT8 then FT4; then the others in band order.
@@ -443,20 +439,14 @@ int main()
         station_settings_init(&back);
         station_parse(station_serialize(s), &back);
         expect_str(station_channels_text(back), station_channels_text(s).c_str(), "round trip");
-        expect_int(back.band_sel, 9, "and the radio's band with it");
+        expect_int(station_radio_band(back), 9, "and the radio's band with it");
 
         // Any dial in a band, with one decimal; FT4 alone; lower-case modes; spaces between tokens.
         station_parse("channels=  ft4@7047.5   FT8@14090 \n", &s);
-        expect_int(s.band_sel, 3, "FT4 alone on 40 m is the radio's band");
-        expect_true(station_listen(s, 3) == kStationListenFt4, "FT4 alone");
-        expect_float(s.ft4_freq[3], 7047.5f, "its dial keeps its decimal");
-        expect_float(s.band_freq[5], 14090.0f, "20 m's FT8 off its standard dial");
-        expect_str(station_channels_text(s), "FT4@7047.5 FT8@14090", "printed as the frequency formatter prints");
-        // A band dropped forgets its dials: added again, it starts on its standard ones.
+        expect_int(station_radio_band(s), 3, "FT4 alone on 40 m is the radio's band");
+        expect_str(station_channels_text(s), "FT4@7047.5 FT8@14090", "FT4 alone keeps its decimal, and 20 m its dial");
         station_parse("channels=FT8@7074\n", &s);
-        expect_str(s.rx_bands, "", "nothing beside 40 m now");
-        expect_float(s.band_freq[5], 14074.0f, "20 m back on its standard FT8 dial");
-        expect_float(s.ft4_freq[3], 7047.5f, "40 m's FT4 standard dial");
+        expect_str(station_channels_text(s), "FT8@7074", "a list replaces the one before whole");
 
         // A list the shape refuses changes nothing.
         const std::string held = station_channels_text(s);
@@ -533,13 +523,7 @@ int main()
             int channels;
         };
         const StationAccepts upto = [](const StationSettings& after, void* ctx) {
-            int n = 0;
-            for (int b = 0; b < kStationBandCount; ++b) {
-                if (station_band_listened(after, b)) {
-                    n += station_listen(after, b) == kStationListenBoth ? 2 : 1;
-                }
-            }
-            return n <= static_cast<Limit*>(ctx)->channels;
+            return static_cast<int>(after.channels.size()) <= static_cast<Limit*>(ctx)->channels;
         };
         StationSettings r;
         station_settings_init(&r);
@@ -570,7 +554,7 @@ int main()
         // A stand-in for a radio that hears one channel at a time on 15 m and 10 m (a QMX's window there).
         const StationAccepts one_up_high = [](const StationSettings& after, void*) {
             for (int b : {7, 9}) {
-                if (station_band_listened(after, b) && station_listen(after, b) == kStationListenBoth) {
+                if (station_band_channels(after, b).size() > 1) {
                     return false;
                 }
             }
@@ -608,19 +592,14 @@ int main()
             for (const char* mode : {"FT8", "FT4"}) {
                 const bool ft4 = mode[2] == '4';
                 station_parse(std::string("channels=") + mode + "@" + d.khz + "\n", &r);
-                const std::uint32_t got = ft4 ? station_band_ft4_hz(r, d.band) : station_band_ft8_hz(r, d.band);
+                const std::vector<StationChannel> kept = station_band_channels(r, d.band);
+                expect_true(kept.size() == 1 && kept[0].ft4 == ft4, "one channel, in its mode");
+                const std::uint32_t got = station_dial_hz(kept[0].khz);
                 expect_true(got == d.hz, (std::string(mode) + "@" + d.khz + " is " + std::to_string(d.hz) + " Hz").c_str());
-                expect_true(station_dial_hz(ft4 ? r.ft4_freq[d.band] : r.band_freq[d.band]) == d.hz,
-                            (std::string(d.khz) + ": the kept float converts the same").c_str());
                 expect_str(station_channel_token(ft4, got / 1000.0), (std::string(mode) + "@" + d.khz).c_str(),
                            "the dial in Hz writes back as the token it came from");
             }
         }
-        StationSettings r;
-        station_settings_init(&r);
-        station_parse("channels=FT8@21074.3 FT4@21140\n", &r);
-        expect_int(station_band_apart_hz(r, 7), 65700, "FT4 minus FT8, from the Hz of each");
-        expect_true(station_band_ft8_hz(r, -1) == 0 && station_band_ft8_hz(r, kStationBandCount) == 0, "no band");
         expect_true(station_dial_hz(0.0) == 0, "an unknown dial stays unknown");
     }
     // A band the radio does not have (station_radio_bands_refusal()): the first named, in at most 64 characters.
@@ -647,7 +626,7 @@ int main()
         station_parse("channels=FT8@50313 FT8@21074.3 FT8@7074\n", &r);
         expect_true(station_keep_radio_bands(&r, hl2), "the radio's own band dropped");
         expect_str(station_channels_text(r), "FT8@7074 FT8@21074.3", "the first band kept is the radio's own");
-        expect_int(r.band_sel, 3, "40 m is the radio's band");
+        expect_int(station_radio_band(r), 3, "40 m is the radio's band");
         station_parse("channels=FT8@50313 FT8@144174\n", &r);
         expect_true(station_keep_radio_bands(&r, hl2), "nothing the radio has");
         expect_str(station_channels_text(r), "FT8@1840", "the radio's first band's FT8 alone");
@@ -656,7 +635,7 @@ int main()
         station_parse("channels=FT8@21074 FT8@7074 FT8@14074 FT4@14080\n", &r);
         expect_true(station_keep_first_channels(&r, 1), "three bands' list on a radio that places one channel");
         expect_str(station_channels_text(r), "FT8@21074", "the radio's own band's first channel alone");
-        expect_int(r.band_sel, 7, "15 m is still the radio's band");
+        expect_int(station_radio_band(r), 7, "15 m is still the radio's band");
         station_parse("channels=FT8@14074 FT4@14080 FT8@7074\n", &r);
         expect_true(station_keep_first_channels(&r, 2), "the radio's band's pair kept, the second band cut");
         expect_str(station_channels_text(r), "FT8@14074 FT4@14080", "20 m's FT8 and FT4");
@@ -673,9 +652,9 @@ int main()
         station_parse("rx_only_bands=80m, 160\nchannels=FT8@3573\n", &r);
         expect_str(station_rx_only_bands_text(r), "160 80", "kept in band order, once each");
         expect_true(station_rx_only_band(r, 0) && station_rx_only_band(r, 1), "160 and 80 m are receive only");
-        expect_true(station_rx_only_band(r, r.band_sel), "the operating band may be one");
+        expect_true(station_rx_only_band(r, station_radio_band(r)), "the operating band may be one");
         expect_true(!station_rx_only_band(r, 3) && !station_rx_only_band(r, -1), "40 m is not, and no band is out of range");
-        expect_true(!station_rx_band(r, 1), "and it says nothing of what is listened to");
+        expect_true(!station_band_listened(r, 0), "and it says nothing of what is listened to");
         expect_str(station_rx_only_refusal(r, "80m"), "80m is receive only",
                    "a transmission there is refused by the band's name");
         expect_true(station_rx_only_refusal(r, "40m") == nullptr, "one on 40 m is not");
