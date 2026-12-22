@@ -101,6 +101,7 @@ RADIO_CONTROL_TARGET = host_test_radio_control
 RADIO_CONTROL_QMX_TARGET = host_test_radio_control_qmx
 HL2_FRONTEND_TARGET = host_test_hl2_frontend
 IQ_FRONTEND_TARGET = host_test_iq_frontend
+LISTEN_DSP_TARGET = host_test_listen_dsp
 
 all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARGET) \
      $(DECODE_SORT_TARGET) $(QSO_BROWSE_TARGET) \
@@ -111,7 +112,7 @@ all: $(TARGET) $(UNIQUE_TARGET) $(CQ_TRIES_TARGET) $(ADIF_TARGET) $(STATION_TARG
      $(SLOT_DEFICIT_TARGET) $(SAMPLE_RING_TARGET) $(BLOCK_ACTIVITY_TARGET) $(TX_SLOT_TARGET) $(CORE_BUSY_TARGET) \
      $(DECODE_RETRY_TARGET) $(DECODE_BUDGET_TARGET) $(DECODE_SYNC_TARGET) $(DECODE_SNR_TARGET) \
      $(PORTA_OUT_QUEUE_TARGET) $(HEARD_GRID_TARGET) $(DECODE_FIELDS_TARGET) $(RTC_CORE_TARGET) \
-     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(RADIO_CONTROL_QMX_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) \
+     $(HL2_PROTO_TARGET) $(HL2_TX_TARGET) $(HL2_FILTER_SEQ_TARGET) $(RADIO_CONTROL_TARGET) $(RADIO_CONTROL_QMX_TARGET) $(IQ_FRONTEND_TARGET) $(HL2_FRONTEND_TARGET) $(LISTEN_DSP_TARGET) \
      $(SIM_TARGET)
 
 $(TARGET): $(OBJ) porta_event_json.o heard_grid.o
@@ -292,6 +293,14 @@ test_hl2_frontend.o: test_hl2_frontend.cpp
 	$(CXX) $(CXXFLAGS) -I../components/hl2_proto/include -I../components/iq_frontend/include \
 	      -I../components/decode_types/include -I../components/protocol/include -c $< -o $@
 $(HL2_FRONTEND_TARGET): $(HL2_FRONTEND_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^ -lm
+
+LISTEN_DSP_OBJ = iq_frontend.o listen_dsp.o test_listen_dsp.o
+listen_dsp.o: ../components/listen_dsp/listen_dsp.c
+	$(CC) $(CFLAGS) -O2 -I../components/listen_dsp/include -I../components/iq_frontend/include -c $< -o $@
+test_listen_dsp.o: test_listen_dsp.cpp
+	$(CXX) $(CXXFLAGS) -O2 -I../components/listen_dsp/include -I../components/iq_frontend/include -c $< -o $@
+$(LISTEN_DSP_TARGET): $(LISTEN_DSP_OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $^ -lm
 
 SLOT_DEFICIT_OBJ = ft8_slot_deficit.o test_slot_deficit.o
