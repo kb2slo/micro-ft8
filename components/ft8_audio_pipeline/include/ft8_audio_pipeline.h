@@ -51,9 +51,9 @@ typedef struct {
     // This channel's dial against the radio's, in Hz: 0 for the station's FT8, FT4's dial minus FT8's for
     // an FT4 channel beside it. Each decode reports the radio's dial plus this.
     int32_t dial_offset_hz;
-    // The channel the station transmits on. Its slots gate TX (decode_tx_state.h) and its decodes go to
-    // autoseq; any other channel only listens: it skips what our transmission covers and touches no TX
-    // state (row an8x).
+    // The station's channel, one of the list whatever its place (docs/architecture/decode.md, Channels): in FT8
+    // its decodes step the clock, and it alone ages the hash table, reports a slot not decoded and marks a decode
+    // in progress.
     bool station;
     // Null for a channel on the station's band. On another band, that band's name ("80m"), which must outlive
     // the run: the console's lines name the channel by it ("SLOT/FT8-80m"), and its activity is not

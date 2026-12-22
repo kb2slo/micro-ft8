@@ -48,6 +48,16 @@ inline StationPlan station_plan(const RxChannel* want, int n, void (*place)(cons
     return p;
 }
 
+// Which of the radio's band's `n` channels is the station's (docs/architecture/decode.md, Channels), by place: the one
+// that steps the clock. FT8 on the band's standard dial, where the most stations are, else the first. `standard` is
+// station_standard_ft8_dial().
+inline int station_lead_channel(const RxChannel* channels, int n, bool (*standard)(uint32_t dial_hz)) {
+    for (int i = 0; i < n; ++i) {
+        if (channels[i].mode == RxMode::FT8 && standard(channels[i].dial_hz)) return i;
+    }
+    return 0;
+}
+
 // What the main board knows when it asks: the band's plan, and the dial the radio last reported (dial_history).
 struct StationDials {
     StationPlan plan;

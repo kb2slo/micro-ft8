@@ -141,6 +141,9 @@ int station_band_of_khz(double khz);
 // The one conversion: every dial the station derives in Hz goes through it.
 std::uint32_t station_dial_hz(double khz);
 
+// True if `dial_hz` is its band's standard FT8 dial, kStationFt8DefaultKhz's.
+bool station_standard_ft8_dial(std::uint32_t dial_hz);
+
 // Why the radio could not take `after`'s channels for want of a band, or nullptr: the first band listened to that is
 // not in `radio_bands` (a bit per band index, the radio's bands), "6m is not a band this radio has", in `buf` (`cap` at
 // least 64). The one rule for every radio; the main board's channels_refusal() asks it first.

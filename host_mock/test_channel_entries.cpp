@@ -27,6 +27,7 @@
 #include "host_mocks.h"
 #include "qmx_iq_channel.h"
 #include "queue_event.h"
+#include "station.h"
 #include "station_channel.h"
 #include "tx_timing.h"
 
@@ -379,7 +380,24 @@ static void test_station_channels() {
     }
 }
 
+// The station's channel, which steps the clock: FT8 on the band's standard dial wherever it sits in the list.
+static void test_lead_channel() {
+    const auto lead = [](std::vector<RxChannel> c) {
+        return station_lead_channel(c.data(), (int)c.size(), station_standard_ft8_dial);
+    };
+    const RxChannel low{7056000u, RxMode::FT8}, std40{7074000u, RxMode::FT8}, high{7090000u, RxMode::FT8};
+    const RxChannel ft4{7047500u, RxMode::FT4};
+    check(lead({low, std40, ft4}) == 1, "a quiet FT8 below the standard one does not step the clock");
+    check(lead({std40, high, ft4}) == 0, "nor one above it");
+    check(lead({low, high}) == 0, "with neither standard, the first");
+    check(lead({ft4}) == 0, "FT4 alone: its own");
+    check(lead({RxChannel{7074000u, RxMode::FT4}}) == 0 && lead({low, RxChannel{7074000u, RxMode::FT4}}) == 0,
+          "FT4 on FT8's dial is not FT8");
+    check(lead({}) == 0, "no channel");
+}
+
 int main() {
+    test_lead_channel();
     test_station_plan();
     test_station_channels();
     test_other_band();

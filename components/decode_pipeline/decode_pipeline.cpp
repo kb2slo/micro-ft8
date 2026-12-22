@@ -139,7 +139,7 @@ static DECODE_PSRAM_BSS DecodeChannel s_channels[RX_MAX_CHANNELS];
 struct DecodeSlotResult {
   int channel;
   const ProtocolConfig* mode;
-  bool station;            // the station's channel: its decodes go to autoseq
+  bool station;            // the station's channel (ft8_audio_channel_config_t's)
   int32_t dial_offset_hz;  // the channel's dial against the radio's (ft8_audio_pipeline.h)
   int64_t slot_idx;
   int64_t published_us;  // esp_timer

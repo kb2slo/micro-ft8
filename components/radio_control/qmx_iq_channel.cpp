@@ -26,16 +26,10 @@ static bool dial_holds(int64_t dial_hz, const RxChannel* want, int n)
     return true;
 }
 
-static bool standard_ft8_dial(const RxChannel& channel)
-{
-    const int band = station_band_of_khz(channel.dial_hz / 1000.0);
-    return channel.mode == RxMode::FT8 && band >= 0 && channel.dial_hz == station_dial_hz(kStationFt8DefaultKhz[band]);
-}
-
 // The channel the dial sits on when it can: a standard FT8 one, else an FT8 one, else any, the lowest of its kind.
 static int64_t preferred_dial(const RxChannel* want, int n)
 {
-    const auto rank = [](const RxChannel& c) { return standard_ft8_dial(c) ? 0 : c.mode == RxMode::FT8 ? 1 : 2; };
+    const auto rank = [](const RxChannel& c) { return c.mode != RxMode::FT8 ? 2 : station_standard_ft8_dial(c.dial_hz) ? 0 : 1; };
     int best = 0;
     for (int c = 1; c < n; ++c) {
         const int now = rank(want[c]), was = rank(want[best]);

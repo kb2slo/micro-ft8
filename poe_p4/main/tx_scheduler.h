@@ -55,4 +55,5 @@ RxMode tx_scheduler_armed_mode(void);
 // (decode_tx_state.h). Provided by main.cpp, which holds the plan; main loop only.
 struct RxChannel;
 int rx_plan_channel_of(const RxChannel &channel);  // -1: not a channel of the plan
+int rx_plan_station_channel(void);                 // the station's (station_lead_channel()), in the pipeline's run
 int rx_plan_periods_ms(int *out, int max);         // each channel's slot length; returns how many

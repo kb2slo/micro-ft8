@@ -684,6 +684,12 @@ std::uint32_t station_dial_hz(double khz)
     return khz > 0.0 ? static_cast<std::uint32_t>(std::llround(khz * 10.0)) * 100u : 0u;
 }
 
+bool station_standard_ft8_dial(std::uint32_t dial_hz)
+{
+    const int band = station_band_of_khz(dial_hz / 1000.0);
+    return band >= 0 && dial_hz == station_dial_hz(kStationFt8DefaultKhz[band]);
+}
+
 const char* station_radio_bands_refusal(const StationSettings& after, std::uint16_t radio_bands, char* buf,
                                         std::size_t cap)
 {
