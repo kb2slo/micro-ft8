@@ -279,6 +279,11 @@ assert.deepStrictEqual(plain(ctx.vfoLine({ channels: 'FT8@14074 FT8@14090' }, { 
   assert.deepStrictEqual(chips({ channels: 'FT8@14074 FT4@14080' }), ['20m', 'FT8 14074*, FT4 14080*', 'Both fit in the radio\u2019s window on 20m.']);
   assert.deepStrictEqual(chips({ channels: 'FT4@21140', band_room: '15:0' }),
     ['15m', 'FT8 21074, FT4 21140*', 'On 15m the radio hears one channel at a time.'], 'no room for both: one at a time');
+  assert.strictEqual(chips({ channels: 'FT8@7074 FT8@7090', band_room: '40:0' })[2], 'FT4 doesn\u2019t fit beside these on 40m.',
+    'two of a mode are heard at once: what does not fit is the other mode');
+  assert.strictEqual(chips({ channels: 'FT8@7090 FT8@7100', band_room: '40:0' })[2],
+    'FT8 7.074 and FT4 don\u2019t fit beside these on 40m.', 'neither standard channel fits');
+  assert.strictEqual(chips({ channels: 'FT8@14074 FT8@14090', band_room: '20:1' })[2], 'Tap the other to listen to both.', 'FT4 still fits');
   assert.deepStrictEqual(chips({ channels: 'FT8@14090.5' }), ['20m', 'FT8 14074, FT8 14090.5*, FT4 14080', 'Tap the other to listen to both.'],
     "a channel at its own dial, beside its mode's standard chip");
   assert.deepStrictEqual(chips({ channels: 'FT8@14074 FT8@14090' }), ['20m', 'FT8 14074*, FT8 14090*, FT4 14080', 'Tap the other to listen to both.'],

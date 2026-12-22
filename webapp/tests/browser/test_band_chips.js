@@ -186,6 +186,17 @@ run(async (st) => {
   await A.click('#cqCallBtn');
   await A.locator('.cqchan', { hasText: '14.090' }).first().click();
   check('Call CQ calls on the second', await until(() => posts.includes('/api/cq FT8 14090000'), 3000), posts);
+  // On 40 m FT4's dial is too far from 7.090: the note says so, and its chip is refused, both FT8s staying.
+  await st.put('channels=FT8@7074 FT8@7090\n');
+  await A.evaluate(() => ConfigUi.loadConfig());
+  await A.evaluate(() => setDrawerOpen(true));
+  check('the note says FT4 does not fit beside two FT8s', await until(async () =>
+    (await A.textContent('#opListenNote')) === 'FT4 doesn\u2019t fit beside these on 40m.', 5000), await A.textContent('#opListenNote'));
+  puts.length = 0;
+  await A.click('#opListenChips .lsnchip[data-mode=FT4]');
+  check("its chip asks the station, which refuses in its words", await until(async () =>
+    alerts.some((m) => /up to 39 kHz apart/.test(m)), 5000), alerts);
+  check('and both FT8s stay', (await channels(st)) === 'FT8@7074 FT8@7090', await channels(st));
   await st.put('channels=FT8@14074 FT4@14080\n');
   await A.evaluate(() => ConfigUi.loadConfig());
   await A.evaluate(() => setDrawerOpen(true));

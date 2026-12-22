@@ -369,19 +369,26 @@ function listenLines(cfg) {
   return channelGroups(cfg).map(function (g) { return { band: g.band, rxOnly: g.rxOnly, chips: bandChips(g.band, g.channels) }; });
 }
 // With one band listened to, the radio's: its chips and the note under them, as before the list held more than one
-// band. Where the station has room for only one of the two (band_room 0), the radio hears one at a time. { band: null }
-// before the config. Pure.
+// band. Where the station has room for no more (band_room 0), the radio hears one at a time, or, with several of one mode
+// listened to already, what does not fit beside them: a mode's second channel, named with its dial, or the other mode.
+// { band: null } before the config. Pure.
 function radioBandChips(cfg) {
   var list = listenedChannels(cfg);
   var band = list[0] ? list[0].band : null;
   if (!band) return { band: null, chips: [], note: '' };
   var on = list.filter(function (c) { return c.band === band; });
   var both = on.some(function (c) { return c.mode === 'FT8'; }) && on.some(function (c) { return c.mode === 'FT4'; });
+  var chips = bandChips(band, on);
+  var unlit = chips.filter(function (c) { return !c.on; }).map(function (c) {
+    return c.mode + (on.some(function (o) { return o.mode === c.mode; }) ? ' ' + khzToMhzLabel(c.khz) : '');
+  });
   var note = bandRxOnly(cfg, band.i) ? rxOnlyNote(band)
     : both ? 'Both fit in the radio’s window on ' + band.name + '.'
+    : bandRoom(cfg)[String(band.n)] === 0 && on.length > 1
+      ? unlit.join(' and ') + (unlit.length > 1 ? ' don\u2019t' : ' doesn\u2019t') + ' fit beside these on ' + band.name + '.'
     : bandRoom(cfg)[String(band.n)] === 0 ? 'On ' + band.name + ' the radio hears one channel at a time.'
     : 'Tap the other to listen to both.';
-  return { band: band, chips: bandChips(band, on), note: note };
+  return { band: band, chips: chips, note: note };
 }
 // A tap on a chip of `band` (`mode`, at `khz`, lit or not): { after, note }, after the list to write or null for
 // none. A lit chip's channel goes: a band's last channel takes the band with it, and the station's last channel stays.
