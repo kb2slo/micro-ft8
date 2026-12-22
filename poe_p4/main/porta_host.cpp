@@ -361,6 +361,7 @@ int porta_p4_amp_primed_band(void) {
 static std::atomic<int> s_syncing{0};
 static std::atomic<uint32_t> s_sync_end_ms{0};
 static constexpr uint32_t kRadioPushQuietMs = 150;
+static constexpr uint32_t kRadioStateAskMs = 1000;  // between asks for a state the radio has not said
 
 static uint32_t uptime_ms() {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -720,6 +721,17 @@ void porta_p4_radio_push_tick(void) {
         now_ms - s_sync_end_ms.load() < kRadioPushQuietMs ||
         now_ms - s_amp_prime_end_ms.load() < kRadioPushQuietMs ||
         (s_retune_seen && now_ms - s_retuned_seen_ms < kRadioPushQuietMs)) {
+        return;
+    }
+    // Every transmission's end clears what the radio last said (qmx_end_tx()) and counts on its report of RX; to say it
+    // again. That does not always come (bench, 2026-12-21: missing after 3 of 4 transmissions with no retune), and the
+    // page then has no dial to show, so an unknown state is asked for, never under a carrier.
+    static uint32_t s_asked_ms = 0;
+    radio_state_t known;
+    if (radio_control_ready() && !radio_control_get_state(&known) && !decode_tx_state_get_tx_active() && !s_tune &&
+        !swr_sweep_busy() && now_ms - s_asked_ms >= kRadioStateAskMs) {
+        s_asked_ms = now_ms;
+        (void)radio_control_query_state();
         return;
     }
     const uint32_t changes = radio_control_state_changes();
