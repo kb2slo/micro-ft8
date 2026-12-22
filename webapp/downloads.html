@@ -239,7 +239,9 @@
         first install.
       </li>
       <li>
-        <strong>Then follow <a href="getting-started.html">Getting started</a></strong>:
+        <strong>Then follow Getting started</strong>,
+        <a href="getting-started.html">with a QMX</a> or
+        <a href="getting-started-hl2.html">with a Hermes‑Lite&nbsp;2</a>:
         connecting the radio, joining the Atom’s own network, pairing, and your
         first QSO. A newly flashed Atom serves the app at once; one flashed with
         the 0.1.0 release has only its setup pages at first, and they say how to
@@ -314,8 +316,12 @@ const LABELS = {
     flashSize: "8MB",
   },
   getting_started: {
-    title: "Getting-started sheet",
-    desc: "One-page US Letter PDF that goes in the box with a unit: the same steps as Getting started.",
+    title: "Getting-started sheet: QMX",
+    desc: "One-page US Letter PDF that goes in the box with a unit: the same steps as Getting started with a QMX.",
+  },
+  getting_started_hl2: {
+    title: "Getting-started sheet: Hermes‑Lite 2",
+    desc: "One-page US Letter PDF: the same steps as Getting started with a Hermes‑Lite 2.",
   },
 };
 
@@ -484,7 +490,7 @@ function render(m) {
   flashButtons.length = 0;
   for (const k in logEls) delete logEls[k];
 
-  ["poe_p4", "sidekick", "getting_started"].forEach((key) => {
+  ["poe_p4", "sidekick", "getting_started", "getting_started_hl2"].forEach((key) => {
     const asset = m.assets && m.assets[key];
     const label = LABELS[key];
     if (!label) return;
@@ -523,7 +529,7 @@ function render(m) {
     li.appendChild(row);
 
     // Every asset in one CI run comes from the same commit, so "updated"
-    // is the same date for all three -- shown per card anyway rather than
+    // is the same date for all of them -- shown per card anyway rather than
     // only once at the top, so it travels with the hash an operator would
     // actually be checking it against.
     if (asset && asset.sha256) {

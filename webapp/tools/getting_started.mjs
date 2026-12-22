@@ -13,7 +13,7 @@
 //   node webapp/tools/getting_started.mjs --pdf-if-chrome  --pdf where Chrome is found, and say so
 //                                                         where it is not (tools/check.sh, locally)
 //
-// CI's Getting-started sheet job runs --pdf on every push and posts the PDF with the firmware images
+// CI's Getting-started sheet job runs --pdf on every push and posts the PDFs with the firmware images
 // (docs/RELEASE_PROCESS.md).
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';

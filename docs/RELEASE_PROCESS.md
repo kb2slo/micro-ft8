@@ -5,10 +5,10 @@ file is the working agreement, this one is what CI publishes and what a human mu
 
 Two paths, both defined in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Nothing else publishes.
 
-| Path | Trigger | Job | Published to | PoE-P4 image | Sidekick | OTA images | Source | Getting-started sheet |
+| Path | Trigger | Job | Published to | PoE-P4 image | Sidekick | OTA images | Source | Getting-started sheets |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Dev | push to `main` that can change the binary | `release-main` | the mirror (**Public Cloudflare mirror**); no git tag and no GitHub release | `microft8-poe-p4-dev.bin` | `microft8-sidekick-dev.bin` | `microft8-poe-p4-dev-ota.bin`, `microft8-sidekick-dev-ota.bin`, and each under `ota/` by its dated name | `microft8-source-dev.tar.gz` | `microft8-getting-started-dev.pdf` |
-| Stable | push of a tag matching `v*` | `release` | a GitHub release on the tag you pushed, immovable, and the mirror | `microft8-poe-p4-<number>.bin` | `microft8-sidekick-<number>.bin` | `microft8-poe-p4-ota-<number>.bin`, `microft8-sidekick-ota-<number>.bin` | `microft8-source-<number>.tar.gz` | `microft8-getting-started-<number>.pdf` |
+| Dev | push to `main` that can change the binary | `release-main` | the mirror (**Public Cloudflare mirror**); no git tag and no GitHub release | `microft8-poe-p4-dev.bin` | `microft8-sidekick-dev.bin` | `microft8-poe-p4-dev-ota.bin`, `microft8-sidekick-dev-ota.bin`, and each under `ota/` by its dated name | `microft8-source-dev.tar.gz` | `microft8-getting-started-dev.pdf`, `microft8-getting-started-hl2-dev.pdf` |
+| Stable | push of a tag matching `v*` | `release` | a GitHub release on the tag you pushed, immovable, and the mirror | `microft8-poe-p4-<number>.bin` | `microft8-sidekick-<number>.bin` | `microft8-poe-p4-ota-<number>.bin`, `microft8-sidekick-ota-<number>.bin` | `microft8-source-<number>.tar.gz` | `microft8-getting-started-<number>.pdf`, `microft8-getting-started-hl2-<number>.pdf` |
 
 Both publish the same set: the M5Stack Unit PoE-P4 merged image (esp32p4, 0x0, custom LittleFS
 `storage` partition in `poe_p4/partitions.csv`), a **standalone merged sidekick** image
@@ -29,10 +29,11 @@ on every publish named nothing the manifest does not: its `commit` is the publis
 version ends in its commit, and each OTA image is kept on the mirror under its dated name. GitHub releases
 are for versioned tags and the decode corpora.
 
-Both paths also publish the **getting-started sheet**, the one-page PDF that goes in the box with a unit.
-The `getting-started-sheet` job prints it from `webapp/getting-started.md` on every push, which is also
-what holds it to one page. The job also prints the Hermes-Lite 2's sheet (`webapp/getting-started-hl2.md`) and holds it to one page; that one is a page of the site and is not published with the firmware. It rides with the firmware: a merge that changes only the sheet republishes
-nothing, so the posted PDF can trail the site's Getting started page, which deploys on its own. The sheet
+Both paths also publish the **getting-started sheets**, a one-page PDF for each radio: the QMX's, which goes
+in the box with a unit, and the Hermes-Lite 2's. The `getting-started-sheet` job prints them from
+`webapp/getting-started.md` and `webapp/getting-started-hl2.md` on every push, which is also what holds each
+to one page. They ride with the firmware: a merge that changes only a sheet republishes
+nothing, so a posted PDF can trail its Getting started page on the site, which deploys on its own. A sheet
 is set in fonts the build embeds (`webapp/tools/getting_started.mjs`), so CI's copy breaks the same way
 as one printed on a Mac.
 
@@ -73,10 +74,11 @@ its board (**Public Cloudflare mirror**).
 | `https://micro-ft8.kalikstein.com/download/microft8-poe-p4-dev-ota.bin` | PoE-P4 OTA image |
 | `https://micro-ft8.kalikstein.com/download/microft8-sidekick-dev-ota.bin` | Sidekick OTA image |
 | `https://micro-ft8.kalikstein.com/download/microft8-source-dev.tar.gz` | Source tarball |
-| `https://micro-ft8.kalikstein.com/download/microft8-getting-started-dev.pdf` | Getting-started sheet |
+| `https://micro-ft8.kalikstein.com/download/microft8-getting-started-dev.pdf` | Getting-started sheet, QMX |
+| `https://micro-ft8.kalikstein.com/download/microft8-getting-started-hl2-dev.pdf` | Getting-started sheet, Hermes-Lite 2 |
 | `https://micro-ft8.kalikstein.com/download/manifest.json` | The dev channel's manifest: commit, version, each file's own name and SHA-256, each board's `ota` entry |
 | `https://micro-ft8.kalikstein.com/download/ota/<dated OTA filename>` | Each dev OTA image again by its dated name, never overwritten or deleted |
-| the six file names above with `stable` for `dev` | The newest stable release's files, replaced at each release |
+| the seven file names above with `stable` for `dev` | The newest stable release's files, replaced at each release |
 | `https://micro-ft8.kalikstein.com/download/manifest-stable.json` | The stable channel's manifest, in the same form |
 | `https://micro-ft8.kalikstein.com/download/ota/microft8-<board>-ota-<number>.bin` | Each stable OTA image by its release's number, never overwritten or deleted |
 
@@ -89,7 +91,7 @@ path-filtered to `webapp/**`).
 
 **Each channel has its own manifest, written by `tools/make_manifest.py`** before its job publishes anything:
 one file a job, so neither rewrites part of the other's. `channel` is `dev` or `stable`. Under
-`assets`, each of `poe_p4`, `sidekick`, `source` and `getting_started` has `stable` (its fixed name here),
+`assets`, each of `poe_p4`, `sidekick`, `source`, `getting_started` and `getting_started_hl2` has `stable` (its fixed name here),
 `filename` (its own name: a dev file's dated one, `YYYYMMDD-microft8-<kind>-<commit>`, the date the commit's in UTC, and a stable file's by its release's number; on the mirror only an OTA image is stored under it) and `sha256`. The two boards also have an `ota` entry: `stable`,
 `filename`, `size` in bytes, `sha256`, `version` (the string built into the image) and `proto` (the
 `PORTA_PROTO_VERSION` that build speaks). Beside `commit` and `short`, the manifest's own `version` is the
