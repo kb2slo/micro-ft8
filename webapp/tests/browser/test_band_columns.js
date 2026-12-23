@@ -60,8 +60,9 @@ run(async (st) => {
   check('another tab has the ring\'s row, no bars', await until(async () => { const r = await ringRow(W); return r.shown && !r.bars; }, 3000), await ringRow(W));
   await W.evaluate(() => showView('operate'));
 
+  // A decode's arrival is the slot clock's: waited for, since the phone's page can be up before the first one.
   check('the phone: one column', (await cols(N)).length === 0
-    && (await N.evaluate(() => document.querySelectorAll('#opDecodeRows .drow').length)) > 0);
+    && await until(async () => (await N.evaluate(() => document.querySelectorAll('#opDecodeRows .drow').length)) > 0, CYCLE_MS));
   check("the phone: each band's bars, a row a band, in place of the top row",
     (await heads(N)).map((h) => h.replace(/[!~]/g, '')).join(' | ') === '40m: FT8 FT4 | 20m: FT8 FT4' && !(await shown(N, '#opSlotRow'))
     && await N.evaluate(() => {
