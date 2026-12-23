@@ -68,6 +68,9 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #map i{position:absolute;top:0;bottom:0;border:2px solid var(--accent);border-radius:3px;box-sizing:border-box;pointer-events:none;min-width:5px}
 .sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
 #listHead{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+#keep{font:inherit;font-size:1.1rem;line-height:1;padding:.3rem .6rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
+#keep[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#kept::before{content:"Kept";flex:none;align-self:center;font-size:.75rem;color:GrayText;text-transform:uppercase;letter-spacing:.04em}
 #scan,#save{font:inherit;font-size:.85rem;padding:.3rem .8rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:34px}
 #scan[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
 #signals{display:flex;flex-direction:column;gap:.3rem;margin:.4rem 0}
@@ -97,6 +100,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <div id=map title="The band: tap to look there"></div>
 <p class=note id=takes>Listen takes the radio: FT8 stops while it runs, and starts again when you stop or leave.</p>
 <div id=status></div>
+<div class=chips id=kept hidden></div>
 <form id=gotoForm hidden>
   <input id=gotoInput inputmode=decimal data-select=off:empty autocomplete=off enterkeyhint=go aria-label="Frequency" placeholder="kHz, or MHz: 7.2">
   <button type=submit>Go</button>
@@ -107,6 +111,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <span class=seg id=modes>
     <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button>
   </span>
+  <button type=button id=keep aria-pressed=false aria-label="Keep this frequency">&#9734;</button>
 </div>
 <div id=dialWrap hidden>
   <button type=button id=stepDown></button>
@@ -145,6 +150,8 @@ var THEME_KEY = 'microft8_theme_v1';
 
 var L = ListenCore;
 var VOL_KEY = 'microft8_listen_vol_v1';
+var KEPT_KEY = 'microft8_listen_kept_v1', kept = [];
+try { kept = L.keptParse(localStorage.getItem(KEPT_KEY)); } catch (e) { /* none kept */ }
 var KEEP_ALIVE_MS = 3000;   // the main board lets go after PORTA_LISTEN_HOLD_MS (20 s) without a request
 var WF_ROWS = 300;          // the waterfall kept: a minute at five rows a second
 var HOLD_ROWS = 15;         // three seconds of rows find a signal
@@ -197,13 +204,15 @@ function listenBands() {
   return BANDS.filter(function (b) { return b.n >= 10 && L.sections(b.n).length; });
 }
 
+// A frequency typed or kept can be outside every band, or outside a band's stretches: then no chip is lit.
+var awayBand = false, awaySection = false;
 function renderBands() {
   elBands.textContent = '';
   var chip = function (key, text) {
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = text;
-    btn.setAttribute('aria-pressed', String(key === band));
+    btn.setAttribute('aria-pressed', String(key === band && !awayBand));
     btn.onclick = function () { chooseBand(key, null); };
     elBands.appendChild(btn);
   };
@@ -235,7 +244,7 @@ function renderBands() {
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = s.tune ? s.name : s.name + ' · ' + L.fmtKhz(s.lo * 1000).replace(/\.0$/, '') + '–' + L.fmtKhz(s.hi * 1000).replace(/\.0$/, '');
-    btn.setAttribute('aria-pressed', String(s.key === sectionKey));
+    btn.setAttribute('aria-pressed', String(s.key === sectionKey && !awaySection));
     btn.dataset.section = s.key;
     btn.onclick = function () { chooseBand(band, s.key); };
     elSections.appendChild(btn);
@@ -252,6 +261,7 @@ function sectionNow() {
 // A band and one of its stretches: phone where the band has it, unless told otherwise.
 function chooseBand(n, key) {
   band = n;
+  awayBand = awaySection = false;
   var all = L.sections(n);
   lastIn[L.groupOf(n)] = n;
   scanOff();
@@ -338,6 +348,7 @@ function setTune(t, quiet) {
 
 function renderTune() {
   elTuned.hidden = elDialWrap.hidden = !tune;
+  renderKept();
   if (!tune) return;
   elFreq.innerHTML = '';
   elFreq.appendChild(document.createTextNode(L.fmtKhzFine(tune.hz) + ' '));
@@ -347,6 +358,8 @@ function renderTune() {
   Array.prototype.forEach.call(elModes.children, function (b) {
     b.setAttribute('aria-pressed', String(b.dataset.mode === tune.mode));
   });
+  $('keep').setAttribute('aria-pressed', String(L.keptFind(kept, tune.hz) >= 0));
+  $('keep').textContent = L.keptFind(kept, tune.hz) >= 0 ? '\u2605' : '\u2606';
   var step = L.tuneSteps(tune.mode, tune.hz)[1], text = step >= 1000 ? step / 1000 + 'k' : String(step);
   $('stepDown').textContent = '\u2212' + text;
   $('stepUp').textContent = '+' + text;
@@ -656,6 +669,28 @@ function renderSignals() {
 
 // Scan: a few seconds on each signal in use, in the list's order, round and round, until anything is tapped:
 // a signal (the one playing, to stay on it), the dial, the waterfall, a band, or Scan again.
+// Kept: the star beside the frequency keeps what is tuned as a chip, in this browser; a tap on the chip goes
+// back there, and the star again lets it go.
+function renderKept() {
+  var el = $('kept');
+  el.textContent = '';
+  el.hidden = !kept.length;
+  L.keptShown(kept).forEach(function (k) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = k.name;
+    btn.setAttribute('aria-pressed', String(!!tune && Math.abs(tune.hz - k.hz) <= 100));
+    btn.onclick = function () { goTo(k.hz, k.mode); };
+    el.appendChild(btn);
+  });
+}
+$('keep').onclick = function () {
+  if (!tune) return;
+  kept = L.keptToggle(kept, tune);
+  try { localStorage.setItem(KEPT_KEY, JSON.stringify(kept)); } catch (e) { /* kept until the page closes */ }
+  renderTune();
+};
+
 // Save: the last half minute of this frequency, as a sound file. Kept as it goes, so the button works after
 // the thing worth keeping was heard.
 var tape = L.newTape();
@@ -822,9 +857,10 @@ async function loadSpots(now) {
 setInterval(function () { if (!document.hidden) loadSpots(false); }, 30000);
 
 // A frequency typed: the view goes there if it is not, and it is tuned, in the mode that place uses.
-function goTo(hz) {
+function goTo(hz, how) {
   scanOff();
   var b = L.bandFor(hz);
+  awayBand = awaySection = b === null;
   if (b !== null && b !== band) {
     band = b;
     lastIn[L.groupOf(b)] = b;
@@ -834,8 +870,9 @@ function goTo(hz) {
   if (b !== null) {
     var secs = L.sections(b), inside = secs.filter(function (s) { return hz >= s.lo * 1000 && hz <= s.hi * 1000; })[0];
     sectionKey = (inside || secs[0]).key;
+    awaySection = !inside;
   }
-  var mode = L.modeAt(hz), h = L.heardBand({ hz: hz, mode: mode });
+  var mode = how || L.modeAt(hz), h = L.heardBand({ hz: hz, mode: mode });
   if (!view || h.lo < view.viewLo || h.hi > view.viewHi) {
     var span = view ? view.viewHi - view.viewLo : 24000;
     view = L.placeView({ rate: view ? view.rate : 48000, center: view ? view.center : 0, viewLo: hz - span / 2, viewHi: hz + span / 2 });

@@ -585,5 +585,24 @@ function play(p, hz, seconds, burst, outRate) {
   check(L.tapeName(7030400, 'cw', Date.UTC(2026, 0, 2, 13, 4, 5)) === 'listen-7030.4kHz-cw-20260102-130405Z.wav', 'to a tenth of a kHz');
 }
 
+// Kept frequencies: the star keeps and lets go, the browser's copy is checked, and the chips are in order.
+{
+  let k = [];
+  k = L.keptToggle(k, { hz: 14285000, mode: 'usb' });
+  k = L.keptToggle(k, { hz: 5000000, mode: 'usb' });
+  k = L.keptToggle(k, { hz: 7030000, mode: 'cw' });
+  check(k.length === 3 && L.keptFind(k, 14285060) === 0 && L.keptFind(k, 14285200) === -1, 'kept, and found within 100 Hz');
+  check(L.keptShown(k).map((x) => x.name).join('|') === '5,000.0 USB|7,030.0 CW|14,285.0 USB', 'shown in order of frequency');
+  k = L.keptToggle(k, { hz: 14284950, mode: 'usb' });
+  check(k.length === 2 && L.keptFind(k, 14285000) === -1, 'the star again lets it go, tuned a little off or not');
+  check(JSON.stringify(L.keptParse(JSON.stringify(k))) === JSON.stringify(k), 'what the browser kept reads back');
+  check(L.keptParse('not json').length === 0 && L.keptParse('{"hz":1}').length === 0 && L.keptParse(null).length === 0, 'nonsense reads as none');
+  check(L.keptParse('[{"hz":7100000,"mode":"am"},{"hz":50,"mode":"usb"},{"hz":7100000.5,"mode":"usb"},null,{"hz":7100000,"mode":"lsb","x":1}]').length === 1,
+    'and an entry that is no frequency or mode is dropped');
+  let many = [];
+  for (let i = 0; i < L.KEPT_MOST + 3; i++) many = L.keptToggle(many, { hz: 7000000 + i * 1000, mode: 'lsb' });
+  check(many.length === L.KEPT_MOST && many[0].hz === 7003000, 'past the most kept, the oldest goes');
+}
+
 if (failed) process.exit(1);
 console.log('listen_core: all passed');

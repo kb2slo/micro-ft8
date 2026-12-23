@@ -190,6 +190,39 @@ var ListenCore = (function () {
     return hz >= 100000 && hz <= 30000000 ? hz : 0;
   }
 
+  // Kept frequencies: what the listener starred, held by the browser. A list of { hz, mode }, newest last;
+  // past KEPT_MOST the oldest goes. Within KEPT_NEAR_HZ is the same one: a voice is tuned by ear.
+  var KEPT_MOST = 24, KEPT_NEAR_HZ = 100;
+
+  function keptParse(text) {
+    var list;
+    try { list = JSON.parse(text); } catch (e) { return []; }
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (k) {
+      return k && k.hz >= 100000 && k.hz <= 30000000 && k.hz === Math.round(k.hz) && (k.mode === 'usb' || k.mode === 'lsb' || k.mode === 'cw');
+    }).map(function (k) { return { hz: k.hz, mode: k.mode }; }).slice(-KEPT_MOST);
+  }
+
+  function keptFind(list, hz) {
+    for (var i = 0; i < list.length; i++) if (Math.abs(list[i].hz - hz) <= KEPT_NEAR_HZ) return i;
+    return -1;
+  }
+
+  // The star: keeps what is tuned, or lets go of it when it is already kept.
+  function keptToggle(list, tune) {
+    var at = keptFind(list, tune.hz), out = list.slice();
+    if (at >= 0) out.splice(at, 1);
+    else out.push({ hz: tune.hz, mode: tune.mode });
+    return out.slice(-KEPT_MOST);
+  }
+
+  // As the chips show them: in order of frequency, "14,285.0 USB".
+  function keptShown(list) {
+    return list.slice().sort(function (a, b) { return a.hz - b.hz; }).map(function (k) {
+      return { hz: k.hz, mode: k.mode, name: fmtKhz(k.hz) + ' ' + k.mode.toUpperCase() };
+    });
+  }
+
   // The band a frequency is in, as the chips name it: a ham band's number, a channelled band's key, or null.
   function bandFor(hz) {
     var c = channelAt(hz), n = bandOfHz(hz);
@@ -1075,6 +1108,7 @@ var ListenCore = (function () {
     groups: groups, groupBands: groupBands, groupOf: groupOf, groupOpens: groupOpens, sectionOpens: sectionOpens,
     channelName: channelName, edgesOf: edgesOf, parseSpots: parseSpots, setSpots: setSpots, labelsIn: labelsIn,
     parseFreq: parseFreq, bandFor: bandFor, scanNext: scanNext,
+    KEPT_MOST: KEPT_MOST, keptParse: keptParse, keptFind: keptFind, keptToggle: keptToggle, keptShown: keptShown,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,

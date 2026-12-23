@@ -125,6 +125,10 @@ Listen has the radio**.
 * **Scan**, beside the list's heading, steps through the signals in use by itself (`scanNext()`): six seconds
   on each one on the air, in the list's order, round and round, passing over the ones gone quiet. Anything
   tapped ends it: a signal (the one playing, to stay there), the dial, the waterfall, a band, or Scan again.
+* **Kept frequencies.** The star beside the frequency keeps what is tuned, frequency and mode, as a chip in
+  a **Kept** row over the readout, in order of frequency; a tap on a chip goes back there, and the star again
+  lets it go (`keptToggle()`; within 100 Hz is the same one). They are this browser's (`localStorage`), up to
+  24, and the station knows nothing of them: another phone has its own.
 * **Save last 30 s**, beside the volume, downloads what was just heard as a sound file. The page keeps the
   last half minute of the audio as it arrives (`newTape()`, 180 KB), so the button works after the thing
   worth keeping was heard. A retune empties it, so a file is one frequency, and it is named for it:
@@ -135,8 +139,8 @@ Listen has the radio**.
   would overlap another already written is left out.
 * **A frequency typed.** **kHz…** beside the zoom buttons, or a tap on the frequency, opens a box: kilohertz
   ("14285", "7047.5"), or megahertz under 100 ("7.2") (`parseFreq()`). The view goes there at its present
-  width if the frequency is not in it, the band's chips follow where a band holds it (`bandFor()`), and it is
-  tuned in the mode that place uses (`modeAt()`).
+  width if the frequency is not in it, the band's chips follow where a band holds it (`bandFor()`) and none is lit
+  where none does, and it is tuned in the mode that place uses (`modeAt()`).
 * **On the bench** (2026-12-23, 02:30 UTC): medium wave listed 14 stations in its first 350 kHz, 49 m nine,
   41 m five, 31 m six, and 25 m, closed at that hour, none; WWV on 5 MHz and CHU on 3,330 were found and
   played from one tap. CB was closed, and listed a few voices 10 dB over the noise that were not there.

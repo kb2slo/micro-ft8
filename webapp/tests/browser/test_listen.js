@@ -6,7 +6,7 @@
 // asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
 // unanswered is asked again; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
-// activator spotted is a chip, a frequency typed is gone to, and Ham goes back
+// activator spotted is a chip, a frequency typed is gone to and the star keeps it, and Ham goes back
 // to its band; and Stop gives the
 // radio back.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
@@ -168,6 +168,12 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('8.992 typed tunes 8,992 kHz as the upper sideband', await until(() => asked.some((b) => /^on 48000 \d+ 8980000 9004000 8992000 usb$/.test(b)), 5000), asked.slice(-3));
   check('and reads so', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '8,992.00 kHz', 5000), await A.textContent('#freq'));
+  check('outside every band, no band chip is lit', await until(async () => (await pressed('#bands button')).length === 0, 5000), await pressed('#bands button'));
+  // The star keeps it as a chip, in this browser.
+  await A.click('#keep');
+  check('the star keeps the frequency as a chip', await until(async () => (await A.locator('#kept button').allTextContents()).join() === '8,992.0 USB' &&
+    (await A.getAttribute('#keep', 'aria-pressed')) === 'true', 5000), await A.locator('#kept button').allTextContents());
+  check('and the browser holds it', await A.evaluate(() => localStorage.getItem('microft8_listen_kept_v1')) === '[{"hz":8992000,"mode":"usb"}]');
   await A.click('#freq');
   await A.fill('#gotoInput', 'nonsense');
   await A.press('#gotoInput', 'Enter');
@@ -177,6 +183,11 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('14,230 typed goes to 20 m, and its chips say so', await until(async () => (await dbg()).tune.hz === 14230000, 5000) &&
     await until(async () => (await pressed('#bands button')).join() === '20 m' && (await pressed('#groups button')).join() === 'Ham', 5000), [await pressed('#groups button'), await pressed('#bands button')]);
+  const keptFrom = asked.length;
+  await A.click('#kept button');
+  check('a tap on the kept chip goes back there', await until(() => asked.slice(keptFrom).some((b) => / 8992000 usb$/.test(b)), 5000), asked.slice(-3));
+  await A.click('#keep');
+  check('and the star again lets it go', await until(async () => (await A.locator('#kept').isHidden()) && (await A.getAttribute('#keep', 'aria-pressed')) === 'false', 5000));
 
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   await A.locator('#bands button', { hasText: 'CB 11 m' }).click();
