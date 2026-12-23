@@ -59,7 +59,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #wf{display:block;width:100%;height:40vh;min-height:230px;background:#000;cursor:crosshair}
 #map{position:relative;height:18px;margin:.3rem 0;border:1px solid var(--grid);border-radius:4px;overflow:hidden;cursor:pointer}
 #map span{position:absolute;top:0;bottom:0;font-size:.62rem;line-height:18px;padding-left:4px;color:GrayText;white-space:nowrap;overflow:hidden;box-sizing:border-box;border-left:1px solid var(--grid)}
-#map span.phone{background:color-mix(in srgb, var(--accent) 12%, transparent)}
+#map span.phone,#map span.am{background:color-mix(in srgb, var(--accent) 12%, transparent)}
 #map i{position:absolute;top:0;bottom:0;border:2px solid var(--accent);border-radius:3px;box-sizing:border-box;pointer-events:none;min-width:5px}
 .sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
 #signals{display:flex;flex-direction:column;gap:.3rem;margin:.4rem 0}
@@ -183,14 +183,17 @@ function listenBands() {
 
 function renderBands() {
   elBands.textContent = '';
-  listenBands().forEach(function (b) {
+  var chip = function (key, text) {
     var btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = b.name.replace('m', ' m');
-    btn.setAttribute('aria-pressed', String(b.n === band));
-    btn.onclick = function () { chooseBand(b.n, null); };
+    btn.textContent = text;
+    btn.setAttribute('aria-pressed', String(key === band));
+    btn.onclick = function () { chooseBand(key, null); };
     elBands.appendChild(btn);
-  });
+  };
+  listenBands().forEach(function (b) { chip(b.n, b.name.replace('m', ' m')); });
+  // After the ham bands, shortwave broadcast: nothing to do with the licence, and good listening.
+  L.broadcastBands().forEach(function (b) { chip(b.key, 'AM ' + b.name); });
   elSections.textContent = '';
   L.sections(band).forEach(function (s) {
     var btn = document.createElement('button');
@@ -227,7 +230,7 @@ function chooseBand(n, key) {
 
 // The band as a strip: its stretches, and the part in view. A tap looks there.
 function renderMap() {
-  var e = BAND_EDGES_KHZ[band];
+  var e = L.edgesOf(band);
   elMap.textContent = '';
   if (!e) return;
   var pct = function (khz) { return (khz - e[0]) * 100 / (e[1] - e[0]); };
@@ -249,7 +252,7 @@ function renderMap() {
 }
 
 elMap.onclick = function (ev) {
-  var e = BAND_EDGES_KHZ[band];
+  var e = L.edgesOf(band);
   if (!e || !view) return;
   var r = elMap.getBoundingClientRect();
   var hz = (e[0] + (ev.clientX - r.left) / r.width * (e[1] - e[0])) * 1000, half = (view.viewHi - view.viewLo) / 2;
@@ -296,7 +299,7 @@ function renderTune() {
   Array.prototype.forEach.call(elModes.children, function (b) {
     b.setAttribute('aria-pressed', String(b.dataset.mode === tune.mode));
   });
-  var step = L.tuneSteps(tune.mode)[1], text = step >= 1000 ? step / 1000 + 'k' : String(step);
+  var step = L.tuneSteps(tune.mode, tune.hz)[1], text = step >= 1000 ? step / 1000 + 'k' : String(step);
   $('stepDown').textContent = '\u2212' + text;
   $('stepUp').textContent = '+' + text;
   elDial.setAttribute('aria-valuetext', L.fmtKhzFine(tune.hz) + ' kilohertz');
@@ -315,8 +318,8 @@ function tuneTo(hz, live) {
   if (running) { if (live) sendLive(); else sendSoon(0); }
 }
 
-$('stepDown').onclick = function () { if (tune) tuneTo(tune.hz - L.tuneSteps(tune.mode)[1]); };
-$('stepUp').onclick = function () { if (tune) tuneTo(tune.hz + L.tuneSteps(tune.mode)[1]); };
+$('stepDown').onclick = function () { if (tune) tuneTo(tune.hz - L.tuneSteps(tune.mode, tune.hz)[1]); };
+$('stepUp').onclick = function () { if (tune) tuneTo(tune.hz + L.tuneSteps(tune.mode, tune.hz)[1]); };
 
 // The dial: the scale follows the finger (ListenCore.dialDrag()). The arrow keys step it, for a keyboard.
 var dialGrab = null;
@@ -571,7 +574,7 @@ function addRow(row) {
 // finger loses the tap.
 function renderSignals() {
   elNoSignals.hidden = signals.length > 0;
-  var names = { voice: 'Voice', cw: 'CW', data: 'Data' }, now = Date.now(), keep = {};
+  var names = { voice: 'Voice', cw: 'CW', data: 'Data', am: 'Broadcast' }, now = Date.now(), keep = {};
   signals.forEach(function (s, at) {
     var key = s.tune.hz + ' ' + s.tune.mode;
     keep[key] = true;

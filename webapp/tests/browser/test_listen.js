@@ -5,7 +5,8 @@
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
 // asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; a read left
 // unanswered is asked again; another browser's Tools says Listen has the radio;
-// 40 m's voice is the lower sideband and its CW is CW; and Stop gives the radio back.
+// 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it; and Stop gives the
+// radio back.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -109,6 +110,13 @@ run(async (st) => {
   await A.locator('#signals button', { hasText: 'CW' }).first().click();
   check('and asked for as a sideband from a pitch below it',
     await until(() => asked.some((b) => { const m = / (\d+) usb$/.exec(b); return m && Math.abs(+m[1] - (7030000 - 600)) < 150; }), 5000), asked.slice(-3));
+
+  // Outside the ham bands: a broadcast band's chip asks for that band.
+  await A.locator('#bands button', { hasText: 'AM 49 m' }).click();
+  check('AM 49 m asks for 5,900 to 6,200', await until(() => asked.some((b) => /^on 384000 6050000 5900000 6200000 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('and the list no longer offers 40 m\'s signals, nor do they come back', await until(async () => (await dbg()).rows > 0 && (await dbg()).view.viewLo === 5900000 && (await dbg()).status && (await dbg()).status.viewLo === 5900000, WAIT) &&
+    !(await until(async () => (await dbg()).signals.some((s) => s.tune.hz > 6500000), 3000)), await tunes());
+  check('as one stretch, Broadcast', (await pressed('#sections button')).join() === 'Broadcast · 5,900–6,200', await pressed('#sections button'));
 
   await A.click('#stop');
   check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));

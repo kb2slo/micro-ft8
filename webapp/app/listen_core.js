@@ -36,7 +36,40 @@ var ListenCore = (function () {
   // convention, but for 60 m, upper by rule.
   var PHONE_FROM = { 160: 1843, 80: 3600, 60: 5330, 40: 7125, 20: 14150, 17: 18110, 15: 21200, 12: 24930, 10: 28300 };
 
+  // Outside the ham bands: shortwave broadcast, in kHz, the bands most often open (49, 41 and 31 m after dark,
+  // 25 and 19 m by day). 41 m starts where 40 m ends here. Their stations are AM on whole multiples of 5 kHz.
+  // There is no AM detector: one is heard as its upper sideband from its carrier, which is the same speech,
+  // and exact since the dial is set on the channel.
+  var BROADCAST = [
+    { key: 'bc49', name: '49 m', lo: 5900, hi: 6200 }, { key: 'bc41', name: '41 m', lo: 7300, hi: 7450 },
+    { key: 'bc31', name: '31 m', lo: 9400, hi: 9900 }, { key: 'bc25', name: '25 m', lo: 11600, hi: 12100 },
+    { key: 'bc19', name: '19 m', lo: 15100, hi: 15800 }
+  ];
+  var BROADCAST_STEP = 5000;
+
+  function broadcastBands() {
+    return BROADCAST;
+  }
+
+  function broadcastOf(key) {
+    for (var i = 0; i < BROADCAST.length; i++) if (BROADCAST[i].key === key) return BROADCAST[i];
+    return null;
+  }
+
+  function broadcastAt(hz) {
+    for (var i = 0; i < BROADCAST.length; i++) if (hz >= BROADCAST[i].lo * 1000 && hz <= BROADCAST[i].hi * 1000) return true;
+    return false;
+  }
+
+  // A band's edges in kHz, [lo, hi]: a ham band by its number, a broadcast band by its key.
+  function edgesOf(band) {
+    var b = broadcastOf(band);
+    return b ? [b.lo, b.hi] : BAND_EDGES_KHZ[band] || null;
+  }
+
   function sections(n) {
+    var bc = broadcastOf(n);
+    if (bc) return [{ key: 'am', name: 'Broadcast', lo: bc.lo, hi: bc.hi }];
     var e = BAND_EDGES_KHZ[n];
     if (!e) return [];
     var from = PHONE_FROM[n], out = [];
@@ -53,6 +86,7 @@ var ListenCore = (function () {
 
   // The mode a signal at hz is most likely in: 'usb', 'lsb' or 'cw'.
   function modeAt(hz) {
+    if (broadcastAt(hz)) return 'usb';
     var n = bandOfHz(hz), from = PHONE_FROM[n];
     if (n && (from === undefined || hz / 1000 < from)) return 'cw';
     return hz < 10000000 && n !== 60 ? 'lsb' : 'usb';
@@ -140,7 +174,8 @@ var ListenCore = (function () {
   }
 
   // The steps the page's tuning buttons move by: a nudge and a jump.
-  function tuneSteps(mode) {
+  function tuneSteps(mode, hz) {
+    if (hz !== undefined && broadcastAt(hz)) return [100, BROADCAST_STEP];
     return mode === 'cw' ? [20, 200] : [100, 1000];
   }
 
@@ -336,7 +371,12 @@ var ListenCore = (function () {
   //   kind 'cw': narrow, outside the phone stretch, and there in three of the hold's rows. Its tune is CW, on
   //     its strongest bin.
   //   kind 'data': wide, outside the phone stretch (FT8, RTTY): the upper sideband from a whole kilohertz below it.
+  //   kind 'am': in a broadcast band, a channel (a multiple of 5 kHz) whose carrier is there throughout the hold
+  //     and stands well over what is 1.5 and 2.5 kHz to each side of it, as a carrier does over its own
+  //     sidebands and a neighbour's splatter does not. Its tune is the channel, upper sideband.
   // A narrow signal in a phone stretch is a carrier and is left out, as is anything too wide to be one voice.
+  var AM_OVER_SIDES_DB = 8;
+
   function findSignals(h, viewLo, viewHi, most) {
     var peak = h.peak, bins = h.bins, binHz = (viewHi - viewLo) / bins;
     var floor = floorOf(peak);
@@ -351,10 +391,28 @@ var ListenCore = (function () {
       for (var r = 0; r < h.rows.length; r++) sum += Math.pow(10, h.rows[r][j] / (10 * STEPS_PER_DB));
       return 10 * STEPS_PER_DB * Math.log10(sum / h.rows.length);
     };
+    // The strongest average within a bin or 300 Hz of hz, whichever is more.
+    var meanNear = function (hz) {
+      var at = Math.floor((hz - viewLo) / binHz), reach = Math.max(1, Math.round(300 / binHz)), best = 0;
+      for (var k = at - reach; k <= at + reach; k++) best = Math.max(best, meanOf(k));
+      return best;
+    };
+    for (var c = Math.ceil(viewLo / BROADCAST_STEP) * BROADCAST_STEP; c <= viewHi; c += BROADCAST_STEP) {
+      if (!broadcastAt(c)) continue;
+      var carrier = meanNear(c);
+      if (carrier < over) continue;
+      var sides = Math.max(meanNear(c - 1500), meanNear(c + 1500), meanNear(c - 2500), meanNear(c + 2500));
+      if (carrier - sides < AM_OVER_SIDES_DB * STEPS_PER_DB) continue;
+      found.push({ lo: c - 4000, hi: c + 4000, db: (carrier - floor) / STEPS_PER_DB, kind: 'am', tune: { hz: c, mode: 'usb' } });
+    }
     var close = function () {
       if (start < 0) return;
       var lo = viewLo + start * binHz, hi = viewLo + (last + 1) * binHz, width = hi - lo;
       var mid = (lo + hi) / 2, mode = modeAt(mid), kind = null, tune = null;
+      if (broadcastAt(mid)) {
+        start = -1;  // a broadcast band's signals are found by channel, above
+        return;
+      }
       if (mode === 'cw') {
         if (width <= Math.max(NARROW_HZ, 2 * binHz)) {
           // Noise alone puts one bin in a thousand this far up once in a few seconds: a signal is there
@@ -419,7 +477,7 @@ var ListenCore = (function () {
   // the list is of frequencies in use: one found is kept, with when it was last heard, for a while after it
   // goes quiet (a QSO's other side is about to answer there), and its frequency changes only when three looks
   // running agree on another.
-  var TRACK_KEEP_MS = { voice: 90000, cw: 20000, data: 30000 };
+  var TRACK_KEEP_MS = { voice: 90000, cw: 20000, data: 30000, am: 60000 };
   var TRACK_ACTIVE_MS = 4000;
   var TRACK_MOST = 14;
 
@@ -477,6 +535,7 @@ var ListenCore = (function () {
   // What a tap at hz means: the signal tapped, if it is on one (or within a nudge of one), and otherwise the
   // mode the band uses there, with the tap taken as the middle of a voice or as a CW signal itself.
   function tapTune(hz, signals) {
+    if (broadcastAt(hz)) return { hz: Math.round(hz / BROADCAST_STEP) * BROADCAST_STEP, mode: 'usb' };
     var best = null;
     for (var i = 0; i < (signals || []).length; i++) {
       var s = signals[i], slack = Math.max(300, (s.hi - s.lo) * 0.15);
@@ -731,6 +790,7 @@ var ListenCore = (function () {
     AUDIO_LOW: AUDIO_LOW, AUDIO_HIGH: AUDIO_HIGH, STEPS_PER_DB: STEPS_PER_DB,
     KIND_STATUS: KIND_STATUS, KIND_ROW: KIND_ROW, KIND_AUDIO: KIND_AUDIO, STATUS_LEN: STATUS_LEN,
     ROW_HEADER: ROW_HEADER, AUDIO_HEADER: AUDIO_HEADER,
+    broadcastBands: broadcastBands, edgesOf: edgesOf,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,

@@ -90,6 +90,16 @@ constants from its headers); markup, polling, drawing and sound in `listen.html`
 row shows only for an HL2 and turns amber while Listen has the radio; Operate's slot bar reads **No audio ·
 Listen has the radio**.
 
+* **Broadcast bands.** After the ham bands' chips come five shortwave broadcast bands (`BROADCAST`: **AM 49 m**,
+  41, 31, 25 and 19 m; 41 m starts at 7,300, where 40 m ends here), each one stretch, **Broadcast**. Their
+  stations are AM on multiples of 5 kHz, and there is no AM detector: a station is heard as its upper
+  sideband from its carrier, which is the same programme, and exact because the dial sits on the channel. So
+  a tap there lands on the nearest channel, the step buttons move a channel (**±5k**), and stations are found
+  by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its carrier, averaged
+  over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which a carrier is over
+  its own sidebands and a strong neighbour's splatter is not. On the bench at 02:00 UTC 49 m listed nine
+  stations and 41 m five, and 25 m, closed at that hour, none. Whether a sideband of a fading AM signal
+  sounds good enough is the ear's to say (TEST_PLAN, **Pending**, Listen, step 9).
 * **Where to listen.** A band, then one of its stretches: **Phone**, or **CW & data** below it
   (`PHONE_FROM`, the US band plan's edges: a guide to where to look and what a tap means, never a limit).
   `planSection()` picks the slowest rate whose flat part (92% of it: the edges fall into the decimating
@@ -189,7 +199,8 @@ radio, once the station is set to an HL2, and `webapp/tests/browser/test_listen.
 ## Not built
 
 * **A QMX.** Its I/Q is 48 kHz wide, so the same DSP would serve, but its transport has no Listen stream.
-* **AM, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.**
+* **An AM detector, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.** The
+  other broadcast bands are a line each in `BROADCAST`.
 * **Audio in the background or with the screen off.** A browser throttles a hidden page's timers; the
   stream then lapses and FT8 returns.
 * **Decoding beside listening** (above).
