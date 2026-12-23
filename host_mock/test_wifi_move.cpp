@@ -36,7 +36,23 @@ int main()
     m = {0};
     check(run(&m, WIFI_MOVE_CHECK_S - 1, true, -87) == 0, "not before the interval is up");
     check(run(&m, 1, true, -87) == 1, "then once");
-    check(run(&m, 3 * WIFI_MOVE_CHECK_S, true, -87) == 3, "and once an interval after that");
+    // A look that leaves the link weak doubles the wait before the next: a stronger node that answers no join
+    // would otherwise take the sidekick off its network every interval for good.
+    check(run(&m, 2 * WIFI_MOVE_CHECK_S - 1, true, -87) == 0, "the second waits twice as long");
+    check(run(&m, 1, true, -87) == 1, "and then looks");
+    check(run(&m, 4 * WIFI_MOVE_CHECK_S, true, -87) == 1, "the third four times");
+    m = {0};
+    check(run(&m, 86400, true, -87) == 7, "seven looks in a day on a link that stays weak, not 144");
+    check(wifi_move_wait_s(WIFI_MOVE_DOUBLINGS) == wifi_move_wait_s(WIFI_MOVE_DOUBLINGS + 3) &&
+          wifi_move_wait_s(WIFI_MOVE_DOUBLINGS) == (uint32_t)WIFI_MOVE_CHECK_S * 64, "the wait stops doubling at 64 intervals");
+    // The move itself is a loss of the network: it clears the seconds, and not the looks.
+    m = {0};
+    check(run(&m, WIFI_MOVE_CHECK_S, true, -87) == 1, "a look");
+    run(&m, 5, false, 0);
+    check(run(&m, 2 * WIFI_MOVE_CHECK_S - 1, true, -87) == 0 && run(&m, 1, true, -87) == 1, "back on the far node: the next still waits twice as long");
+    // A link usable for an interval on end is no longer the weak one: the next look comes as soon as the first.
+    run(&m, WIFI_MOVE_CHECK_S, true, -60);
+    check(run(&m, WIFI_MOVE_CHECK_S - 1, true, -87) == 0 && run(&m, 1, true, -87) == 1, "after an interval at a usable signal the wait is the first one again");
 
     // A signal that wanders across the threshold still gets its look: usable seconds do not count, nor clear.
     m = {0};
