@@ -557,7 +557,9 @@ function addRow(row) {
   wfCtx.globalCompositeOperation = 'source-over';
   wfCtx.putImageData(rowPixels, 0, 0);
   L.holdRow(hold, row.bytes);
-  if (++rowsSinceFind >= 5) {
+  // Rows of a view no longer wanted still arrive for a moment after a change of band: what they hold is the
+  // last band's, and listed it would stay for a minute and a tap on it would go back there.
+  if (++rowsSinceFind >= 5 && view && wfView.lo === view.viewLo && wfView.hi === view.viewHi) {
     rowsSinceFind = 0;
     signals = L.trackSignals(tracks, L.findSignals(hold, wfView.lo, wfView.hi, 16), Date.now());
     renderSignals();
