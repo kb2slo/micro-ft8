@@ -90,7 +90,7 @@ constants from its headers); markup, polling, drawing and sound in `listen.html`
 row shows only for an HL2 and turns amber while Listen has the radio; Operate's slot bar reads **No audio ·
 Listen has the radio**.
 
-* **Three groups** head the page (`groups()`): **Ham**, **Broadcast** and **Utility**. Under one are its
+* **Four groups** head the page (`groups()`): **Ham**, **Broadcast**, **Utility** and **Parks**. Under one are its
   bands, and under a band its stretches. A group remembers the band it was on; a group not yet visited opens by
   the hour on the browser's clock, the band nearest 6 MHz from 18:00 to 06:00 and nearest 12 MHz by day
   (`groupOpens()`, `sectionOpens()`): rough, and right more often than a fixed choice.
@@ -113,6 +113,20 @@ Listen has the radio**.
   published frequency lists and memory, not from a schedule: what is on a place at a given hour is the
   ionosphere's to say, and the Coast Guard weather entries in particular were not confirmed as still on
   the air.
+* **Parks** is who is activating now: POTA's and SOTA's spots (`parseSpots()`; the two feeds `callinfo.js`
+  reads for Operate), the voice and CW ones on the HF ham bands from the last half hour, newest first, each a
+  place: its chip, "K1ABC 14,285 SSB · US-VA", opens 24 kHz about the spot and tunes it, CW as CW and phone as
+  the band's sideband. The page asks both when it opens and every two minutes while it is in front, from the
+  phone and not through the station, so a phone on the sidekick's own network gets none and the group says so.
+  A spot is what somebody typed: where to start looking. They are the world's, not what this station can
+  hear; sorting by distance from the station's grid is not built.
+* **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
+  a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
+  would overlap another already written is left out.
+* **A frequency typed.** **kHz…** beside the zoom buttons, or a tap on the frequency, opens a box: kilohertz
+  ("14285", "7047.5"), or megahertz under 100 ("7.2") (`parseFreq()`). The view goes there at its present
+  width if the frequency is not in it, the band's chips follow where a band holds it (`bandFor()`), and it is
+  tuned in the mode that place uses (`modeAt()`).
 * **On the bench** (2026-12-23, 02:30 UTC): medium wave listed 14 stations in its first 350 kHz, 49 m nine,
   41 m five, 31 m six, and 25 m, closed at that hour, none; WWV on 5 MHz and CHU on 3,330 were found and
   played from one tap. CB was closed, and listed a few voices 10 dB over the noise that were not there.
@@ -220,8 +234,7 @@ radio, once the station is set to an HL2, and `webapp/tests/browser/test_listen.
 * **An AM detector, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.** Another
   band or place is a line in `CHANNELLED` or `PLACES`.
 * **What other receivers have that this has not**, noted from KiwiSDR and OpenWebRX+ (read for what they do;
-  both are GPL and none of their code is here): labels on the waterfall naming what is there, a frequency typed
-  in, memories, a scan that stops on a signal, a squelch, an S-meter, a recording, a schedule that names the
+  both are GPL and none of their code is here): memories, a scan that stops on a signal, a squelch, an S-meter, a recording, a schedule that names the
   broadcaster on a channel (EiBi), and decoders for CW, RTTY, fax and SSTV.
 * **Audio in the background or with the screen off.** A browser throttles a hidden page's timers; the
   stream then lapses and FT8 returns.

@@ -5,7 +5,8 @@
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
 // asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; a read left
 // unanswered is asked again; another browser's Tools says Listen has the radio;
-// 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, and Ham goes back
+// 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
+// activator spotted is a chip, a frequency typed is gone to, and Ham goes back
 // to its band; and Stop gives the
 // radio back.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
@@ -15,7 +16,15 @@ const { run, check, until } = require('./harness');
 const WAIT = 20000;  // a waterfall's first rows, and three seconds of them to find a signal in
 
 run(async (st) => {
-  const A = await st.browser('A');
+  // The page asks POTA and SOTA who is on the air: here they answer with one activator each, just spotted.
+  const spotted = new Date(Date.now() - 60000).toISOString();
+  const outside = async (ctx) => {
+    await ctx.route('https://api.pota.app/**', (r) => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify([{ activator: 'K1ABC', frequency: '14285', mode: 'SSB', reference: 'US-1234', locationDesc: 'US-VA', spotTime: spotted.replace('Z', '') }]) }));
+    await ctx.route('https://api-db2.sota.org.uk/**', (r) => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify([{ activatorCallsign: 'W7XYZ', frequency: 7.033, mode: 'CW', summitCode: 'W7W/KG-001', timeStamp: spotted }]) }));
+  };
+  const A = await st.browser('A', { route: outside });
   await A.evaluate(() => showView('tools'));
   check('a QMX has no Listen row', await A.evaluate(() => document.getElementById('toolsListenLink').hidden));
   await st.put('radio=6');
@@ -127,10 +136,36 @@ run(async (st) => {
   await A.locator('#sections button', { hasText: 'WWV 10' }).click();
   check('WWV 10 asks for 24 kHz about 10 MHz, and its audio', await until(() => asked.some((b) => b === 'on 48000 10000000 9988000 10012000 10000000 usb'), 5000), asked.slice(-3));
   check('and shows it tuned', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '10,000.00 kHz', 5000), await A.textContent('#freq'));
+  // Parks: the activators spotted, each a chip that goes to it.
+  await A.locator('#groups button', { hasText: 'Parks' }).click();
+  check('Parks lists the activators spotted, the newest chosen', await until(async () => (await A.locator('#sections button').allTextContents()).join('|') === 'K1ABC 14,285 SSB \u00b7 US-VA|W7XYZ 7,033 CW' ||
+    (await A.locator('#sections button').allTextContents()).join('|') === 'W7XYZ 7,033 CW|K1ABC 14,285 SSB \u00b7 US-VA', 10000), await A.locator('#sections button').allTextContents());
+  await A.locator('#sections button', { hasText: 'K1ABC' }).click();
+  check('a tap on one asks for its frequency, as the upper sideband', await until(() => asked.some((b) => b === 'on 48000 14285000 14273000 14297000 14285000 usb'), 5000), asked.slice(-3));
+  await A.locator('#sections button', { hasText: 'W7XYZ' }).click();
+  check('and a CW one as CW, from its pitch below', await until(() => asked.some((b) => b === 'on 48000 7033000 7021000 7045000 7032400 usb'), 5000), asked.slice(-3));
+
+  // A frequency typed: megahertz or kilohertz, and the view goes there.
+  await A.click('#gotoOpen');
+  await A.fill('#gotoInput', '8.992');
+  await A.press('#gotoInput', 'Enter');
+  check('8.992 typed tunes 8,992 kHz as the upper sideband', await until(() => asked.some((b) => /^on 48000 \d+ 8980000 9004000 8992000 usb$/.test(b)), 5000), asked.slice(-3));
+  check('and reads so', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '8,992.00 kHz', 5000), await A.textContent('#freq'));
+  await A.click('#freq');
+  await A.fill('#gotoInput', 'nonsense');
+  await A.press('#gotoInput', 'Enter');
+  check('what is not a frequency is said to be none, and nothing is asked', await until(async () => /Not a frequency/.test(await A.textContent('#status')), 5000) &&
+    asked[asked.length - 1].endsWith(' 8992000 usb'), await A.textContent('#status'));
+  await A.fill('#gotoInput', '14,230');
+  await A.press('#gotoInput', 'Enter');
+  check('14,230 typed goes to 20 m, and its chips say so', await until(async () => (await dbg()).tune.hz === 14230000, 5000) &&
+    await until(async () => (await pressed('#bands button')).join() === '20 m' && (await pressed('#groups button')).join() === 'Ham', 5000), [await pressed('#groups button'), await pressed('#bands button')]);
+
+  await A.locator('#groups button', { hasText: 'Utility' }).click();
   await A.locator('#bands button', { hasText: 'CB 11 m' }).click();
   check('CB asks for its forty channels', await until(() => asked.some((b) => /^on 384000 \d+ 26960000 27313280 0 usb$/.test(b)), 5000), asked.slice(-3));
   await A.locator('#groups button', { hasText: 'Ham' }).click();
-  check('Ham goes back to the band it was on', await until(async () => (await pressed('#bands button')).join() === '40 m', 5000), await pressed('#bands button'));
+  check('Ham goes back to the band it was on', await until(async () => (await pressed('#bands button')).join() === '20 m', 5000), await pressed('#bands button'));
 
   await A.click('#stop');
   check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));

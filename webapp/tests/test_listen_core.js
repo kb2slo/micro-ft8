@@ -40,7 +40,7 @@ same(L.sections(30).map((s) => s.key), ['cw'], '30 m has no phone');
 same(L.sections(60).map((s) => s.key), ['phone'], '60 m is all channels');
 same(L.sections(999), [], 'no such band, no stretches');
 // Shortwave broadcast, beside the ham bands.
-same(L.groups().map((g) => g.key), ['ham', 'bc', 'util'], 'three groups of bands');
+same(L.groups().map((g) => g.key), ['ham', 'bc', 'util', 'ota'], 'the groups of bands');
 same(L.groupBands('bc').map((b) => b.name), ['Medium wave', '90 m', '60 m', '49 m', '41 m', '31 m', '25 m', '22 m', '19 m', '16 m', '13 m', '11 m'], 'the broadcast bands offered');
 same(L.groupBands('util').map((b) => b.name), ['CB 11 m', 'Time signals', 'Aviation', 'Military', 'Marine', 'Beacons & nets'], 'and the rest of HF');
 same([L.groupOf(20), L.groupOf('bc49'), L.groupOf('cb'), L.groupOf('time')], ['ham', 'bc', 'util', 'util'], 'each band\'s group');
@@ -48,10 +48,10 @@ same(L.sections('bc49'), [{ key: 'am', name: 'Broadcast', lo: 5900, hi: 6200 }],
 same(L.sections('cb'), [{ key: 'am', name: 'CB', lo: 26960, hi: 27410 }], 'and so is CB');
 // Places: each a stretch of its own, 24 kHz about one frequency, that says what to tune.
 same(L.sections('time')[2], { key: 'p2', name: 'WWV 5', lo: 4988, hi: 5012, tune: { hz: 5000000, mode: 'usb' } }, 'a place is a narrow view and a tune');
-same(L.sections('spots').filter((s) => s.tune.mode !== 'usb').map((s) => s.name + ' ' + s.tune.mode).slice(0, 3),
+same(L.sections('nets').filter((s) => s.tune.mode !== 'usb').map((s) => s.name + ' ' + s.tune.mode).slice(0, 3),
      ['W1AW code 3,581.5 cw', 'W1AW code 7,047.5 cw', 'Hurricane net 7,268 lsb'], 'the beacons and code practice are CW, and a 40 m net the lower sideband');
-check(L.sections('spots').find((s) => s.name === 'W1AW code 3,581.5').tune.hz === 3581500, 'a place on a half kilohertz is tuned to it');
-['time', 'air', 'mil', 'sea', 'spots'].forEach((k) => {
+check(L.sections('nets').find((s) => s.name === 'W1AW code 3,581.5').tune.hz === 3581500, 'a place on a half kilohertz is tuned to it');
+['time', 'air', 'mil', 'sea', 'nets'].forEach((k) => {
   const v = L.sections(k).map((s) => L.planSection(s.lo * 1000, s.hi * 1000, 384000));
   check(v.every((x) => x.rate === 48000 && x.viewHi - x.viewLo === 24000), k + ': every place opens as 24 kHz of the slowest stream');
   check(L.sections(k).every((s) => s.tune.hz > 1000000 && s.tune.hz < 30000000 && /\d/.test(s.name)), k + ': every place is on HF and names its frequency');
@@ -60,6 +60,41 @@ check(L.sections('spots').find((s) => s.name === 'W1AW code 3,581.5').tune.hz ==
 same([L.groupOpens('bc', 22), L.groupOpens('bc', 12), L.groupOpens('util', 12)], ['bc49', 'bc25', 'time'], 'broadcast opens on 49 m at night and 25 m by day; utility on the time signals');
 same([L.sectionOpens('time', 22), L.sectionOpens('time', 12), L.sectionOpens(20, 12)].map((k) => k && L.sections('time').find((s) => s.key === k).name),
      ['WWV 5', 'WWV 10', null], 'and the time signals on 5 MHz at night, 10 by day; a ham band leaves it to the page');
+// Activators: POTA's and SOTA's spots as places. Voice and CW on the HF ham bands, half an hour old at most,
+// newest first, one for a call and frequency; POTA's time is UTC though it does not say so.
+{
+  const now = Date.parse('2026-12-23T03:00:00Z');
+  const pota = [
+    { activator: 'k1abc', frequency: '14285', mode: 'SSB', reference: 'US-1234', name: 'Some Park', locationDesc: 'US-VA', spotTime: '2026-12-23T02:55:00' },
+    { activator: 'K1ABC', frequency: '14285.2', mode: 'SSB', reference: 'US-1234', locationDesc: 'US-VA', spotTime: '2026-12-23T02:40:00' },
+    { activator: 'W2X', frequency: '7035.5', mode: 'CW', reference: 'US-1', locationDesc: 'US-NY,US-NJ', spotTime: '2026-12-23T02:58:00' },
+    { activator: 'W3Y', frequency: '14074', mode: 'FT8', spotTime: '2026-12-23T02:58:00' },
+    { activator: 'W4Z', frequency: '7200', mode: 'SSB', spotTime: '2026-12-23T01:00:00' },
+    { activator: 'W5Q', frequency: '146520', mode: 'FM', spotTime: '2026-12-23T02:58:00' },
+    { activator: 'W6R', frequency: '5357', mode: 'SSB', spotTime: '2026-12-23T02:57:00' }
+  ];
+  const sota = [
+    { activatorCallsign: 'G4ABC/P', frequency: 7.118, mode: 'ssb', summitCode: 'G/LD-001', timeStamp: '2026-12-23T02:50:00.5Z' },
+    { activatorCallsign: 'G4OLD', frequency: 7.1, mode: 'SSB', summitCode: 'DEPRECATED', timeStamp: '2026-12-23T02:50:00Z' }
+  ];
+  const got = L.parseSpots(pota, sota, now);
+  same(got.map((x) => x.name), ['W2X 7,035.5 CW', 'W6R 5,357 SSB', 'K1ABC 14,285 SSB \u00b7 US-VA', 'G4ABC/P 7,118 SSB'], 'the spots worth a tap, newest first');
+  same(got.map((x) => x.mode), ['cw', 'usb', 'usb', 'lsb'], 'CW as CW, phone as the band\'s sideband, 60 m the upper');
+  same(L.parseSpots(null, sota, now).length, 1, 'one programme that did not answer leaves the other\'s');
+  same(L.sections('ota'), [], 'no spots, no places');
+  L.setSpots(got);
+  same(L.sections('ota')[0], { key: 'p0', name: 'W2X 7,035.5 CW', lo: 7023.5, hi: 7047.5, tune: { hz: 7035500, mode: 'cw' } }, 'a spot is a place: 24 kHz about it, tuned');
+  same([L.groupOf('ota'), L.groupOpens('ota', 3), L.sectionOpens('ota', 3)], ['ota', 'ota', 'p0'], 'Parks opens on the newest');
+  // Names over the waterfall: the activator, then the places; CB's numbers only close in.
+  same(L.labelsIn(14150000, 14350000).map((x) => x.hz / 1000 + ' ' + x.text), ['14285 K1ABC', '14230 SSTV', '14300 Maritime net', '14325 Hurricane net'], 'who and what is on 20 m phone');
+  same(L.labelsIn(4988000, 5012000), [{ hz: 5000000, text: 'WWV' }], 'a place is named without its frequency');
+  same([L.labelsIn(27150000, 27250000).length, L.labelsIn(26960000, 27313280).length], [9, 0], 'CB\'s channels are numbered when 100 kHz is in view, not 350');
+  L.setSpots([]);
+}
+// A frequency typed, and the band it is in.
+same(['14285', '14,285.5', '7.2', ' 0.81 ', '810', '99', 'abc', '', '-5', '31000', '50'].map(L.parseFreq),
+     [14285000, 14285500, 7200000, 810000, 810000, 0, 0, 0, 0, 0, 0], 'kilohertz, or megahertz under 100; nothing off HF');
+same([14285000, 6000000, 27185000, 8992000, 810000].map(L.bandFor), [20, 'bc49', 'cb', null, 'mw'], 'the band a frequency belongs to, if any');
 // CB: channels 10 kHz apart from 26,965, named by number.
 same([L.channelName(27185000), L.channelName(26965000), L.channelName(27405000), L.channelName(27235000), L.channelName(27195000), L.channelName(6000000)],
      ['Ch 19', 'Ch 1', 'Ch 40', 'Ch 24', '', ''], 'a CB channel\'s number, and none between channels or elsewhere');

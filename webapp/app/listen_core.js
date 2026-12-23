@@ -83,7 +83,7 @@ var ListenCore = (function () {
     { key: 'sea', name: 'Marine', places: [P('Calling 4,125', 4125), P('Coast Guard weather 4,426', 4426), P('Calling 6,215', 6215),
         P('Coast Guard weather 6,501', 6501), P('Calling 8,291', 8291), P('Coast Guard weather 8,764', 8764),
         P('Calling 12,290', 12290), P('Coast Guard weather 13,089', 13089)] },
-    { key: 'spots', name: 'Beacons & nets', places: [P('W1AW code 3,581.5', 3581.5, 'cw'), P('W1AW code 7,047.5', 7047.5, 'cw'),
+    { key: 'nets', name: 'Beacons & nets', places: [P('W1AW code 3,581.5', 3581.5, 'cw'), P('W1AW code 7,047.5', 7047.5, 'cw'),
         P('Hurricane net 7,268', 7268, 'lsb'), P('W1AW code 14,047.5', 14047.5, 'cw'), P('Beacons 14,100', 14100, 'cw'),
         P('SSTV 14,230', 14230), P('Maritime net 14,300', 14300), P('Hurricane net 14,325', 14325), P('Beacons 18,110', 18110, 'cw'),
         P('Beacons 21,150', 21150, 'cw'), P('Beacons 24,930', 24930, 'cw'), P('Beacons 28,200', 28200, 'cw'),
@@ -93,11 +93,98 @@ var ListenCore = (function () {
 
   // The groups of the first row of chips, and a group's bands. The ham bands are bands.js's; the page lists them.
   function groups() {
-    return [{ key: 'ham', name: 'Ham' }, { key: 'bc', name: 'Broadcast' }, { key: 'util', name: 'Utility' }];
+    return [{ key: 'ham', name: 'Ham' }, { key: 'bc', name: 'Broadcast' }, { key: 'util', name: 'Utility' }, { key: 'ota', name: 'Parks' }];
+  }
+
+  // ---- On the air now: POTA and SOTA activators ----------------------------------------------------------------
+  //
+  // The spots those programmes publish, as places: an activator's call, where, and how. Voice and CW on HF
+  // only: FM is not heard here, and the data modes are Operate's. A spot is what somebody typed, so its
+  // frequency is where to start looking, and its sideband is the band's custom.
+  var SPOT_MAX_AGE_MS = 30 * 60000, SPOT_MOST = 40;
+  var spots = [];  // the places of the 'ota' band: what setSpots() was last given
+
+  function spotMode(text, hz) {
+    var m = String(text || '').toUpperCase();
+    if (m === 'CW') return 'cw';
+    if (m !== 'SSB' && m !== 'USB' && m !== 'LSB' && m !== 'PHONE') return null;
+    if (m === 'USB' || m === 'LSB') return m.toLowerCase();
+    var n = bandOfHz(hz);
+    return n && n !== 60 && hz < 10000000 ? 'lsb' : 'usb';
+  }
+
+  // A spot's time, which both programmes give in UTC and POTA without saying so.
+  function spotTime(text) {
+    var t = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(String(text)) ? text : text + 'Z');
+    return isNaN(t) ? 0 : t;
+  }
+
+  // The two programmes' replies (arrays, or null for one that did not answer) as places, newest first, one for
+  // each activator and frequency.
+  function parseSpots(pota, sota, nowMs) {
+    var out = [], seen = {};
+    var add = function (call, khz, modeText, ref, where, when) {
+      var hz = Math.round(khz * 1000), mode = spotMode(modeText, hz), at = spotTime(when);
+      call = String(call || '').toUpperCase();
+      if (!call || !mode || !(hz >= 1800000 && hz <= 29700000) || !bandOfHz(hz)) return;
+      if (at && nowMs - at > SPOT_MAX_AGE_MS) return;
+      var shown = fmtKhz(hz).replace(/\.0$/, '');
+      var region = /^[A-Z0-9]{1,3}-[A-Z0-9]{1,3}$/.test(String(where || '')) ? ' \u00b7 ' + where : '';
+      out.push({ name: call + ' ' + shown + ' ' + (mode === 'cw' ? 'CW' : 'SSB') + region, label: call, khz: hz / 1000, mode: mode,
+                 ref: String(ref || ''), where: String(where || ''), at: at });
+    };
+    (pota || []).forEach(function (s) { add(s.activator, parseFloat(s.frequency), s.mode, s.reference, s.locationDesc, s.spotTime); });
+    (sota || []).forEach(function (s) {
+      if (!s.summitCode || s.summitCode === 'DEPRECATED') return;
+      add(s.activatorCallsign, parseFloat(s.frequency) * 1000, s.mode, s.summitCode, '', s.timeStamp);
+    });
+    out.sort(function (a, b) { return b.at - a.at; });
+    return out.filter(function (x) {
+      var key = x.label + ' ' + Math.round(x.khz);
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    }).slice(0, SPOT_MOST);
+  }
+
+  function setSpots(list) {
+    spots = list || [];
+  }
+
+  // What to write over the waterfall between viewLo and viewHi (Hz): { hz, text }, the activators first, then
+  // the places, then, close in, CB's channel numbers. The page drops what would overlap.
+  function labelsIn(viewLo, viewHi) {
+    var out = [], i, j;
+    var add = function (hz, text) { if (hz >= viewLo && hz <= viewHi) out.push({ hz: hz, text: text }); };
+    for (i = 0; i < spots.length; i++) add(Math.round(spots[i].khz * 1000), spots[i].label);
+    for (i = 0; i < PLACES.length; i++) {
+      for (j = 0; j < PLACES[i].places.length; j++) {
+        var x = PLACES[i].places[j];
+        add(Math.round(x.khz * 1000), x.name.replace(/ [\d,.]+$/, ''));
+      }
+    }
+    if (viewHi - viewLo <= 150000) for (i = 0; i < CB_KHZ.length; i++) add(CB_KHZ[i] * 1000, 'Ch ' + (i + 1));
+    return out;
+  }
+
+  // A frequency as typed: kilohertz ("14,285", "7047.5"), or megahertz when under 100 ("7.2"). Hz, or 0 for
+  // what is not one, or not on HF.
+  function parseFreq(text) {
+    var v = parseFloat(String(text).replace(/[,\s]/g, ''));
+    if (!(v > 0)) return 0;
+    var hz = Math.round((v < 100 ? v * 1000 : v) * 1000);
+    return hz >= 100000 && hz <= 30000000 ? hz : 0;
+  }
+
+  // The band a frequency is in, as the chips name it: a ham band's number, a channelled band's key, or null.
+  function bandFor(hz) {
+    var c = channelAt(hz), n = bandOfHz(hz);
+    return c ? c.key : n >= 10 && sections(n).length ? n : null;
   }
 
   function groupBands(group) {
     var out = [], i;
+    if (group === 'ota') return [{ key: 'ota', name: 'POTA & SOTA' }];
     for (i = 0; i < CHANNELLED.length; i++) if (CHANNELLED[i].group === group) out.push({ key: CHANNELLED[i].key, name: CHANNELLED[i].name });
     if (group === 'util') for (i = 0; i < PLACES.length; i++) out.push({ key: PLACES[i].key, name: PLACES[i].name });
     return out;
@@ -115,7 +202,7 @@ var ListenCore = (function () {
 
   function groupOf(band) {
     var c = channelledOf(band);
-    return c ? c.group : placesOf(band) ? 'util' : 'ham';
+    return c ? c.group : placesOf(band) ? 'util' : band === 'ota' ? 'ota' : 'ham';
   }
 
   // The channelled band hz is in, or null.
@@ -146,6 +233,7 @@ var ListenCore = (function () {
   // The band a group opens on at this hour (the ham group's is the page's to say).
   function groupOpens(group, hour) {
     if (group === 'util') return 'time';
+    if (group === 'ota') return 'ota';
     var list = groupBands(group), mids = [];
     for (var i = 0; i < list.length; i++) { var c = channelledOf(list[i].key); mids.push((c.lo + c.hi) / 2); }
     return list.length ? list[openAt(mids, hour)].key : null;
@@ -155,6 +243,7 @@ var ListenCore = (function () {
   // page chooses phone.
   function sectionOpens(band, hour) {
     var p = placesOf(band);
+    if (band === 'ota') return spots.length ? 'p0' : null;  // the newest
     return p ? 'p' + openAt(p.places.map(function (x) { return x.khz; }), hour) : null;
   }
 
@@ -166,7 +255,7 @@ var ListenCore = (function () {
   }
 
   function sections(n) {
-    var bc = channelledOf(n), pl = placesOf(n);
+    var bc = channelledOf(n), pl = n === 'ota' ? { places: spots } : placesOf(n);
     if (bc) return [{ key: 'am', name: bc.section || 'Broadcast', lo: bc.lo, hi: bc.hi }];
     if (pl) {
       // Each place is a stretch of its own, and says what to tune.
@@ -903,7 +992,8 @@ var ListenCore = (function () {
     KIND_STATUS: KIND_STATUS, KIND_ROW: KIND_ROW, KIND_AUDIO: KIND_AUDIO, STATUS_LEN: STATUS_LEN,
     ROW_HEADER: ROW_HEADER, AUDIO_HEADER: AUDIO_HEADER,
     groups: groups, groupBands: groupBands, groupOf: groupOf, groupOpens: groupOpens, sectionOpens: sectionOpens,
-    channelName: channelName, edgesOf: edgesOf,
+    channelName: channelName, edgesOf: edgesOf, parseSpots: parseSpots, setSpots: setSpots, labelsIn: labelsIn,
+    parseFreq: parseFreq, bandFor: bandFor,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,

@@ -45,6 +45,11 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #status.warn{color:var(--warn);font-weight:600}
 #tuned{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin:.3rem 0 .2rem}
 #freq{font-family:ui-monospace,monospace;font-size:1.5rem;font-weight:700;letter-spacing:.02em}
+#gotoForm{display:flex;gap:.5rem;margin:.4rem 0}
+#gotoForm[hidden]{display:none}
+#gotoForm input{flex:1;min-width:0;font:inherit;font-size:1.1rem;padding:.4rem .6rem;border:1px solid GrayText;border-radius:8px;background:Canvas;color:CanvasText}
+#gotoForm button{font:inherit;padding:.4rem 1rem;border:1px solid var(--accent);border-radius:8px;background:transparent;color:CanvasText}
+#freq{cursor:pointer}
 #freq small{font-size:.8rem;font-weight:400;color:GrayText}
 .seg{display:inline-flex;gap:.3rem}
 #zoomRow{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
@@ -89,6 +94,10 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <div id=map title="The band: tap to look there"></div>
 <p class=note id=takes>Listen takes the radio: FT8 stops while it runs, and starts again when you stop or leave.</p>
 <div id=status></div>
+<form id=gotoForm hidden>
+  <input id=gotoInput inputmode=decimal data-select=off:empty autocomplete=off enterkeyhint=go aria-label="Frequency" placeholder="kHz, or MHz: 7.2">
+  <button type=submit>Go</button>
+</form>
 
 <div id=tuned hidden>
   <span id=freq></span>
@@ -106,6 +115,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
   <button type=button id=zoomIn aria-label="Zoom in">+</button>
   <button type=button id=zoomAll>All</button>
+  <button type=button id=gotoOpen>kHz&hellip;</button>
   <span class=note id=spanNote></span>
 </div>
 <div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70></div>
@@ -209,6 +219,14 @@ function renderBands() {
   if (group === 'ham') listenBands().forEach(function (b) { chip(b.n, b.name.replace('m', ' m')); });
   else L.groupBands(group).forEach(function (b) { chip(b.key, b.name); });
   elSections.textContent = '';
+  if (band === 'ota' && !L.sections(band).length) {
+    var none = document.createElement('span');
+    none.className = 'note';
+    none.textContent = spotsState === 'loading' ? 'Looking for activators\u2026'
+      : spotsState === 'failed' ? 'No spots: this phone cannot reach pota.app or sotadata.org.uk (it needs the internet).'
+      : 'No voice or CW activators spotted in the last half hour.';
+    elSections.appendChild(none);
+  }
   L.sections(band).forEach(function (s) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -232,6 +250,13 @@ function chooseBand(n, key) {
   band = n;
   var all = L.sections(n);
   lastIn[L.groupOf(n)] = n;
+  if (n === 'ota') loadSpots(true);
+  if (!all.length) {
+    // Parks with nobody spotted, or the spots not yet in: the chips say so and the view stays.
+    sectionKey = null;
+    renderBands();
+    return;
+  }
   sectionKey = key || L.sectionOpens(n, new Date().getHours()) || (all.some(function (s) { return s.key === 'phone'; }) ? 'phone' : all[0].key);
   var s = sectionNow();
   view = L.planSection(s.lo * 1000, s.hi * 1000, maxRate);
@@ -689,8 +714,97 @@ function draw() {
     g.moveTo(sx - 5, AXIS_PX - 9); g.lineTo(sx + 5, AXIS_PX - 9); g.lineTo(sx, AXIS_PX - 1);
     g.fill();
   });
+  // Names, over the top of the waterfall: who or what is at a frequency. First come, first written.
+  var taken = [];
+  g.font = '11px system-ui';
+  g.textBaseline = 'top';
+  g.textAlign = 'center';
+  L.labelsIn(view.viewLo, view.viewHi).forEach(function (lab) {
+    var lx = x(lab.hz), half = g.measureText(lab.text).width / 2 + 4;
+    if (lx - half < 0 || lx + half > w) return;
+    for (var i = 0; i < taken.length; i++) if (lx - half < taken[i][1] && lx + half > taken[i][0]) return;
+    taken.push([lx - half, lx + half]);
+    g.fillStyle = 'rgba(0,0,0,.72)';
+    g.fillRect(lx - half, AXIS_PX + 2, half * 2, 15);
+    g.fillStyle = 'rgba(255,255,255,.35)';
+    g.fillRect(Math.round(lx), AXIS_PX, 1, 2);
+    g.fillStyle = '#e5e7eb';
+    g.fillText(lab.text, lx, AXIS_PX + 4);
+  });
   drawDial(dpr);
 }
+
+// ---------------------------------------------------------------- activators, and a frequency typed
+
+// POTA's and SOTA's spots, as callinfo.js reads them for Operate: here the voice and CW ones, as places to
+// tap and names on the waterfall. Asked for when the page opens and every two minutes while it is in front,
+// and at once when Parks is chosen. A phone on the sidekick's own network has no internet and gets none.
+var POTA_URL = 'https://api.pota.app/spot/activator', SOTA_URL = 'https://api-db2.sota.org.uk/api/spots/50/all/all';
+var spotsState = 'loading', spotsAt = 0, spotsBusy = false;
+async function loadSpots(now) {
+  if (spotsBusy || (!now && Date.now() - spotsAt < 110000) || (now && Date.now() - spotsAt < 15000)) return;
+  spotsBusy = true;
+  var get = async function (url) {
+    try { var r = await fetch(url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+  };
+  var both = await Promise.all([get(POTA_URL), get(SOTA_URL)]);
+  spotsBusy = false;
+  spotsAt = Date.now();
+  spotsState = both[0] || both[1] ? 'ok' : 'failed';
+  var was = band === 'ota' && sectionKey ? sectionNow() : null;
+  L.setSpots(L.parseSpots(both[0], both[1], Date.now()));
+  if (band === 'ota') {
+    // The chips are the spots: keep the one chosen chosen, by its name, since its place in the list moved.
+    var all = L.sections('ota'), same = was ? all.filter(function (s) { return s.name === was.name; })[0] : null;
+    if (same) { sectionKey = same.key; renderBands(); }
+    else if (!was && all.length) chooseBand('ota', null);
+    else renderBands();
+  }
+  dirty = true;
+}
+setInterval(function () { if (!document.hidden) loadSpots(false); }, 30000);
+
+// A frequency typed: the view goes there if it is not, and it is tuned, in the mode that place uses.
+function goTo(hz) {
+  var b = L.bandFor(hz);
+  if (b !== null && b !== band) {
+    band = b;
+    lastIn[L.groupOf(b)] = b;
+    tracks = L.newTracks();
+    signals = [];
+  }
+  if (b !== null) {
+    var secs = L.sections(b), inside = secs.filter(function (s) { return hz >= s.lo * 1000 && hz <= s.hi * 1000; })[0];
+    sectionKey = (inside || secs[0]).key;
+  }
+  var mode = L.modeAt(hz), h = L.heardBand({ hz: hz, mode: mode });
+  if (!view || h.lo < view.viewLo || h.hi > view.viewHi) {
+    var span = view ? view.viewHi - view.viewLo : 24000;
+    view = L.placeView({ rate: view ? view.rate : 48000, center: view ? view.center : 0, viewLo: hz - span / 2, viewHi: hz + span / 2 });
+  }
+  setTune({ hz: hz, mode: mode }, true);
+  renderSignals();
+  renderBands();
+  viewChanged(true);
+  if (!running) setStatus('Press Start listening to hear it.');
+}
+var elGoto = $('gotoForm'), elGotoInput = $('gotoInput');
+function openGoto() {
+  elGoto.hidden = false;
+  elGotoInput.value = '';
+  elGotoInput.focus();
+}
+$('gotoOpen').onclick = openGoto;
+elFreq.onclick = openGoto;
+elGoto.onsubmit = function (ev) {
+  ev.preventDefault();
+  var hz = L.parseFreq(elGotoInput.value);
+  if (!hz) { setStatus('Not a frequency this radio hears: type kilohertz, such as 14285, or megahertz, such as 7.2.', 'warn'); return; }
+  elGoto.hidden = true;
+  elGotoInput.blur();
+  if (elStatus.className === 'warn') setStatus('');
+  goTo(hz);
+};
 
 // The dial's scale, what is tuned under the pointer at its middle.
 function drawDial(dpr) {
@@ -847,6 +961,7 @@ window.listenDebug = function () {
   }
   hamBand = band;
   chooseBand(band, null);
+  loadSpots(true);
   MicroFT8Pairing.boot({ status: null, onPaired: function () {} });
   requestAnimationFrame(draw);
 })();
