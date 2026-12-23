@@ -48,7 +48,8 @@ commands sent (`qmx_sync_frequency_mode()` reads nothing back), the main board a
 (`IF;`) with each tune, and 1.5 s later compares the dial the radio reports with the one asked
 (`porta_p4_listen_tick()`): a radio that says it is anywhere else ends Listen ("Listen off: the radio did not
 tune"), and that centre is answered "the radio did not tune", without being sent again, until another centre
-or a Stop is asked. A radio that has not answered is not judged. So a waterfall is not labelled with a
+or a Stop is asked. The radio's settings are then read again (`radio_control_reread_config()`): what was read
+of where it tunes has just been shown not to hold, a setting changed on its own menu since. A radio that has not answered is not judged. So a waterfall is not labelled with a
 frequency the radio is not on for longer than that.
 
 ## The DSP (`components/listen_dsp`)
@@ -114,7 +115,7 @@ the oldest audio and is told.
 `host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
 carrier on 20 m, a steady carrier, a voice and CW on 40 m) run through the real `listen_dsp`, the real
 message codec and the sidekick's own rings. It listens as an HL2 or, at 48 kHz alone, as a QMX.
-`webapp/tests/test_sim_listen.js` starts and stops it through both routes.
+`webapp/tests/test_sim_listen.js` starts and stops it through both routes. As a QMX the simulator also holds the radio's `RX outside band`, OFF to begin with, and takes a write of it (`POST /api/radio/setting`, refused by the main board's own check), which the same test makes each way.
 
 ## What it costs a station that never listens
 

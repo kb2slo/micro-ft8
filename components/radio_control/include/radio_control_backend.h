@@ -57,6 +57,7 @@ typedef struct {
     const char* (*set_ptt_outputs)(radio_ptt_keying_t keying);  // null = cannot set them
     const char* (*set_setting)(radio_setting_t setting, const char* value);  // null = cannot set any
     bool (*config_write_status)(radio_write_kind_t kind, char* out, size_t cap);
+    void (*reread_config)(void);  // null = nothing to read
 } radio_control_ops_t;
 
 const radio_control_ops_t* radio_control_qmx_get_ops(void);

@@ -149,8 +149,8 @@ int main()
         expect(r.serial6_on_ptt == 0, "QMX+: Serial 6 on PTT off");
         expect(strcmp(r.setting[0], "50") == 0, "QMX+: Tune %");
         expect(strcmp(r.setting[1], "11.5") == 0, "QMX+: Max. PA voltage, a decimal kept as given");
-        expect(sent == 13 + 12 * (kQmxFlagCount + kQmxBandRangeRows) + 4 + kQmxSettingCount,
-               "QMX+: 13 names (the 13th reads 0), 5 flags and 2 limits a band, 4 items, the settings");
+        expect(sent == 13 + 12 * (kQmxFlagCount + kQmxBandRangeRows) + 3 + kQmxSettingCount,
+               "QMX+: 13 names (the 13th reads 0), 5 flags and 2 limits a band, 3 items, the settings");
         expect(r.bands[0].range_hz[0] == 0 && r.bands[0].range_hz[1] == 0, "QMX+: a limit answered empty is not read");
         expect(r.band_limits == 1 && r.rx_outside_band == 0, "QMX+: a region's limits, and no RX outside band");
         expect(qmx_menu_read_step(read, true, false, 0, "", 0, now) == QmxMenuReadAction::None, "QMX+: then quiet");
@@ -210,7 +210,7 @@ int main()
         int64_t now = 0;
         expect(run(read, radio, &sent, &now) == QmxMenuReadAction::Done, "16 bands: read to the end");
         expect(read.result.band_count == kQmxMenuBandColumns, "16 bands: all of them");
-        expect(sent == kQmxMenuBandColumns * (1 + kQmxFlagCount + kQmxBandRangeRows) + 4 + kQmxSettingCount,
+        expect(sent == kQmxMenuBandColumns * (1 + kQmxFlagCount + kQmxBandRangeRows) + 3 + kQmxSettingCount,
                "16 bands: no 17th name asked");
     }
 

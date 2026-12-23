@@ -16,7 +16,8 @@
 // architecture/radio.md, The radio's settings in Radio & bands), as one cell: qmx_menu_setting_plan().
 // Its value is a number, and its read-back matches when it reads as the same number ("40" and
 // "40.0"); a radio that clamps or refuses a value out of its range fails the write, and the re-read
-// shows what it holds.
+// shows what it holds. A setting that is a switch (QmxSettingShape::on_off) is written as ON or OFF and
+// read back as that word.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -116,13 +117,20 @@ static inline bool qmx_setting_value_ok(const char* value)
 }
 
 // The value fits setting `index`'s editor (kQmxSettingShape): at most its digits before the point and
-// its decimals after. qmx_setting_value_ok() is checked first.
+// its decimals after, or, for a switch, ON or OFF and nothing else. So nothing but a plain number or one
+// of those two words is ever sent to the radio.
 static inline bool qmx_setting_value_fits(int index, const char* value)
 {
-    if (index < 0 || index >= kQmxSettingCount || !qmx_setting_value_ok(value)) {
+    if (index < 0 || index >= kQmxSettingCount || !value) {
         return false;
     }
     const QmxSettingShape& shape = kQmxSettingShape[index];
+    if (shape.on_off) {
+        return strcmp(value, "ON") == 0 || strcmp(value, "OFF") == 0;
+    }
+    if (!qmx_setting_value_ok(value)) {
+        return false;
+    }
     const char* dot = strchr(value, '.');
     const size_t whole = dot ? static_cast<size_t>(dot - value) : strlen(value);
     const size_t after = dot ? strlen(dot + 1) : 0;
@@ -137,6 +145,10 @@ static inline void qmx_setting_range_text(int index, char* out, size_t cap)
         return;
     }
     const QmxSettingShape& shape = kQmxSettingShape[index];
+    if (shape.on_off) {
+        snprintf(out, cap, "ON or OFF");
+        return;
+    }
     char max[16] = {};
     int n = 0;
     for (int i = 0; i < shape.digits && n < 8; ++i) {

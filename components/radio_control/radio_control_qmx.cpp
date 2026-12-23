@@ -425,7 +425,7 @@ static const char* qmx_set_ptt_outputs(radio_ptt_keying_t keying) {
 
 static const char* qmx_set_setting(radio_setting_t setting, const char* value) {
     if (setting < 0 || setting >= kQmxSettingCount) return "unknown setting";
-    if (!qmx_setting_value_ok(value)) return "not a number";
+    if (!kQmxSettingShape[setting].on_off && !qmx_setting_value_ok(value)) return "not a number";
     if (!qmx_setting_value_fits(setting, value)) {
         // The radio would store it anyway: its own editor is the only limit (qmx_menu_read.h).
         static char why[48];
@@ -453,8 +453,19 @@ static void reread_radio(void) {
     s_menu_read = QmxMenuRead{};
 }
 
+// Asked for from outside the main loop's tick, and done in it, between writes.
+static volatile bool s_reread_requested;
+static void qmx_reread_config(void) {
+    s_reread_requested = true;
+}
+
 // True while a write runs, so the read waits.
 static bool qmx_menu_write_tick(bool ready, bool busy) {
+    if (s_reread_requested && !s_write_running) {
+        s_reread_requested = false;
+        ESP_LOGI(TAG, "QMX menus: reading the radio again");
+        reread_radio();
+    }
     if (s_write_requested && !s_write_running) {
         const QmxPttKeying keying = static_cast<QmxPttKeying>(s_write_requested);
         const int cells = qmx_menu_write_plan(s_menu_read.result, keying, s_menu_write);
@@ -472,7 +483,10 @@ static bool qmx_menu_write_tick(bool ready, bool busy) {
         const int cells = qmx_menu_setting_plan(s_menu_read.result, index, s_setting_value, s_menu_write);
         s_setting_requested = -1;
         if (cells == 0) {
+            // By what was read at link-up, which a change on the radio's own menu since has made stale: read
+            // it again, so the app shows what the radio holds, without a write to its EEPROM.
             set_write_status(RADIO_WRITE_SETTING, "nothing to write");
+            reread_radio();
             return false;
         }
         ESP_LOGI(TAG, "QMX %s: writing %s (was %s)", kQmxSettingPath[index], s_setting_value,
@@ -669,6 +683,7 @@ static const radio_control_ops_t k_ops = {
     .set_ptt_outputs = qmx_set_ptt_outputs,
     .set_setting = qmx_set_setting,
     .config_write_status = qmx_config_write_status,
+    .reread_config = qmx_reread_config,
 };
 
 const radio_control_ops_t* radio_control_qmx_get_ops(void) {

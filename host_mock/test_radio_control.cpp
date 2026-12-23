@@ -471,6 +471,11 @@ int main()
         radio_config_format(&c, text, sizeof(text));
         expect(strstr(text, "radio_tune_pct") == nullptr, "a setting not read is absent");
         expect(radio_setting_from_key("radio_tune_pct") == RADIO_SETTING_TUNE_PCT, "a setting by its key");
+        snprintf(c.settings[RADIO_SETTING_RX_OUTSIDE], sizeof(c.settings[0]), "OFF");
+        radio_config_format(&c, text, sizeof(text));
+        expect(strstr(text, "\nradio_rx_outside_band=OFF\n") != nullptr &&
+                   radio_setting_from_key("radio_rx_outside_band") == RADIO_SETTING_RX_OUTSIDE,
+               "RX outside band is a setting, given as the radio's word");
         expect(radio_setting_from_key("radio_bands") == RADIO_SETTING_COUNT &&
                    radio_setting_from_key(nullptr) == RADIO_SETTING_COUNT,
                "anything else is no setting");

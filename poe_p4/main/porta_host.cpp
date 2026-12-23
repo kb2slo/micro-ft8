@@ -1130,6 +1130,7 @@ void porta_p4_listen_tick(void) {
         if (radio_control_get_state(&rs) && rs.freq_hz > 0 && (uint32_t)rs.freq_hz != asked_hz) {
             ESP_LOGW(TAG, "Listen: asked for a dial of %lu Hz, the radio is on %d Hz", (unsigned long)asked_hz, rs.freq_hz);
             s_listen_qmx_refused_hz = s_listen_qmx_center_hz;
+            radio_control_reread_config();  // what was read of where it tunes no longer holds
             listen_stop();
             s_listen_held = false;
             debug_log_line("Listen off: the radio did not tune; back to the station's channels");

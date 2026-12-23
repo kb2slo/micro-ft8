@@ -98,6 +98,20 @@ async function main() {
     check(await listening() === '0', 'the station says it is not listening');
     r = await request('POST', '/api/listen', 'off', true);
     check(r.json && r.json.ok === true, 'a second stop is not an error');
+
+    // The QMX's own RX outside band, which the Listen page's switch writes (docs/architecture/radio.md, The
+    // radio's settings): ON or OFF through POST /api/radio/setting, and the config reply then says it.
+    const outside = async () => { const c = (await request('GET', '/api/config')).json; return c.radio_rx_outside_band + ' ' + c.radio_rx_outside; };
+    check(await outside() === 'OFF 0', 'a QMX as shipped keeps to the amateur bands');
+    r = await request('POST', '/api/radio/setting', 'radio_rx_outside_band=ON', false);
+    check(r.status === 401 && await outside() === 'OFF 0', 'a write without the token is refused');
+    r = await request('POST', '/api/radio/setting', 'radio_rx_outside_band=1', true);
+    check(r.json && r.json.ok === false && r.json.why === 'ON or OFF' && await outside() === 'OFF 0',
+      'anything but ON or OFF is refused, in those words');
+    r = await request('POST', '/api/radio/setting', 'radio_rx_outside_band=ON', true);
+    check(r.json && r.json.ok === true && await outside() === 'ON 1', 'ON is written and read back in the config reply');
+    r = await request('POST', '/api/radio/setting', 'radio_rx_outside_band=OFF', true);
+    check(r.json && r.json.ok === true && await outside() === 'OFF 0', 'and OFF again');
   } finally {
     child.kill('SIGTERM');
   }
