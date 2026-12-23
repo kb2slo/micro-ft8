@@ -51,7 +51,7 @@ if(WEB_SEED_COUNT EQUAL 0)
 endif()
 
 set(WEB_SEED_GEN "${CMAKE_CURRENT_BINARY_DIR}/web_seed_table.c")
-set(WEB_SEED_SRCS "main.c" "wifi_prov.c" "host_link.c" "event_state.c" "pairing_token.c" "pairing_http.c" "http_worker.c" "http_room.c" "net_health.c" "mem_relief.c" "mem_watch.c" "net_watch.c" "gw_probe.c"
+set(WEB_SEED_SRCS "main.c" "wifi_prov.c" "host_link.c" "event_state.c" "listen_ring.c" "pairing_token.c" "pairing_http.c" "http_worker.c" "http_room.c" "net_health.c" "mem_relief.c" "mem_watch.c" "net_watch.c" "gw_probe.c"
                   "web_page.c" "url_query.c"
                   "app_pack.c" "app_push.c" "app_serve.c" "asset_tag.c"
                   "fw_policy.c" "fw_update.c" "ap_name.c" "tx_stall.c")

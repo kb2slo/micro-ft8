@@ -1,9 +1,9 @@
 # Listen: a receiver for voice and CW
 
 Listen turns the station into a receiver for the ear: a waterfall of a stretch of a band and the audio of one
-signal in it, from a Hermes-Lite 2 or a QMX. It never transmits. This is the main board's part, which nothing
-reaches yet: the sidekick's routes and the page are **not yet built: rows
-[n8a5](../roadmap/listen.md#n8a5) and [gnrd](../roadmap/listen.md#gnrd)**. It ran end to end as a spike on both
+signal in it, from a Hermes-Lite 2 or a QMX. It never transmits. The main board makes the stream and the sidekick
+serves it; the page that draws and plays it is **not yet built: row [gnrd](../roadmap/listen.md#gnrd)**, so
+until then only a program that speaks the two routes hears it (`tools/listen_probe.py`). It ran end to end as a spike on both
 radios (bench, 2026-12-22 and 2026-12-23).
 
 **Listen takes the radio.** While it runs the radio's receiver is one wide stream, FT8 and FT4 are not
@@ -68,6 +68,46 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
   five messages) and **audio** (the count of samples before these, so a lost message is a gap of known
   length, then up to 250 µ-law bytes). The generation changes when the view does, so a row is drawn in the
   view its status gave.
+
+## The sidekick (`sidekick/main/host_link.c`, `listen_ring.c`)
+
+Listen's messages bypass the event ring: they go, payload by payload, into two byte rings (each a power of
+two, `listen_ring.c`, host-tested), the audio and the status into one of 16 KB and the waterfall's rows into
+one of 8 KB, allocated as one block when the first message arrives and freed after 5 s of none. A reader
+holds a position in each that only grows, as `/api/events` readers hold a sequence.
+
+* **`GET /api/listen/data?since=<position>&rows=<position>`**, open like the event feed
+  (`listen_reply()`): the position to ask each ring from next (two u32, little-endian, the audio's then the
+  rows'), a flags byte (1: the reader fell out of the audio's ring, 2: out of the rows'), then records, each
+  a length byte and a payload as the main board sent it, the audio's first and the rows' in the room they
+  leave. At most 4 KB a reply; a reader that got a full one asks again at once. Served by the sender pool.
+* **`POST /api/listen`**, token-guarded: `off`, or
+  `on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>`. The reply is the main board's:
+  `{"ok":true}` or its refusal.
+
+**Why two rings.** Over WiFi a poll now and then takes a second or more. The rows
+are nearly half the stream's bytes, and in one 16 KB ring with the audio, as this first was, a reader 1.5 s
+late had lost both: eight holes in the audio in five minutes on the bench. Apart, the audio's ring holds
+2.6 s and the rows' 1.4 s (seven rows), so a late reader loses a strip of waterfall and no speech, and
+because the audio goes into a reply first it is caught up in a poll or two. A reader later than that loses
+the oldest audio and is told.
+
+* **A reply is cut 2 s after its first byte** (`LISTEN_REPLY_DEADLINE_MS`, `http_worker_reply_within()`), not
+  the 20 s every other reply is allowed ([sidekick.md](sidekick.md), **Tasks and cores**). A listener gives a
+  read up within a second or two, and each read left open held a sender and 6.6 KB until its deadline: with
+  frames arriving and none leaving for 12 s (`tools/sidekick_load/tx_stall.py`) three of them were the whole
+  sender pool and the heap's low mark was 5,456 bytes. Cut at 2 s, the same stall left 15,808 (bench,
+  2026-12-23).
+* **The heap** (bench, 2026-12-23, the spike's sidekick, whose Listen code is this). Free at rest 74 KB, and
+  48 KB while Listen runs: the rings are 24 KB of that, taken at start and given back within 4 s of Stop. Six
+  sessions one after another each left the same free, 780 bytes fewer than a fresh start, once.
+
+## The simulator
+
+`host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
+carrier on 20 m, a steady carrier, a voice and CW on 40 m) run through the real `listen_dsp`, the real
+message codec and the sidekick's own rings. It listens as an HL2 or, at 48 kHz alone, as a QMX.
+`webapp/tests/test_sim_listen.js` starts and stops it through both routes.
 
 ## What it costs a station that never listens
 
