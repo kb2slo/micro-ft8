@@ -94,6 +94,10 @@ run(async (st) => {
   await B.settings('station');
   check('B shows the masked key and its logbook', (await B.inputValue('#qrzKey')) === 'xxxxxxxxxxxxxxxABCD'
     && (await B.textContent('#qrzKeyLine')).includes(CALL + ' logbook'));
+  // The switch is the station's, so A sends by itself too, and on a slow machine A sent the day's QSOs before B had
+  // read the log, leaving B nothing to send (CI, 2026-12-22). A cannot read the log until B has sent.
+  const LOG = '**/api/log/entries*';
+  await A.route(LOG, (r) => r.abort());
   await B.selectOption('#qrzLive', '1');
   const day = await until(async () => /^\d{8}$/.test((await st.station()).qrz_live), 5000);
   check('the station holds the day sending was turned on', day, (await st.station()).qrz_live);
@@ -102,10 +106,10 @@ run(async (st) => {
   check('B sent a QSO to QRZ by itself', sent, B.relayCalls.map((r) => r.path));
   check('every call B made carried the key whole', B.relayCalls.length > 0 && B.relayCalls.every((r) => r.body.key === KEY1),
     B.relayCalls.map((r) => r.body.key));
-  await until(() => B.evaluate(() => QrzUi.qrz.phase === 'idle'), 5000);
+  await A.unroute(LOG);
   // Up to date, or a QSO the simulator logged since, waiting out the gap between runs: neither is a problem.
-  check('B\'s row is up to date or waiting, not amber', /Up to date|waiting/.test(await B.textContent('#qrzRowText'))
-    && !(await B.evaluate(() => document.getElementById('qrzRow').classList.contains('t-amber'))), await B.textContent('#qrzRowText'));
+  check('B\'s row is up to date or waiting, not amber', await until(async () => /Up to date|waiting/.test(await B.textContent('#qrzRowText'))
+    && !(await B.evaluate(() => document.getElementById('qrzRow').classList.contains('t-amber'))), CYCLE_MS), await B.textContent('#qrzRowText'));
   await A.evaluate(() => ConfigUi.loadConfig());
   check('A\'s switch reads On', (await A.inputValue('#qrzLive')) === '1');
 
@@ -157,7 +161,8 @@ run(async (st) => {
   await blur(B);
   await until(async () => (await B.textContent('#qrzKeyLine')).includes('refused'), 8000);
   check('the line says QRZ refused it', (await B.textContent('#qrzKeyLine')) === 'QRZ refused this key');
-  check('the row says so', (await B.textContent('#qrzRowText')) === 'QRZ refused the key');
+  check('the row says so', await until(async () => (await B.textContent('#qrzRowText')) === 'QRZ refused the key', CYCLE_MS),
+    await B.textContent('#qrzRowText'));
   const s3 = await st.station();
   check('the station keeps it, with no logbook', s3.qrz_key === 'xxxxxxxxxxxxxxxBAD0' && s3.qrz_book === '', s3);
   status = { ok: true, callsign: CALL, count: 0 };
