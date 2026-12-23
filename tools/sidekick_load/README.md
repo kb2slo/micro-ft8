@@ -110,6 +110,20 @@ stall: lwIP's 16 connections bound what a stall alone can hold. 78 s after the f
 asked for, the sidekick logged nothing for 6 s, then took a burst of the pages' and the probe's requests at
 once and its lowest free heap fell to 4,660 bytes for a moment (`SK heap low 4660 free 55836`).
 
+## A burst of received frames on demand
+
+`rx_burst.py` sends the network a burst of multicast packets from the workstation and prints the sidekick's
+free heap, its lowest since start and its failed allocations after each
+([sidekick.md](../../docs/architecture/sidekick.md), **Tasks and cores**, what the WiFi driver may hold). It
+writes nothing to the sidekick and needs no token. The lowest only ever falls, so restart the sidekick first
+if an earlier test has already set it.
+
+* `python3 tools/sidekick_load/rx_burst.py <sidekick> 40 1400 3`
+
+Forty packets pass in under half a second and test the driver's receive buffers alone. A hundred or more also
+fill the 2.4 GHz channel for a second or longer, which is a stall as well as a burst: say so to whoever is
+operating.
+
 ## Overnight
 
 `overnight.sh` is a practical worst case for hours: two app pages left open and reloaded every 5 minutes,
