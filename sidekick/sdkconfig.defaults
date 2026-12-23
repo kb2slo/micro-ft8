@@ -54,6 +54,15 @@ CONFIG_LWIP_SO_LINGER=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
 
+# The WiFi driver's receive buffers. It copies each frame it hears into one taken from the heap, up to 1.7 KB,
+# and holds it until lwIP has looked at it: IDF's default lets it hold 32, more than the whole heap that is
+# free, and frames sent to everyone count, so one burst of them from any device on the network emptied the heap
+# (2026-12-23). Six bounds that at 10 KB. The fixed ones the radio itself fills, 1.6 KB each for good, go from
+# IDF's ten to six with them: it asks that the limit be no lower than the number of fixed ones, and the fixed
+# ones no fewer than CONFIG_ESP_WIFI_RX_BA_WIN, which is six (docs/architecture/sidekick.md, Tasks and cores).
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+
 # The web server's queue of work for its own task (httpd_queue_work(), and every async request handed back) is
 # its control socket's UDP mailbox: IDF's 6 places. With the sender pool, requests come back from four tasks at
 # once during a page load and filled it, so the server could not queue closing an idle connection and refused
