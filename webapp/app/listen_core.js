@@ -14,7 +14,7 @@ var ListenCore = (function () {
   var KIND_STATUS = 1, KIND_ROW = 2, KIND_AUDIO = 3;
   var STATUS_LEN = 29, ROW_HEADER = 6, AUDIO_HEADER = 5;
   var FLAG_OVERLOAD = 1, FLAG_AUDIO = 2;
-  var REPLY_HEADER = 5, REPLY_LOST = 1;
+  var REPLY_HEADER = 9, REPLY_LOST = 1, REPLY_ROWS_LOST = 2;
   var STEPS_PER_DB = 2;
   // The audio is one sideband's 150 to 2,850 Hz (iq_frontend.h's channel at 6 kHz).
   var AUDIO_LOW = 150, AUDIO_HIGH = 2850;
@@ -187,16 +187,16 @@ var ListenCore = (function () {
     };
   }
 
-  // A reader of GET /api/listen/data: its place in the sidekick's ring, the status the rows belong to and the
-  // row being put together.
+  // A reader of GET /api/listen/data: its place in each of the sidekick's two rings (the audio and status,
+  // and the rows), the status the rows belong to and the row being put together.
   function newReader() {
-    return { since: null, status: null, row: null, audioNext: null };
+    return { since: null, rowsSince: null, status: null, row: null, audioNext: null };
   }
 
   // The query for the reader's next read. Its first asks from a place no ring holds, so it starts at the
-  // oldest the ring has.
+  // oldest each has.
   function readerQuery(r) {
-    return 'since=' + (r.since === null ? 4294967280 : r.since);
+    return 'since=' + (r.since === null ? 4294967280 : r.since) + '&rows=' + (r.rowsSince === null ? 4294967280 : r.rowsSince);
   }
 
   // Takes a reply and keeps none of it, moving the reader past it: what the ring holds before Listen starts
@@ -204,6 +204,7 @@ var ListenCore = (function () {
   function readerSkip(r, bytes) {
     if (bytes.length < REPLY_HEADER) return false;
     r.since = u32(bytes, 0);
+    r.rowsSince = u32(bytes, 4);
     r.row = null;
     r.audioNext = null;
     return bytes.length >= 3500;
@@ -213,14 +214,15 @@ var ListenCore = (function () {
   //   rows:  each { gen, viewLo, viewHi, bytes }, whole, in order, with the view its status gave it; a row
   //          whose status never arrived, or with a part missing, is dropped.
   //   audio: each { gap, ulaw }: mu-law samples, and how many samples went missing before them.
-  //   lost:  the reader had fallen out of the ring (not on its first read, which always starts there).
+  //   lost:  the reader had fallen out of the audio's ring (not on its first read, which always starts there).
   //   full:  the reply was as long as one gets, so more is waiting: read again at once.
   function readReply(r, bytes) {
     var out = { rows: [], audio: [], status: null, lost: false, full: bytes.length >= 3500 };
     if (bytes.length < REPLY_HEADER) return out;
-    out.lost = r.since !== null && (bytes[4] & REPLY_LOST) !== 0;
-    if (out.lost || r.since === null) r.row = null;
+    out.lost = r.since !== null && (bytes[8] & REPLY_LOST) !== 0;
+    if (r.rowsSince === null || (bytes[8] & REPLY_ROWS_LOST) !== 0) r.row = null;
     r.since = u32(bytes, 0);
+    r.rowsSince = u32(bytes, 4);
     for (var at = REPLY_HEADER; at < bytes.length;) {
       var n = bytes[at], p = bytes.subarray(at + 1, at + 1 + n);
       at += 1 + n;
@@ -584,12 +586,20 @@ var ListenCore = (function () {
     return k;
   })();
 
+  // The audio's queue between the polls and the sound card. It starts playing once it holds `target`, 0.45 s,
+  // which rides out an ordinary poll. Over weak WiFi a poll now and then takes a second or two; the queue then
+  // runs dry, and the audio it missed arrives all at once, late and whole (the sidekick holds 2.6 s). So the
+  // target grows to what that pause needed, up to TARGET_MOST: the next one like it is not heard, and the price
+  // is that much more delay between the dial and the ear. It comes back down over a few minutes without one.
+  var TARGET_MOST = 2.0, TARGET_ROOM = 1.15, TARGET_EASE_S = 180;
+
   function newPlayer(outRate, opts) {
     opts = opts || {};
-    var cap = 8 * AUDIO_RATE;
+    var cap = 8 * AUDIO_RATE, base = Math.round((opts.target || 0.45) * AUDIO_RATE);
     return {
       outRate: outRate, step: AUDIO_RATE / outRate,
-      target: Math.round((opts.target || 0.45) * AUDIO_RATE), most: Math.round((opts.most || 1.6) * AUDIO_RATE),
+      base: base, target: base,
+      dry: -1,                // output samples of silence since the queue ran dry; -1 when it has not
       q: new Float32Array(cap), cap: cap, head: 0, count: 0,   // the queue: head is the oldest sample
       fill: 0,                // the queue's length, averaged: what the rate is trimmed by
       pos: 0,                 // the output's place between q[head + half - 1] and the next, 0 to 1
@@ -610,6 +620,11 @@ var ListenCore = (function () {
 
   // Empties the queue: after a retune, what is queued is the last frequency's.
   function playerFlush(p) {
+    restart(p);
+    p.dry = -1;  // this silence is the retune's, not the network's
+  }
+
+  function restart(p) {
     p.count = 0;
     p.pos = 0;
     p.playing = false;
@@ -623,7 +638,7 @@ var ListenCore = (function () {
       if (gap > 0 && gap <= AUDIO_RATE / 2) {
         for (i = 0; i < gap && p.count < p.cap; i++) { p.q[(p.head + p.count) % p.cap] = 0; p.count++; }
       } else {
-        playerFlush(p);
+        restart(p);
       }
     }
     for (i = 0; i < n; i++) {
@@ -641,8 +656,12 @@ var ListenCore = (function () {
       p.q[(p.head + p.count) % p.cap] = x;
       p.count++;
     }
-    if (p.count > p.most) {
-      var drop = p.count - p.target;
+    // More than it should ever hold: what is played is too far behind the air. Back to the target at once.
+    // While the queue is dry after a pause, the target is about to grow to what arrives: measure against the most
+    // it can grow to.
+    var deep = p.dry >= 0 ? Math.max(p.target, TARGET_MOST * AUDIO_RATE) : p.target;
+    if (p.count > deep + TARGET_ROOM * AUDIO_RATE) {
+      var drop = Math.round(p.count - deep);
       p.head = (p.head + drop) % p.cap;
       p.count -= drop;
       p.skipped++;
@@ -652,11 +671,26 @@ var ListenCore = (function () {
   // Fills `out` (a Float32Array at the output rate). Silence while the queue fills.
   function playerPull(p, out) {
     var n = out.length, i = 0, q = p.q, cap = p.cap;
-    if (!p.playing && p.count >= p.target) {
+    if (!p.playing && p.dry >= 0) {
+      // Dry since a pause in the polls: the queue was `target` deep when the pause began and has been empty
+      // this long since, so that much would have covered it.
+      p.dry += n;
+      var need = p.target + p.dry * AUDIO_RATE / p.outRate;
+      if (p.count >= p.target) {
+        // A fifth over, since the next is not the same length to the millisecond. Playing starts now, with what
+        // is in hand, and the rate's trim brings the queue up to the new target: growing it adds no silence.
+        p.target = Math.round(Math.max(p.target, Math.min(TARGET_MOST * AUDIO_RATE, need * 1.2)));
+        p.dry = -1;
+        p.playing = true;
+        p.fill = p.count;
+      }
+    }
+    if (!p.playing && p.dry < 0 && p.count >= p.target) {
       p.playing = true;
       p.fill = p.count;
     }
     if (p.playing) {
+      p.target -= (p.target - p.base) * Math.min(1, n / (p.outRate * TARGET_EASE_S));
       // Up to one percent fast or slow, in proportion to how far the queue is from its target: the queue as
       // averaged over a few seconds, since each poll's burst lifts it and a trim that followed those would
       // be heard as a warble.
@@ -667,6 +701,7 @@ var ListenCore = (function () {
         if (p.count < TAPS + 1) {
           p.playing = false;
           p.underruns++;
+          p.dry = n - i;
           break;
         }
         var phase = Math.round(p.pos * PHASES) * TAPS, acc = 0, at = p.head;

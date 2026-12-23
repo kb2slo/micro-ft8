@@ -1300,17 +1300,19 @@ static bool query_uint(httpd_req_t *req, const char *key, unsigned long dflt, un
 
 // ---- Listen (docs/architecture/listen.md) ------------------------------------------------------------------------
 //
-// The main board's LISTEN messages (porta_proto.h), a hundred a second while a page listens, go into a ring of
-// their own (listen_ring.h) and never into the event ring, which holds the station's last 128 events. The page
-// reads it by position a few times a second. The ring's memory is taken when the first message arrives and
-// given back when none has for LISTEN_IDLE_MS: this board has no PSRAM, and nothing listens most of the time.
-// s_listen_lock covers the ring; it is never held with s_lock.
-#define LISTEN_RING_BYTES 16384u   // a power of two (listen_ring.h): a little over a second of stream
+// The main board's LISTEN messages (porta_proto.h), a hundred a second while a page listens, go into two rings of
+// their own (listen_ring.h), the audio and status in one and the waterfall's rows in the other, and never into
+// the event ring, which holds the station's last 128 events. The page reads them by position a few times a
+// second, and over WiFi is now and then a second or two late: the audio's ring holds long enough that it then
+// loses rows and not speech. The rings' memory is taken when the first message arrives and given back when none
+// has for LISTEN_IDLE_MS: this board has no PSRAM, and nothing listens most of the time. s_listen_lock covers
+// both; it is never held with s_lock.
+#define LISTEN_RING_BYTES 16384u   // a power of two (listen_ring.h): 2.6 s of audio, at 6.1 KB a second
+#define LISTEN_ROWS_BYTES 8192u    // a power of two: seven rows, 1.4 s of waterfall
 #define LISTEN_IDLE_MS 5000u
-#define LISTEN_REPLY_HEADER 5u     // u32 next position, u8 flags
-#define LISTEN_REPLY_LOST 0x01u    // the reader's place had left the ring: this reply starts at the oldest it holds
 static SemaphoreHandle_t s_listen_lock;
-static listen_ring_t s_listen_ring;
+static listen_ring_t s_listen_ring;      // audio and status
+static listen_ring_t s_listen_rows;
 static uint32_t s_listen_frame_ms;       // when the last message arrived
 static volatile uint32_t s_listen_no_memory;
 
@@ -1319,14 +1321,17 @@ static void listen_note(const porta_frame_t *f)
 {
     xSemaphoreTake(s_listen_lock, portMAX_DELAY);
     if (!s_listen_ring.buf) {
-        uint8_t *buf = heap_caps_malloc(LISTEN_RING_BYTES, MALLOC_CAP_INTERNAL);
+        // Both or neither: one block, the rows' ring after the sound's.
+        uint8_t *buf = heap_caps_malloc(LISTEN_RING_BYTES + LISTEN_ROWS_BYTES, MALLOC_CAP_INTERNAL);
         if (buf) {
             listen_ring_init(&s_listen_ring, buf, LISTEN_RING_BYTES, s_listen_ring.head);
+            listen_ring_init(&s_listen_rows, buf + LISTEN_RING_BYTES, LISTEN_ROWS_BYTES, s_listen_rows.head);
         } else {
             s_listen_no_memory++;
         }
     }
-    listen_ring_push(&s_listen_ring, f->payload, f->len);
+    listen_ring_push(f->len > 0 && f->payload[0] == PORTA_LISTEN_ROW ? &s_listen_rows : &s_listen_ring, f->payload,
+                     f->len);
     s_listen_frame_ms = now_ms();
     xSemaphoreGive(s_listen_lock);
 }
@@ -1340,35 +1345,29 @@ static void listen_idle_check(void)
     xSemaphoreTake(s_listen_lock, portMAX_DELAY);
     uint8_t *buf = s_listen_ring.buf;
     listen_ring_init(&s_listen_ring, NULL, 0, s_listen_ring.head);
+    listen_ring_init(&s_listen_rows, NULL, 0, s_listen_rows.head);
     xSemaphoreGive(s_listen_lock);
     heap_caps_free(buf);
 }
 
-// GET /api/listen/data?since=<position>
+// GET /api/listen/data?since=<position>&rows=<position>
 //
-// Listen's stream from a position on, as bytes: the position to ask from next (u32, little-endian), a flags
-// byte (LISTEN_REPLY_LOST), then records, each a length byte and a LISTEN payload (porta_proto.h, the Listen
-// section) as the main board sent it. One sender's buffer of them at most: a page that got a full reply asks
-// again at once. Open, as the event feed is: it is what is on the air.
+// Listen's stream from a position in each ring on, as bytes (listen_reply(), listen_ring.h): the two positions
+// to ask from next, a flags byte, then records, each a length byte and a LISTEN payload (porta_proto.h, the
+// Listen section) as the main board sent it, the audio's before the rows'. One sender's buffer of them at most:
+// a page that got a full reply asks again at once. Open, as the event feed is: it is what is on the air.
 static esp_err_t get_listen_data(httpd_req_t *req)
 {
-    unsigned long since = 0;
+    unsigned long since = 0, rows = 0;
     query_uint(req, "since", 0, &since);
+    query_uint(req, "rows", 0, &rows);
     batch_t *b = batch_own();
-    uint8_t *out = (uint8_t *)b->buf;
-    uint32_t next = 0;
-    bool lost = false;
     xSemaphoreTake(s_listen_lock, portMAX_DELAY);
-    const size_t n = listen_ring_read(&s_listen_ring, (uint32_t)since, out + LISTEN_REPLY_HEADER,
-                                      sizeof(b->buf) - LISTEN_REPLY_HEADER, &next, &lost);
+    const size_t n = listen_reply(&s_listen_ring, &s_listen_rows, (uint32_t)since, (uint32_t)rows, (uint8_t *)b->buf,
+                                  sizeof(b->buf));
     xSemaphoreGive(s_listen_lock);
-    out[0] = (uint8_t)(next & 0xFFu);
-    out[1] = (uint8_t)((next >> 8) & 0xFFu);
-    out[2] = (uint8_t)((next >> 16) & 0xFFu);
-    out[3] = (uint8_t)((next >> 24) & 0xFFu);
-    out[4] = lost ? LISTEN_REPLY_LOST : 0;
     httpd_resp_set_type(req, "application/octet-stream");
-    return httpd_resp_send(req, b->buf, (ssize_t)(n + LISTEN_REPLY_HEADER));
+    return httpd_resp_send(req, b->buf, (ssize_t)n);
 }
 
 // POST /api/listen  body: "off", or "on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>"

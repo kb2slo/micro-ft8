@@ -58,3 +58,28 @@ size_t listen_ring_read(const listen_ring_t *ring, uint32_t since, uint8_t *out,
     }
     return n;
 }
+
+static void put_u32(uint8_t *out, uint32_t v)
+{
+    out[0] = (uint8_t)(v & 0xFFu);
+    out[1] = (uint8_t)((v >> 8) & 0xFFu);
+    out[2] = (uint8_t)((v >> 16) & 0xFFu);
+    out[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+size_t listen_reply(const listen_ring_t *sound, const listen_ring_t *rows, uint32_t since, uint32_t rows_since,
+                    uint8_t *out, size_t cap)
+{
+    if (cap < LISTEN_REPLY_HEADER) {
+        return 0;
+    }
+    uint32_t next = 0, rows_next = 0;
+    bool lost = false, rows_lost = false;
+    size_t n = LISTEN_REPLY_HEADER;
+    n += listen_ring_read(sound, since, out + n, cap - n, &next, &lost);
+    n += listen_ring_read(rows, rows_since, out + n, cap - n, &rows_next, &rows_lost);
+    put_u32(out, next);
+    put_u32(out + 4, rows_next);
+    out[8] = (uint8_t)((lost ? LISTEN_REPLY_LOST : 0u) | (rows_lost ? LISTEN_REPLY_ROWS_LOST : 0u));
+    return n;
+}

@@ -105,23 +105,24 @@ function audio(first, bytes) {
   p[0] = 3; d.setUint32(1, first, true); p.set(bytes, 5);
   return p;
 }
+// The rows' ring has its own place: here always seven past the audio's.
 function reply(next, flags, records) {
-  let n = 5;
+  let n = 9;
   records.forEach((r) => { n += 1 + r.length; });
   const out = new Uint8Array(n), d = new DataView(out.buffer);
-  d.setUint32(0, next, true); out[4] = flags;
-  let at = 5;
+  d.setUint32(0, next, true); d.setUint32(4, next + 7, true); out[8] = flags;
+  let at = 9;
   records.forEach((r) => { out[at] = r.length; out.set(r, at + 1); at += 1 + r.length; });
   return out;
 }
 const fill = (n, v) => new Uint8Array(n).fill(v);
 
 let rd = L.newReader();
-same(L.readerQuery(rd), 'since=4294967280', 'the first read asks from a place no ring holds');
+same(L.readerQuery(rd), 'since=4294967280&rows=4294967280', 'the first read asks from a place no ring holds');
 let got = L.readReply(rd, reply(1000, 1, [status(7, 500, 14150000, 14350000, 2), rowPart(7, 1, 0, fill(249, 60)),
                                         rowPart(7, 1, 249, fill(249, 61)), rowPart(7, 1, 498, fill(2, 62)), audio(100, fill(40, 0xFF))]));
 check(!got.lost, 'the first read is not a loss, though the ring says the place was gone');
-same(L.readerQuery(rd), 'since=1000', 'the next read is from where the reply ended');
+same(L.readerQuery(rd), 'since=1000&rows=1007', 'the next read is from where the reply ended, in each ring');
 const st = got.status;
 check(st && st.gen === 7 && st.rate === 384000 && st.center === 14250000 && st.viewLo === 14150000 && st.viewHi === 14350000 &&
       st.carrier === 14200000 && !st.lower && st.bins === 500 && st.floorDb === -103 && st.levelDb === -20 && st.lnaDb === 14 &&
@@ -141,20 +142,24 @@ got = L.readReply(rd, reply(1900, 0, [rowPart(7, 3, 0, fill(249, 70)), rowPart(7
                                       rowPart(8, 4, 0, fill(249, 70)), rowPart(7, 5, 0, fill(249, 1)), rowPart(7, 5, 249, fill(249, 1)),
                                       rowPart(7, 5, 498, fill(2, 1))]));
 check(got.rows.length === 1 && got.rows[0].bytes[0] === 1, 'a row missing its middle is dropped, and the next whole one kept');
+// The rows' ring lapped: the row in hand is dropped, and it is no loss of audio.
+got = L.readReply(rd, reply(2000, 0, [rowPart(7, 9, 0, fill(249, 70))]));
+got = L.readReply(rd, reply(2100, 2, [rowPart(7, 9, 249, fill(249, 70)), rowPart(7, 9, 498, fill(2, 70)), audio(170, fill(10, 0xFF))]));
+check(!got.lost && got.rows.length === 0 && got.audio[0].gap === 0, 'rows lost are a hole in the waterfall, not in the audio');
 got = L.readReply(rd, reply(9000, 1, [rowPart(7, 6, 249, fill(249, 70))]));
-check(got.lost && got.rows.length === 0, 'a reader that fell out of the ring is told so');
+check(got.lost && got.rows.length === 0, 'a reader that fell out of the audio\'s ring is told so');
 got = L.readReply(rd, reply(9100, 0, [audio(5, fill(10, 0xFF))]));
 check(got.audio[0].gap === -1, 'audio that starts again from the beginning is a restart, not a gap');
 got = L.readReply(rd, new Uint8Array(3));
-check(got.rows.length === 0 && L.readerQuery(rd) === 'since=9100', 'a short reply changes nothing');
+check(got.rows.length === 0 && L.readerQuery(rd) === 'since=9100&rows=9107', 'a short reply changes nothing');
 got = L.readReply(rd, reply(9100, 0, [new Uint8Array([9, 9, 9])]));
 check(got.rows.length === 0 && got.audio.length === 0, 'a record of a kind not known is skipped');
 check(L.readReply(rd, new Uint8Array(3600)).full && !L.readReply(L.newReader(), reply(1, 0, [])).full, 'a long reply says to read again at once');
 
 // Before Listen starts, what the ring holds is passed over.
 rd = L.newReader();
-check(L.readerSkip(rd, new Uint8Array(3600).fill(0, 0, 4)) === true && L.readerQuery(rd) === 'since=0', 'a long reply passed over says there is more');
-check(L.readerSkip(rd, reply(5000, 1, [audio(77, fill(10, 0xFF))])) === false && L.readerQuery(rd) === 'since=5000', 'a short one is the end of it');
+check(L.readerSkip(rd, new Uint8Array(3600).fill(0, 0, 4)) === true && L.readerQuery(rd) === 'since=0&rows=0', 'a long reply passed over says there is more');
+check(L.readerSkip(rd, reply(5000, 1, [audio(77, fill(10, 0xFF))])) === false && L.readerQuery(rd) === 'since=5000&rows=5007', 'a short one is the end of it');
 got = L.readReply(rd, reply(5100, 0, [audio(300, fill(10, 0xFF))]));
 check(!got.lost && got.audio[0].gap === 0, 'and what follows starts afresh');
 
@@ -375,6 +380,42 @@ function play(p, hz, seconds, burst, outRate) {
   L.playerPush(p, tone(800, 3000, 0.3), 0);
   L.playerPull(p, block);
   check(block.some((x) => x !== 0), 'then it plays');
+}
+// A poll that takes 1.5 s, as weak WiFi gives now and then: heard once, and after it the queue is deep enough
+// that the next is not. Then, with none for some minutes, the target comes back down.
+{
+  const p = L.newPlayer(48000), block = new Float32Array(480);
+  let at = 0, owed = 0, zeros = 0;
+  const run = (ms, stallAt) => {
+    zeros = 0;
+    for (let t = 0; t < ms; t += 10) {
+      owed += 60;
+      const stalled = stallAt !== undefined && t >= stallAt && t < stallAt + 1500;
+      if (t % 100 === 0 && !stalled) { L.playerPush(p, tone(800, owed, 0.3, at), 0); at += owed; owed = 0; }
+      L.playerPull(p, block);
+      if (t > 1000 && block.every((x) => x === 0)) zeros++;
+    }
+  };
+  run(10000, 5000);
+  check(p.underruns === 1 && p.skipped === 0, 'a 1.5 s pause runs the queue dry once, and nothing is thrown away (' + p.underruns + ', ' + p.skipped + ')');
+  check(zeros >= 95 && zeros <= 125, 'the silence is the pause less what was queued (' + zeros * 10 + ' ms)');
+  check(p.target > 1.6 * L.AUDIO_RATE && p.target <= 2.0 * L.AUDIO_RATE, 'the target grew to cover it (' + p.target + ' samples)');
+  run(10000, 5000);
+  check(p.underruns === 1 && zeros === 0, 'the next pause like it is not heard');
+  run(600000);
+  check(p.target < 0.6 * L.AUDIO_RATE && p.underruns === 1 && p.skipped === 0, 'ten quiet minutes later the target is back near its base (' + Math.round(p.target) + ')');
+  check(L.playerQueuedMs(p) < 900, 'and the queue with it (' + L.playerQueuedMs(p) + ' ms)');
+}
+// A retune's silence is not a pause in the polls: the target stays.
+{
+  const p = L.newPlayer(48000), block = new Float32Array(4800);
+  L.playerPush(p, tone(800, 3000, 0.3), 0);
+  L.playerPull(p, block);
+  L.playerFlush(p);
+  for (let i = 0; i < 20; i++) L.playerPull(p, block);
+  L.playerPush(p, tone(800, 3000, 0.3), 0);
+  L.playerPull(p, block);
+  check(p.target === p.base && p.playing, 'a flush and two seconds of nothing leave the target alone');
 }
 // A stall that then catches up: the backlog is cut to the target.
 {

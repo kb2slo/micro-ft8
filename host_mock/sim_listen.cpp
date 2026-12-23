@@ -29,8 +29,8 @@ namespace {
 constexpr int kRowBins = 1024;         // hl2_transport.cpp, kListenRowBins
 constexpr int kRowsPerSecond = 5;
 constexpr size_t kRingBytes = 16384;   // host_link.c, LISTEN_RING_BYTES
+constexpr size_t kRowsBytes = 8192;    // host_link.c, LISTEN_ROWS_BYTES
 constexpr size_t kReplyBytes = 4096;   // host_link.c, one sender's buffer
-constexpr size_t kReplyHeader = 5;
 
 struct Signal {
     double hz;     // its carrier, or the signal itself for CW and a carrier
@@ -48,8 +48,8 @@ bool g_on = false;
 porta_listen_t g_want{};
 uint32_t g_seq = 0;              // bumped by each change of g_want
 std::chrono::steady_clock::time_point g_heard;
-uint8_t g_ring_buf[kRingBytes];
-listen_ring_t g_ring;
+uint8_t g_ring_buf[kRingBytes], g_rows_buf[kRowsBytes];
+listen_ring_t g_ring, g_rows;  // as the sidekick keeps them: audio and status, and the rows
 bool g_started = false;
 
 // One tone of the band, as the stream sees it: a phasor turned once a sample.
@@ -70,7 +70,7 @@ void push_frame(const uint8_t* frame, size_t n)
     for (size_t i = 0; i < n; ++i) {
         if (porta_decoder_push(&d, frame[i], &f)) {
             std::lock_guard<std::mutex> lock(g_mu);
-            listen_ring_push(&g_ring, f.payload, f.len);
+            listen_ring_push(f.len > 0 && f.payload[0] == PORTA_LISTEN_ROW ? &g_rows : &g_ring, f.payload, f.len);
         }
     }
 }
@@ -315,6 +315,7 @@ std::string sim_listen_post(const std::string& body, bool radio_is_hl2)
     if (!g_started) {
         g_started = true;
         listen_ring_init(&g_ring, g_ring_buf, kRingBytes, 0);
+        listen_ring_init(&g_rows, g_rows_buf, kRowsBytes, 0);
         std::thread(run).detach();
     }
     if (on && (!g_on || std::memcmp(&want, &g_want, sizeof want) != 0)) {
@@ -329,26 +330,19 @@ std::string sim_listen_post(const std::string& body, bool radio_is_hl2)
     return "{\"ok\":true}";
 }
 
-std::string sim_listen_data(uint32_t since)
+std::string sim_listen_data(uint32_t since, uint32_t rows_since)
 {
     std::string out(kReplyBytes, '\0');
-    uint32_t next = 0;
-    bool lost = false;
     size_t n = 0;
     {
         std::lock_guard<std::mutex> lock(g_mu);
         if (!g_started) {
             listen_ring_init(&g_ring, nullptr, 0, 0);
+            listen_ring_init(&g_rows, nullptr, 0, 0);
         }
-        n = listen_ring_read(&g_ring, since, reinterpret_cast<uint8_t*>(&out[kReplyHeader]), kReplyBytes - kReplyHeader, &next,
-                             &lost);
+        n = listen_reply(&g_ring, &g_rows, since, rows_since, reinterpret_cast<uint8_t*>(&out[0]), kReplyBytes);
     }
-    out[0] = static_cast<char>(next & 0xFFu);
-    out[1] = static_cast<char>((next >> 8) & 0xFFu);
-    out[2] = static_cast<char>((next >> 16) & 0xFFu);
-    out[3] = static_cast<char>((next >> 24) & 0xFFu);
-    out[4] = lost ? 1 : 0;
-    out.resize(n + kReplyHeader);
+    out.resize(n);
     return out;
 }
 

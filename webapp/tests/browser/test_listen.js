@@ -3,7 +3,8 @@
 // always the same (host_mock/sim_listen.cpp): Tools offers it for a Hermes-Lite 2 and no other radio; Start
 // asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
-// asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; another browser's Tools says Listen has the radio;
+// asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; a read left
+// unanswered is asked again; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; and Stop gives the radio back.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
 'use strict';
@@ -73,6 +74,21 @@ run(async (st) => {
   const v = (await dbg()).view;
   await A.mouse.click(box.x + box.width * (14251300 - v.viewLo) / (v.viewHi - v.viewLo), box.y + box.height * 0.6);
   check('a tap on the waterfall asks for the signal there', await until(() => asked.some((b) => / 14250000 usb$/.test(b)), 5000), asked.slice(-3));
+
+  // A read the station never answers, as one lost on weak WiFi is not for a second or more: the page gives it
+  // up and asks again from the same place, and the sound goes on.
+  let held = null;
+  const again = [];
+  await A.route('**/api/listen/data*', (route) => {
+    if (!held) { held = route; return; }
+    again.push(route.request().url());
+    route.continue();
+  });
+  check('a read that gets no answer is given up, and asked again from the same place',
+    await until(() => !!held && again.includes(held.request().url()), 10000), again.slice(0, 3));
+  await A.unroute('**/api/listen/data*');
+  await held.abort().catch(() => {});
+  check('and the sound goes on', await until(async () => (await dbg()).playing, WAIT), await dbg());
 
   // Another browser's Tools says why FT8 has stopped.
   const B = await st.browser('B');

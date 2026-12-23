@@ -20,7 +20,7 @@ bytes), and one signal's audio (6,000 bytes a second). About 11 KB/s in all.
 ```mermaid
 flowchart LR
   hl2["HL2<br/>one receiver, 48 to 384 kHz"] -- "I/Q, Ethernet" --> p4["Main board<br/>listen_dsp: rows, one sideband's audio"]
-  p4 -- "Port A: LISTEN status, row, audio" --> sk["Sidekick<br/>16 KB ring"]
+  p4 -- "Port A: LISTEN status, row, audio" --> sk["Sidekick<br/>two rings: audio 16 KB, rows 8 KB"]
   sk -- "GET /api/listen/data" --> page["listen.html<br/>waterfall, signals, sound"]
   page -- "POST /api/listen, every 3 s" --> sk -- "LISTEN action" --> p4
 ```
@@ -62,19 +62,26 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`), shared with the simulator
 
 ## The sidekick (`sidekick/main/host_link.c`, `listen_ring.c`)
 
-Listen's messages bypass the event ring: they go, payload by payload, into a byte ring of 16 KB (a power of
-two, `listen_ring.c`, host-tested), allocated when the first arrives and freed after 5 s of none. A reader
-holds a position that only grows, as `/api/events` readers hold a sequence.
+Listen's messages bypass the event ring: they go, payload by payload, into two byte rings (each a power of
+two, `listen_ring.c`, host-tested), the audio and the status into one of 16 KB and the waterfall's rows into
+one of 8 KB, allocated as one block when the first message arrives and freed after 5 s of none. A reader
+holds a position in each that only grows, as `/api/events` readers hold a sequence.
 
-* **`GET /api/listen/data?since=<position>`**, open like the event feed: the position to ask from next
-  (u32, little-endian), a flags byte (1: the reader fell out of the ring), then records, each a length byte
-  and a payload as the main board sent it. At most 4 KB a reply; a page that got a full one asks again at
-  once. Served by the sender pool.
+* **`GET /api/listen/data?since=<position>&rows=<position>`**, open like the event feed
+  (`listen_reply()`): the position to ask each ring from next (two u32, little-endian, the audio's then the
+  rows'), a flags byte (1: the reader fell out of the audio's ring, 2: out of the rows'), then records, each
+  a length byte and a payload as the main board sent it, the audio's first and the rows' in the room they
+  leave. At most 4 KB a reply; a page that got a full one asks again at once. Served by the sender pool.
 * **`POST /api/listen`**, token-guarded: `off`, or
   `on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>`. The reply is the main board's:
   `{"ok":true}` or its refusal.
 
-16 KB is about a second and a half of stream. A reader slower than that loses the oldest and is told.
+**Why two rings.** Over WiFi a poll now and then takes a second or more (**Measured**, the soak). The rows
+are nearly half the stream's bytes, and in one 16 KB ring with the audio, as this first was, a reader 1.5 s
+late had lost both: eight holes in the audio in five minutes on the bench. Apart, the audio's ring holds
+2.6 s and the rows' 1.4 s (seven rows), so a late reader loses a strip of waterfall and no speech, and
+because the audio goes into a reply first it is caught up in a poll or two. A reader later than that loses
+the oldest audio and is told.
 
 ## The page (`webapp/app/listen.html`, `listen_core.js`)
 
@@ -120,17 +127,23 @@ Listen has the radio**.
 * **The sound.** The sidekick serves plain HTTP ([sidekick.md](sidekick.md), **Why the sidekick has no
   TLS**), where a browser offers no AudioWorklet, so samples are handed over in a ScriptProcessorNode's
   callback. Between the polls' bursts and that callback is a queue (`newPlayer()`): it plays once 0.45 s is
-  held, waits for that again after running dry, and cuts a backlog over 1.6 s back to it. One windowed-sinc
+  held, its target, which rides out an ordinary poll. When a late poll runs it dry, the audio missed arrives
+  at once, late and whole (**The sidekick**, why two rings), and playing starts again with it; the target
+  grows to what that pause needed and a fifth more, 2 s at most, so the next pause like it is not heard, at
+  the cost of that much more delay between the dial and the ear. It eases back toward 0.45 s over a few
+  minutes with none (a 180 s time constant). A backlog more than 1.15 s over the target is cut back to it.
+  One windowed-sinc
   interpolator takes 6 kHz straight to the browser's rate, trimmed by up to 1% toward keeping the queue at
   its target, the queue averaged over four seconds so the trim does not follow each burst. CW goes through a
   300 Hz band-pass at 600 Hz and a levelling of its own, since the main board levelled the whole 2.7 kHz.
-* **Starting** passes over what the ring still holds, the last run's, before asking. **Leaving** sends
+* **Starting** passes over what the rings still hold, the last run's, before asking. **Leaving** sends
   `off`; a page that cannot is covered by the hold.
 
 ## Measured (bench, 2026-12-22, HL2 gateware 74.2 with the N2ADR board, 20 m)
 
 `tools/listen_probe.py` is the workstation's client: it runs Listen for a time and reports rows, audio,
-gaps and the main board's load, and can keep the audio as a WAV.
+gaps and the main board's load, and can keep the audio as a WAV and a trace of its reads. Like the page it
+gives a read up after 0.8 s and asks again.
 
 | Stream | Rows | Audio | Lost packets | DSP, of core 1 |
 | --- | --- | --- | --- | --- |
@@ -141,11 +154,36 @@ The audio of 14.074 MHz USB from the 192 kHz stream, resampled and given to `jt9
 in one slot: the sideband's sense, the tuning and the audio chain are right. The page in Chrome against the
 same station found and played voices on 20 m and 40 m (lower sideband) and CW on 20 m.
 
+### The soak: where the audio went (2026-12-22, 40 m phone at 192 kHz, the sidekick's WiFi at −80 dBm)
+
+The first build dropped out often on a phone. `tools/listen_probe.py --trace` writes a line a read (when it
+ended, how long it took, what it brought, what was missing), and that trace played through `newPlayer()`
+says what a listener would have heard. Pings ran beside it, four a second.
+
+* **Nothing is lost before the sidekick.** In every run the HL2's packets, the main board's ring and the
+  status's `lost` read 0. Port A dropped a frame or two (250 samples, a click) about once in two minutes.
+* **The sidekick's WiFi is the cause.** With Listen off it lost 90 of 1,332 pings, mostly one or two at a
+  time, while the router lost 6 of 2,475; and two or three times in ten minutes it was out of reach for 5 to
+  12 s. A lost packet of a reply waits a second or more to be sent again, so reads took over a second 5 to
+  23 times in each run.
+* **One ring, as first built:** five minutes, 8 holes, 2.5 s of audio lost, each at a read over 1.4 s; through
+  the page's queue as it then was, 24 pauses heard.
+* **Two rings:** ten minutes, audio lost only in the two outages over 5 s. The same trace through the old
+  queue is 34 pauses, through the one that grows its target 8.
+* **Reads given up at 0.8 s:** replies more than 1.5 s apart went from 12 in ten minutes to 5.
+* **The page itself**, in Chrome on the bench for ten minutes with 18 swipes of the dial: 5 pauses after the
+  start, 15 s of silence in all, 12 of them one outage of the WiFi; Listen was not stopped by it (at a hold of
+  ten seconds an outage of eight had stopped it, in two runs of three).
+
+What is left is the outages themselves, which are the sidekick's link and not Listen's: nothing here plays
+through 12 s of no network.
+
+## The simulator
 ## The simulator
 
 `host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
 carrier on 20 m, a steady carrier, a voice and CW on 40 m) run through the real `listen_dsp`, the real
-message codec and the sidekick's own ring. `tools/serve_webapp_local.py --sim` therefore runs Listen with no
+message codec and the sidekick's own rings. `tools/serve_webapp_local.py --sim` therefore runs Listen with no
 radio, once the station is set to an HL2, and `webapp/tests/browser/test_listen.js` holds the page to it.
 
 ## Not built

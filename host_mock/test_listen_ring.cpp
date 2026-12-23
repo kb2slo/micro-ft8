@@ -134,8 +134,53 @@ static void test_from(uint32_t start)
     expect(small.head == 16 && small.tail == 8, "a record that fills the ring takes the last one's place");
 }
 
+// One reply from the two rings: the audio first, the rows in the room it leaves, each ring's place and loss its own.
+static void test_reply()
+{
+    uint8_t sound_buf[256], rows_buf[64], out[80];
+    listen_ring_t sound, rows;
+    listen_ring_init(&sound, sound_buf, sizeof sound_buf, 1000);
+    listen_ring_init(&rows, rows_buf, sizeof rows_buf, 50);
+    const auto u32 = [&](size_t at) {
+        return (uint32_t)out[at] | (uint32_t)out[at + 1] << 8 | (uint32_t)out[at + 2] << 16 | (uint32_t)out[at + 3] << 24;
+    };
+    expect(listen_reply(&sound, &rows, 1000, 50, out, 8) == 0, "no room for the header, no reply");
+    expect(listen_reply(&sound, &rows, 1000, 50, out, sizeof out) == LISTEN_REPLY_HEADER && u32(0) == 1000 && u32(4) == 50 &&
+               out[8] == 0,
+           "nothing new: the header alone, both places as they were");
+    uint8_t a[20], r[30];
+    memset(a, 0xA0, sizeof a);
+    memset(r, 0xB0, sizeof r);
+    listen_ring_push(&sound, a, sizeof a);
+    listen_ring_push(&rows, r, sizeof r);
+    size_t n = listen_reply(&sound, &rows, 1000, 50, out, sizeof out);
+    expect(n == 9 + 21 + 31 && out[9] == 20 && out[10] == 0xA0 && out[30] == 30 && out[31] == 0xB0,
+           "a record of each: the audio's first, then the row's");
+    expect(u32(0) == 1021 && u32(4) == 81 && out[8] == 0, "and each ring's next place");
+    // Audio that fills the reply leaves the rows where they were, for the next one.
+    listen_ring_push(&sound, a, sizeof a);
+    listen_ring_push(&sound, a, sizeof a);
+    listen_ring_push(&sound, a, sizeof a);
+    n = listen_reply(&sound, &rows, 1000, 50, out, sizeof out);
+    expect(n == 9 + 3 * 21 && u32(0) == 1063 && u32(4) == 50 && out[8] == 0, "audio first: no room left, the rows wait");
+    n = listen_reply(&sound, &rows, 1063, 50, out, sizeof out);
+    expect(n == 9 + 21 + 31 && u32(0) == 1084 && u32(4) == 81, "and come with the next");
+    // The rows' ring laps and the sound's does not: only the rows are lost.
+    listen_ring_push(&rows, r, sizeof r);
+    listen_ring_push(&rows, r, sizeof r);
+    listen_ring_push(&rows, r, sizeof r);
+    n = listen_reply(&sound, &rows, 1084, 50, out, sizeof out);
+    expect(out[8] == LISTEN_REPLY_ROWS_LOST && u32(0) == 1084 && n == 9 + 2 * 31, "a lapped rows ring is the rows' loss alone");
+    for (int i = 0; i < 20; ++i) {
+        listen_ring_push(&sound, a, sizeof a);
+    }
+    n = listen_reply(&sound, &rows, 1084, u32(4), out, sizeof out);
+    expect(out[8] == LISTEN_REPLY_LOST && n == 9 + 3 * 21, "and a lapped sound ring the audio's");
+}
+
 int main()
 {
+    test_reply();
     test_from(0);
     test_from(0xFFFFFF00u);  // the counter wraps part-way through
     if (g_fails) {

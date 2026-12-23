@@ -34,6 +34,19 @@ void listen_ring_push(listen_ring_t *ring, const uint8_t *payload, uint8_t len);
 size_t listen_ring_read(const listen_ring_t *ring, uint32_t since, uint8_t *out, size_t cap, uint32_t *next,
                         bool *lost);
 
+// One reply to a page, from the two rings the stream is kept in: `sound` holds the audio and the status, `rows`
+// the waterfall. Kept apart so that a reader a second late still gets its audio whole: the rows are most of the
+// stream's bytes, and in one ring they would push the audio out. The audio goes in first and the rows take the
+// room it leaves, so a reader catching up hears before it sees.
+//
+// The reply: where to read each ring from next (two u32, little-endian, sound then rows), a flags byte, then the
+// records. Returns its length, at most cap; 0 if cap has no room for the header.
+#define LISTEN_REPLY_HEADER 9u
+#define LISTEN_REPLY_LOST 0x01u       // the reader's place had left the sound ring: audio is missing
+#define LISTEN_REPLY_ROWS_LOST 0x02u  // and the rows ring: the waterfall has a hole
+size_t listen_reply(const listen_ring_t *sound, const listen_ring_t *rows, uint32_t since, uint32_t rows_since,
+                    uint8_t *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

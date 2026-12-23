@@ -877,7 +877,10 @@ static std::string handle(const std::string& method, const std::string& url,
     }
     if (method == "GET" && path == "/api/listen/data") {
         g_reply_type = "application/octet-stream";
-        return sim_listen_data(query.count("since") ? (uint32_t)std::strtoul(query.at("since").c_str(), nullptr, 10) : 0);
+        const auto place = [&](const char* key) {
+            return query.count(key) ? (uint32_t)std::strtoul(query.at(key).c_str(), nullptr, 10) : 0u;
+        };
+        return sim_listen_data(place("since"), place("rows"));
     }
     if (method == "GET" && path == "/api/station.json") {
         return station_file_json();

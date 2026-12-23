@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import struct
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
@@ -54,6 +55,10 @@ def main() -> int:
     ap.add_argument("--poll-ms", type=int, default=200)
     ap.add_argument("--wav", help="write the audio here (6 kHz, 16-bit)")
     ap.add_argument("--rows", help="write the waterfall here: each row its bytes, 1024 a row")
+    ap.add_argument("--poll-timeout", type=float, default=0.8,
+                    help="give a read up after this many seconds and ask again, as the page does (default 0.8)")
+    ap.add_argument("--trace", help="write a line a poll here: when it ended (s), how long it took (ms), its bytes, "
+                                    "1 if the reader had fallen out of the ring, the audio samples it brought and the samples missing before them")
     args = ap.parse_args()
 
     base = sidekick.resolve_base(args.host)
@@ -73,8 +78,23 @@ def main() -> int:
     if b'"ok":true' not in reply.replace(b" ", b""):
         return 1
     since = None
+    rows_since = 0xFFFFFFF0
+    rows_lost = 0
     began = time.monotonic()
-    next_keep = began + 3.0
+    gave_up = 0
+    last_ok = began
+    longest_quiet = 0.0
+    # The keep-alive is the page's: every 3 s, beside the reads and not between them.
+    stop = threading.Event()
+
+    def keep() -> None:
+        while not stop.wait(3.0):
+            try:
+                post(body)
+            except Exception as exc:  # a lost one is the next one's to make good
+                print("keep-alive failed:", exc)
+    threading.Thread(target=keep, daemon=True).start()
+    trace: list[tuple[float, float, int, int, int, int]] = []
     audio: list[int] = []
     rows: dict[tuple[int, int], bytearray] = {}
     done_rows: list[bytes] = []
@@ -87,23 +107,30 @@ def main() -> int:
     try:
         while time.monotonic() - began < args.seconds:
             t0 = time.monotonic()
-            if t0 >= next_keep:
-                post(body)
-                next_keep = t0 + 3.0
+            got = missing = 0
             # The first read asks from a place the ring cannot hold, so it starts at the oldest it has.
-            status, data = sidekick.http("GET", sidekick.url(base, f"/api/listen/data?since={since if since is not None else 0xFFFFFFF0}"), timeout=5)
+            try:
+                status, data = sidekick.http("GET", sidekick.url(base, f"/api/listen/data?since={since if since is not None else 0xFFFFFFF0}&rows={rows_since}"), timeout=args.poll_timeout)
+            except (OSError, sidekick.SidekickError) as exc:
+                status, data = 0, b""
+                gave_up += 1
             waits.append(time.monotonic() - t0)
             polls += 1
-            if status != 200 or len(data) < 5:
-                print("poll failed:", status, len(data))
+            if status != 200 or len(data) < 9:
+                trace.append((time.monotonic() - began, waits[-1] * 1000, 0, 0, 0, 0))
                 time.sleep(args.poll_ms / 1000)
                 continue
-            nxt, flags = struct.unpack_from("<IB", data, 0)
-            if since is not None and flags & 1:
+            longest_quiet = max(longest_quiet, time.monotonic() - last_ok)
+            last_ok = time.monotonic()
+            nxt, rows_nxt, flags = struct.unpack_from("<IIB", data, 0)
+            fell = since is not None and bool(flags & 1)
+            if fell:
                 lost_polls += 1
+            rows_lost += 1 if since is not None and flags & 2 else 0
             since = nxt
+            rows_since = rows_nxt
             sizes.append(len(data))
-            at = 5
+            at = 9
             while at < len(data):
                 n = data[at]
                 p = data[at + 1:at + 1 + n]
@@ -122,19 +149,32 @@ def main() -> int:
                         gaps += 1
                         if first > audio_next and first - audio_next < 60000:
                             audio.extend([0] * (first - audio_next))
+                            missing += first - audio_next
                     if first_audio_at is None:
                         first_audio_at = time.monotonic() - began
                     audio_next = first + len(p) - 5
                     audio.extend(ULAW[b] for b in p[5:])
+                    got += len(p) - 5
+            trace.append((time.monotonic() - began, waits[-1] * 1000, len(data), int(fell), got, missing))
             if len(data) < 3500:
                 time.sleep(args.poll_ms / 1000)
     finally:
+        stop.set()
         print("stop:", post(b"off").decode(errors="replace"))
     took = time.monotonic() - began
-    print(f"{took:.1f} s: {polls} polls ({lost_polls} behind the ring), reply {min(sizes, default=0)}..{max(sizes, default=0)} bytes, "
+    print(f"{took:.1f} s: {polls} polls ({lost_polls} behind the audio ring, {rows_lost} behind the rows), reply {min(sizes, default=0)}..{max(sizes, default=0)} bytes, "
           f"slowest poll {max(waits, default=0) * 1000:.0f} ms")
     print(f"rows {len(done_rows)} ({len(done_rows) / took:.1f}/s), audio {len(audio)} samples ({len(audio) / took:.0f}/s), "
           f"{gaps} gap(s), first audio after {first_audio_at if first_audio_at is None else round(first_audio_at, 2)} s")
+    if waits:
+        w = sorted(waits)
+        print(f"poll time: median {w[len(w) // 2] * 1000:.0f} ms, 95% {w[int(len(w) * 0.95)] * 1000:.0f} ms, 99% {w[int(len(w) * 0.99)] * 1000:.0f} ms; "
+              f"over 0.5 s: {sum(1 for x in w if x > 0.5)}, over 1 s: {sum(1 for x in w if x > 1.0)}; "
+              f"audio missing {sum(t[5] for t in trace) / 6000:.2f} s in all; "
+              f"{gave_up} read(s) given up after {args.poll_timeout} s, longest with no reply {longest_quiet:.1f} s")
+    if args.trace:
+        Path(args.trace).write_text("".join(f"{t:.3f} {ms:.0f} {n} {fell} {got} {missing}\n" for t, ms, n, fell, got, missing in trace))
+        print("wrote", args.trace)
     if statuses:
         print("first status:", statuses[0])
         print("last status: ", statuses[-1])
