@@ -5,7 +5,8 @@
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
 // asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; a read left
 // unanswered is asked again; another browser's Tools says Listen has the radio;
-// 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it; and Stop gives the
+// 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, and Ham goes back
+// to its band; and Stop gives the
 // radio back.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
 'use strict';
@@ -112,11 +113,24 @@ run(async (st) => {
     await until(() => asked.some((b) => { const m = / (\d+) usb$/.exec(b); return m && Math.abs(+m[1] - (7030000 - 600)) < 150; }), 5000), asked.slice(-3));
 
   // Outside the ham bands: a broadcast band's chip asks for that band.
-  await A.locator('#bands button', { hasText: 'AM 49 m' }).click();
-  check('AM 49 m asks for 5,900 to 6,200', await until(() => asked.some((b) => /^on 384000 6050000 5900000 6200000 0 usb$/.test(b)), 5000), asked.slice(-3));
+  await A.locator('#groups button', { hasText: 'Broadcast' }).click();
+  check('Broadcast opens on a broadcast band', await until(async () => ['49 m', '25 m'].includes((await pressed('#bands button')).join()), 5000), await pressed('#bands button'));
+  await A.locator('#bands button', { hasText: '49 m' }).click();
+  check('49 m asks for 5,900 to 6,200', await until(() => asked.some((b) => /^on 384000 6050000 5900000 6200000 0 usb$/.test(b)), 5000), asked.slice(-3));
   check('and the list no longer offers 40 m\'s signals, nor do they come back', await until(async () => (await dbg()).rows > 0 && (await dbg()).view.viewLo === 5900000 && (await dbg()).status && (await dbg()).status.viewLo === 5900000, WAIT) &&
     !(await until(async () => (await dbg()).signals.some((s) => s.tune.hz > 6500000), 3000)), await tunes());
   check('as one stretch, Broadcast', (await pressed('#sections button')).join() === 'Broadcast · 5,900–6,200', await pressed('#sections button'));
+
+  // A place is one frequency: its chip goes there and asks for its audio at once.
+  await A.locator('#groups button', { hasText: 'Utility' }).click();
+  check('Utility opens on the time signals', await until(async () => (await pressed('#bands button')).join() === 'Time signals', 5000), await pressed('#bands button'));
+  await A.locator('#sections button', { hasText: 'WWV 10' }).click();
+  check('WWV 10 asks for 24 kHz about 10 MHz, and its audio', await until(() => asked.some((b) => b === 'on 48000 10000000 9988000 10012000 10000000 usb'), 5000), asked.slice(-3));
+  check('and shows it tuned', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '10,000.00 kHz', 5000), await A.textContent('#freq'));
+  await A.locator('#bands button', { hasText: 'CB 11 m' }).click();
+  check('CB asks for its forty channels', await until(() => asked.some((b) => /^on 384000 \d+ 26960000 27313280 0 usb$/.test(b)), 5000), asked.slice(-3));
+  await A.locator('#groups button', { hasText: 'Ham' }).click();
+  check('Ham goes back to the band it was on', await until(async () => (await pressed('#bands button')).join() === '40 m', 5000), await pressed('#bands button'));
 
   await A.click('#stop');
   check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));

@@ -36,40 +36,144 @@ var ListenCore = (function () {
   // convention, but for 60 m, upper by rule.
   var PHONE_FROM = { 160: 1843, 80: 3600, 60: 5330, 40: 7125, 20: 14150, 17: 18110, 15: 21200, 12: 24930, 10: 28300 };
 
-  // Outside the ham bands: shortwave broadcast, in kHz, the bands most often open (49, 41 and 31 m after dark,
-  // 25 and 19 m by day). 41 m starts where 40 m ends here. Their stations are AM on whole multiples of 5 kHz.
-  // There is no AM detector: one is heard as its upper sideband from its carrier, which is the same speech,
-  // and exact since the dial is set on the channel.
-  var BROADCAST = [
-    { key: 'bc49', name: '49 m', lo: 5900, hi: 6200 }, { key: 'bc41', name: '41 m', lo: 7300, hi: 7450 },
-    { key: 'bc31', name: '31 m', lo: 9400, hi: 9900 }, { key: 'bc25', name: '25 m', lo: 11600, hi: 12100 },
-    { key: 'bc19', name: '19 m', lo: 15100, hi: 15800 }
+  // ---- Outside the ham bands ------------------------------------------------------------------------------------
+  //
+  // Bands whose stations sit on channels, in kHz: a channel is offset + a multiple of step, in Hz. There is no
+  // AM detector: an AM station is heard as its upper sideband from its carrier, which is the same speech, and
+  // exact since the dial is set on the channel.
+  //   Broadcast: medium wave (10 kHz channels, as in the Americas; 9 kHz elsewhere is not known here) and the
+  //     shortwave broadcast bands, 5 kHz. 41 m starts where 40 m ends in the Americas.
+  //   CB, 11 m: forty channels 10 kHz apart from 26,965, AM on most and sideband, the lower by custom, on the
+  //     top few. `ssb` says voices with no carrier are looked for too, as that sideband.
+  var CHANNELLED = [
+    { key: 'mw', group: 'bc', name: 'Medium wave', lo: 530, hi: 1700, step: 10000, offset: 0 },
+    { key: 'bc90', group: 'bc', name: '90 m', lo: 3200, hi: 3400, step: 5000, offset: 0 },
+    { key: 'bc60', group: 'bc', name: '60 m', lo: 4750, hi: 5060, step: 5000, offset: 0 },
+    { key: 'bc49', group: 'bc', name: '49 m', lo: 5900, hi: 6200, step: 5000, offset: 0 },
+    { key: 'bc41', group: 'bc', name: '41 m', lo: 7300, hi: 7450, step: 5000, offset: 0 },
+    { key: 'bc31', group: 'bc', name: '31 m', lo: 9400, hi: 9900, step: 5000, offset: 0 },
+    { key: 'bc25', group: 'bc', name: '25 m', lo: 11600, hi: 12100, step: 5000, offset: 0 },
+    { key: 'bc22', group: 'bc', name: '22 m', lo: 13570, hi: 13870, step: 5000, offset: 0 },
+    { key: 'bc19', group: 'bc', name: '19 m', lo: 15100, hi: 15830, step: 5000, offset: 0 },
+    { key: 'bc16', group: 'bc', name: '16 m', lo: 17480, hi: 17900, step: 5000, offset: 0 },
+    { key: 'bc13', group: 'bc', name: '13 m', lo: 21450, hi: 21850, step: 5000, offset: 0 },
+    { key: 'bc11', group: 'bc', name: '11 m', lo: 25670, hi: 26100, step: 5000, offset: 0 },
+    { key: 'cb', group: 'util', name: 'CB 11 m', section: 'CB', lo: 26960, hi: 27410, step: 10000, offset: 5000, ssb: 'lsb' }
   ];
-  var BROADCAST_STEP = 5000;
+  // CB's channels in kHz, by number: not quite in order, and with gaps where the radio-control channels are.
+  var CB_KHZ = [26965, 26975, 26985, 27005, 27015, 27025, 27035, 27055, 27065, 27075, 27085, 27105, 27115, 27125, 27135,
+                27155, 27165, 27175, 27185, 27205, 27215, 27225, 27255, 27235, 27245, 27265, 27275, 27285, 27295, 27305,
+                27315, 27325, 27335, 27345, 27355, 27365, 27375, 27385, 27395, 27405];
 
-  function broadcastBands() {
-    return BROADCAST;
+  // Single frequencies worth a visit, in kHz, by kind: a tap goes there and plays. All upper sideband by rule or
+  // by being AM, but the beacons and W1AW's practice, which are CW. From published lists (listen.md, Where to
+  // listen), as heard from North America; what is on any of them at a given hour is the ionosphere's to say.
+  var P = function (name, khz, mode) { return { name: name, khz: khz, mode: mode || 'usb' }; };
+  var PLACES = [
+    { key: 'time', name: 'Time signals', places: [P('WWV 2.5', 2500), P('CHU 3.33', 3330), P('WWV 5', 5000), P('CHU 7.85', 7850),
+        P('WWV 10', 10000), P('CHU 14.67', 14670), P('WWV 15', 15000), P('WWV 20', 20000), P('WWV 25', 25000)] },
+    { key: 'air', name: 'Aviation', places: [P('New York weather 3,485', 3485), P('Shannon weather 5,505', 5505),
+        P('Atlantic 5,598', 5598), P('Atlantic 5,616', 5616), P('Caribbean 6,577', 6577), P('New York weather 6,604', 6604),
+        P('Atlantic 8,864', 8864), P('Atlantic 8,906', 8906), P('Caribbean 8,918', 8918), P('Shannon weather 8,957', 8957),
+        P('New York weather 10,051', 10051), P('Caribbean 11,396', 11396), P('New York weather 13,270', 13270),
+        P('Atlantic 13,306', 13306)] },
+    { key: 'mil', name: 'Military', places: [P('The Buzzer 4,625', 4625), P('US Air Force 4,724', 4724), P('US Air Force 6,739', 6739),
+        P('US Air Force 8,992', 8992), P('US Air Force 11,175', 11175), P('US Air Force 13,200', 13200),
+        P('US Air Force 15,016', 15016)] },
+    { key: 'sea', name: 'Marine', places: [P('Calling 4,125', 4125), P('Coast Guard weather 4,426', 4426), P('Calling 6,215', 6215),
+        P('Coast Guard weather 6,501', 6501), P('Calling 8,291', 8291), P('Coast Guard weather 8,764', 8764),
+        P('Calling 12,290', 12290), P('Coast Guard weather 13,089', 13089)] },
+    { key: 'spots', name: 'Beacons & nets', places: [P('W1AW code 3,581.5', 3581.5, 'cw'), P('W1AW code 7,047.5', 7047.5, 'cw'),
+        P('Hurricane net 7,268', 7268, 'lsb'), P('W1AW code 14,047.5', 14047.5, 'cw'), P('Beacons 14,100', 14100, 'cw'),
+        P('SSTV 14,230', 14230), P('Maritime net 14,300', 14300), P('Hurricane net 14,325', 14325), P('Beacons 18,110', 18110, 'cw'),
+        P('Beacons 21,150', 21150, 'cw'), P('Beacons 24,930', 24930, 'cw'), P('Beacons 28,200', 28200, 'cw'),
+        P('10 m AM 29,000', 29000)] }
+  ];
+  var PLACE_HALF_KHZ = 12;  // a place's view: 24 kHz, the slowest stream, the finest waterfall
+
+  // The groups of the first row of chips, and a group's bands. The ham bands are bands.js's; the page lists them.
+  function groups() {
+    return [{ key: 'ham', name: 'Ham' }, { key: 'bc', name: 'Broadcast' }, { key: 'util', name: 'Utility' }];
   }
 
-  function broadcastOf(key) {
-    for (var i = 0; i < BROADCAST.length; i++) if (BROADCAST[i].key === key) return BROADCAST[i];
+  function groupBands(group) {
+    var out = [], i;
+    for (i = 0; i < CHANNELLED.length; i++) if (CHANNELLED[i].group === group) out.push({ key: CHANNELLED[i].key, name: CHANNELLED[i].name });
+    if (group === 'util') for (i = 0; i < PLACES.length; i++) out.push({ key: PLACES[i].key, name: PLACES[i].name });
+    return out;
+  }
+
+  function channelledOf(key) {
+    for (var i = 0; i < CHANNELLED.length; i++) if (CHANNELLED[i].key === key) return CHANNELLED[i];
     return null;
   }
 
-  function broadcastAt(hz) {
-    for (var i = 0; i < BROADCAST.length; i++) if (hz >= BROADCAST[i].lo * 1000 && hz <= BROADCAST[i].hi * 1000) return true;
-    return false;
+  function placesOf(key) {
+    for (var i = 0; i < PLACES.length; i++) if (PLACES[i].key === key) return PLACES[i];
+    return null;
   }
 
-  // A band's edges in kHz, [lo, hi]: a ham band by its number, a broadcast band by its key.
+  function groupOf(band) {
+    var c = channelledOf(band);
+    return c ? c.group : placesOf(band) ? 'util' : 'ham';
+  }
+
+  // The channelled band hz is in, or null.
+  function channelAt(hz) {
+    for (var i = 0; i < CHANNELLED.length; i++) if (hz >= CHANNELLED[i].lo * 1000 && hz <= CHANNELLED[i].hi * 1000) return CHANNELLED[i];
+    return null;
+  }
+
+  function snapChannel(c, hz) {
+    return Math.round((hz - c.offset) / c.step) * c.step + c.offset;
+  }
+
+  // "Ch 19" for a CB channel's frequency, '' for any other.
+  function channelName(hz) {
+    var at = CB_KHZ.indexOf(hz / 1000);
+    return at < 0 ? '' : 'Ch ' + (at + 1);
+  }
+
+  // Where a group or a kind of place opens: the low bands carry after dark and the high ones by day, so the
+  // one nearest 6 MHz at night and 12 MHz by day. Night is 18 to 06 by the browser's clock, which is rough
+  // and enough.
+  function openAt(khzList, hour) {
+    var want = hour >= 18 || hour < 6 ? 6000 : 12000, best = 0;
+    for (var i = 1; i < khzList.length; i++) if (Math.abs(khzList[i] - want) < Math.abs(khzList[best] - want)) best = i;
+    return best;
+  }
+
+  // The band a group opens on at this hour (the ham group's is the page's to say).
+  function groupOpens(group, hour) {
+    if (group === 'util') return 'time';
+    var list = groupBands(group), mids = [];
+    for (var i = 0; i < list.length; i++) { var c = channelledOf(list[i].key); mids.push((c.lo + c.hi) / 2); }
+    return list.length ? list[openAt(mids, hour)].key : null;
+  }
+
+  // The stretch a band opens on at this hour: of a kind of place, the place for the hour; else null, and the
+  // page chooses phone.
+  function sectionOpens(band, hour) {
+    var p = placesOf(band);
+    return p ? 'p' + openAt(p.places.map(function (x) { return x.khz; }), hour) : null;
+  }
+
+  // A band's edges in kHz, [lo, hi]: a ham band by its number, a channelled band by its key. A kind of place
+  // has none.
   function edgesOf(band) {
-    var b = broadcastOf(band);
-    return b ? [b.lo, b.hi] : BAND_EDGES_KHZ[band] || null;
+    var c = channelledOf(band);
+    return c ? [c.lo, c.hi] : BAND_EDGES_KHZ[band] || null;
   }
 
   function sections(n) {
-    var bc = broadcastOf(n);
-    if (bc) return [{ key: 'am', name: 'Broadcast', lo: bc.lo, hi: bc.hi }];
+    var bc = channelledOf(n), pl = placesOf(n);
+    if (bc) return [{ key: 'am', name: bc.section || 'Broadcast', lo: bc.lo, hi: bc.hi }];
+    if (pl) {
+      // Each place is a stretch of its own, and says what to tune.
+      return pl.places.map(function (x, i) {
+        return { key: 'p' + i, name: x.name, lo: x.khz - PLACE_HALF_KHZ, hi: x.khz + PLACE_HALF_KHZ, tune: { hz: Math.round(x.khz * 1000), mode: x.mode } };
+      });
+    }
     var e = BAND_EDGES_KHZ[n];
     if (!e) return [];
     var from = PHONE_FROM[n], out = [];
@@ -86,10 +190,12 @@ var ListenCore = (function () {
 
   // The mode a signal at hz is most likely in: 'usb', 'lsb' or 'cw'.
   function modeAt(hz) {
-    if (broadcastAt(hz)) return 'usb';
+    if (channelAt(hz)) return 'usb';
     var n = bandOfHz(hz), from = PHONE_FROM[n];
     if (n && (from === undefined || hz / 1000 < from)) return 'cw';
-    return hz < 10000000 && n !== 60 ? 'lsb' : 'usb';
+    // Phone is the lower sideband below 10 MHz on the ham bands but 60 m; everything else on HF, aircraft,
+    // ships and the military, is the upper.
+    return n && n !== 60 && hz < 10000000 ? 'lsb' : 'usb';
   }
 
   // The stream for a stretch lo..hi (Hz), on a station that streams no faster than maxRate: the slowest
@@ -175,7 +281,7 @@ var ListenCore = (function () {
 
   // The steps the page's tuning buttons move by: a nudge and a jump.
   function tuneSteps(mode, hz) {
-    if (hz !== undefined && broadcastAt(hz)) return [100, BROADCAST_STEP];
+    if (hz !== undefined && channelAt(hz)) return [100, channelAt(hz).step];
     return mode === 'cw' ? [20, 200] : [100, 1000];
   }
 
@@ -371,7 +477,7 @@ var ListenCore = (function () {
   //   kind 'cw': narrow, outside the phone stretch, and there in three of the hold's rows. Its tune is CW, on
   //     its strongest bin.
   //   kind 'data': wide, outside the phone stretch (FT8, RTTY): the upper sideband from a whole kilohertz below it.
-  //   kind 'am': in a broadcast band, a channel (a multiple of 5 kHz) whose carrier is there throughout the hold
+  //   kind 'am': in a channelled band (CHANNELLED), a channel whose carrier is there throughout the hold
   //     and stands well over what is 1.5 and 2.5 kHz to each side of it, as a carrier does over its own
   //     sidebands and a neighbour's splatter does not. Its tune is the channel, upper sideband.
   // A narrow signal in a phone stretch is a carrier and is left out, as is anything too wide to be one voice.
@@ -397,22 +503,26 @@ var ListenCore = (function () {
       for (var k = at - reach; k <= at + reach; k++) best = Math.max(best, meanOf(k));
       return best;
     };
-    for (var c = Math.ceil(viewLo / BROADCAST_STEP) * BROADCAST_STEP; c <= viewHi; c += BROADCAST_STEP) {
-      if (!broadcastAt(c)) continue;
-      var carrier = meanNear(c);
-      if (carrier < over) continue;
-      var sides = Math.max(meanNear(c - 1500), meanNear(c + 1500), meanNear(c - 2500), meanNear(c + 2500));
-      if (carrier - sides < AM_OVER_SIDES_DB * STEPS_PER_DB) continue;
-      found.push({ lo: c - 4000, hi: c + 4000, db: (carrier - floor) / STEPS_PER_DB, kind: 'am', tune: { hz: c, mode: 'usb' } });
-    }
+    CHANNELLED.forEach(function (band) {
+      var from = Math.max(viewLo, band.lo * 1000), to = Math.min(viewHi, band.hi * 1000);
+      for (var c = Math.ceil((from - band.offset) / band.step) * band.step + band.offset; c <= to; c += band.step) {
+        var carrier = meanNear(c);
+        if (carrier < over) continue;
+        var sides = Math.max(meanNear(c - 1500), meanNear(c + 1500), meanNear(c - 2500), meanNear(c + 2500));
+        if (carrier - sides < AM_OVER_SIDES_DB * STEPS_PER_DB) continue;
+        found.push({ lo: c - 4000, hi: c + 4000, db: (carrier - floor) / STEPS_PER_DB, kind: 'am', tune: { hz: c, mode: 'usb' } });
+      }
+    });
     var close = function () {
       if (start < 0) return;
       var lo = viewLo + start * binHz, hi = viewLo + (last + 1) * binHz, width = hi - lo;
-      var mid = (lo + hi) / 2, mode = modeAt(mid), kind = null, tune = null;
-      if (broadcastAt(mid)) {
+      var mid = (lo + hi) / 2, chan = channelAt(mid), mode = chan && chan.ssb ? chan.ssb : modeAt(mid), kind = null, tune = null;
+      if (chan && !chan.ssb) {
         start = -1;  // a broadcast band's signals are found by channel, above
         return;
       }
+      // On CB a voice with no carrier is sideband; one with a carrier is as wide as two voices, is not
+      // taken for one here, and was found by its channel.
       if (mode === 'cw') {
         if (width <= Math.max(NARROW_HZ, 2 * binHz)) {
           // Noise alone puts one bin in a thousand this far up once in a few seconds: a signal is there
@@ -535,13 +645,15 @@ var ListenCore = (function () {
   // What a tap at hz means: the signal tapped, if it is on one (or within a nudge of one), and otherwise the
   // mode the band uses there, with the tap taken as the middle of a voice or as a CW signal itself.
   function tapTune(hz, signals) {
-    if (broadcastAt(hz)) return { hz: Math.round(hz / BROADCAST_STEP) * BROADCAST_STEP, mode: 'usb' };
+    var chan = channelAt(hz);
+    if (chan && !chan.ssb) return { hz: snapChannel(chan, hz), mode: 'usb' };
     var best = null;
     for (var i = 0; i < (signals || []).length; i++) {
       var s = signals[i], slack = Math.max(300, (s.hi - s.lo) * 0.15);
       if (hz >= s.lo - slack && hz <= s.hi + slack && (!best || s.db > best.db)) best = s;
     }
     if (best) return { hz: best.tune.hz, mode: best.tune.mode };
+    if (chan) return { hz: snapChannel(chan, hz), mode: 'usb' };
     var mode = modeAt(hz), mid = (AUDIO_LOW + AUDIO_HIGH) / 2;
     if (mode === 'cw') return { hz: Math.round(hz), mode: 'cw' };
     return { hz: Math.round((mode === 'lsb' ? hz + mid : hz - mid) / 1000) * 1000, mode: mode };
@@ -790,7 +902,8 @@ var ListenCore = (function () {
     AUDIO_LOW: AUDIO_LOW, AUDIO_HIGH: AUDIO_HIGH, STEPS_PER_DB: STEPS_PER_DB,
     KIND_STATUS: KIND_STATUS, KIND_ROW: KIND_ROW, KIND_AUDIO: KIND_AUDIO, STATUS_LEN: STATUS_LEN,
     ROW_HEADER: ROW_HEADER, AUDIO_HEADER: AUDIO_HEADER,
-    broadcastBands: broadcastBands, edgesOf: edgesOf,
+    groups: groups, groupBands: groupBands, groupOf: groupOf, groupOpens: groupOpens, sectionOpens: sectionOpens,
+    channelName: channelName, edgesOf: edgesOf,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,

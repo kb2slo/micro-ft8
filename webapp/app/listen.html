@@ -83,6 +83,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
     <button id=stop type=button hidden>Stop</button>
   </div>
 </div>
+<div class=chips id=groups></div>
 <div class=chips id=bands></div>
 <div class=chips id=sections></div>
 <div id=map title="The band: tap to look there"></div>
@@ -145,13 +146,14 @@ var REFUSALS = {
 };
 
 var $ = function (id) { return document.getElementById(id); };
-var elBands = $('bands'), elSections = $('sections'), elMap = $('map'), elStart = $('start'), elStop = $('stop');
+var elGroups = $('groups'), elBands = $('bands'), elSections = $('sections'), elMap = $('map'), elStart = $('start'), elStop = $('stop');
 var elStatus = $('status'), elTuned = $('tuned'), elFreq = $('freq'), elModes = $('modes'), elDialWrap = $('dialWrap'), elDial = $('dial');
 var elCanvas = $('wf'), elSignals = $('signals'), elNoSignals = $('noSignals'), elDiag = $('diag'), elVol = $('vol');
 
 var maxRate = 384000;
 var isHl2 = true;
 var band = 20, sectionKey = 'phone';
+var hamBand = 20, lastIn = {};   // the band each group was last on, so going back to a group goes back there
 var view = null;            // { rate, center, viewLo, viewHi }: what is asked for and drawn
 var tune = null;            // { hz, mode }: the signal heard, or null
 var running = false;
@@ -191,14 +193,26 @@ function renderBands() {
     btn.onclick = function () { chooseBand(key, null); };
     elBands.appendChild(btn);
   };
-  listenBands().forEach(function (b) { chip(b.n, b.name.replace('m', ' m')); });
-  // After the ham bands, shortwave broadcast: nothing to do with the licence, and good listening.
-  L.broadcastBands().forEach(function (b) { chip(b.key, 'AM ' + b.name); });
+  // Three groups: the ham bands, broadcast, and the rest of HF (CB, time signals, aircraft, ships).
+  var group = L.groupOf(band), hour = new Date().getHours();
+  elGroups.textContent = '';
+  L.groups().forEach(function (g) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = g.name;
+    btn.setAttribute('aria-pressed', String(g.key === group));
+    btn.onclick = function () {
+      if (g.key !== L.groupOf(band)) chooseBand(lastIn[g.key] || (g.key === 'ham' ? hamBand : L.groupOpens(g.key, hour)), null);
+    };
+    elGroups.appendChild(btn);
+  });
+  if (group === 'ham') listenBands().forEach(function (b) { chip(b.n, b.name.replace('m', ' m')); });
+  else L.groupBands(group).forEach(function (b) { chip(b.key, b.name); });
   elSections.textContent = '';
   L.sections(band).forEach(function (s) {
     var btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = s.name + ' · ' + L.fmtKhz(s.lo * 1000).replace(/\.0$/, '') + '–' + L.fmtKhz(s.hi * 1000).replace(/\.0$/, '');
+    btn.textContent = s.tune ? s.name : s.name + ' · ' + L.fmtKhz(s.lo * 1000).replace(/\.0$/, '') + '–' + L.fmtKhz(s.hi * 1000).replace(/\.0$/, '');
     btn.setAttribute('aria-pressed', String(s.key === sectionKey));
     btn.dataset.section = s.key;
     btn.onclick = function () { chooseBand(band, s.key); };
@@ -217,10 +231,12 @@ function sectionNow() {
 function chooseBand(n, key) {
   band = n;
   var all = L.sections(n);
-  sectionKey = key || (all.some(function (s) { return s.key === 'phone'; }) ? 'phone' : all[0].key);
+  lastIn[L.groupOf(n)] = n;
+  sectionKey = key || L.sectionOpens(n, new Date().getHours()) || (all.some(function (s) { return s.key === 'phone'; }) ? 'phone' : all[0].key);
   var s = sectionNow();
   view = L.planSection(s.lo * 1000, s.hi * 1000, maxRate);
-  setTune(null, true);
+  // A place is one frequency: it is tuned at once.
+  setTune(s.tune ? { hz: s.tune.hz, mode: s.tune.mode } : null, true);
   tracks = L.newTracks();
   signals = [];
   renderSignals();
@@ -232,6 +248,7 @@ function chooseBand(n, key) {
 function renderMap() {
   var e = L.edgesOf(band);
   elMap.textContent = '';
+  elMap.hidden = !e;  // a place is one frequency, with no band to map
   if (!e) return;
   var pct = function (khz) { return (khz - e[0]) * 100 / (e[1] - e[0]); };
   L.sections(band).forEach(function (s) {
@@ -574,7 +591,7 @@ function addRow(row) {
 // finger loses the tap.
 function renderSignals() {
   elNoSignals.hidden = signals.length > 0;
-  var names = { voice: 'Voice', cw: 'CW', data: 'Data', am: 'Broadcast' }, now = Date.now(), keep = {};
+  var names = { voice: 'Voice', cw: 'CW', data: 'Data', am: 'AM' }, now = Date.now(), keep = {};
   signals.forEach(function (s, at) {
     var key = s.tune.hz + ' ' + s.tune.mode;
     keep[key] = true;
@@ -591,7 +608,8 @@ function renderSignals() {
     }
     if (elSignals.children[at] !== b) elSignals.insertBefore(b, elSignals.children[at] || null);
     var quiet = !s.active, ago = Math.round((now - s.seen) / 1000);
-    var text = names[s.kind] + (quiet ? ' \u00b7 ' + (ago < 60 ? ago + ' s ago' : '1 min ago') : '');
+    var chName = L.channelName(s.tune.hz);
+    var text = names[s.kind] + (chName ? ' \u00b7 ' + chName : '') + (quiet ? ' \u00b7 ' + (ago < 60 ? ago + ' s ago' : '1 min ago') : '');
     if (b.querySelector('.k').textContent !== text) b.querySelector('.k').textContent = text;
     b.classList.toggle('quiet', quiet);
     b.setAttribute('aria-pressed', String(!!tune && tune.hz === s.tune.hz && tune.mode === s.tune.mode));
@@ -827,6 +845,7 @@ window.listenDebug = function () {
     elStart.disabled = true;
     setStatus('Listen needs a Hermes-Lite 2 for now: this station\'s radio is not one.', 'warn');
   }
+  hamBand = band;
   chooseBand(band, null);
   MicroFT8Pairing.boot({ status: null, onPaired: function () {} });
   requestAnimationFrame(draw);

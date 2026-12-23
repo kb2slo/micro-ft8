@@ -90,16 +90,34 @@ constants from its headers); markup, polling, drawing and sound in `listen.html`
 row shows only for an HL2 and turns amber while Listen has the radio; Operate's slot bar reads **No audio ·
 Listen has the radio**.
 
-* **Broadcast bands.** After the ham bands' chips come five shortwave broadcast bands (`BROADCAST`: **AM 49 m**,
-  41, 31, 25 and 19 m; 41 m starts at 7,300, where 40 m ends here), each one stretch, **Broadcast**. Their
-  stations are AM on multiples of 5 kHz, and there is no AM detector: a station is heard as its upper
-  sideband from its carrier, which is the same programme, and exact because the dial sits on the channel. So
-  a tap there lands on the nearest channel, the step buttons move a channel (**±5k**), and stations are found
-  by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its carrier, averaged
-  over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which a carrier is over
-  its own sidebands and a strong neighbour's splatter is not. On the bench at 02:00 UTC 49 m listed nine
-  stations and 41 m five, and 25 m, closed at that hour, none. Whether a sideband of a fading AM signal
-  sounds good enough is the ear's to say (TEST_PLAN, **Pending**, Listen, step 9).
+* **Three groups** head the page (`groups()`): **Ham**, **Broadcast** and **Utility**. Under one are its
+  bands, and under a band its stretches. A group remembers the band it was on; a group not yet visited opens by
+  the hour on the browser's clock, the band nearest 6 MHz from 18:00 to 06:00 and nearest 12 MHz by day
+  (`groupOpens()`, `sectionOpens()`): rough, and right more often than a fixed choice.
+* **Channelled bands** (`CHANNELLED`): medium wave (10 kHz channels, as in the Americas), the shortwave
+  broadcast bands from 90 m to 11 m (5 kHz; 41 m starts at 7,300, where 40 m ends here), and under Utility
+  **CB 11 m**, forty channels 10 kHz apart from 26,965. Their stations are AM, and there is no AM detector: one
+  is heard as its upper sideband from its carrier, which is the same programme, and exact because the dial
+  sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
+  stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its
+  carrier, averaged over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which
+  a carrier is over its own sidebands and a strong neighbour's splatter is not. On CB a voice with no carrier
+  is also looked for, as the lower sideband its sideband users keep to, and a channel is named by its number
+  (`channelName()`).
+* **Places** (`PLACES`), the rest of Utility: single frequencies by kind, **Time signals** (WWV, CHU),
+  **Aviation** (the New York and Shannon weather broadcasts, the Atlantic and Caribbean air routes),
+  **Military** (the US Air Force's HF network, and the Buzzer), **Marine** and **Beacons & nets** (the NCDXF
+  beacons, W1AW's code practice, the maritime and hurricane nets). A place's chip opens 24 kHz about it at
+  48 kHz, the finest waterfall, and tunes it at once. Outside the ham bands a voice is taken as the upper
+  sideband whatever the frequency (`modeAt()`), as aircraft, ships and the military use. The list is from
+  published frequency lists and memory, not from a schedule: what is on a place at a given hour is the
+  ionosphere's to say, and the Coast Guard weather entries in particular were not confirmed as still on
+  the air.
+* **On the bench** (2026-12-23, 02:30 UTC): medium wave listed 14 stations in its first 350 kHz, 49 m nine,
+  41 m five, 31 m six, and 25 m, closed at that hour, none; WWV on 5 MHz and CHU on 3,330 were found and
+  played from one tap. CB was closed, and listed a few voices 10 dB over the noise that were not there.
+  Whether a sideband of a fading AM signal sounds good enough is the ear's to say (TEST_PLAN, **Pending**,
+  Listen, step 9).
 * **Where to listen.** A band, then one of its stretches: **Phone**, or **CW & data** below it
   (`PHONE_FROM`, the US band plan's edges: a guide to where to look and what a tap means, never a limit).
   `planSection()` picks the slowest rate whose flat part (92% of it: the edges fall into the decimating
@@ -199,8 +217,12 @@ radio, once the station is set to an HL2, and `webapp/tests/browser/test_listen.
 ## Not built
 
 * **A QMX.** Its I/Q is 48 kHz wide, so the same DSP would serve, but its transport has no Listen stream.
-* **An AM detector, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.** The
-  other broadcast bands are a line each in `BROADCAST`.
+* **An AM detector, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.** Another
+  band or place is a line in `CHANNELLED` or `PLACES`.
+* **What other receivers have that this has not**, noted from KiwiSDR and OpenWebRX+ (read for what they do;
+  both are GPL and none of their code is here): labels on the waterfall naming what is there, a frequency typed
+  in, memories, a scan that stops on a signal, a squelch, an S-meter, a recording, a schedule that names the
+  broadcaster on a channel (EiBi), and decoders for CW, RTTY, fax and SSTV.
 * **Audio in the background or with the screen off.** A browser throttles a hidden page's timers; the
   stream then lapses and FT8 returns.
 * **Decoding beside listening** (above).

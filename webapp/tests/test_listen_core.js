@@ -40,8 +40,33 @@ same(L.sections(30).map((s) => s.key), ['cw'], '30 m has no phone');
 same(L.sections(60).map((s) => s.key), ['phone'], '60 m is all channels');
 same(L.sections(999), [], 'no such band, no stretches');
 // Shortwave broadcast, beside the ham bands.
-same(L.broadcastBands().map((b) => b.key + ' ' + b.name), ['bc49 49 m', 'bc41 41 m', 'bc31 31 m', 'bc25 25 m', 'bc19 19 m'], 'the broadcast bands offered');
+same(L.groups().map((g) => g.key), ['ham', 'bc', 'util'], 'three groups of bands');
+same(L.groupBands('bc').map((b) => b.name), ['Medium wave', '90 m', '60 m', '49 m', '41 m', '31 m', '25 m', '22 m', '19 m', '16 m', '13 m', '11 m'], 'the broadcast bands offered');
+same(L.groupBands('util').map((b) => b.name), ['CB 11 m', 'Time signals', 'Aviation', 'Military', 'Marine', 'Beacons & nets'], 'and the rest of HF');
+same([L.groupOf(20), L.groupOf('bc49'), L.groupOf('cb'), L.groupOf('time')], ['ham', 'bc', 'util', 'util'], 'each band\'s group');
 same(L.sections('bc49'), [{ key: 'am', name: 'Broadcast', lo: 5900, hi: 6200 }], 'a broadcast band is one stretch');
+same(L.sections('cb'), [{ key: 'am', name: 'CB', lo: 26960, hi: 27410 }], 'and so is CB');
+// Places: each a stretch of its own, 24 kHz about one frequency, that says what to tune.
+same(L.sections('time')[2], { key: 'p2', name: 'WWV 5', lo: 4988, hi: 5012, tune: { hz: 5000000, mode: 'usb' } }, 'a place is a narrow view and a tune');
+same(L.sections('spots').filter((s) => s.tune.mode !== 'usb').map((s) => s.name + ' ' + s.tune.mode).slice(0, 3),
+     ['W1AW code 3,581.5 cw', 'W1AW code 7,047.5 cw', 'Hurricane net 7,268 lsb'], 'the beacons and code practice are CW, and a 40 m net the lower sideband');
+check(L.sections('spots').find((s) => s.name === 'W1AW code 3,581.5').tune.hz === 3581500, 'a place on a half kilohertz is tuned to it');
+['time', 'air', 'mil', 'sea', 'spots'].forEach((k) => {
+  const v = L.sections(k).map((s) => L.planSection(s.lo * 1000, s.hi * 1000, 384000));
+  check(v.every((x) => x.rate === 48000 && x.viewHi - x.viewLo === 24000), k + ': every place opens as 24 kHz of the slowest stream');
+  check(L.sections(k).every((s) => s.tune.hz > 1000000 && s.tune.hz < 30000000 && /\d/.test(s.name)), k + ': every place is on HF and names its frequency');
+});
+// What opens: the low bands after dark, the high ones by day.
+same([L.groupOpens('bc', 22), L.groupOpens('bc', 12), L.groupOpens('util', 12)], ['bc49', 'bc25', 'time'], 'broadcast opens on 49 m at night and 25 m by day; utility on the time signals');
+same([L.sectionOpens('time', 22), L.sectionOpens('time', 12), L.sectionOpens(20, 12)].map((k) => k && L.sections('time').find((s) => s.key === k).name),
+     ['WWV 5', 'WWV 10', null], 'and the time signals on 5 MHz at night, 10 by day; a ham band leaves it to the page');
+// CB: channels 10 kHz apart from 26,965, named by number.
+same([L.channelName(27185000), L.channelName(26965000), L.channelName(27405000), L.channelName(27235000), L.channelName(27195000), L.channelName(6000000)],
+     ['Ch 19', 'Ch 1', 'Ch 40', 'Ch 24', '', ''], 'a CB channel\'s number, and none between channels or elsewhere');
+same(L.tapTune(27187000, []), { hz: 27185000, mode: 'usb' }, 'a tap on CB lands on the channel, as AM heard by its upper sideband');
+same(L.tapTune(27384000, [{ lo: 27382200, hi: 27384800, db: 20, kind: 'voice', tune: { hz: 27385000, mode: 'lsb' } }]), { hz: 27385000, mode: 'lsb' }, 'but on a sideband voice found there, that voice');
+same(L.tapTune(1012000, []), { hz: 1010000, mode: 'usb' }, 'medium wave is 10 kHz channels');
+same([L.tuneSteps('usb', 1010000), L.tuneSteps('usb', 27185000)], [[100, 10000], [100, 10000]], 'and steps by them, as CB does');
 same([L.edgesOf('bc41'), L.edgesOf(20), L.edgesOf('nope')], [[7300, 7450], [14000, 14350], null], 'a band\'s edges, ham or broadcast');
 check(L.modeAt(6000000) === 'usb' && L.modeAt(7350000) === 'usb' && L.modeAt(7250000) === 'lsb', 'a broadcast station is heard as its upper sideband; 40 m phone stays lower');
 same(L.tapTune(6012300, []), { hz: 6010000, mode: 'usb' }, 'a tap in a broadcast band lands on the 5 kHz channel');
@@ -52,7 +77,7 @@ check(L.modeAt(3800000) === 'lsb', 'phone on 80 m is the lower sideband');
 check(L.modeAt(5357000) === 'usb', '60 m is the upper sideband, by rule');
 check(L.modeAt(14030000) === 'cw', 'the bottom of 20 m is CW');
 check(L.modeAt(10120000) === 'cw', '30 m is CW');
-check(L.modeAt(8000000) === 'lsb' && L.modeAt(11000000) === 'usb', 'outside the bands the sideband follows 10 MHz');
+check(L.modeAt(8000000) === 'usb' && L.modeAt(11000000) === 'usb' && L.modeAt(3900000) === 'lsb', 'outside the ham bands a voice is the upper sideband, as aircraft and ships are');
 
 let v = L.planSection(14150000, 14350000, 384000);
 same(v, { rate: 384000, center: 14250000, viewLo: 14150000, viewHi: 14350000 }, '20 m phone is one 384 kHz stream');
@@ -222,6 +247,13 @@ check(L.findSignals(holdOf(1000, 0, []), 14150000, 14350000, 0).length === 0, 'a
   const tr = L.newTracks();
   L.trackSignals(tr, am, 1000);
   check(L.trackSignals(tr, [], 50000).length === 3 && L.trackSignals(tr, [], 70000).length === 0, 'a station that fades stays in the list a minute');
+}
+// CB, 27,100 to 27,300 in 200 Hz bins: an AM signal on channel 19 (27,185: bin 425) is found by its carrier, and
+// a sideband voice with none, under 27,265 (bins 812 to 825), as the lower sideband of that channel.
+{
+  const cb = holdOf(1000, 64, [[410, 440, 20], [425, 426, 40], [812, 825, 25]]);
+  const got = L.findSignals(cb, 27100000, 27300000, 0).map((x) => x.kind + ' ' + x.tune.hz + ' ' + x.tune.mode).sort();
+  same(got, ['am 27185000 usb', 'voice 27265000 lsb'], 'CB: AM by its channel, sideband by its voice');
 }
 // One row's spike of noise is not CW; the same bin up in three rows is.
 h = L.newHold(1000, 15);
