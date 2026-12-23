@@ -235,8 +235,10 @@ says what a listener would have heard. Pings ran beside it, four a second.
   minutes of Listen, whose rings are 24 KB of it. Each connection open at once costs about 1.7 KB more: twelve
   reads opened together and abandoned took it to 17,188. It had read 11,168 after an evening of runs, which
   the fifteen reads given up through one 12 s outage would account for; that was not seen happening. So reads given up in a row wait longer, 0.8 s, 1.6, then 3.2
-  (`giveUpAfter()`): an outage of 12 s is five connections met on return and not fifteen. Not measured: that
-  figure after an outage with the page as it now is, since the bench cannot make one to order.
+  (`giveUpAfter()`): an outage of 12 s is five connections met on return and not fifteen. **That is not
+  enough:** the one outage seen since, with the page giving up so, left the mark at 11,856, down from 17,188.
+  No allocation failed (`sk_alloc_fails` 0) and the station carried on, but what takes those bytes through an
+  outage is not found, and with Listen's rings held the sidekick has 24 KB less to meet it with.
 * **The page itself**, in Chrome on the bench for ten minutes with 18 swipes of the dial: 5 pauses after the
   start, 15 s of silence in all, 12 of them one outage of the WiFi; Listen was not stopped by it (at a hold of
   ten seconds an outage of eight had stopped it, in two runs of three).
