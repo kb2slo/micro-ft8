@@ -25,9 +25,10 @@ run(async (st) => {
   await B.settings('station');
   check('another browser shows it on', (await B.inputValue('#pskr_report')) === '1');
 
-  // A first post comes within 30 s of the first spot, on a 10 s tick: by the page's clock, moved on 10 s a look
-  // so the test does not sit through it.
-  const hurry = (page, ok, ms) => until(async () => { if (await ok()) return true; await page.clock.fastForward(10000); return false; }, ms);
+  // A first post comes within 30 s of the first spot, on a 10 s tick: by the page's clock, moved on 2 s a look
+  // so the test does not sit through it. No more than that: the page gives a read of the station 8 s by the same
+  // clock, and a reply a second late in real time must still be inside them.
+  const hurry = (page, ok, ms) => until(async () => { if (await ok()) return true; await page.clock.fastForward(2000); return false; }, ms);
   check('A posts what it decoded', await hurry(A, () => posts(A).length > 0, 60000), A.relayCalls);
   const cfg = await st.station();
   const body = posts(A)[0].body;

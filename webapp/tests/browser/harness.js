@@ -155,6 +155,14 @@ async function start(opts) {
         return r.continue();
       });
     }
+    // BROWSER_LAG=<ms>: every reply from the station reaches the page that much late, as on a slow link, to find a
+    // check that reads the page once after reading the station itself: the station is read from here with no such
+    // wait, so the page is then the one behind. With 600 it is the lag run (TEST_PLAN, Browser). Not for a browser
+    // that keeps a cache, since a route turns it off, nor one that says lag false: a test that counts the page's
+    // redraws in a window, which a late reply adds to.
+    if (+process.env.BROWSER_LAG > 0 && !bopts.cache && bopts.lag !== false) {
+      await ctx.route(origin + '/api/**', async (r) => { await sleep(+process.env.BROWSER_LAG); return r.fallback(); });
+    }
     const configReads = [];
     ctx.on('response', async (r) => {
       if (new URL(r.url()).pathname === '/api/config' && r.request().method() === 'GET') {

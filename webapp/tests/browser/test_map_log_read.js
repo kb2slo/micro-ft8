@@ -52,13 +52,18 @@ run(async (st) => {
   // ---- another showing reads only what is new ----
   await A.click('#tabbar button[data-view=operate]');
   await A.click('#tabbar button[data-view=map]');
+  // The read is waited for, then a moment for one more that must not come: the layer still reads done from before
+  // while this one is on its way, so its state alone does not say the read was made.
+  await until(() => reads.length > first, 10000);
   await A.waitForTimeout(500);
   check('a second showing asks once, for what was logged since', (await done()) && reads.length === first + 1 && reads[first] === '', reads.slice(first));
 
   // ---- a longer window carries on from the oldest row read ----
   const at = reads.length;
   await A.selectOption('#mapTimeSelect', '2592000000');
-  await until(async () => reads.length > at + 1, 5000);
+  // Three reads, not two: the layer reads done from before until its first page back is in, which the second page's
+  // request shows.
+  await until(async () => reads.length > at + 2, 10000);
   check('30 days reads further back', await done(), await state());
   const more = reads.slice(at);
   check('first what is new, then on from the oldest row read, never from the top again',

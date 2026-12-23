@@ -20,7 +20,7 @@ run(async (st) => {
       return r.fulfill({ status: resp.status(), headers: resp.headers(), body });
     });
   };
-  const A = await st.browser('A', { route: lateReplies });
+  const A = await st.browser('A', { route: lateReplies, lag: false });  // its own late replies, and a count of redraws
   await A.evaluate(() => showView('operate'));
   await A.waitForSelector('#dvRows', { state: 'visible', timeout: 60000 });
   await A.click('#dvRows');

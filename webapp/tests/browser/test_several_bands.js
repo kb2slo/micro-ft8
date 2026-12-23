@@ -11,7 +11,7 @@
 // picked. A band's TX chip makes it RX only: it leaves both lists, and with one band transmitting the CQ row is CQ FT8
 // again and Tune tunes at once. node webapp/tests/test_channels.js holds the model; this holds the wiring.
 'use strict';
-const { run, check, until, sleep } = require('./harness');
+const { run, check, until, sleep, CYCLE_MS } = require('./harness');
 
 const channels = async (st) => (await st.station()).channels;
 const drawerOpen = (p) => p.evaluate(() => document.getElementById('opDrawer').classList.contains('open'));
@@ -105,7 +105,7 @@ run(async (st) => {
   check('and the CQ is queued there', await until(async () => /CQ@7074000/.test(await queued(A)), 5000), await queued(A));
   // On the air, the bar names the channel the station names, in the other browser too: no page works it out.
   check('the other browser\'s bar names 40 m FT8 while the CQ is sent', await until(async () =>
-    (await B.textContent('#rbMain')) === '40m \u00b7 FT8 7.074 MHz', 10000), await B.textContent('#rbMain'));
+    (await B.textContent('#rbMain')) === '40m \u00b7 FT8 7.074 MHz', CYCLE_MS), await B.textContent('#rbMain'));
   // A tap on a CQ the script decoded on 20 m. A QSO opens with a few tries (AUTOSEQ_OPENING_TRIES), a few seconds
   // here, so it is given the most, as the queue's tries control can, to outlast the steps that need it.
   const reply = await A.evaluate(async () => {
@@ -124,7 +124,7 @@ run(async (st) => {
   check('given 20 tries', tries === '', tries);
   // The QSO, tapped, goes ahead of the CQ and is sent each period from the next, so the CQ is no longer on the air.
   check('the other browser\'s bar names 20 m FT8 while the QSO is sent', await until(async () =>
-    (await B.textContent('#rbMain')) === '20m \u00b7 FT8 14.074 MHz', 5000), await B.textContent('#rbMain'));
+    (await B.textContent('#rbMain')) === '20m \u00b7 FT8 14.074 MHz', CYCLE_MS), await B.textContent('#rbMain'));
 
   // 40 m turned off: asks, naming the CQ there and nothing on 20 m, and ends only it. The CQ's last transmission
   // may still be on the air on 40 m when the QSO is queued, and the sheet would then say it stops that too.

@@ -56,8 +56,8 @@ run(async (st) => {
   const wxLine = await until(async () => { const t = await line('wx'); return /^SFI/.test(t) ? t : null; }, 10000);
   check('the first show reads the file, and the menu says SFI and K with their age', /^SFI 151 · K 2\.3 · 5 ?m\w* ago$/.test(wxLine || ''), wxLine);
   check('one file, read once, and nothing from NOAA', solar.join() === '/solar.json' && noaa.length === 0, [solar, noaa]);
-  check('Who hears me listens to the feed while Tools is shown, and its row says so', feeds.length === 1 && (await line('hears')) === 'Connecting…',
-    [feeds, await line('hears')]);
+  check('Who hears me listens to the feed while Tools is shown, and its row says so', await until(async () =>
+    feeds.length === 1 && (await line('hears')) === 'Connecting…', 5000), [feeds, await line('hears')]);
   check('SWR sweep is a link to its own page', await A.evaluate(() => {
     const a = document.getElementById('toolsSwrLink');
     return a.tagName === 'A' && a.getAttribute('href') === 'swr.html' && !a.classList.contains('t-amber');
