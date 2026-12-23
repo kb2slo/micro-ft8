@@ -30,7 +30,11 @@ run(async (st) => {
   let reads = 0;
   await A.route('**/api/heard**', (r) => { reads++; return r.fulfill({ contentType: 'application/json',
     body: JSON.stringify({ ok: true, decodes: rows, groups: [], total: rows.length, more: 0, lost: 0 }) }); });
-  await A.evaluate(() => { evSeq = 0; });  // the next poll reads the station afresh, as after `lost`
+  // The next poll reads the station afresh, as after `lost`.
+  await A.evaluate(async () => {
+    while (evPolling) await new Promise((r) => setTimeout(r, 10));  // a poll in flight would write its own evSeq over this one
+    evSeq = 0;
+  });
   const shown = await until(async () => /CQ DL1AA JO31/.test(await A.textContent('#opDecodeRows')), 15000);
   const text = await A.textContent('#opDecodeRows');
   check('the ring is read once the page reads the station afresh', reads >= 1, reads);

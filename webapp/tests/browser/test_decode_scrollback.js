@@ -36,7 +36,10 @@ run(async (st) => {
 
   // The short live list's history line was in view at once and read the simulator's own ring: read the station
   // afresh, as after `lost`, so the history starts over from this one.
-  await A.evaluate(() => { evSeq = 0; });
+  await A.evaluate(async () => {
+    while (evPolling) await new Promise((r) => setTimeout(r, 10));  // a poll in flight would write its own evSeq over this one
+    evSeq = 0;
+  });
   const scrollEnd = () => A.evaluate(() => { const v = document.getElementById('view-operate'); v.scrollTop = v.scrollHeight; });
   await scrollEnd();
   check('scrolled to the end, older decodes load', await until(async () => A.evaluate(() => olderSlots.length > 0), 15000),
