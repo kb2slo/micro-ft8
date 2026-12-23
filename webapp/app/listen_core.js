@@ -1007,7 +1007,10 @@ var ListenCore = (function () {
     p.dry = -1;  // this silence is the retune's, not the network's
   }
 
+  var GAP_FADE = 300, GAP_FADE_IN = 30;  // samples at 6 kHz: 50 ms out, 5 ms in
+
   function restart(p) {
+    p.fadeIn = 0;
     p.count = 0;
     p.pos = 0;
     p.playing = false;
@@ -1016,10 +1019,17 @@ var ListenCore = (function () {
   function playerPush(p, ulaw, gap) {
     var n = ulaw.length, i;
     if (gap) {
-      // Missing samples: a short gap is filled with silence, so what follows is on time; after a long one
-      // the queue starts again.
+      // Missing samples: a short gap is filled, so what follows is on time; after a long one the queue starts
+      // again. The fill is the sound just before it played backwards and faded out over 50 ms, then silence,
+      // and what follows fades in over 5 ms: sound cut off and started mid-wave is a click, and the usual gap
+      // is one lost message of 42 ms, which this carries across.
       if (gap > 0 && gap <= AUDIO_RATE / 2) {
-        for (i = 0; i < gap && p.count < p.cap; i++) { p.q[(p.head + p.count) % p.cap] = 0; p.count++; }
+        var have = p.count, last = p.head + p.count - 1;
+        for (i = 0; i < gap && p.count < p.cap; i++) {
+          p.q[(p.head + p.count) % p.cap] = i < GAP_FADE && i < have ? p.q[(last - i) % p.cap] * (1 - i / GAP_FADE) : 0;
+          p.count++;
+        }
+        p.fadeIn = GAP_FADE_IN;
       } else {
         restart(p);
       }
@@ -1035,6 +1045,7 @@ var ListenCore = (function () {
         p.gain = want < p.gain ? want : p.gain + (want - p.gain) * 0.003;
         x *= p.gain;
       }
+      if (p.fadeIn > 0) { x *= 1 - p.fadeIn / GAP_FADE_IN; p.fadeIn--; }
       if (p.count === p.cap) { p.head = (p.head + 1) % p.cap; p.count--; }
       p.q[(p.head + p.count) % p.cap] = x;
       p.count++;

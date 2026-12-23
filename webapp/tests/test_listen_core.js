@@ -536,7 +536,7 @@ function play(p, hz, seconds, burst, outRate) {
   L.playerPush(p, tone(800, 12000, 0.3), 0);
   check(p.skipped === 1 && L.playerQueuedMs(p) < 600, 'two seconds at once is cut back (' + L.playerQueuedMs(p) + ' ms)');
   L.playerPush(p, tone(800, 100, 0.3), 30);
-  check(p.count === p.target + 130, 'a short gap is filled with silence');
+  check(p.count === p.target + 130, 'a short gap is filled, so what follows is on time');
   L.playerPush(p, tone(800, 100, 0.3), -1);
   check(p.count === 100 && !p.playing, 'a restart empties the queue');
   L.playerFlush(p);
@@ -583,6 +583,30 @@ function play(p, hz, seconds, burst, outRate) {
   check(t.count === 0, 'and a retune empties it');
   check(L.tapeName(14285000, 'usb', Date.UTC(2026, 11, 23, 3, 15, 7)) === 'listen-14285.0kHz-usb-20261223-031507Z.wav', 'the file is named for where, how and when');
   check(L.tapeName(7030400, 'cw', Date.UTC(2026, 0, 2, 13, 4, 5)) === 'listen-7030.4kHz-cw-20260102-130405Z.wav', 'to a tenth of a kHz');
+}
+
+// A short gap is carried across: the sound before it fades out, and what follows fades in, with no step.
+{
+  const p = L.newPlayer(48000), at = (i) => p.q[(p.head + i) % p.cap];
+  L.playerPush(p, tone(800, 3000, 0.3), 0);
+  const before = p.count, lastReal = at(before - 1);
+  L.playerPush(p, tone(800, 600, 0.3), 400);
+  check(p.count === before + 1000, 'the gap is as long as what was lost');
+  check(at(before) === lastReal && Math.abs(at(before + 1) - at(before - 2)) < 0.01, 'the fill starts where the sound left off, going back the way it came');
+  let step = 0, loud = 0, tail = 0;
+  for (let i = before - 50; i < before + 999; i++) step = Math.max(step, Math.abs(at(i + 1) - at(i)));
+  for (let i = 0; i < 100; i++) loud = Math.max(loud, Math.abs(at(before + i)));
+  for (let i = 300; i < 400; i++) tail = Math.max(tail, Math.abs(at(before + i)));
+  // 800 Hz at 0.3 moves 0.3 * 2 * pi * 800 / 6000 = 0.25 a sample at its steepest: no step is more than the wave's own.
+  check(step < 0.27, 'no step anywhere across it (' + step.toFixed(3) + ')');
+  check(loud > 0.15 && tail === 0, 'it fades from the sound to silence in 50 ms');
+  check(Math.abs(at(before + 400)) < 0.01 && Math.abs(at(before + 401)) < 0.03, 'and what follows fades in');
+  let full = 0;
+  for (let i = 440; i < 600; i++) full = Math.max(full, Math.abs(at(before + i)));
+  check(full > 0.27, 'to its whole level within 5 ms (' + full.toFixed(2) + ')');
+  const q = L.newPlayer(48000);
+  L.playerPush(q, tone(800, 10, 0.3), 200);
+  check(q.count === 210, 'a gap with nothing before it is silence');
 }
 
 // Reads given up: at once for a lost packet, slower while the station is out of reach.

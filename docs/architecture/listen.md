@@ -226,6 +226,10 @@ says what a listener would have heard. Pings ran beside it, four a second.
   the page's queue as it then was, 24 pauses heard.
 * **Two rings:** ten minutes, audio lost only in the two outages over 5 s. The same trace through the old
   queue is 34 pauses, through the one that grows its target 8.
+* **A lost message** on Port A (`sk_crc_errors` counts them) was about one in two minutes: 250 samples, 42 ms.
+  The page fills a gap of up to half a second so that what follows is on time, with the sound before it
+  played backwards and faded out over 50 ms, and fades what follows in over 5 ms (`playerPush()`), since
+  silence cut in mid-wave is a click.
 * **Reads given up at 0.8 s:** replies more than 1.5 s apart went from 12 in ten minutes to 5.
 * **The sidekick's heap** (2026-12-23): its low-water mark (`sk_heap_min`) is 75,000 idle and 37,844 after two
   minutes of Listen, whose rings are 24 KB of it. Each connection open at once costs about 1.7 KB more: twelve
