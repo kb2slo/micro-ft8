@@ -92,6 +92,8 @@ typedef struct {
     int8_t tx_ptt_ground;
     int8_t rx_ptt_5v;
     int8_t rx_ptt_ground;
+    uint32_t min_hz;  // a dial from min_hz to max_hz is this band's, through its filters; 0 each: not read
+    uint32_t max_hz;
 } radio_band_config_t;
 
 // The radio's own settings that Settings > Radio & bands shows and writes (architecture/radio.md,
@@ -113,6 +115,9 @@ typedef struct {
     int band_count;
     radio_band_config_t bands[RADIO_CONFIG_BANDS_MAX];
     int8_t ptt_is_serial;  // 1 the PTT jack is a serial port instead (QMX Serial 6 on PTT)
+    // 1 the radio tunes anywhere inside a band's range, 0 only inside the amateur bands (QMX: RX outside band
+    // ON, or Band limits None, against both otherwise), -1 not read.
+    int8_t rx_outside_bands;
     char settings[RADIO_SETTING_COUNT][RADIO_SETTING_VALUE_MAX];  // as the radio gives each; empty: not read
 } radio_config_t;
 
@@ -165,8 +170,14 @@ bool radio_control_config_write_status(radio_write_kind_t kind, char* out, size_
 // `config` as the config reply's lines (architecture/webapp.md, Settings > Amplifier): radio_model,
 // radio_bands (metres, space-separated, as active_bands), radio_band_tx (1, 0 or ? a band),
 // radio_ptt (four characters a band: TX PTT +5V, TX PTT grounded, RX PTT +5V, RX PTT grounded, each
-// 1, 0 or ?), radio_ptt_serial, and each setting read (radio_tune_pct, ...). Writes at most `cap` bytes, always terminated; returns the length.
+// 1, 0 or ?), radio_ptt_serial, radio_band_hz (each band's range, `min-max` in Hz, or ?), radio_rx_outside (1, 0 or ?), and each setting read (radio_tune_pct, ...). Writes at most `cap` bytes, always terminated; returns the length.
 size_t radio_config_format(const radio_config_t* config, char* out, size_t cap);
+
+// Whether a radio with this configuration tunes to `dial_hz` (architecture/radio.md, What a QMX tunes to): inside
+// one of its bands' ranges, and, where the radio keeps to the amateur bands, inside one (`in_ham_band`, the
+// caller's: station_band_of_khz()). What was not read is not held against the dial: a radio that then stays
+// where it was is caught by its own report of where it is.
+bool radio_config_hears(const radio_config_t* config, uint32_t dial_hz, bool in_ham_band);
 // Asks the radio to push its state when it changes (QMX AI2;), or to stop (AI0;);
 // ESP_ERR_NOT_SUPPORTED where it cannot. A radio without the command ignores it.
 esp_err_t radio_control_set_push(bool on);

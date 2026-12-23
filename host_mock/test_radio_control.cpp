@@ -420,14 +420,36 @@ int main()
         radio_config_t c = {};
         snprintf(c.model, sizeof(c.model), "QMX 60-15m");
         c.band_count = 2;
-        c.bands[0] = {60, 1, 0, 1, 0, 0};
-        c.bands[1] = {40, 0, 0, 0, 0, -1};
+        c.bands[0] = {60, 1, 0, 1, 0, 0, 4000000, 6000000};
+        c.bands[1] = {40, 0, 0, 0, 0, -1, 0, 0};
         c.ptt_is_serial = 0;
+        c.rx_outside_bands = -1;
         char text[256];
         radio_config_format(&c, text, sizeof(text));
         expect(strcmp(text, "radio_model=QMX 60-15m\nradio_bands=60 40\nradio_band_tx=1 0\n"
-                            "radio_ptt=0100 000?\nradio_ptt_serial=0\n") == 0,
-               "config reply lines: bands, Transmit and the four PTT outputs a band");
+                            "radio_ptt=0100 000?\nradio_ptt_serial=0\nradio_band_hz=4000000-6000000 ?\n"
+                            "radio_rx_outside=?\n") == 0,
+               "config reply lines: bands, Transmit, the four PTT outputs and the range a band");
+        // What a QMX 60-15m tunes to (docs/architecture/radio.md): its bands' ranges, and inside them only the
+        // amateur bands unless the radio is set to leave them. `ham` is the caller's word on the dial.
+        c.bands[1] = {40, 1, 0, 0, 0, 0, 6000000, 7500000};
+        c.rx_outside_bands = 0;
+        expect(radio_config_hears(&c, 7074000, true), "hears: a dial in a band");
+        expect(!radio_config_hears(&c, 6500000, false), "hears: not between bands, kept to them");
+        expect(!radio_config_hears(&c, 9500000, false) && !radio_config_hears(&c, 3999999, false),
+               "hears: not outside every range");
+        expect(!radio_config_hears(&c, 10100000, true), "hears: not an amateur band the radio has no range for");
+        c.rx_outside_bands = 1;
+        expect(radio_config_hears(&c, 6500000, false) && radio_config_hears(&c, 4000000, false) &&
+                   radio_config_hears(&c, 7500000, false),
+               "hears: anywhere in a range, its ends included, when set to leave the bands");
+        expect(!radio_config_hears(&c, 7500001, false), "hears: still not outside every range");
+        c.rx_outside_bands = -1;
+        expect(radio_config_hears(&c, 6500000, false), "hears: a setting not read is not held against the dial");
+        c.bands[0].min_hz = c.bands[1].min_hz = 0;
+        expect(radio_config_hears(&c, 28074000, true), "hears: ranges not read are not held against it either");
+        expect(radio_config_hears(nullptr, 1, false), "hears: nor is no configuration");
+        c.bands[1] = {40, 0, 0, 0, 0, -1, 0, 0};
         char small[20];
         const size_t n = radio_config_format(&c, small, sizeof(small));
         expect(n == sizeof(small) - 1 && small[n] == 0, "a short buffer is filled and terminated");

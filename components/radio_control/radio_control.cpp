@@ -381,13 +381,41 @@ size_t radio_config_format(const radio_config_t* config, char* out, size_t cap) 
         put(i ? " %c%c%c%c" : "%c%c%c%c", flag_char(b.tx_ptt_5v), flag_char(b.tx_ptt_ground), flag_char(b.rx_ptt_5v),
             flag_char(b.rx_ptt_ground));
     }
-    put("\nradio_ptt_serial=%c\n", flag_char(config->ptt_is_serial));
+    put("\nradio_ptt_serial=%c\nradio_band_hz=", flag_char(config->ptt_is_serial));
+    for (int i = 0; i < count; ++i) {
+        const radio_band_config_t& b = config->bands[i];
+        if (b.min_hz && b.max_hz) {
+            put(i ? " %lu-%lu" : "%lu-%lu", (unsigned long)b.min_hz, (unsigned long)b.max_hz);
+        } else {
+            put(i ? " ?" : "?");
+        }
+    }
+    put("\nradio_rx_outside=%c\n", flag_char(config->rx_outside_bands));
     for (int i = 0; i < RADIO_SETTING_COUNT; ++i) {
         if (config->settings[i][0]) {
             put("%s=%s\n", kRadioSettingKey[i], config->settings[i]);
         }
     }
     return len;
+}
+
+bool radio_config_hears(const radio_config_t* config, uint32_t dial_hz, bool in_ham_band) {
+    if (!config) {
+        return true;
+    }
+    const int count = config->band_count < RADIO_CONFIG_BANDS_MAX ? config->band_count : RADIO_CONFIG_BANDS_MAX;
+    bool any_range = false, in_range = false;
+    for (int i = 0; i < count; ++i) {
+        const radio_band_config_t& b = config->bands[i];
+        if (b.min_hz && b.max_hz) {
+            any_range = true;
+            in_range = in_range || (dial_hz >= b.min_hz && dial_hz <= b.max_hz);
+        }
+    }
+    if (any_range && !in_range) {
+        return false;
+    }
+    return config->rx_outside_bands != 0 || in_ham_band;
 }
 
 radio_rx_path_event_t radio_control_rx_path_tick(bool busy) {

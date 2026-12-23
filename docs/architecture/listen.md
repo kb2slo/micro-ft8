@@ -39,10 +39,17 @@ ingest goes on reading the stream, decodes nothing, and hands the frames to the 
 a second long, the task's own (`listen_task_feed()`): the USB driver holds 14 ms, a waterfall row takes longer to make, and with
 the task reading the radio itself one sample in twenty was lost (bench, 2026-12-23: 71 rows in 15 s for 75,
 then 75 and 6,000 audio samples a second with the ring). Stopping puts the dial back on the band's FT8
-frequency (`sync_vfo()`). The QMX took a dial of 9,512, 27,197 and 1,012 kHz by CAT without complaint (same
-bench, QMX on 40 m), and the main board does not yet know what the radio hears: **not yet built: row
-[c3ks](../roadmap/listen.md#c3ks)**. The QMX's own
-leakage shows as a line at the centre of the waterfall.
+frequency (`sync_vfo()`). The QMX's own leakage shows as a line at the centre of the waterfall.
+
+A QMX does not tune everywhere, and says nothing when it will not ([radio.md](radio.md), **What a QMX tunes to**),
+so a tune is checked twice. Before anything is sent, a centre whose dial the radio's menus say it would not
+take is refused, "not a frequency this radio hears" (`radio_config_hears()`). And since a tune is only
+commands sent (`qmx_sync_frequency_mode()` reads nothing back), the main board asks the radio where it is
+(`IF;`) with each tune, and 1.5 s later compares the dial the radio reports with the one asked
+(`porta_p4_listen_tick()`): a radio that says it is anywhere else ends Listen ("Listen off: the radio did not
+tune"), and that centre is answered "the radio did not tune", without being sent again, until another centre
+or a Stop is asked. A radio that has not answered is not judged. So a waterfall is not labelled with a
+frequency the radio is not on for longer than that.
 
 ## The DSP (`components/listen_dsp`)
 
