@@ -46,7 +46,7 @@ triggers() {
     webapp)          echo 'webapp/*' ;;
     host_mock)       echo 'components/* host_mock/* sidekick/main/* webapp/tools/app_pack.py' ;;
     sim)             echo 'components/* host_mock/* sidekick/main/* webapp/tests/*' ;;
-    browser)         echo 'webapp/app/* webapp/tools/* webapp/tests/browser/* host_mock/sim_station.cpp host_mock/scenario.* host_mock/test_qso.json host_mock/Makefile components/station/* components/autoseq/* components/radio_control/qmx_iq_channel.cpp components/hl2_proto/include/hl2_rx_frontend.h tools/serve_webapp_local.py sidekick/main/web/pairing.js' ;;
+    browser)         echo 'webapp/app/* webapp/tools/* webapp/tests/browser/* host_mock/sim_station.cpp host_mock/sim_listen.* host_mock/scenario.* host_mock/test_qso.json host_mock/Makefile components/listen_dsp/* sidekick/main/listen_ring.* components/station/* components/autoseq/* components/radio_control/qmx_iq_channel.cpp components/hl2_proto/include/hl2_rx_frontend.h tools/serve_webapp_local.py sidekick/main/web/pairing.js' ;;
     tx_e2e)          echo 'components/* tests/tx_e2e/*' ;;
     decode_recall)   echo 'components/* tools/decode_recall/* tools/iq_convert/*' ;;
     tools)           echo 'tools/qmx_record.py tools/hl2_record.py tools/hl2_pcap.py tools/p4_console.py tools/decode_bench/score_events.py tools/make_manifest.py tools/build_version.py tools/dev_build.py tools/cut_release.py tools/licences.py tools/test_*.py test_apps/decode_bench/tools/run_on_device.py test_apps/decode_bench/tools/test_run_on_device.py webapp/tools/sidekick.py webapp/tools/install_firmware.py webapp/tools/install_app.py webapp/tools/app_pack.py sidekick/main/app_push.c sidekick/main/app_serve.c components/porta_proto/include/porta_proto.h sidekick/partitions.csv' ;;

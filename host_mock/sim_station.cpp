@@ -14,6 +14,7 @@
  */
 
 #include "scenario.h"
+#include "sim_listen.h"
 
 #include "autoseq.h"
 #include "porta_proto.h"
@@ -322,6 +323,7 @@ static std::string config_json(const char* key = nullptr)
         body += ",\"band_room\":\"" + station_band_room_text(s, sim_radio_band_mask(s), sim_channels_accepted, nullptr) + "\"";
         // And as the only band listened to: what a band change carries across.
         body += ",\"band_alone\":\"" + station_band_alone_text(s, sim_radio_band_mask(s), sim_channels_accepted, nullptr) + "\"";
+        body += sim_listen_on() ? ",\"listen\":\"1\"" : ",\"listen\":\"0\"";
     }
     body += "}";
     return body;
@@ -839,6 +841,9 @@ std::string sim_sweep_start(const std::string& body)
 }
 }  // namespace
 
+// A reply's type, for the one that is not JSON: set by handle(), read and put back by send_response().
+static const char* g_reply_type = "application/json";
+
 static std::string handle(const std::string& method, const std::string& url,
                           const std::map<std::string, std::string>& headers,
                           const std::string& body, int* status)
@@ -870,6 +875,13 @@ static std::string handle(const std::string& method, const std::string& url,
     }
     if (method == "GET" && path == "/api/config") {
         return config_json();
+    }
+    if (method == "GET" && path == "/api/listen/data") {
+        g_reply_type = "application/octet-stream";
+        const auto place = [&](const char* key) {
+            return query.count(key) ? (uint32_t)std::strtoul(query.at(key).c_str(), nullptr, 10) : 0u;
+        };
+        return sim_listen_data(place("since"), place("rows"));
     }
     if (method == "GET" && path == "/api/station.json") {
         return station_file_json();
@@ -1110,6 +1122,9 @@ static std::string handle(const std::string& method, const std::string& url,
     if (method == "POST" && path == "/api/swr/start") {
         return sim_sweep_start(body);
     }
+    if (method == "POST" && path == "/api/listen") {
+        return sim_listen_post(body, held_settings().radio == kStationRadioHl2);
+    }
     if (method == "GET" && path == "/api/log/entries") {
         unsigned take = query.count("take") ? (unsigned)std::strtoul(query.at("take").c_str(), nullptr, 10) : 10;
         if (take == 0) {
@@ -1154,12 +1169,13 @@ static void send_response(int fd, int status, const std::string& body)
     else if (status == 404) text = "Not Found";
     const int n = snprintf(head, sizeof(head),
                            "HTTP/1.1 %d %s\r\n"
-                           "Content-Type: application/json\r\n"
+                           "Content-Type: %s\r\n"
                            "Cache-Control: no-store\r\n"
                            "Content-Length: %zu\r\n"
                            "Connection: close\r\n"
                            "\r\n",
-                           status, text, body.size());
+                           status, text, g_reply_type, body.size());
+    g_reply_type = "application/json";
     if (n > 0) {
         send(fd, head, (size_t)n, 0);
     }

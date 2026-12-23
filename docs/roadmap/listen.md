@@ -1,6 +1,6 @@
 # Listen (epic awew)
 
-Hear a band from the phone, on either radio: a waterfall of a stretch of it, the signals in it, and the audio of the one tapped. Rows: [n8a5](#n8a5) ([ROADMAP.md](../ROADMAP.md)). The main board's part is built: [listen.md](../architecture/listen.md). Taken ahead of the 1.0 backlog (maintainer, 2026-12-23).
+Hear a band from the phone, on either radio: a waterfall of a stretch of it, the signals in it, and the audio of the one tapped. Rows: [c3ks](#c3ks) ([ROADMAP.md](../ROADMAP.md)). The main board's and the sidekick's parts are built: [listen.md](../architecture/listen.md). Taken ahead of the 1.0 backlog (maintainer, 2026-12-23).
 
 ## Goal
 
@@ -38,7 +38,6 @@ From the QMX's operating manual for firmware 1_04_003 (read 2026-12-23) and the 
 
 In order. Only the next is a row in the index.
 
-* <a id="n8a5"></a>**n8a5: the sidekick carries Listen.** Its two rings, held only while Listen is on, `POST /api/listen` behind the pairing token and `GET /api/listen/data`, and the simulator's Listen (`host_mock/sim_listen.cpp`). **Done-when:** host tests hold the rings (overflow drops the oldest and says so); a node or browser test starts and stops Listen against the simulator through both routes; the sidekick's free heap with Listen on and off is in `listen.md`. **Lands in:** `listen.md` (the sidekick, the simulator); [sidekick.md](../architecture/sidekick.md) (routes, heap); TEST_PLAN: none yet, no page.
 * <a id="c3ks"></a>**c3ks: the station knows what the QMX hears.** At link-up the main board reads each band's `Frequency min.` and `Frequency max.` and System config's `RX outside band`, sends them with the radio's other settings, and refuses a Listen centre the radio would not hear. **Done-when:** host tests read the rows from both radios' tables and refuse a centre outside them; the **Open** question on a frequency outside every range is answered on the bench and the rule written here follows the answer. **Lands in:** [radio.md](../architecture/radio.md) (**The QMX's settings, read at link-up**); `listen.md` (the QMX's source); TEST_PLAN Pending (a link-up read is not an evening's FT8).
 * <a id="gnrd"></a>**gnrd: the Listen page, labelled Experimental.** `listen.html` and its logic, and the Tools row under an **Experimental** heading. **Done-when:** node tests hold the page's logic and a browser test runs it against the simulator as an HL2 and as a QMX, which is offered only what falls in its radio's ranges ([c3ks](#c3ks)); the maintainer has listened on each radio from a phone and FT8 came back at Stop (field); the site says it in one line, labelled experimental. **Lands in:** `listen.md` (the page); [webapp.md](../architecture/webapp.md) (**Tools**); the site; TEST_PLAN Pending for what an evening's FT8 would not run. This commit deletes this file and its Epics row if the goal holds.
 
