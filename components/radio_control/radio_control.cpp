@@ -334,7 +334,7 @@ bool radio_control_config_write_status(radio_write_kind_t kind, char* out, size_
     return ops && ops->config_write_status && ops->config_write_status(kind, out, cap);
 }
 
-static const char* const kRadioSettingKey[RADIO_SETTING_COUNT] = {"radio_tune_pct", "radio_pa_volts"};
+static const char* const kRadioSettingKey[RADIO_SETTING_COUNT] = {"radio_tune_pct", "radio_pa_volts", "radio_rx_outside_band"};
 
 const char* radio_setting_key(radio_setting_t setting) {
     return setting >= 0 && setting < RADIO_SETTING_COUNT ? kRadioSettingKey[setting] : nullptr;

@@ -103,6 +103,8 @@ typedef enum {
     RADIO_SETTING_TUNE_PCT = 0,  // radio_tune_pct: the SWR Tune carrier's power, % (QMX Protection > Tune %)
     RADIO_SETTING_PA_VOLTS,      // radio_pa_volts: the PA's supply ceiling, V, which sets the output power
                                  // (QMX Protection > Max. PA voltage)
+    RADIO_SETTING_RX_OUTSIDE,    // radio_rx_outside_band: ON or OFF, whether the dial may leave the amateur
+                                 // bands (QMX System config > RX outside band)
     RADIO_SETTING_COUNT,
 } radio_setting_t;
 #define RADIO_SETTING_VALUE_MAX 12  // a value's text, terminated

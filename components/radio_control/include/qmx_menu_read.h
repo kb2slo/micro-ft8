@@ -21,29 +21,32 @@
 static constexpr int kQmxMenuBandColumns = 16;  // Band config.[16] on QMX 1_04_010
 static constexpr int64_t kQmxMenuReplyMs = 1000;
 
-// The radio's settings that Settings > Radio & bands shows and writes (radio_setting_t, radio_control.h),
-// each by its Menu Manager path and the shape its own menu editor takes. A setting is a line here and a
-// key there.
-static constexpr int kQmxSettingCount = 2;
+// The radio's settings that the app shows and writes (radio_setting_t, radio_control.h), each by its Menu
+// Manager path and the shape its own menu editor takes. A setting is a line here and a key there.
+static constexpr int kQmxSettingCount = 3;
 static constexpr int kQmxSettingValueMax = 12;  // RADIO_SETTING_VALUE_MAX
 static constexpr const char* kQmxSettingPath[kQmxSettingCount] = {
     "Protection|Tune %",          // RADIO_SETTING_TUNE_PCT: a byte, "25"
     "Protection|Max. PA voltage",  // RADIO_SETTING_PA_VOLTS: a decimal, "11.5" (QMX 1_04_010, 2026-11-15)
+    "System config|RX outside band",  // RADIO_SETTING_RX_OUTSIDE: a list, "OFF" or "ON" (1_04_010, 2026-12-23)
 };
+static constexpr int kQmxSettingRxOutside = 2;
 
 // What the radio's own menu editor lets an operator enter for each setting: whole digits, and digits
 // after the point. The QMX stores whatever an MM write sends (Tune % 250 was taken and shown on its
 // menu, 1_04_010, 2026-11-16), so this is the only range check (architecture/radio.md, The radio's
 // settings in Radio & bands). Read from each item's description (`MM<path>?;`, its param: the
 // editor's width), as tools/qmx_menu_probe printed it: Tune % a byte of 2, Max. PA voltage a decimal
-// of 4 ("11.5").
+// of 4 ("11.5"). A setting that is a switch takes the two words its list holds, ON and OFF, and no number.
 struct QmxSettingShape {
     int8_t digits;    // before the point
     int8_t decimals;  // after it; 0: a whole number
+    bool on_off;      // "ON" or "OFF" instead
 };
 static constexpr QmxSettingShape kQmxSettingShape[kQmxSettingCount] = {
-    {2, 0},  // Tune %: 0 to 99
-    {2, 1},  // Max. PA voltage: 0 to 99.9
+    {2, 0, false},  // Tune %: 0 to 99
+    {2, 1, false},  // Max. PA voltage: 0 to 99.9
+    {0, 0, true},   // RX outside band
 };
 
 // A Band config. flag: 1 ENABLED, 0 DISABLED, -1 not read (refused, or not a known value).
@@ -98,7 +101,7 @@ enum class QmxMenuReadAction : uint8_t {
 // What is being read: the band names, then each band's flags and its range, then the System config
 // items, then each setting.
 enum class QmxMenuStage : uint8_t {
-    BandName, BandFlag, BandRange, BandVersion, Serial6, BandLimits, RxOutside, Setting, Finished
+    BandName, BandFlag, BandRange, BandVersion, Serial6, BandLimits, Setting, Finished
 };
 
 struct QmxMenuRead {
@@ -132,9 +135,6 @@ static inline void qmx_menu_read_command(const QmxMenuRead& read, char* out, siz
             return;
         case QmxMenuStage::BandLimits:
             snprintf(out, cap, "MMSystem config|Band limits;");
-            return;
-        case QmxMenuStage::RxOutside:
-            snprintf(out, cap, "MMSystem config|RX outside band;");
             return;
         case QmxMenuStage::Serial6:
             snprintf(out, cap, "MMSystem config|GPS & Ser. ports|Serial 6 on PTT;");
@@ -250,16 +250,15 @@ static inline void qmx_menu_read_take(QmxMenuRead& read, const char* value)
         case QmxMenuStage::BandLimits:
             // "None" lifts them; any other value names a region whose limits apply.
             r.band_limits = !value || !value[0] ? -1 : strcmp(value, "None") == 0 ? 0 : 1;
-            read.stage = QmxMenuStage::RxOutside;
-            return;
-        case QmxMenuStage::RxOutside:
-            r.rx_outside_band = !value ? -1 : strcmp(value, "ON") == 0 ? 1 : strcmp(value, "OFF") == 0 ? 0 : -1;
             read.setting = 0;
             read.stage = kQmxSettingCount > 0 ? QmxMenuStage::Setting : QmxMenuStage::Finished;
             return;
         case QmxMenuStage::Setting:
             if (value) {
                 snprintf(r.setting[read.setting], sizeof(r.setting[read.setting]), "%s", value);
+            }
+            if (read.setting == kQmxSettingRxOutside) {
+                r.rx_outside_band = !value ? -1 : strcmp(value, "ON") == 0 ? 1 : strcmp(value, "OFF") == 0 ? 0 : -1;
             }
             if (++read.setting >= kQmxSettingCount) {
                 read.stage = QmxMenuStage::Finished;

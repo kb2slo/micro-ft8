@@ -425,7 +425,7 @@ static const char* qmx_set_ptt_outputs(radio_ptt_keying_t keying) {
 
 static const char* qmx_set_setting(radio_setting_t setting, const char* value) {
     if (setting < 0 || setting >= kQmxSettingCount) return "unknown setting";
-    if (!qmx_setting_value_ok(value)) return "not a number";
+    if (!kQmxSettingShape[setting].on_off && !qmx_setting_value_ok(value)) return "not a number";
     if (!qmx_setting_value_fits(setting, value)) {
         // The radio would store it anyway: its own editor is the only limit (qmx_menu_read.h).
         static char why[48];

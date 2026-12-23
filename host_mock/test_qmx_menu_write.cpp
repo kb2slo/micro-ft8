@@ -281,7 +281,36 @@ int main()
            "PA voltage: 0 to 99.9");
     expect(!qmx_setting_value_fits(1, "9.25") && !qmx_setting_value_fits(1, "100") && !qmx_setting_value_fits(1, "-1"),
            "PA voltage: not two decimals, not three digits, not signed");
-    expect(!qmx_setting_value_fits(2, "1") && !qmx_setting_value_fits(-1, "1"), "no such setting");
+    expect(!qmx_setting_value_fits(kQmxSettingCount, "1") && !qmx_setting_value_fits(-1, "1"), "no such setting");
+    // A switch takes its two words and nothing else: not a number, not another case, not a command after it.
+    expect(qmx_setting_value_fits(kQmxSettingRxOutside, "ON") && qmx_setting_value_fits(kQmxSettingRxOutside, "OFF"),
+           "RX outside band: ON or OFF");
+    expect(!qmx_setting_value_fits(kQmxSettingRxOutside, "1") && !qmx_setting_value_fits(kQmxSettingRxOutside, "on") &&
+               !qmx_setting_value_fits(kQmxSettingRxOutside, "") && !qmx_setting_value_fits(kQmxSettingRxOutside, "ON;MU") &&
+               !qmx_setting_value_fits(kQmxSettingRxOutside, nullptr) && !qmx_setting_value_fits(0, "ON"),
+           "RX outside band: nothing else, and a number's setting takes no word");
+    // Written and read back as the word, and not written when the radio holds it.
+    {
+        QmxRadioSettings r = qmx_plus();
+        snprintf(r.setting[kQmxSettingRxOutside], sizeof(r.setting[0]), "%s", "OFF");
+        QmxMenuWrite w;
+        expect(qmx_menu_setting_plan(r, kQmxSettingRxOutside, "OFF", w) == 0, "RX outside band: OFF already, no write");
+        expect(qmx_menu_setting_plan(r, kQmxSettingRxOutside, "ON", w) == 1, "RX outside band: one cell");
+        char cmd[96];
+        qmx_menu_write_command(w, cmd, sizeof(cmd));
+        expect(strcmp(cmd, "MMSystem config|RX outside band=ON;MMSystem config|RX outside band;") == 0,
+               "RX outside band: its write and read-back");
+        FakeRadio radio;
+        int sent = 0;
+        expect(run(w, radio, &sent) == QmxMenuWriteAction::Done && sent == 1, "RX outside band: ON reads back");
+        qmx_menu_setting_plan(r, kQmxSettingRxOutside, "ON", w);
+        FakeRadio stuck;
+        stuck.store_as = "OFF";
+        expect(run(w, stuck, &sent) == QmxMenuWriteAction::Failed && !w.refused, "RX outside band: OFF read back fails it");
+        char text[48];
+        qmx_setting_range_text(kQmxSettingRxOutside, text, sizeof(text));
+        expect(strcmp(text, "ON or OFF") == 0, "RX outside band's values in words");
+    }
     {
         char text[48];
         qmx_setting_range_text(0, text, sizeof(text));

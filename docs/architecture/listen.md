@@ -114,7 +114,7 @@ the oldest audio and is told.
 `host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
 carrier on 20 m, a steady carrier, a voice and CW on 40 m) run through the real `listen_dsp`, the real
 message codec and the sidekick's own rings. It listens as an HL2 or, at 48 kHz alone, as a QMX.
-`webapp/tests/test_sim_listen.js` starts and stops it through both routes.
+`webapp/tests/test_sim_listen.js` starts and stops it through both routes. As a QMX the simulator also holds the radio's `RX outside band`, OFF to begin with, and takes a write of it (`POST /api/radio/setting`, refused by the main board's own check), which the same test makes each way.
 
 ## What it costs a station that never listens
 

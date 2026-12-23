@@ -14,6 +14,7 @@
  */
 
 #include "scenario.h"
+#include "qmx_menu_write.h"
 #include "sim_listen.h"
 
 #include "autoseq.h"
@@ -48,6 +49,8 @@
 static const char* kToken = "sim-station-token";
 
 static std::map<std::string, std::string> g_cfg;
+// The simulated QMX's own RX outside band setting, as shipped: OFF (docs/architecture/radio.md, What a QMX tunes to).
+static bool g_qmx_rx_outside = false;
 static std::string g_log_file;
 // Fields set on a QSO by PATCH /api/log/entries, by its ID (its place in the log, from 1), as the QSO
 // store's patch keeps them: the newest value of each field wins.
@@ -324,6 +327,11 @@ static std::string config_json(const char* key = nullptr)
         // And as the only band listened to: what a band change carries across.
         body += ",\"band_alone\":\"" + station_band_alone_text(s, sim_radio_band_mask(s), sim_channels_accepted, nullptr) + "\"";
         body += sim_listen_on() ? ",\"listen\":\"1\"" : ",\"listen\":\"0\"";
+        if (s.radio == kStationRadioQmx) {
+            // The one setting of the radio's own the simulator holds, and the flag the main board makes of it.
+            body += g_qmx_rx_outside ? ",\"radio_rx_outside_band\":\"ON\",\"radio_rx_outside\":\"1\""
+                                     : ",\"radio_rx_outside_band\":\"OFF\",\"radio_rx_outside\":\"0\"";
+        }
     }
     body += "}";
     return body;
@@ -1121,6 +1129,23 @@ static std::string handle(const std::string& method, const std::string& url,
     }
     if (method == "POST" && path == "/api/swr/start") {
         return sim_sweep_start(body);
+    }
+    if (method == "POST" && path == "/api/radio/setting") {
+        // "<key>=<value>", refused as the main board refuses it (qmx_set_setting(), radio_control_qmx.cpp), for the
+        // one setting held here; the write lands at once.
+        const size_t eq = body.find('=');
+        const std::string key = body.substr(0, eq);
+        const std::string value = eq == std::string::npos ? "" : body.substr(eq + 1);
+        if (held_settings().radio != kStationRadioQmx || key != "radio_rx_outside_band") {
+            return "{\"ok\":false,\"why\":\"the radio did not report this setting\"}";
+        }
+        if (!qmx_setting_value_fits(kQmxSettingRxOutside, value.c_str())) {
+            char why[48];
+            qmx_setting_range_text(kQmxSettingRxOutside, why, sizeof(why));
+            return std::string("{\"ok\":false,\"why\":\"") + why + "\"}";
+        }
+        g_qmx_rx_outside = value == "ON";
+        return "{\"ok\":true}";
     }
     if (method == "POST" && path == "/api/listen") {
         return sim_listen_post(body, held_settings().radio == kStationRadioHl2);
