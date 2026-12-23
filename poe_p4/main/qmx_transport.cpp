@@ -167,15 +167,12 @@ static bool s_frontends_ready = false;
 static float s_iq_frames[2 * (UAC_READ_BUFFER_SIZE / 6)];  // one read's frames, I then Q, ±1
 static std::atomic<uint32_t> s_frontend_us;  // the front end's time, for BDRY's fe
 static DMA_ATTR uint8_t s_usb_buffer[UAC_READ_BUFFER_SIZE];
-// While Listen is on (below), FT8's ingest still reads the radio's audio and puts it here for Listen's task, which
+// While Listen is on (below), FT8's ingest still reads the radio's audio and hands it to Listen's task, which
 // makes a waterfall row in tens of milliseconds: the driver holds 14 ms (kUacBufferSize), and with the task
-// reading the radio itself one sample in twenty was lost (bench, 2026-12-23). A third of a second, in the radio's
-// own frames.
+// reading the radio itself one sample in twenty was lost (bench, 2026-12-23). The ring between them is the
+// task's, a third of a second of the radio's own frames, and exists only while Listen runs.
 static constexpr size_t kUacFrameBytes = (kUacBitResolution / 8) * kUacChannels;
 static constexpr size_t kListenRingBytes = kUacFrameBytes * 16000;
-static EXT_RAM_BSS_ATTR uint8_t s_listen_ring_storage[kListenRingBytes + 1];
-static StaticStreamBuffer_t s_listen_ring_struct;
-static StreamBufferHandle_t s_listen_ring = nullptr;
 static std::atomic<bool> s_listen_on{false};
 
 static int64_t now_ms(void) {
@@ -626,10 +623,6 @@ static void usb_lib_task(void * /*arg*/) {
 }
 
 void qmx_transport_start(void) {
-    if (!s_listen_ring) {
-        s_listen_ring = xStreamBufferCreateStatic(kListenRingBytes, kUacFrameBytes, s_listen_ring_storage,
-                                                  &s_listen_ring_struct);
-    }
     s_uac_event_queue = xQueueCreate(10, sizeof(uac_event_t));
     if (!s_uac_event_queue) {
         ESP_LOGE(TAG, "Failed to create UAC event queue");
@@ -892,11 +885,7 @@ int qmx_audio_read_ft8_samples(void * /*ctx*/, float *const *out, int n_channels
     }
     if (s_listen_on.load(std::memory_order_relaxed)) {
         // Listen has the radio's audio (below): whole frames to its ring, and nothing to decode.
-        const size_t bytes = bytes_read - bytes_read % kUacFrameBytes;
-        if (xStreamBufferSpacesAvailable(s_listen_ring) < bytes ||
-            xStreamBufferSend(s_listen_ring, s_usb_buffer, bytes, 0) != bytes) {
-            listen_task_note_lost(1);
-        }
+        listen_task_feed(s_usb_buffer, bytes_read - bytes_read % kUacFrameBytes);
         return 0;
     }
     return read_iq_samples((int)(bytes_read / kUacFrameBytes), out, n_channels, max_samples);
@@ -905,19 +894,16 @@ int qmx_audio_read_ft8_samples(void * /*ctx*/, float *const *out, int n_channels
 // ---- Listen (docs/architecture/listen.md) ------------------------------------------------------------------------
 //
 // The radio's I/Q is the same 48 kHz either way, so Listen takes no other stream from the QMX: FT8's ingest goes on
-// reading the audio and hands it to Listen's task (listen_task.h) through s_listen_ring, decoding nothing
+// reading the audio and hands it to Listen's task (listen_task.h) through that task's ring, decoding nothing
 // meanwhile. Where the radio is tuned is the main loop's, by CAT (porta_host_listen()). Nothing here can key the
 // radio.
 static size_t listen_read(float *iq, size_t max_frames) {
-    static EXT_RAM_BSS_ATTR uint8_t raw[kListenReadFramesMax * kUacFrameBytes];
-    if (max_frames > kListenReadFramesMax) {
-        max_frames = kListenReadFramesMax;
-    }
-    // The ring holds whole frames and gives whole frames: the one writer sends nothing else, and this asks for
-    // a multiple of one.
-    const size_t frames =
-        xStreamBufferReceive(s_listen_ring, raw, max_frames * kUacFrameBytes, pdMS_TO_TICKS(100)) / kUacFrameBytes;
-    for (size_t i = 0; i < 2 * frames; ++i) {
+    // The ring holds whole frames and gives whole frames: its one writer sends nothing else, and this asks for a
+    // multiple of one. They are read into iq itself, six bytes where eight will go, and made floats from the last
+    // back to the first, so no value is written over bytes not yet read.
+    uint8_t *const raw = reinterpret_cast<uint8_t *>(iq);
+    const size_t frames = listen_task_feed_read(raw, max_frames * kUacFrameBytes) / kUacFrameBytes;
+    for (size_t i = 2 * frames; i-- > 0;) {
         const uint8_t *p = raw + 3 * i;
         int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
         if (v & 0x800000) {
@@ -927,10 +913,7 @@ static size_t listen_read(float *iq, size_t max_frames) {
     }
     return frames;
 }
-static size_t listen_waiting(void) {
-    return xStreamBufferBytesAvailable(s_listen_ring);
-}
-static const ListenSource kListenSource = {false, listen_read, listen_waiting};
+static const ListenSource kListenSource = {false, listen_read, listen_task_feed_waiting, kListenRingBytes};
 
 bool qmx_transport_listen(const porta_listen_t *want) {
     if (!want) {
@@ -939,13 +922,11 @@ bool qmx_transport_listen(const porta_listen_t *want) {
         }
         return true;
     }
-    if (!qmx_audio_ready() || !s_listen_ring || !listen_task_start()) {
+    if (!qmx_audio_ready() || !listen_task_start()) {
         return false;
     }
     listen_task_want(want);
-    if (!s_listen_on.load()) {
-        xStreamBufferReset(s_listen_ring);  // nothing of an earlier Listen; its reader is not running yet
-        s_listen_on.store(true);
+    if (!s_listen_on.exchange(true)) {
         listen_task_stream_began(&kListenSource, 0);
     }
     return true;

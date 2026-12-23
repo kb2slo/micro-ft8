@@ -219,7 +219,7 @@ static size_t listen_waiting(void)
 {
     return xStreamBufferBytesAvailable(s_ring);
 }
-static const ListenSource kListenSource = {kHl2RxFrontendConfig.negate_q, listen_read, listen_waiting};
+static const ListenSource kListenSource = {kHl2RxFrontendConfig.negate_q, listen_read, listen_waiting, 0};
 
 static void on_eth_event(void* /*arg*/, esp_event_base_t /*base*/, int32_t id, void* data)
 {

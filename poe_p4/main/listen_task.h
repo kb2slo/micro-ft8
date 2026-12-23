@@ -17,6 +17,10 @@ struct ListenSource {
     size_t (*read)(float* iq, size_t max_frames);
     // Bytes read ahead of the task, for its log line; may be null.
     size_t (*waiting)(void);
+    // A ring of this many bytes for the stream, which the task makes when the stream begins and frees when it
+    // ends: the radio's reader writes it with listen_task_feed() and read() takes from it with
+    // listen_task_feed_read(). 0 for a source with a ring of its own.
+    size_t feed_bytes;
 };
 
 // Creates the task, once. False when it could not be.
@@ -32,6 +36,11 @@ uint32_t listen_task_seq(void);
 // the page (PORTA_LISTEN_STATUS's gen).
 void listen_task_stream_began(const ListenSource* source, int lna_db);
 void listen_task_stream_ended(void);
+// The stream's ring (ListenSource::feed_bytes). Feed: any one task, whole frames; with no room the bytes are
+// dropped and counted lost, and with no ring, between streams, they are dropped. Read and waiting: from the source's read() and waiting(), on Listen's task.
+void listen_task_feed(const void* bytes, size_t n);
+size_t listen_task_feed_read(void* out, size_t max_bytes);
+size_t listen_task_feed_waiting(void);
 // And what the stream noticed, for the status the page shows.
 void listen_task_note_lost(uint32_t packets);
 void listen_task_note_clipped(int64_t at_us);
