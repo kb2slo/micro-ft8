@@ -240,12 +240,19 @@ says what a listener would have heard. Pings ran beside it, four a second.
   played backwards and faded out over 50 ms, and fades what follows in over 5 ms (`playerPush()`), since
   silence cut in mid-wave is a click.
 * **Reads given up at 0.8 s:** replies more than 1.5 s apart went from 12 in ten minutes to 5.
-* **The sidekick's heap** (2026-12-23, a sidekick built from its defaults). Free at rest 67 KB, and 40 KB
+* **The sidekick's heap** (2026-12-23, a sidekick built from its defaults). Free at rest 74 KB, and 48 KB
   while Listen runs: the rings are 24 KB of that, taken at start and given back within 4 s of Stop. Six
-  sessions one after another each left the same 62,984 bytes free, 780 fewer than a fresh start, once. The
-  main board holds Listen's working memory statically, in PSRAM, and its heap reads the same before, during
-  and after. The lowest the sidekick's heap goes in a session without a fault is its start, a page load
-  with the rings taken behind it: 15 to 21 KB (`sk_heap_min`).
+  sessions one after another each left the same free, 780 bytes fewer than a fresh start, once. The main
+  board holds Listen's working memory statically, in PSRAM, and its heap reads the same before, during and
+  after. The lowest the sidekick's heap goes in a session without a fault is its start, a page load with the
+  rings taken behind it: 19 to 27 KB (`sk_heap_min`).
+* **About once in 40 minutes it fell to almost nothing for under a second, and no longer does.** In two
+  soaks of 40 and 45 minutes the mark went to 3,296 and 1,216 bytes with allocations of 1,700 bytes failed,
+  beside no stall and no lost link. It was the WiFi driver holding what it had just received: a burst of
+  frames sent to every station on the network, each copied into the heap, up to 32 of them
+  ([sidekick.md](sidekick.md), **Tasks and cores**, what the WiFi driver may hold). Listen did not cause it;
+  its rings left the least room for it. With the driver held to six, 40 minutes of the same soak bottomed at
+  22,328 with none failed, and the page was silent 20 s of them in 19 pauses, against 28 to 49 s before.
 * **A WiFi stall took it much lower, and no longer does.** With frames arriving and none leaving for 12 s
   (`tools/sidekick_load/tx_stall.py`, with a page listening and nothing else asking), the mark fell to 5,456
   bytes, and to 11,556 when only frames over 200 bytes were dropped. Each read the page had given up was
