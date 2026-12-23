@@ -1,6 +1,6 @@
 # Listen (epic awew)
 
-Hear a band from the phone, on either radio: a waterfall of a stretch of it, the signals in it, and the audio of the one tapped. Rows: [gnrd](#gnrd) ([ROADMAP.md](../ROADMAP.md)). The main board's and the sidekick's parts are built: [listen.md](../architecture/listen.md). Taken ahead of the 1.0 backlog (maintainer, 2026-12-23).
+Hear a band from the phone, on either radio: a waterfall of a stretch of it, the signals in it, and the audio of the one tapped. Every child is on `main`, and no row is left: how it works is [listen.md](../architecture/listen.md). What is owed is the first part of the goal on hardware: the maintainer listening on each radio from a phone ([TEST_PLAN.md](../TEST_PLAN.md), **Pending**, Listen, with each radio and a phone). When that passes, the commit that records it deletes this file and its Epics row, each **Later** slice going to [ideas.md](ideas.md) or being dropped. Taken ahead of the 1.0 backlog (maintainer, 2026-12-23).
 
 ## Goal
 
@@ -23,17 +23,7 @@ The epic ends when all three hold on `main`. More modes, or listening beside FT8
 * **A QMX's `RX outside band` is set from the Listen page,** not from Settings (maintainer, 2026-12-23): what is experimental stays in one place.
 * **The label is "Experimental",** a heading in Tools over the row, with a line saying Listen stops FT8 while it runs.
 
-## Design
-
-Built as a spike, off the roadmap, and run on both radios (bench, 2026-12-22 and 2026-12-23): branch `listen-spike`, whose `docs/architecture/listen.md` is the design and holds what was measured. Each child brings its part of that branch to `main` in a pull request of its own, with the part of that doc that describes it. The spike is not merged as it is: it is 6,500 lines over 59 files, more than one review holds.
-
-## Children
-
-In order. Only the next is a row in the index.
-
-* <a id="gnrd"></a>**gnrd: the Listen page, labelled Experimental.** `listen.html` and its logic, and the Tools row under an **Experimental** heading. On a QMX the page says when the radio is kept to the amateur bands and has the switch that lifts it (a write of `radio_rx_outside_band`: [radio.md](../architecture/radio.md), **The radio's settings in Radio & bands**), with a line that the radio's knob then tunes without limits and 60 m is no longer channelled. **Done-when:** node tests hold the page's logic and a browser test runs it against the simulator as an HL2 and as a QMX, which is offered only what its radio tunes to (`radio_band_hz` and `radio_rx_outside` in the config reply: [radio.md](../architecture/radio.md), **What a QMX tunes to**); the maintainer has listened on each radio from a phone and FT8 came back at Stop (field); the site says it in one line, labelled experimental. **Lands in:** `listen.md` (the page); [webapp.md](../architecture/webapp.md) (**Tools**); the site; TEST_PLAN Pending for what an evening's FT8 would not run. This commit deletes this file and its Epics row if the goal holds.
-
-### Later
+## Later
 
 * **Listening beside FT8** on an HL2, as a second receiver. The HL2's receivers share one sample rate, so a wide one puts FT8's decoder on a stream eight times its usual rate.
 * **More modes and tools:** an AM detector, FM, a notch, noise reduction, a squelch, memories, an S-meter, decoders for CW and RTTY.

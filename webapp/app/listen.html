@@ -1,0 +1,1192 @@
+<!doctype html>
+<meta charset=utf-8>
+<meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>
+<title>micro-FT8 Listen</title>
+<!--
+  Listen (docs/architecture/listen.md): a receiver for voice and CW. While it runs, the main board gives
+  a Hermes-Lite 2's whole receiver to one wide stretch of a band and sends this page a waterfall of it and
+  the audio of one signal; FT8 stops, and comes back when the page lets go. All of the logic (the stretch
+  asked for, the stream's bytes, the signals found, the audio's resampling) is in listen_core.js so it can be
+  tested without a page; this file is the markup, the polling, the drawing and the sound.
+  Reached from Tools. Same origin as app.html, so it shares the pairing token and the theme.
+-->
+<style>
+:root{
+  color-scheme:light dark;
+  --accent:#1d4ed8;
+  --danger:#b91c1c;
+  --warn:#b45309;
+  --grid:rgba(120,120,120,.28);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]){ --accent:#7aa2f7; --danger:#f87171; --warn:#fbbf24; --grid:rgba(160,160,160,.3); }
+}
+:root[data-theme="light"]{ color-scheme:light; }
+:root[data-theme="dark"]{ color-scheme:dark; --accent:#7aa2f7; --danger:#f87171; --warn:#fbbf24; --grid:rgba(160,160,160,.3); }
+[hidden]{display:none!important}
+body{font-family:system-ui;background:Canvas;color:CanvasText;margin:0;padding:0 16px calc(24px + env(safe-area-inset-bottom));padding-top:env(safe-area-inset-top)}
+#top{display:flex;align-items:baseline;gap:.8rem;padding:.5rem 0 .1rem}
+#back{color:var(--accent);text-decoration:none;font-size:.9rem;white-space:nowrap}
+h1{font-size:1.1rem;margin:0}
+.note{font-size:.78rem;color:GrayText;margin:.25rem 0}
+/* One row each, scrolled sideways: the waterfall is what the screen is for. */
+.chips{display:flex;gap:.4rem;margin:.4rem -16px .3rem;padding:0 16px;overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;white-space:nowrap}
+.chips button.out{border-style:dashed;color:GrayText}
+#outside{margin:.1rem 0 .4rem;padding:.4rem .7rem .55rem;border:1px solid GrayText;border-radius:.5rem}
+#outside div{display:flex;gap:.4rem;margin-top:.3rem}
+#outsideBack button{margin-left:.3rem}
+.chips button,.seg button,#outside button,#outsideBack button,#dialWrap button,#zoomRow button{font:inherit;font-size:.85rem;font-weight:400;padding:.35rem .7rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
+.chips button[aria-pressed=true],.seg button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
+#runRow{margin-left:auto;align-self:center}
+#top button{padding:.4rem .9rem;min-height:38px}
+button{font:inherit;padding:.55rem 1rem;border-radius:.5rem;border:1px solid var(--accent);background:var(--accent);color:Canvas;font-weight:700;min-height:44px}
+button:disabled{opacity:.45}
+button#stop{border-color:var(--danger);background:var(--danger)}
+#status{font-size:.9rem;min-height:1.3rem;margin:.2rem 0}
+#status.err{color:var(--danger)}
+#status.warn{color:var(--warn);font-weight:600}
+#tuned{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin:.3rem 0 .2rem}
+#freq{font-family:ui-monospace,monospace;font-size:1.5rem;font-weight:700;letter-spacing:.02em}
+#gotoForm{display:flex;gap:.5rem;margin:.4rem 0}
+#gotoForm[hidden]{display:none}
+#gotoForm input{flex:1;min-width:0;font:inherit;font-size:1.1rem;padding:.4rem .6rem;border:1px solid GrayText;border-radius:8px;background:Canvas;color:CanvasText}
+#gotoForm button{font:inherit;padding:.4rem 1rem;border:1px solid var(--accent);border-radius:8px;background:transparent;color:CanvasText}
+#freq{cursor:pointer}
+#freq small{font-size:.8rem;font-weight:400;color:GrayText}
+.seg{display:inline-flex;gap:.3rem}
+#zoomRow{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
+#dialWrap button,#zoomRow button{font-family:ui-monospace,monospace;min-width:3.2rem}
+/* The dial: the way a signal is brought in. Swiped, so the page must not scroll or select under the finger. */
+#dialWrap{display:flex;align-items:stretch;gap:.35rem;margin:.3rem 0}
+#dialWrap button{border-radius:.5rem;padding:.35rem .4rem}
+#dial{flex:1;min-width:0;height:58px;border:1px solid GrayText;border-radius:.5rem;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
+#volRow{display:flex;align-items:center;gap:.5rem;font-size:.85rem;margin:.3rem 0}
+#vol{flex:1;max-width:16rem;min-height:36px}
+#wfWrap{position:relative;margin:.4rem -16px;touch-action:none;user-select:none;-webkit-user-select:none}
+#wf{display:block;width:100%;height:40vh;min-height:230px;background:#000;cursor:crosshair}
+#map{position:relative;height:18px;margin:.3rem 0;border:1px solid var(--grid);border-radius:4px;overflow:hidden;cursor:pointer}
+#map span{position:absolute;top:0;bottom:0;font-size:.62rem;line-height:18px;padding-left:4px;color:GrayText;white-space:nowrap;overflow:hidden;box-sizing:border-box;border-left:1px solid var(--grid)}
+#map span.phone,#map span.am{background:color-mix(in srgb, var(--accent) 12%, transparent)}
+#map i{position:absolute;top:0;bottom:0;border:2px solid var(--accent);border-radius:3px;box-sizing:border-box;pointer-events:none;min-width:5px}
+.sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
+#listHead{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+#keep{font:inherit;font-size:1.1rem;line-height:1;padding:.3rem .6rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
+#keep[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#kept::before{content:"Kept";flex:none;align-self:center;font-size:.75rem;color:GrayText;text-transform:uppercase;letter-spacing:.04em}
+#scan,#save{font:inherit;font-size:.85rem;padding:.3rem .8rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:34px}
+#scan[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
+#signals{display:flex;flex-direction:column;gap:.3rem;margin:.4rem 0}
+#signals button{display:flex;align-items:center;gap:.7rem;text-align:left;font-weight:400;background:transparent;color:CanvasText;border:1px solid var(--grid);padding:.4rem .7rem}
+#signals button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 14%, transparent)}
+#signals .f{font-family:ui-monospace,monospace;font-weight:700;min-width:5.6em}
+#signals .m{min-width:2.6em;font-size:.8rem;font-weight:700}
+#signals .k{font-size:.8rem;color:GrayText;flex:1}
+#signals button.quiet .f,#signals button.quiet .m{font-weight:400;color:GrayText}
+.barsig{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
+.barsig b{width:4px;background:GrayText;opacity:.3;border-radius:1px}
+.barsig b.on{background:var(--accent);opacity:1}
+#diag{font-size:.72rem;color:GrayText;font-family:ui-monospace,monospace;margin:.6rem 0 0}
+</style>
+
+<div id=top>
+  <a id=back href=app.html>&larr; Tools</a>
+  <h1>Listen</h1>
+  <div id=runRow>
+    <button id=start type=button>Start listening</button>
+    <button id=stop type=button hidden>Stop</button>
+  </div>
+</div>
+<div class=chips id=groups></div>
+<!-- Opened by the chip of a group a QMX kept inside the ham bands cannot reach (renderOutside()). -->
+<div id=outside hidden>
+  <p class=note id=outsideNote></p>
+  <div><button type=button id=outsideSet></button><button type=button id=outsideNot>Not now</button></div>
+</div>
+<div class=chips id=bands></div>
+<div class=chips id=sections></div>
+<div id=map title="The band: tap to look there"></div>
+<p class=note id=takes>Listen takes the radio: FT8 stops while it runs, and starts again when you stop or leave.</p>
+<div id=status></div>
+<div class=chips id=kept hidden></div>
+<form id=gotoForm hidden>
+  <input id=gotoInput inputmode=decimal data-select=off:empty autocomplete=off enterkeyhint=go aria-label="Frequency" placeholder="kHz, or MHz: 7.2">
+  <button type=submit>Go</button>
+</form>
+
+<div id=tuned hidden>
+  <span id=freq></span>
+  <span class=seg id=modes>
+    <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button>
+  </span>
+  <button type=button id=keep aria-pressed=false aria-label="Keep this frequency">&#9734;</button>
+</div>
+<div id=dialWrap hidden>
+  <button type=button id=stepDown></button>
+  <canvas id=dial role=slider tabindex=0 aria-label="Fine tune: swipe left or right"></canvas>
+  <button type=button id=stepUp></button>
+</div>
+<div id=wfWrap><canvas id=wf></canvas></div>
+<div id=zoomRow>
+  <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
+  <button type=button id=zoomIn aria-label="Zoom in">+</button>
+  <button type=button id=zoomAll>All</button>
+  <button type=button id=gotoOpen>kHz&hellip;</button>
+  <span class=note id=spanNote></span>
+</div>
+<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=save>Save last 30 s</button></div>
+<p class=note>Tap a signal to hear it, then swipe the dial to bring it in. Drag the waterfall to move along the band; pinch, or + and &minus;, to zoom.</p>
+
+<div id=listHead><span class=sechd>In use</span><button type=button id=scan aria-pressed=false>Scan</button></div>
+<div id=signals></div>
+<p class=note id=noSignals>Nothing found yet: the frequencies in use show here once Listen runs, and stay a while after a station stops.</p>
+<p class=note id=outsideBack hidden>This radio tunes outside the ham bands: its own knob does too, and 60 m is not held to its channels. <button type=button id=outsideKeep></button></p>
+<p id=diag></p>
+
+<script src=/pairing.js></script>
+<script src=bands.js></script>
+<script src=helpers.js></script>
+<script src=listen_core.js></script>
+<script>
+'use strict';
+var THEME_KEY = 'microft8_theme_v1';
+(function loadTheme() {
+  try {
+    var v = localStorage.getItem(THEME_KEY);
+    if (v === 'light' || v === 'dark') document.documentElement.setAttribute('data-theme', v);
+  } catch (e) { /* the system theme stands */ }
+})();
+
+var L = ListenCore;
+var VOL_KEY = 'microft8_listen_vol_v1';
+var KEPT_KEY = 'microft8_listen_kept_v1', kept = [];
+try { kept = L.keptParse(localStorage.getItem(KEPT_KEY)); } catch (e) { /* none kept */ }
+var POST_GIVE_UP_MS = 2500, QUIET_STOP_MS = 90000;
+var KEEP_ALIVE_MS = 3000;   // the main board lets go after PORTA_LISTEN_HOLD_MS (20 s) without a request
+var WF_ROWS = 300;          // the waterfall kept: a minute at five rows a second
+var HOLD_ROWS = 15;         // three seconds of rows find a signal
+var AXIS_PX = 26;
+var REFUSALS = {
+  'a QSO is queued': 'A QSO is in progress or queued. Finish or clear it on Operate first.',
+  'a CQ is queued': 'A CQ is queued. Stop it on Operate first.',
+  'transmitting': 'The station is transmitting.',
+  'Tune is on': 'Tune is on.',
+  'the radio did not tune': 'The radio did not tune there.',
+  'not a frequency this radio hears': 'This radio does not tune there.',
+  'the radio is not streaming': 'The radio is not connected.',
+  'an update is running': 'An update is running.'
+};
+
+var $ = function (id) { return document.getElementById(id); };
+var elGroups = $('groups'), elBands = $('bands'), elSections = $('sections'), elMap = $('map'), elStart = $('start'), elStop = $('stop');
+var elStatus = $('status'), elTuned = $('tuned'), elFreq = $('freq'), elModes = $('modes'), elDialWrap = $('dialWrap'), elDial = $('dial');
+var elCanvas = $('wf'), elSignals = $('signals'), elNoSignals = $('noSignals'), elDiag = $('diag'), elVol = $('vol');
+
+var maxRate = 384000;  // the widest stream this station's radio gives: an HL2's; a QMX's is 48 kHz (init())
+var band = 20, sectionKey = 'phone';
+var hamBand = 20, lastIn = {};   // the band each group was last on, so going back to a group goes back there
+var view = null;            // { rate, center, viewLo, viewHi }: what is asked for and drawn
+var tune = null;            // { hz, mode }: the signal heard, or null
+var running = false;
+var reader = null, hold = null, signals = [], lastStatus = null;
+var tracks = L.newTracks();  // the frequencies in use: what the list and the axis show, and a tap finds
+var rowsSinceFind = 0, floorSmooth = 0;
+var sendTimer = null, keepTimer = null, pollTimer = null, runId = 0;
+var statusAt = 0;
+
+// The waterfall kept, one pixel a bin and a row, in the view its rows were made for; drawn stretched
+// into whatever view is wanted now, so a drag moves the picture at once and the rows catch up.
+var wf = document.createElement('canvas'), wfCtx = wf.getContext('2d'), wfView = null, wfSpare = document.createElement('canvas');
+var palette = L.palette(), rowPixels = null, rowIndex = new Uint8Array(1024);
+var dirty = true;
+
+// The sound: made on Start, which is a tap, as browsers require.
+var audioCtx = null, gainNode = null, scriptNode = null, player = null;
+
+function setStatus(text, kind) {
+  elStatus.textContent = text || '';
+  elStatus.className = kind || '';
+}
+
+// ---------------------------------------------------------------- bands and stretches
+
+// What the station's radio can be asked for (ListenCore.reachOf()): null for an HL2, which tunes anywhere.
+// A band, a stretch or a group none of which a QMX tunes to is not offered.
+var reach = null;
+function sectionsOf(n) {
+  return L.sections(n).filter(function (s) { return L.reachOffers(reach, s.lo * 1000, s.hi * 1000); });
+}
+function listenBands() {
+  return BANDS.filter(function (b) { return b.n >= 10 && sectionsOf(b.n).length; });
+}
+// The band a group opens on: where it was last, else by the hour, and always one the radio reaches.
+function groupBand(key) {
+  var n = lastIn[key] || (key === 'ham' ? hamBand : L.groupOpens(key, new Date().getHours()));
+  if (key === 'ham' || key === 'ota' || sectionsOf(n).length) return n;
+  var first = L.groupBands(key).filter(function (b) { return sectionsOf(b.key).length; })[0];
+  return first ? first.key : n;
+}
+function groupOffered(key) {
+  if (key === 'ham' || key === 'ota') return true;
+  return L.groupBands(key).some(function (b) { return sectionsOf(b.key).length; });
+}
+
+// ---------------------------------------------------------------- a QMX's RX outside band
+
+// The radio's own setting (docs/architecture/radio.md, What a QMX tunes to), written to its EEPROM, so never
+// the page's main business: a radio kept inside the ham bands shows the group it cannot reach as a chip that
+// opens a note with the way out, and one let out has the way back in a line at the foot of the page.
+var radioOutside = '', outsideBusy = false, outsideOpen = false, outsideFor = '';
+function renderOutside() {
+  $('outside').hidden = !(radioOutside === 'OFF' && outsideOpen);
+  $('outsideNote').textContent = 'This radio stays inside the ham bands, so these are out of its reach. Letting it out is a setting kept in the radio: '
+    + 'its own knob then tunes outside the bands too, and 60 m is not held to its channels.' + (running ? ' Stop Listen to change it.' : '');
+  $('outsideSet').textContent = outsideBusy ? 'Setting the radio\u2026' : 'Let it tune outside';
+  $('outsideSet').disabled = outsideBusy || running;
+  $('outsideNot').disabled = outsideBusy;
+  $('outsideBack').hidden = radioOutside !== 'ON';
+  $('outsideKeep').textContent = outsideBusy ? 'Setting the radio\u2026' : 'Keep it inside';
+  $('outsideKeep').disabled = outsideBusy || running;
+}
+// The station's settings as they bear on what is offered.
+function takeConfig(j) {
+  reach = L.reachOf(j);
+  radioOutside = String(j.radio_rx_outside_band || '');
+  renderOutside();
+}
+// Writes the setting to the radio, which the main board then reads again: its settings are absent from the
+// config reply meanwhile, so the reply is asked for until it says what was written.
+async function setOutside(want) {
+  if (!MicroFT8Pairing.getToken()) { MicroFT8Pairing.needsReauth(); return; }
+  outsideBusy = true;
+  renderOutside();
+  var j = {}, done = false;
+  try {
+    var r = await MicroFT8Pairing.authFetch('/api/radio/setting', { method: 'POST', body: 'radio_rx_outside_band=' + want });
+    if (r.status === 401) MicroFT8Pairing.needsReauth();
+    j = await r.json().catch(function () { return {}; });
+    if (!r.ok && j.ok === undefined) j = { ok: false, why: 'HTTP ' + r.status };
+  } catch (e) { j = { ok: false, why: 'no answer from the station' }; }
+  if (j.ok === false) {
+    setStatus('The radio was not changed: ' + (j.why || 'the station refused') + '.', 'err');
+  } else {
+    for (var n = 0; n < 16 && !done; n++) {
+      await new Promise(function (go) { setTimeout(go, 500); });
+      try {
+        var c = await (await fetch('/api/config', { cache: 'no-store' })).json();
+        if (c.radio_rx_outside_band === want) { done = true; takeConfig(c); }
+      } catch (e) { /* asked again */ }
+    }
+    setStatus(done ? '' : 'The radio did not take the change.', done ? '' : 'err');
+  }
+  outsideBusy = false;
+  if (done) outsideOpen = false;
+  renderOutside();
+  if (!done) return;
+  // What is offered has changed. Let out, the page goes to the group that was asked for; kept in, a band no
+  // longer offered gives way to the ham band.
+  if (want === 'ON' && outsideFor && groupOffered(outsideFor)) chooseBand(groupBand(outsideFor), null);
+  else if (!sectionsOf(band).length) chooseBand(hamBand, null);
+  else renderBands();
+}
+$('outsideSet').onclick = function () { setOutside('ON'); };
+$('outsideNot').onclick = function () { outsideOpen = false; renderOutside(); renderBands(); };
+$('outsideKeep').onclick = function () { setOutside('OFF'); };
+
+// A frequency typed or kept can be outside every band, or outside a band's stretches: then no chip is lit.
+var awayBand = false, awaySection = false;
+function renderBands() {
+  elBands.textContent = '';
+  var chip = function (key, text) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    btn.setAttribute('aria-pressed', String(key === band && !awayBand));
+    btn.onclick = function () { chooseBand(key, null); };
+    elBands.appendChild(btn);
+  };
+  // Three groups: the ham bands, broadcast, and the rest of HF (CB, time signals, aircraft, ships).
+  var group = L.groupOf(band), hour = new Date().getHours();
+  elGroups.textContent = '';
+  // A group a radio kept inside the ham bands cannot reach still has its chip, which says why and how.
+  L.groups().filter(function (g) { return groupOffered(g.key) || radioOutside === 'OFF'; }).forEach(function (g) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = g.name;
+    if (!groupOffered(g.key)) {
+      btn.className = 'out';
+      btn.setAttribute('aria-label', g.name + ': out of this radio\u2019s reach');
+      btn.setAttribute('aria-expanded', String(outsideOpen && outsideFor === g.key));
+      btn.onclick = function () {
+        outsideOpen = !(outsideOpen && outsideFor === g.key);
+        outsideFor = g.key;
+        renderOutside();
+        renderBands();
+      };
+      elGroups.appendChild(btn);
+      return;
+    }
+    btn.setAttribute('aria-pressed', String(g.key === group));
+    btn.onclick = function () {
+      if (g.key !== L.groupOf(band)) chooseBand(groupBand(g.key), null);
+    };
+    elGroups.appendChild(btn);
+  });
+  if (group === 'ham') listenBands().forEach(function (b) { chip(b.n, b.name.replace('m', ' m')); });
+  else L.groupBands(group).filter(function (b) { return b.key === 'ota' || sectionsOf(b.key).length; }).forEach(function (b) { chip(b.key, b.name); });
+  elSections.textContent = '';
+  if (band === 'ota' && !sectionsOf(band).length) {
+    var none = document.createElement('span');
+    none.className = 'note';
+    none.textContent = spotsState === 'loading' ? 'Looking for activators\u2026'
+      : spotsState === 'failed' ? 'No spots: this phone cannot reach pota.app or sotadata.org.uk (it needs the internet).'
+      : L.sections(band).length ? 'No activator spotted where this radio tunes.'
+      : 'No voice or CW activators spotted in the last half hour.';
+    elSections.appendChild(none);
+  }
+  sectionsOf(band).forEach(function (s) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = s.tune ? s.name : s.name + ' · ' + L.fmtKhz(s.lo * 1000).replace(/\.0$/, '') + '–' + L.fmtKhz(s.hi * 1000).replace(/\.0$/, '');
+    btn.setAttribute('aria-pressed', String(s.key === sectionKey && !awaySection));
+    btn.dataset.section = s.key;
+    btn.onclick = function () { chooseBand(band, s.key); };
+    elSections.appendChild(btn);
+  });
+  renderMap();
+}
+
+function sectionNow() {
+  var all = sectionsOf(band);
+  for (var i = 0; i < all.length; i++) if (all[i].key === sectionKey) return all[i];
+  return all[all.length - 1];
+}
+
+// A band and one of its stretches: phone where the band has it, unless told otherwise.
+function chooseBand(n, key) {
+  band = n;
+  awayBand = awaySection = false;
+  var all = sectionsOf(n);
+  lastIn[L.groupOf(n)] = n;
+  scanOff();
+  if (n === 'ota') loadSpots(true);
+  if (!all.length) {
+    // Parks with nobody spotted, or the spots not yet in: the chips say so and the view stays.
+    sectionKey = null;
+    renderBands();
+    return;
+  }
+  sectionKey = key || L.sectionOpens(n, new Date().getHours()) || (all.some(function (s) { return s.key === 'phone'; }) ? 'phone' : all[0].key);
+  if (!all.some(function (s) { return s.key === sectionKey; })) sectionKey = all[0].key;
+  var s = sectionNow();
+  view = L.planSection(s.lo * 1000, s.hi * 1000, maxRate);
+  // A place is one frequency: it is tuned at once.
+  setTune(s.tune ? { hz: s.tune.hz, mode: s.tune.mode } : null, true);
+  tracks = L.newTracks();
+  signals = [];
+  renderSignals();
+  renderBands();
+  viewChanged(true);
+}
+
+// The band as a strip: its stretches, and the part in view. A tap looks there.
+function renderMap() {
+  var e = L.edgesOf(band);
+  elMap.textContent = '';
+  elMap.hidden = !e;  // a place is one frequency, with no band to map
+  if (!e) return;
+  var pct = function (khz) { return (khz - e[0]) * 100 / (e[1] - e[0]); };
+  L.sections(band).forEach(function (s) {
+    var span = document.createElement('span');
+    span.className = s.key;
+    span.style.left = pct(s.lo) + '%';
+    span.style.width = (pct(s.hi) - pct(s.lo)) + '%';
+    span.textContent = s.name;
+    elMap.appendChild(span);
+  });
+  if (view) {
+    var box = document.createElement('i');
+    var lo = Math.max(0, pct(view.viewLo / 1000)), hi = Math.min(100, pct(view.viewHi / 1000));
+    box.style.left = lo + '%';
+    box.style.width = Math.max(0, hi - lo) + '%';
+    elMap.appendChild(box);
+  }
+}
+
+elMap.onclick = function (ev) {
+  var e = L.edgesOf(band);
+  if (!e || !view) return;
+  var r = elMap.getBoundingClientRect();
+  var hz = (e[0] + (ev.clientX - r.left) / r.width * (e[1] - e[0])) * 1000, half = (view.viewHi - view.viewLo) / 2;
+  view = L.placeView({ rate: view.rate, center: view.center, viewLo: hz - half, viewHi: hz + half });
+  viewChanged(true);
+};
+
+// ---------------------------------------------------------------- the view and the tune
+
+function viewChanged(now) {
+  // A QMX's stream is centred only where the radio tunes: a view dragged past that stops at its edge.
+  view = L.reachView(reach, view);
+  // A tune the stream no longer holds cannot be heard.
+  if (tune && view) {
+    var flat = view.rate * L.USABLE / 2, c = L.carrierOf(tune);
+    if (c < view.center - flat || c > view.center + flat) setTune(null, true);
+  }
+  renderMap();
+  $('spanNote').textContent = view ? Math.round((view.viewHi - view.viewLo) / 1000) + ' kHz across' : '';
+  dirty = true;
+  if (running) sendSoon(now ? 0 : 150);
+}
+
+function setTune(t, quiet) {
+  var was = tune;
+  tune = t;
+  // What is queued is the last signal's, unless this is the same one brought in a little: then it plays on,
+  // so the ear follows the dial.
+  if (player && (!t || !was || t.mode !== was.mode || Math.abs(t.hz - was.hz) > 1500)) {
+    L.playerFlush(player);
+    L.playerMode(player, !!t && t.mode === 'cw');
+    L.tapeClear(tape);
+  }
+  renderTune();
+  dirty = true;
+  if (running && !quiet) sendSoon(0);
+}
+
+function renderTune() {
+  elTuned.hidden = elDialWrap.hidden = !tune;
+  renderKept();
+  if (!tune) return;
+  elFreq.innerHTML = '';
+  elFreq.appendChild(document.createTextNode(L.fmtKhzFine(tune.hz) + ' '));
+  var unit = document.createElement('small');
+  unit.textContent = 'kHz';
+  elFreq.appendChild(unit);
+  Array.prototype.forEach.call(elModes.children, function (b) {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === tune.mode));
+  });
+  $('keep').setAttribute('aria-pressed', String(L.keptFind(kept, tune.hz) >= 0));
+  $('keep').textContent = L.keptFind(kept, tune.hz) >= 0 ? '\u2605' : '\u2606';
+  var step = L.tuneSteps(tune.mode, tune.hz)[1], text = step >= 1000 ? step / 1000 + 'k' : String(step);
+  $('stepDown').textContent = '\u2212' + text;
+  $('stepUp').textContent = '+' + text;
+  elDial.setAttribute('aria-valuetext', L.fmtKhzFine(tune.hz) + ' kilohertz');
+}
+
+// Tunes what is heard to hz, keeping it in view. live: one of a drag's many, sent no faster than the
+// station can follow.
+function tuneTo(hz, live) {
+  if (!tune || hz === tune.hz) return;
+  scanOff();
+  var t = { hz: hz, mode: tune.mode };
+  var h = L.heardBand(t), span = view.viewHi - view.viewLo, moved = false;
+  if (h.lo < view.viewLo) { view = L.placeView({ rate: view.rate, center: view.center, viewLo: h.lo - span * 0.2, viewHi: h.lo + span * 0.8 }); moved = true; }
+  else if (h.hi > view.viewHi) { view = L.placeView({ rate: view.rate, center: view.center, viewLo: h.hi - span * 0.8, viewHi: h.hi + span * 0.2 }); moved = true; }
+  setTune(t, true);
+  if (moved) { viewChanged(true); return; }
+  if (running) { if (live) sendLive(); else sendSoon(0); }
+}
+
+$('stepDown').onclick = function () { if (tune) tuneTo(tune.hz - L.tuneSteps(tune.mode, tune.hz)[1]); };
+$('stepUp').onclick = function () { if (tune) tuneTo(tune.hz + L.tuneSteps(tune.mode, tune.hz)[1]); };
+
+// The dial: the scale follows the finger (ListenCore.dialDrag()). The arrow keys step it, for a keyboard.
+var dialGrab = null;
+elDial.addEventListener('pointerdown', function (ev) {
+  if (!tune) return;
+  elDial.setPointerCapture(ev.pointerId);
+  dialGrab = { id: ev.pointerId, x0: ev.clientX, hz0: tune.hz };
+});
+elDial.addEventListener('pointermove', function (ev) {
+  if (!dialGrab || ev.pointerId !== dialGrab.id || !tune) return;
+  tuneTo(L.dialDrag(tune.mode, dialGrab.hz0, ev.clientX - dialGrab.x0), true);
+});
+function dialEnd(ev) {
+  if (!dialGrab || ev.pointerId !== dialGrab.id) return;
+  dialGrab = null;
+  if (running) sendSoon(0);
+}
+elDial.addEventListener('pointerup', dialEnd);
+elDial.addEventListener('pointercancel', dialEnd);
+elDial.addEventListener('keydown', function (ev) {
+  if (!tune || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
+  ev.preventDefault();
+  var d = L.dialScale(tune.mode).snap * (ev.shiftKey ? 10 : 1);
+  tuneTo(tune.hz + (ev.key === 'ArrowRight' ? d : -d));
+});
+
+Array.prototype.forEach.call(elModes.children, function (b) {
+  b.onclick = function () { if (tune) setTune({ hz: tune.hz, mode: b.dataset.mode }); };
+});
+
+$('zoomIn').onclick = function () { view = L.zoomView(view, 0.5, zoomPivot()); viewChanged(true); };
+$('zoomOut').onclick = function () { view = L.zoomView(view, 2, zoomPivot()); viewChanged(true); };
+$('zoomAll').onclick = function () {
+  var s = sectionNow();
+  var all = L.planSection(s.lo * 1000, s.hi * 1000, maxRate);
+  view = L.placeView({ rate: view.rate, center: view.center, viewLo: all.viewLo, viewHi: all.viewHi });
+  viewChanged(true);
+};
+// Zoom about what is heard when it is in view, and otherwise the middle.
+function zoomPivot() {
+  if (tune && tune.hz > view.viewLo && tune.hz < view.viewHi) return (tune.hz - view.viewLo) / (view.viewHi - view.viewLo);
+  return 0.5;
+}
+
+// ---------------------------------------------------------------- talking to the station
+
+async function post(body) {
+  if (!MicroFT8Pairing.getToken()) {
+    MicroFT8Pairing.needsReauth();
+    return { ok: false, why: 'Press the button on the sidekick first.' };
+  }
+  // Given up after POST_GIVE_UP_MS and asked again, as a read is: an answer lost in the WiFi is sent again by
+  // the sidekick only after a wait that doubles each time, half a minute after a long outage, and until this
+  // request is answered no other is sent, so the main board, hearing none, gave the radio back to FT8.
+  var r, giveUp = new AbortController(), timer = setTimeout(function () { giveUp.abort(); }, POST_GIVE_UP_MS);
+  try {
+    r = await MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: body, signal: giveUp.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    return { ok: false, why: 'No answer from the station.', quiet: true };
+  }
+  clearTimeout(timer);
+  if (r.status === 401) {
+    MicroFT8Pairing.needsReauth();
+    return { ok: false, why: 'Press the button on the sidekick.' };
+  }
+  var j = await r.json().catch(function () { return {}; });
+  if (!r.ok && j.ok === undefined) j = { ok: false, why: 'HTTP ' + r.status };
+  return j;
+}
+
+// The whole of what is wanted, sent on every change and every few seconds: the request is also what
+// keeps the main board listening.
+var sending = false, sendAgain = false, quietSince = 0;
+function sendSoon(ms) {
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(send, ms);
+}
+// A drag's requests: at once, then no more than eight a second, the last always sent.
+var liveAt = 0;
+function sendLive() {
+  var since = Date.now() - liveAt;
+  if (since >= 120) { liveAt = Date.now(); sendSoon(0); } else sendSoon(120 - since);
+}
+async function send() {
+  if (!running) return;
+  if (sending) { sendAgain = true; return; }
+  sending = true;
+  var id = runId, j = await post(L.requestBody(view, tune));
+  sending = false;
+  if (!running || id !== runId) return;
+  if (j.ok === false) {
+    // No answer is not the station saying no: the WiFi is out, and it is asked again until it has been
+    // QUIET_STOP_MS, which is the station gone.
+    if (j.quiet) {
+      if (!quietSince) quietSince = Date.now();
+      if (Date.now() - quietSince < QUIET_STOP_MS) { sendSoon(500); return; }
+    }
+    stopLocally('Listen stopped: ' + (REFUSALS[j.why] || j.why || 'the station refused.'));
+    return;
+  }
+  quietSince = 0;
+  if (sendAgain) { sendAgain = false; sendSoon(0); return; }
+  sendSoon(KEEP_ALIVE_MS);
+}
+
+async function start() {
+  elStart.disabled = true;
+  setStatus('Starting…');
+  startAudio();
+  // What the station's ring still holds is the last run's: pass over it before asking for this one.
+  var fresh = L.newReader();
+  try {
+    for (var more = true, n = 0; more && n < 8; n++) {
+      var old = await fetch('/api/listen/data?' + L.readerQuery(fresh), { cache: 'no-store' });
+      more = L.readerSkip(fresh, new Uint8Array(await old.arrayBuffer()));
+    }
+  } catch (e) { /* the first read starts where it can */ }
+  var j = await post(L.requestBody(view, tune));
+  elStart.disabled = false;
+  if (j.ok === false) {
+    setStatus('Listen did not start: ' + (REFUSALS[j.why] || j.why || 'the station refused.'), 'err');
+    return;
+  }
+  running = true;
+  runId++;
+  quietSince = 0;
+  reader = fresh;
+  hold = null;
+  signals = [];
+  lastStatus = null;
+  statusAt = Date.now();
+  elStart.hidden = true;
+  elStop.hidden = false;
+  renderOutside();
+  $('takes').hidden = true;
+  setStatus(tune ? '' : 'Tap a signal on the waterfall, or one in the list, to hear it.');
+  sendSoon(KEEP_ALIVE_MS);
+  poll(runId);
+}
+
+function stopLocally(why) {
+  scanOff();
+  running = false;
+  runId++;
+  clearTimeout(sendTimer);
+  clearTimeout(pollTimer);
+  elStart.hidden = false;
+  elStop.hidden = true;
+  renderOutside();
+  $('takes').hidden = false;
+  if (player) L.playerFlush(player);
+  L.tapeClear(tape);
+  setStatus(why || '', why ? 'err' : '');
+}
+
+async function stop() {
+  stopLocally('');
+  await post('off');
+}
+
+elStart.onclick = start;
+elStop.onclick = stop;
+// Leaving gives the radio back at once; a page that just vanishes gives it back when the hold lapses.
+window.addEventListener('pagehide', function () {
+  if (!running) return;
+  try { MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: 'off', keepalive: true }); } catch (e) { /* the hold lapses */ }
+});
+
+// A read is given up after 0.8 s and asked again. Over weak WiFi one lost packet of a reply waits a second or
+// more for the sidekick to send it again; the same read asked afresh, on another connection, is answered in a
+// tenth of that, and a read is by position, so asking twice costs nothing. Reads given up in a row wait
+// longer each time (giveUpAfter()): the station is out of reach, and each is a connection it meets on return.
+var misses = 0;
+async function poll(id) {
+  if (!running || id !== runId) return;
+  var wait = 150, giveUp = new AbortController();
+  var timer = setTimeout(function () { giveUp.abort(); }, L.giveUpAfter(misses));
+  try {
+    var r = await fetch('/api/listen/data?' + L.readerQuery(reader), { cache: 'no-store', signal: giveUp.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var bytes = new Uint8Array(await r.arrayBuffer());
+    clearTimeout(timer);
+    if (!running || id !== runId) return;
+    misses = 0;
+    var got = L.readReply(reader, bytes);
+    took(got);
+    if (got.full) wait = 0;
+  } catch (e) {
+    clearTimeout(timer);
+    if (giveUp.signal.aborted) misses++;
+    wait = giveUp.signal.aborted ? 0 : 600;
+  }
+  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn');
+  pollTimer = setTimeout(function () { poll(id); }, wait);
+}
+
+function took(got) {
+  var i;
+  if (got.status) {
+    lastStatus = got.status;
+    statusAt = Date.now();
+    renderDiag();
+    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn');
+    else if (elStatus.className === 'warn') setStatus('');
+  }
+  for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
+  for (i = 0; i < got.audio.length; i++) {
+    if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap);
+    if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap);
+  }
+}
+
+function renderDiag() {
+  var s = lastStatus;
+  if (!s) { elDiag.textContent = ''; return; }
+  elDiag.textContent = Math.round(s.rate / 1000) + ' kHz stream at ' + L.fmtKhz(s.center) + ' · gain ' +
+      (s.lnaDb >= 0 ? '+' : '') + s.lnaDb + ' dB' + (s.lost ? ' · ' + s.lost + ' lost' : '') +
+      (player ? ' · audio ' + L.playerQueuedMs(player) + ' ms' + (player.underruns ? ', ' + player.underruns + ' gaps' : '') : '');
+}
+
+// ---------------------------------------------------------------- the waterfall
+
+function addRow(row) {
+  var bins = row.bytes.length;
+  if (wf.width !== bins || wf.height !== WF_ROWS) {
+    wf.width = wfSpare.width = bins;
+    wf.height = wfSpare.height = WF_ROWS;
+    wfView = null;
+    rowPixels = wfCtx.createImageData(bins, 1);
+    rowIndex = new Uint8Array(bins);
+  }
+  if (!wfView || wfView.lo !== row.viewLo || wfView.hi !== row.viewHi) {
+    // The view moved: what is kept is redrawn where the new view puts it, and the signals are looked for afresh.
+    if (wfView) {
+      var sp = wfSpare.getContext('2d');
+      sp.clearRect(0, 0, bins, WF_ROWS);
+      sp.drawImage(wf, 0, 0);
+      var scale = bins / (row.viewHi - row.viewLo);
+      wfCtx.fillStyle = '#000';
+      wfCtx.fillRect(0, 0, bins, WF_ROWS);
+      wfCtx.imageSmoothingEnabled = false;
+      wfCtx.drawImage(wfSpare, (wfView.lo - row.viewLo) * scale, 0, (wfView.hi - wfView.lo) * scale, WF_ROWS);
+    }
+    wfView = { lo: row.viewLo, hi: row.viewHi };
+    hold = L.newHold(bins, HOLD_ROWS);
+    floorSmooth = 0;
+  }
+  var floor = L.floorOf(row.bytes);
+  floorSmooth = floorSmooth ? floorSmooth + (floor - floorSmooth) * 0.1 : floor;
+  L.colourRow(row.bytes, floorSmooth, rowIndex);
+  var px = rowPixels.data;
+  for (var j = 0; j < bins; j++) {
+    var c = rowIndex[j] * 4;
+    px[j * 4] = palette[c]; px[j * 4 + 1] = palette[c + 1]; px[j * 4 + 2] = palette[c + 2]; px[j * 4 + 3] = 255;
+  }
+  wfCtx.globalCompositeOperation = 'copy';
+  wfCtx.drawImage(wf, 0, 1);
+  wfCtx.globalCompositeOperation = 'source-over';
+  wfCtx.putImageData(rowPixels, 0, 0);
+  L.holdRow(hold, row.bytes);
+  // Rows of a view no longer wanted still arrive for a moment after a change of band: what they hold is the
+  // last band's, and listed it would stay for a minute and a tap on it would go back there.
+  if (++rowsSinceFind >= 5 && view && wfView.lo === view.viewLo && wfView.hi === view.viewHi) {
+    rowsSinceFind = 0;
+    signals = L.trackSignals(tracks, L.findSignals(hold, wfView.lo, wfView.hi, 16), Date.now());
+    renderSignals();
+  }
+  dirty = true;
+}
+
+// The list's rows are kept and changed in place, not built again each second: a row built again under a
+// finger loses the tap.
+function renderSignals() {
+  elNoSignals.hidden = signals.length > 0;
+  var names = { voice: 'Voice', cw: 'CW', data: 'Data', am: 'AM' }, now = Date.now(), keep = {};
+  signals.forEach(function (s, at) {
+    var key = s.tune.hz + ' ' + s.tune.mode;
+    keep[key] = true;
+    var b = elSignals.querySelector('button[data-key="' + key + '"]');
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.key = key;
+      b.innerHTML = '<span class=f></span><span class=m></span><span class=k></span><span class=barsig><b></b><b></b><b></b><b></b><b></b></span>';
+      Array.prototype.forEach.call(b.querySelectorAll('.barsig b'), function (bar, i) { bar.style.height = (3 + (i + 1) * 2.2) + 'px'; });
+      b.querySelector('.f').textContent = L.fmtKhz(s.tune.hz);
+      b.querySelector('.m').textContent = s.tune.mode.toUpperCase();
+      b.onclick = function () { listenTo({ hz: s.tune.hz, mode: s.tune.mode }); };
+    }
+    if (elSignals.children[at] !== b) elSignals.insertBefore(b, elSignals.children[at] || null);
+    var quiet = !s.active, ago = Math.round((now - s.seen) / 1000);
+    var chName = L.channelName(s.tune.hz);
+    var text = names[s.kind] + (chName ? ' \u00b7 ' + chName : '') + (quiet ? ' \u00b7 ' + (ago < 60 ? ago + ' s ago' : '1 min ago') : '');
+    if (b.querySelector('.k').textContent !== text) b.querySelector('.k').textContent = text;
+    b.classList.toggle('quiet', quiet);
+    b.setAttribute('aria-pressed', String(!!tune && tune.hz === s.tune.hz && tune.mode === s.tune.mode));
+    var lit = quiet ? 0 : L.bars(s.db);
+    Array.prototype.forEach.call(b.querySelectorAll('.barsig b'), function (bar, i) { bar.className = i < lit ? 'on' : ''; });
+  });
+  Array.prototype.slice.call(elSignals.children).forEach(function (b) { if (!keep[b.dataset.key]) b.remove(); });
+}
+
+// Scan: a few seconds on each signal in use, in the list's order, round and round, until anything is tapped:
+// a signal (the one playing, to stay on it), the dial, the waterfall, a band, or Scan again.
+// Kept: the star beside the frequency keeps what is tuned as a chip, in this browser; a tap on the chip goes
+// back there, and the star again lets it go.
+function renderKept() {
+  var el = $('kept');
+  el.textContent = '';
+  el.hidden = !kept.length;
+  L.keptShown(kept).forEach(function (k) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = k.name;
+    btn.setAttribute('aria-pressed', String(!!tune && Math.abs(tune.hz - k.hz) <= 100));
+    btn.onclick = function () { goTo(k.hz, k.mode); };
+    el.appendChild(btn);
+  });
+}
+$('keep').onclick = function () {
+  if (!tune) return;
+  kept = L.keptToggle(kept, tune);
+  try { localStorage.setItem(KEPT_KEY, JSON.stringify(kept)); } catch (e) { /* kept until the page closes */ }
+  renderTune();
+};
+
+// Save: the last half minute of this frequency, as a sound file. Kept as it goes, so the button works after
+// the thing worth keeping was heard.
+var tape = L.newTape();
+$('save').onclick = function () {
+  var secs = Math.round(L.tapeSeconds(tape));
+  if (!tune || secs < 1) { setStatus('Nothing to save yet: listen to a signal first.'); return; }
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([L.tapeWav(tape)], { type: 'audio/wav' }));
+  a.download = L.tapeName(tune.hz, tune.mode, Date.now());
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+  setStatus('Saved the last ' + secs + ' s as ' + a.download + '.');
+};
+
+var SCAN_DWELL_MS = 6000, scanning = false, scanTimer = 0;
+function scanOff() {
+  if (!scanning) return;
+  scanning = false;
+  clearTimeout(scanTimer);
+  $('scan').setAttribute('aria-pressed', 'false');
+  $('scan').textContent = 'Scan';
+}
+function scanStep() {
+  if (!scanning) return;
+  var next = L.scanNext(signals, tune);
+  if (next) {
+    setTune(next);
+    renderSignals();
+  }
+  // With nothing else on the air, look again soon: the list fills as the band is watched.
+  scanTimer = setTimeout(scanStep, next ? SCAN_DWELL_MS : 2000);
+}
+$('scan').onclick = function () {
+  if (scanning) { scanOff(); return; }
+  if (!running) { setStatus('Press Start listening first: Scan steps through what is found.'); return; }
+  scanning = true;
+  this.setAttribute('aria-pressed', 'true');
+  this.textContent = 'Scanning \u00b7 tap a signal to stay';
+  scanStep();
+};
+
+function listenTo(t) {
+  scanOff();
+  setTune(t);
+  renderSignals();
+  if (running && elStatus.className === '') setStatus('');
+  if (!running) setStatus('Press Start listening to hear it.');
+}
+
+function niceStep(span, most) {
+  var raw = span / most, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!dirty || !view) return;
+  dirty = false;
+  var dpr = window.devicePixelRatio || 1, w = elCanvas.clientWidth, h = elCanvas.clientHeight;
+  if (elCanvas.width !== Math.round(w * dpr) || elCanvas.height !== Math.round(h * dpr)) {
+    elCanvas.width = Math.round(w * dpr);
+    elCanvas.height = Math.round(h * dpr);
+  }
+  var g = elCanvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, w, h);
+  var span = view.viewHi - view.viewLo, x = function (hz) { return (hz - view.viewLo) * w / span; };
+
+  // The rows, two pixels each, newest at the top, stretched from the view they were made for.
+  if (wfView && wf.width) {
+    var rows = Math.min(WF_ROWS, Math.ceil((h - AXIS_PX) / 2));
+    g.imageSmoothingEnabled = span < (wfView.hi - wfView.lo) / 2;
+    g.drawImage(wf, 0, 0, wf.width, rows, x(wfView.lo), AXIS_PX, x(wfView.hi) - x(wfView.lo), rows * 2);
+  }
+
+  // What is heard: its stretch lit, its carrier (or, for CW, the signal) a line.
+  if (tune) {
+    var hb = L.heardBand(tune);
+    g.fillStyle = 'rgba(255,255,255,.12)';
+    g.fillRect(x(hb.lo), AXIS_PX, Math.max(2, x(hb.hi) - x(hb.lo)), h - AXIS_PX);
+    g.fillStyle = '#fff';
+    g.fillRect(Math.round(x(tune.hz)) - 1, AXIS_PX - 6, 2, h - AXIS_PX + 6);
+  }
+
+  // The axis: kilohertz, with the band's phone stretch marked along its foot.
+  g.fillStyle = '#111';
+  g.fillRect(0, 0, w, AXIS_PX);
+  var step = niceStep(span, Math.max(3, Math.floor(w / 80)));
+  g.font = '11px system-ui';
+  g.textBaseline = 'top';
+  g.textAlign = 'center';
+  for (var f = Math.ceil(view.viewLo / step) * step; f <= view.viewHi; f += step) {
+    g.fillStyle = 'rgba(255,255,255,.5)';
+    g.fillRect(Math.round(x(f)), AXIS_PX - 7, 1, 7);
+    g.fillStyle = '#ddd';
+    var label = step >= 1000 ? L.fmtKhz(f).replace(/\.0$/, '') : L.fmtKhz(f);
+    if (x(f) > 24 && x(f) < w - 24) g.fillText(label, x(f), 3);
+  }
+  L.sections(band).forEach(function (s) {
+    if (s.key !== 'phone') return;
+    g.fillStyle = 'rgba(122,162,247,.9)';
+    g.fillRect(Math.max(0, x(s.lo * 1000)), AXIS_PX - 2, Math.min(w, x(s.hi * 1000)) - Math.max(0, x(s.lo * 1000)), 2);
+  });
+  // The signals found: a mark each, on the axis, where a tap would tune.
+  signals.forEach(function (s) {
+    var sx = x(s.tune.hz);
+    g.fillStyle = s.active ? '#fbbf24' : 'rgba(251,191,36,.4)';
+    g.beginPath();
+    g.moveTo(sx - 5, AXIS_PX - 9); g.lineTo(sx + 5, AXIS_PX - 9); g.lineTo(sx, AXIS_PX - 1);
+    g.fill();
+  });
+  // Names, over the top of the waterfall: who or what is at a frequency. First come, first written.
+  var taken = [];
+  g.font = '11px system-ui';
+  g.textBaseline = 'top';
+  g.textAlign = 'center';
+  L.labelsIn(view.viewLo, view.viewHi).forEach(function (lab) {
+    var lx = x(lab.hz), half = g.measureText(lab.text).width / 2 + 4;
+    if (lx - half < 0 || lx + half > w) return;
+    for (var i = 0; i < taken.length; i++) if (lx - half < taken[i][1] && lx + half > taken[i][0]) return;
+    taken.push([lx - half, lx + half]);
+    g.fillStyle = 'rgba(0,0,0,.72)';
+    g.fillRect(lx - half, AXIS_PX + 2, half * 2, 15);
+    g.fillStyle = 'rgba(255,255,255,.35)';
+    g.fillRect(Math.round(lx), AXIS_PX, 1, 2);
+    g.fillStyle = '#e5e7eb';
+    g.fillText(lab.text, lx, AXIS_PX + 4);
+  });
+  drawDial(dpr);
+}
+
+// ---------------------------------------------------------------- activators, and a frequency typed
+
+// POTA's and SOTA's spots, as callinfo.js reads them for Operate: here the voice and CW ones, as places to
+// tap and names on the waterfall. Asked for when the page opens and every two minutes while it is in front,
+// and at once when Parks is chosen. A phone on the sidekick's own network has no internet and gets none.
+var POTA_URL = 'https://api.pota.app/spot/activator', SOTA_URL = 'https://api-db2.sota.org.uk/api/spots/50/all/all';
+var spotsState = 'loading', spotsAt = 0, spotsBusy = false;
+var home = null, distUnit = 'km';   // the station's grid as a place, and its distance unit: Parks is nearest first
+async function loadSpots(now) {
+  if (spotsBusy || (!now && Date.now() - spotsAt < 110000) || (now && Date.now() - spotsAt < 15000)) return;
+  spotsBusy = true;
+  var get = async function (url) {
+    try { var r = await fetch(url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+  };
+  var both = await Promise.all([get(POTA_URL), get(SOTA_URL)]);
+  spotsBusy = false;
+  spotsAt = Date.now();
+  spotsState = both[0] || both[1] ? 'ok' : 'failed';
+  var was = band === 'ota' && sectionKey ? sectionNow() : null;
+  L.setSpots(L.parseSpots(both[0], both[1], Date.now(), home, distUnit));
+  if (band === 'ota') {
+    // The chips are the spots: keep the one chosen chosen, by its name, since its place in the list moved.
+    var all = L.sections('ota'), same = was ? all.filter(function (s) { return s.name === was.name; })[0] : null;
+    if (same) { sectionKey = same.key; renderBands(); }
+    else if (!was && all.length) chooseBand('ota', null);
+    else renderBands();
+  }
+  dirty = true;
+}
+setInterval(function () { if (!document.hidden) loadSpots(false); }, 30000);
+
+// A frequency typed: the view goes there if it is not, and it is tuned, in the mode that place uses.
+function goTo(hz, how) {
+  if (!L.reachHolds(reach, hz, maxRate)) {
+    setStatus('This radio does not tune to ' + L.fmtKhz(hz) + ' kHz' + (reach.kept ? ': it stays inside the ham bands.' : '.'), 'err');
+    return;
+  }
+  scanOff();
+  var b = L.bandFor(hz);
+  awayBand = awaySection = b === null;
+  if (b !== null && b !== band) {
+    band = b;
+    lastIn[L.groupOf(b)] = b;
+    tracks = L.newTracks();
+    signals = [];
+  }
+  if (b !== null) {
+    var secs = L.sections(b), inside = secs.filter(function (s) { return hz >= s.lo * 1000 && hz <= s.hi * 1000; })[0];
+    sectionKey = (inside || secs[0]).key;
+    awaySection = !inside;
+  }
+  var mode = how || L.modeAt(hz), h = L.heardBand({ hz: hz, mode: mode });
+  if (!view || h.lo < view.viewLo || h.hi > view.viewHi) {
+    var span = view ? view.viewHi - view.viewLo : 24000;
+    view = L.placeView({ rate: view ? view.rate : 48000, center: view ? view.center : 0, viewLo: hz - span / 2, viewHi: hz + span / 2 });
+  }
+  setTune({ hz: hz, mode: mode }, true);
+  renderSignals();
+  renderBands();
+  viewChanged(true);
+  if (!running) setStatus('Press Start listening to hear it.');
+}
+var elGoto = $('gotoForm'), elGotoInput = $('gotoInput');
+function openGoto() {
+  elGoto.hidden = false;
+  elGotoInput.value = '';
+  elGotoInput.focus();
+}
+$('gotoOpen').onclick = openGoto;
+elFreq.onclick = openGoto;
+elGoto.onsubmit = function (ev) {
+  ev.preventDefault();
+  var hz = L.parseFreq(elGotoInput.value);
+  if (!hz) { setStatus('Not a frequency this radio hears: type kilohertz, such as 14285, or megahertz, such as 7.2.', 'warn'); return; }
+  elGoto.hidden = true;
+  elGotoInput.blur();
+  if (elStatus.className === 'warn') setStatus('');
+  goTo(hz);
+};
+
+// The dial's scale, what is tuned under the pointer at its middle.
+function drawDial(dpr) {
+  if (!tune) return;
+  var w = elDial.clientWidth, h = elDial.clientHeight;
+  if (!w) return;
+  if (elDial.width !== Math.round(w * dpr) || elDial.height !== Math.round(h * dpr)) {
+    elDial.width = Math.round(w * dpr);
+    elDial.height = Math.round(h * dpr);
+  }
+  var g = elDial.getContext('2d'), d = L.dialScale(tune.mode), css = getComputedStyle(elDial);
+  var ink = css.color, accent = css.getPropertyValue('--accent').trim() || '#1d4ed8';
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.font = '11px system-ui';
+  g.textAlign = 'center';
+  g.textBaseline = 'bottom';
+  var half = w / 2 * d.hzPerPx;
+  for (var f = Math.ceil((tune.hz - half) / d.tick) * d.tick; f <= tune.hz + half; f += d.tick) {
+    var x = w / 2 + (f - tune.hz) / d.hzPerPx, major = f % d.label === 0;
+    g.globalAlpha = major ? 0.9 : 0.4;
+    g.fillStyle = ink;
+    g.fillRect(Math.round(x), 0, 1, major ? 20 : 11);
+    if (major) g.fillText(L.fmtKhz(f), x, h - 6);
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = accent;
+  g.fillRect(Math.round(w / 2) - 1, 0, 3, h - 22);
+}
+
+// ---------------------------------------------------------------- touch: tap, drag, pinch
+
+var pointers = {}, gesture = null;
+function pointerCount() { return Object.keys(pointers).length; }
+function pinchSpread() {
+  var k = Object.keys(pointers);
+  return { d: Math.abs(pointers[k[0]].x - pointers[k[1]].x), mid: (pointers[k[0]].x + pointers[k[1]].x) / 2 };
+}
+elCanvas.addEventListener('pointerdown', function (ev) {
+  elCanvas.setPointerCapture(ev.pointerId);
+  pointers[ev.pointerId] = { x: ev.clientX };
+  if (pointerCount() === 1) {
+    gesture = { kind: 'tap', x0: ev.clientX, last: ev.clientX, t0: Date.now() };
+    // A press on what is heard takes hold of it: dragged, it tunes at the waterfall's own scale.
+    if (tune && view) {
+      var r = elCanvas.getBoundingClientRect(), hb = L.heardBand(tune), span = view.viewHi - view.viewLo;
+      var at = ev.clientX - r.left, x0 = (hb.lo - view.viewLo) * r.width / span, x1 = (hb.hi - view.viewLo) * r.width / span;
+      if (at >= x0 - 14 && at <= x1 + 14) { gesture.onHeard = true; gesture.hz0 = tune.hz; }
+    }
+  }
+  else if (pointerCount() === 2) { var p = pinchSpread(); gesture = { kind: 'pinch', d: Math.max(20, p.d) }; }
+});
+elCanvas.addEventListener('pointermove', function (ev) {
+  if (!pointers[ev.pointerId] || !gesture || !view) return;
+  pointers[ev.pointerId].x = ev.clientX;
+  var w = elCanvas.clientWidth, left = elCanvas.getBoundingClientRect().left;
+  if (gesture.kind === 'pinch' && pointerCount() === 2) {
+    var p = pinchSpread(), d = Math.max(20, p.d);
+    view = L.zoomView(view, gesture.d / d, Math.max(0, Math.min(1, (p.mid - left) / w)));
+    gesture.d = d;
+    viewChanged(false);
+    return;
+  }
+  if (gesture.kind === 'tap' && Math.abs(ev.clientX - gesture.x0) > 8) gesture.kind = gesture.onHeard ? 'tune' : 'drag';
+  if (gesture.kind === 'tune' && tune) {
+    tuneTo(Math.round((gesture.hz0 + (ev.clientX - gesture.x0) / w * (view.viewHi - view.viewLo)) / 10) * 10, true);
+    return;
+  }
+  if (gesture.kind === 'drag') {
+    view = L.panView(view, -(ev.clientX - gesture.last) / w);
+    gesture.last = ev.clientX;
+    viewChanged(false);
+  }
+});
+function pointerEnd(ev) {
+  if (!pointers[ev.pointerId]) return;
+  delete pointers[ev.pointerId];
+  if (gesture && gesture.kind === 'tap' && ev.type === 'pointerup' && view) {
+    var r = elCanvas.getBoundingClientRect();
+    var hz = view.viewLo + (ev.clientX - r.left) / r.width * (view.viewHi - view.viewLo);
+    listenTo(L.tapTune(hz, signals));
+  } else if (gesture && gesture.kind !== 'tap' && running) {
+    sendSoon(0);
+  }
+  if (pointerCount() === 0) gesture = null;
+  else if (pointerCount() === 1) { var k = Object.keys(pointers)[0]; gesture = { kind: 'drag', x0: pointers[k].x, last: pointers[k].x }; }
+}
+elCanvas.addEventListener('pointerup', pointerEnd);
+elCanvas.addEventListener('pointercancel', pointerEnd);
+elCanvas.addEventListener('wheel', function (ev) {
+  if (!view) return;
+  ev.preventDefault();
+  var r = elCanvas.getBoundingClientRect();
+  view = L.zoomView(view, ev.deltaY > 0 ? 1.25 : 0.8, (ev.clientX - r.left) / r.width);
+  viewChanged(false);
+}, { passive: false });
+window.addEventListener('resize', function () { dirty = true; });
+
+// ---------------------------------------------------------------- the sound
+
+// The page is served over plain HTTP, where a browser offers no AudioWorklet, so the samples are handed
+// over in a ScriptProcessorNode's callback: old, but everywhere, and the work in it is small.
+function startAudio() {
+  try {
+    if (!audioCtx) {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx({ latencyHint: 'playback' });
+      player = L.newPlayer(audioCtx.sampleRate);
+      L.playerMode(player, !!tune && tune.mode === 'cw');
+      gainNode = audioCtx.createGain();
+      scriptNode = audioCtx.createScriptProcessor(2048, 0, 1);
+      scriptNode.onaudioprocess = function (ev) { L.playerPull(player, ev.outputBuffer.getChannelData(0)); };
+      scriptNode.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      setVolume();
+    }
+    if (audioCtx.state !== 'running') audioCtx.resume();
+  } catch (e) {
+    player = null;
+    setStatus('This browser gave no sound: the waterfall still runs.', 'warn');
+  }
+}
+
+function setVolume() {
+  var v = Number(elVol.value) / 100;
+  if (gainNode) gainNode.gain.value = v * v;
+  try { localStorage.setItem(VOL_KEY, elVol.value); } catch (e) { /* not kept */ }
+}
+elVol.oninput = setVolume;
+try { var keptVol = localStorage.getItem(VOL_KEY); if (keptVol !== null) elVol.value = keptVol; } catch (e) { /* the default stands */ }
+
+// Seen by the browser tests: what is asked for, drawn and queued, without reading pixels.
+window.listenDebug = function () {
+  return { running: running, view: view, tune: tune, signals: signals, status: lastStatus,
+           rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null,
+           playing: !!(player && player.playing) };
+};
+
+// ---------------------------------------------------------------- start
+
+(async function init() {
+  var khz = 14200;
+  try {
+    var j = await (await fetch('/api/config', { cache: 'no-store' })).json();
+    if (String(j.radio) !== '6') maxRate = 48000;
+    takeConfig(j);
+    if (Number(j.freq_khz) > 0) khz = Number(j.freq_khz);
+    home = gridToLatLon(String(j.grid || ''));
+    if (j.dist_unit === 'mi') distUnit = 'mi';
+    if (j.listen === '1') setStatus('Listen is already on, from this or another browser: Start takes it over.');
+  } catch (e) { setStatus('Could not read the station\'s settings.', 'err'); }
+  var b = khzToBand(khz);
+  band = b && sectionsOf(b.n).length && b.n >= 10 ? b.n : (listenBands()[0] || { n: 20 }).n;
+  hamBand = band;
+  chooseBand(band, null);
+  loadSpots(true);
+  MicroFT8Pairing.boot({ status: null, onPaired: function () {} });
+  requestAnimationFrame(draw);
+})();
+</script>

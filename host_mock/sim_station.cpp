@@ -15,6 +15,7 @@
 
 #include "scenario.h"
 #include "qmx_menu_write.h"
+#include "radio_control.h"
 #include "sim_listen.h"
 
 #include "autoseq.h"
@@ -51,6 +52,24 @@ static const char* kToken = "sim-station-token";
 static std::map<std::string, std::string> g_cfg;
 // The simulated QMX's own RX outside band setting, as shipped: OFF (docs/architecture/radio.md, What a QMX tunes to).
 static bool g_qmx_rx_outside = false;
+
+// The simulated QMX's band table: a QMX 60-15m's ranges, as one answered on 2026-12-23.
+static const uint32_t kSimQmxEdgeHz[] = {4000000, 6000000, 7500000, 10500000, 14500000, 20000000, 24000000};
+static const int kSimQmxBands = 6;
+
+// Whether the simulated QMX tunes to a stream's centre, by the main board's own rule (radio_config_hears()).
+static bool sim_qmx_hears(uint32_t center_hz)
+{
+    radio_config_t c = {};
+    c.band_count = kSimQmxBands;
+    for (int i = 0; i < kSimQmxBands; ++i) {
+        c.bands[i].min_hz = kSimQmxEdgeHz[i];
+        c.bands[i].max_hz = kSimQmxEdgeHz[i + 1];
+    }
+    c.rx_outside_bands = g_qmx_rx_outside ? 1 : 0;
+    const uint32_t dial_hz = center_hz + 12000;  // kQmxIqLoBelowDialHz
+    return radio_config_hears(&c, dial_hz, station_band_of_khz(dial_hz / 1000.0) >= 0);
+}
 static std::string g_log_file;
 // Fields set on a QSO by PATCH /api/log/entries, by its ID (its place in the log, from 1), as the QSO
 // store's patch keeps them: the newest value of each field wins.
@@ -331,6 +350,11 @@ static std::string config_json(const char* key = nullptr)
             // The one setting of the radio's own the simulator holds, and the flag the main board makes of it.
             body += g_qmx_rx_outside ? ",\"radio_rx_outside_band\":\"ON\",\"radio_rx_outside\":\"1\""
                                      : ",\"radio_rx_outside_band\":\"OFF\",\"radio_rx_outside\":\"0\"";
+            body += ",\"radio_band_hz\":\"";
+            for (int i = 0; i < kSimQmxBands; ++i) {
+                body += (i ? " " : "") + std::to_string(kSimQmxEdgeHz[i]) + "-" + std::to_string(kSimQmxEdgeHz[i + 1]);
+            }
+            body += "\"";
         }
     }
     body += "}";
@@ -1148,7 +1172,12 @@ static std::string handle(const std::string& method, const std::string& url,
         return "{\"ok\":true}";
     }
     if (method == "POST" && path == "/api/listen") {
-        return sim_listen_post(body, held_settings().radio == kStationRadioHl2);
+        const bool hl2 = held_settings().radio == kStationRadioHl2;
+        unsigned long rate = 0, center = 0;
+        if (!hl2 && sscanf(body.c_str(), "on %lu %lu", &rate, &center) == 2 && !sim_qmx_hears(static_cast<uint32_t>(center))) {
+            return "{\"ok\":false,\"why\":\"not a frequency this radio hears\"}";
+        }
+        return sim_listen_post(body, hl2);
     }
     if (method == "GET" && path == "/api/log/entries") {
         unsigned take = query.count("take") ? (unsigned)std::strtoul(query.at("take").c_str(), nullptr, 10) : 10;

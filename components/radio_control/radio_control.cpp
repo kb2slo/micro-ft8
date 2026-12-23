@@ -404,25 +404,6 @@ size_t radio_config_format(const radio_config_t* config, char* out, size_t cap) 
     return len;
 }
 
-bool radio_config_hears(const radio_config_t* config, uint32_t dial_hz, bool in_ham_band) {
-    if (!config) {
-        return true;
-    }
-    const int count = config->band_count < RADIO_CONFIG_BANDS_MAX ? config->band_count : RADIO_CONFIG_BANDS_MAX;
-    bool any_range = false, in_range = false;
-    for (int i = 0; i < count; ++i) {
-        const radio_band_config_t& b = config->bands[i];
-        if (b.min_hz && b.max_hz) {
-            any_range = true;
-            in_range = in_range || (dial_hz >= b.min_hz && dial_hz <= b.max_hz);
-        }
-    }
-    if (any_range && !in_range) {
-        return false;
-    }
-    return config->rx_outside_bands != 0 || in_ham_band;
-}
-
 radio_rx_path_event_t radio_control_rx_path_tick(bool busy) {
     const radio_control_ops_t* ops = current_ops();
     if (!ops || !ops->rx_path_tick) return RADIO_RX_PATH_NONE;

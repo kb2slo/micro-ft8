@@ -161,6 +161,7 @@ function radioChipState(cfg) {
         if (yn(cfg.decode_failed) === 'yes') return 'nodecode';
         return cat ? 'ready' : 'rxonly';
       case 'busy': return 'busy';
+      case 'listening': return 'busy';  // Tools > Listen has the receiver; the slot bar says so
       case 'lost': return 'streamlost';
       case 'found': return 'found';
       default: return 'none';  // off, nolink, silent: the slot bar says which
