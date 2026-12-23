@@ -997,6 +997,13 @@ static void sweep_event_to_porta(const swr_sweep_event_t *event, void * /*user*/
 static bool s_listen_held = false;            // Listen was started and not yet given back; main loop only
 static uint32_t s_listen_heard_ms = 0;        // when the page last asked
 static uint32_t s_listen_qmx_center_hz = 0;   // where Listen last put a QMX's LO; 0 when it has not
+// A QMX told to tune somewhere it will not go answers nothing and stays where it was, or goes to another band
+// (docs/architecture/radio.md, What a QMX tunes to). So what it is asked is checked against what its menus say
+// it hears, and what it then says of its own dial against what it was asked: a waterfall is never labelled with
+// a frequency the radio is not on.
+static const uint32_t kListenDialCheckMs = 1500;  // a reply to IF; takes tens of milliseconds
+static uint32_t s_listen_qmx_asked_ms = 0;        // when the dial was last asked for; 0: nothing to check
+static uint32_t s_listen_qmx_refused_hz = 0;      // a centre the radio was asked for and did not take
 
 bool porta_host_listen_active(void) {
     return hl2_transport_listen_on() || qmx_transport_listen_on();
@@ -1009,6 +1016,7 @@ static void listen_stop(void) {
     if (qmx_transport_listen_on()) {
         qmx_transport_listen(nullptr);
         s_listen_qmx_center_hz = 0;
+        s_listen_qmx_asked_ms = 0;
         (void)sync_vfo("Listen off");  // the dial back where the station's channels are
     }
 }
@@ -1020,6 +1028,7 @@ const char *porta_host_listen(bool on, const porta_listen_t *want) {
             listen_stop();
             debug_log_line("Listen off: back to the station's channels");
         }
+        s_listen_qmx_refused_hz = 0;
         return nullptr;
     }
     const bool hl2 = s_station.radio == kStationRadioHl2;
@@ -1061,6 +1070,16 @@ const char *porta_host_listen(bool on, const porta_listen_t *want) {
         if (want->rate != PORTA_LISTEN_RATE_48K || want->center_hz < rate_hz / 2 || want->center_hz > 60000000u) {
             return "not a frequency this radio hears";
         }
+        const uint32_t ask_hz = want->center_hz + (uint32_t)kQmxIqLoBelowDialHz;
+        radio_config_t radio{};
+        if (radio_control_get_config(&radio) &&
+            !radio_config_hears(&radio, ask_hz, station_band_of_khz(ask_hz / 1000.0) >= 0)) {
+            return "not a frequency this radio hears";
+        }
+        if (want->center_hz == s_listen_qmx_refused_hz) {
+            return "the radio did not tune";  // asked once already; a page that keeps asking is not a reason to again
+        }
+        s_listen_qmx_refused_hz = 0;
         // The audio first: FT8's ingest must not decode a band the dial has left.
         if (!qmx_transport_listen(want)) {
             return "Listen could not start";
@@ -1077,6 +1096,8 @@ const char *porta_host_listen(bool on, const porta_listen_t *want) {
             }
             ESP_LOGI(TAG, "Listen: QMX dial %d Hz, its LO at %lu Hz", dial_hz, (unsigned long)want->center_hz);
             s_listen_qmx_center_hz = want->center_hz;
+            (void)radio_control_query_state();  // forgets what the radio last said; its answer is read in the tick
+            s_listen_qmx_asked_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1u;
         }
     }
     if (!s_listen_held) {
@@ -1101,6 +1122,18 @@ void porta_p4_listen_tick(void) {
         s_listen_held = false;
         debug_log_line(wrong_radio ? "Listen off: its radio is gone; back to the station's channels"
                                    : "Listen off: the page stopped asking; back to the station's channels");
+    } else if (s_listen_qmx_asked_ms != 0 && now_ms - s_listen_qmx_asked_ms > kListenDialCheckMs) {
+        s_listen_qmx_asked_ms = 0;
+        const uint32_t asked_hz = s_listen_qmx_center_hz + (uint32_t)kQmxIqLoBelowDialHz;
+        radio_state_t rs{};
+        // A radio that has not answered is not judged: only one that says it is somewhere else.
+        if (radio_control_get_state(&rs) && rs.freq_hz > 0 && (uint32_t)rs.freq_hz != asked_hz) {
+            ESP_LOGW(TAG, "Listen: asked for a dial of %lu Hz, the radio is on %d Hz", (unsigned long)asked_hz, rs.freq_hz);
+            s_listen_qmx_refused_hz = s_listen_qmx_center_hz;
+            listen_stop();
+            s_listen_held = false;
+            debug_log_line("Listen off: the radio did not tune; back to the station's channels");
+        }
     }
 }
 
@@ -1321,7 +1354,7 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
     // the settings Radio & bands shows. Absent until the read has finished on this radio.
     radio_config_t radio_cfg;
     if (radio_control_get_config(&radio_cfg)) {
-        char cbuf[320];
+        char cbuf[640];
         radio_config_format(&radio_cfg, cbuf, sizeof(cbuf));
         text += cbuf;
     } else if (s_station.radio == kStationRadioHl2) {

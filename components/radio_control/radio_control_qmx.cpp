@@ -344,9 +344,12 @@ static void publish_config(const QmxRadioSettings& r) {
     for (int i = 0; i < r.band_count && i < RADIO_CONFIG_BANDS_MAX; ++i) {
         const QmxBandSettings& b = r.bands[i];
         c.bands[i] = {b.band_m, b.flag[kQmxFlagTransmit], b.flag[kQmxFlagTxPtt5v], b.flag[kQmxFlagTxPttGround],
-                      b.flag[kQmxFlagRxPtt5v], b.flag[kQmxFlagRxPttGround]};
+                      b.flag[kQmxFlagRxPtt5v], b.flag[kQmxFlagRxPttGround], b.range_hz[0], b.range_hz[1]};
     }
     c.ptt_is_serial = r.serial6_on_ptt;
+    // Either setting lets the dial leave the amateur bands; both the other way keep it in them.
+    c.rx_outside_bands = r.rx_outside_band == 1 || r.band_limits == 0 ? 1
+                         : r.rx_outside_band == 0 && r.band_limits == 1 ? 0 : -1;
     static_assert(kQmxSettingCount == RADIO_SETTING_COUNT, "a path in kQmxSettingPath for each radio_setting_t");
     static_assert(kQmxSettingValueMax == RADIO_SETTING_VALUE_MAX, "a setting's value fits either side");
     for (int i = 0; i < kQmxSettingCount; ++i) {
@@ -372,17 +375,19 @@ static bool qmx_get_config(radio_config_t* out) {
 
 static void log_radio_settings(const QmxRadioSettings& r) {
     static const char* const kFlag[] = {"?", "off", "on"};
-    ESP_LOGI(TAG, "QMX menus: band version \"%s\", %d bands, Serial 6 on PTT %s", r.band_version, r.band_count,
-             kFlag[r.serial6_on_ptt + 1]);
+    ESP_LOGI(TAG, "QMX menus: band version \"%s\", %d bands, Serial 6 on PTT %s, Band limits %s, RX outside band %s",
+             r.band_version, r.band_count, kFlag[r.serial6_on_ptt + 1], kFlag[r.band_limits + 1],
+             kFlag[r.rx_outside_band + 1]);
     for (int i = 0; i < kQmxSettingCount; ++i) {
         ESP_LOGI(TAG, "QMX %s: %s", kQmxSettingPath[i], r.setting[i][0] ? r.setting[i] : "not read");
     }
     for (int c = 0; c < r.band_count; ++c) {
         const QmxBandSettings& b = r.bands[c];
-        ESP_LOGI(TAG, "QMX band %d m: Transmit %s, TX PTT +5V %s, TX PTT grounded %s, RX PTT +5V %s, RX PTT grounded %s",
+        ESP_LOGI(TAG, "QMX band %d m: Transmit %s, TX PTT +5V %s, TX PTT grounded %s, RX PTT +5V %s, RX PTT grounded %s, "
+                      "%lu to %lu Hz",
                  b.band_m, kFlag[b.flag[kQmxFlagTransmit] + 1], kFlag[b.flag[kQmxFlagTxPtt5v] + 1],
                  kFlag[b.flag[kQmxFlagTxPttGround] + 1], kFlag[b.flag[kQmxFlagRxPtt5v] + 1],
-                 kFlag[b.flag[kQmxFlagRxPttGround] + 1]);
+                 kFlag[b.flag[kQmxFlagRxPttGround] + 1], (unsigned long)b.range_hz[0], (unsigned long)b.range_hz[1]);
     }
 }
 

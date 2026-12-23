@@ -22,6 +22,9 @@ static void expect(bool ok, const char* msg)
 struct FakeRadio {
     int bands[kQmxMenuBandColumns] = {};
     const char* flag[kQmxFlagCount][kQmxMenuBandColumns] = {};
+    uint32_t range[kQmxBandRangeRows][kQmxMenuBandColumns] = {};  // 0: the radio answers an empty value
+    const char* band_limits = "ITU Region 2";  // nullptr: refused
+    const char* rx_outside = "OFF";
     const char* band_version = "";
     const char* serial6 = "DISABLED";
     bool refuse_serial6 = false;
@@ -45,6 +48,18 @@ struct FakeRadio {
             if (cmd.rfind(row, 0) == 0) {
                 return flag[f][col] ? flag[f][col] : "DISABLED";
             }
+        }
+        for (int k = 0; k < kQmxBandRangeRows; ++k) {
+            const std::string row = std::string("MMBand config.|") + kQmxBandRangeRow[k] + "[";
+            if (cmd.rfind(row, 0) == 0) {
+                return range[k][col] ? std::to_string(range[k][col]) : "";
+            }
+        }
+        if (cmd == "MMSystem config|Band limits;" && band_limits) {
+            return band_limits;
+        }
+        if (cmd == "MMSystem config|RX outside band;" && rx_outside) {
+            return rx_outside;
         }
         if (cmd == "MMSystem config|Band version;") {
             return band_version;
@@ -134,8 +149,10 @@ int main()
         expect(r.serial6_on_ptt == 0, "QMX+: Serial 6 on PTT off");
         expect(strcmp(r.setting[0], "50") == 0, "QMX+: Tune %");
         expect(strcmp(r.setting[1], "11.5") == 0, "QMX+: Max. PA voltage, a decimal kept as given");
-        expect(sent == 13 + 12 * kQmxFlagCount + 2 + kQmxSettingCount,
-               "QMX+: 13 names (the 13th reads 0), 5 flags a band, 2 items, the settings");
+        expect(sent == 13 + 12 * (kQmxFlagCount + kQmxBandRangeRows) + 4 + kQmxSettingCount,
+               "QMX+: 13 names (the 13th reads 0), 5 flags and 2 limits a band, 4 items, the settings");
+        expect(r.bands[0].range_hz[0] == 0 && r.bands[0].range_hz[1] == 0, "QMX+: a limit answered empty is not read");
+        expect(r.band_limits == 1 && r.rx_outside_band == 0, "QMX+: a region's limits, and no RX outside band");
         expect(qmx_menu_read_step(read, true, false, 0, "", 0, now) == QmxMenuReadAction::None, "QMX+: then quiet");
     }
 
@@ -149,6 +166,14 @@ int main()
             radio.flag[kQmxFlagTxPttGround][c] = "ENABLED";
         }
         radio.band_version = "QMX 60-15m";
+        // As this radio answered tools/qmx_menu_probe on 2026-12-23.
+        const uint32_t edge[] = {4000000, 6000000, 7500000, 10500000, 14500000, 20000000, 24000000};
+        for (int c = 0; c < 6; ++c) {
+            radio.range[0][c] = edge[c];
+            radio.range[1][c] = edge[c + 1];
+        }
+        radio.band_limits = "None";
+        radio.rx_outside = "ON";
         QmxMenuRead read;
         int sent = 0;
         int64_t now = 0;
@@ -157,6 +182,21 @@ int main()
         expect(read.result.bands[5].band_m == 15 && read.result.bands[5].flag[kQmxFlagTxPttGround] == 1,
                "QMX: 15 m TX PTT grounded on");
         expect(read.result.bands[5].flag[kQmxFlagRxPttGround] == 0, "QMX: 15 m RX PTT grounded off");
+        expect(read.result.bands[0].range_hz[0] == 4000000 && read.result.bands[0].range_hz[1] == 6000000,
+               "QMX: 60 m is 4 to 6 MHz");
+        expect(read.result.bands[5].range_hz[0] == 20000000 && read.result.bands[5].range_hz[1] == 24000000,
+               "QMX: 15 m is 20 to 24 MHz");
+        expect(read.result.band_limits == 0 && read.result.rx_outside_band == 1, "QMX: Band limits None, RX outside band ON");
+        char cmd[64];
+        QmxMenuRead at;
+        at.stage = QmxMenuStage::BandRange;
+        at.range = 1;
+        at.column = 4;
+        qmx_menu_read_command(at, cmd, sizeof(cmd));
+        expect(strcmp(cmd, "MMBand config.|Frequency max.[4];") == 0, "a limit: row name and column");
+        expect(qmx_menu_hz_value("7500000") == 7500000 && qmx_menu_hz_value("7.5 MHz") == 0 && qmx_menu_hz_value("") == 0 &&
+                   qmx_menu_hz_value("99999999999") == 0,
+               "a limit is digits in hertz, or not read");
     }
 
     // Sixteen bands: the names stop at the table's end, not past it.
@@ -170,7 +210,7 @@ int main()
         int64_t now = 0;
         expect(run(read, radio, &sent, &now) == QmxMenuReadAction::Done, "16 bands: read to the end");
         expect(read.result.band_count == kQmxMenuBandColumns, "16 bands: all of them");
-        expect(sent == kQmxMenuBandColumns * (1 + kQmxFlagCount) + 2 + kQmxSettingCount,
+        expect(sent == kQmxMenuBandColumns * (1 + kQmxFlagCount + kQmxBandRangeRows) + 4 + kQmxSettingCount,
                "16 bands: no 17th name asked");
     }
 
@@ -181,8 +221,10 @@ int main()
         QmxMenuRead read;
         int sent = 0;
         int64_t now = 0;
+        radio.rx_outside = nullptr;
         expect(run(read, radio, &sent, &now) == QmxMenuReadAction::Done, "refused: still done");
         expect(read.result.serial6_on_ptt == -1, "refused: Serial 6 unknown");
+        expect(read.result.rx_outside_band == -1 && read.result.band_limits == 1, "refused: RX outside band unknown");
         expect(read.result.band_count == 12, "refused: the rest read");
     }
 

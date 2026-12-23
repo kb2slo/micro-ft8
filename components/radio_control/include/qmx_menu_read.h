@@ -1,8 +1,9 @@
 #pragma once
 
 // Reads, at each CAT link-up, the QMX settings the station depends on, with the Menu Manager
-// (architecture/radio.md, Menu Manager): each band's name, Transmit flag and four PTT outputs from
-// the Band config. table, then System config's Band version and Serial 6 on PTT, then the settings
+// (architecture/radio.md, Menu Manager): each band's name, Transmit flag, four PTT outputs and
+// frequency range from the Band config. table, then System config's Band version, Serial 6 on PTT,
+// Band limits and RX outside band, then the settings
 // Settings > Radio & bands shows (kQmxSettingPath, one per radio_setting_t). Pure: the caller
 // sends each command and hands back the replies, so the host test drives it with made-up replies.
 //
@@ -60,9 +61,15 @@ static constexpr const char* kQmxBandFlagRow[kQmxFlagCount] = {
     "Transmit", "TX PTT +5V", "TX PTT grounded", "RX PTT +5V", "RX PTT grounded",
 };
 
+// The Band config. rows that bound a band: a frequency set over CAT inside them selects this band and its
+// filters (architecture/radio.md, What a QMX tunes to).
+static constexpr int kQmxBandRangeRows = 2;
+static constexpr const char* kQmxBandRangeRow[kQmxBandRangeRows] = {"Frequency min.", "Frequency max."};
+
 struct QmxBandSettings {
     int band_m = 0;  // Band name (m): 160, 80, ... 6
     int8_t flag[kQmxFlagCount] = {-1, -1, -1, -1, -1};
+    uint32_t range_hz[kQmxBandRangeRows] = {0, 0};  // Frequency min. and max., Hz; 0 not read
 };
 
 struct QmxRadioSettings {
@@ -70,6 +77,8 @@ struct QmxRadioSettings {
     QmxBandSettings bands[kQmxMenuBandColumns];
     char band_version[24] = {};  // "QMX+ 160-6m"; empty when not read
     int8_t serial6_on_ptt = -1;  // 1 ENABLED (the PTT jack is a serial port), 0 DISABLED, -1 not read
+    int8_t band_limits = -1;     // 1 a region's limits apply ("ITU Region 2", "Japan"), 0 "None", -1 not read
+    int8_t rx_outside_band = -1;  // 1 ON, 0 OFF, -1 not read
     char setting[kQmxSettingCount][kQmxSettingValueMax] = {};  // as the radio gives it; empty: not read
 };
 
@@ -86,15 +95,18 @@ enum class QmxMenuReadAction : uint8_t {
     NoReply,  // a query went unanswered: the read stopped, result is partial
 };
 
-// What is being read: the band names, then each band's flags, then the two System config items,
-// then each setting.
-enum class QmxMenuStage : uint8_t { BandName, BandFlag, BandVersion, Serial6, Setting, Finished };
+// What is being read: the band names, then each band's flags and its range, then the System config
+// items, then each setting.
+enum class QmxMenuStage : uint8_t {
+    BandName, BandFlag, BandRange, BandVersion, Serial6, BandLimits, RxOutside, Setting, Finished
+};
 
 struct QmxMenuRead {
     QmxMenuReadPhase phase = QmxMenuReadPhase::Idle;
     QmxMenuStage stage = QmxMenuStage::BandName;
     int column = 0;
     int flag = 0;
+    int range = 0;
     int setting = 0;
     int64_t deadline_ms = 0;
     uint32_t mm_seen = 0;       // the caller's MM reply count when the query went out
@@ -112,8 +124,17 @@ static inline void qmx_menu_read_command(const QmxMenuRead& read, char* out, siz
         case QmxMenuStage::BandFlag:
             snprintf(out, cap, "MMBand config.|%s[%d];", kQmxBandFlagRow[read.flag], read.column);
             return;
+        case QmxMenuStage::BandRange:
+            snprintf(out, cap, "MMBand config.|%s[%d];", kQmxBandRangeRow[read.range], read.column);
+            return;
         case QmxMenuStage::BandVersion:
             snprintf(out, cap, "MMSystem config|Band version;");
+            return;
+        case QmxMenuStage::BandLimits:
+            snprintf(out, cap, "MMSystem config|Band limits;");
+            return;
+        case QmxMenuStage::RxOutside:
+            snprintf(out, cap, "MMSystem config|RX outside band;");
             return;
         case QmxMenuStage::Serial6:
             snprintf(out, cap, "MMSystem config|GPS & Ser. ports|Serial 6 on PTT;");
@@ -157,6 +178,22 @@ static inline int qmx_menu_band_value(const char* value)
     return m;
 }
 
+// A frequency in Hz: digits only and at most 4 GHz, else 0 (not read).
+static inline uint32_t qmx_menu_hz_value(const char* value)
+{
+    uint64_t hz = 0;
+    if (value[0] == 0) {
+        return 0;
+    }
+    for (const char* p = value; *p; ++p) {
+        if (*p < '0' || *p > '9' || hz > 4000000000ull) {
+            return 0;
+        }
+        hz = hz * 10 + (uint64_t)(*p - '0');
+    }
+    return hz > 4000000000ull ? 0 : (uint32_t)hz;
+}
+
 // Stores one reply (`value` null: refused) and moves to the next query.
 static inline void qmx_menu_read_take(QmxMenuRead& read, const char* value)
 {
@@ -185,6 +222,19 @@ static inline void qmx_menu_read_take(QmxMenuRead& read, const char* value)
             if (++read.column < r.band_count) {
                 return;
             }
+            read.column = 0;
+            read.range = 0;
+            read.stage = QmxMenuStage::BandRange;
+            return;
+        case QmxMenuStage::BandRange:
+            r.bands[read.column].range_hz[read.range] = value ? qmx_menu_hz_value(value) : 0;
+            if (++read.range < kQmxBandRangeRows) {
+                return;
+            }
+            read.range = 0;
+            if (++read.column < r.band_count) {
+                return;
+            }
             read.stage = QmxMenuStage::BandVersion;
             return;
         case QmxMenuStage::BandVersion:
@@ -195,6 +245,15 @@ static inline void qmx_menu_read_take(QmxMenuRead& read, const char* value)
             return;
         case QmxMenuStage::Serial6:
             r.serial6_on_ptt = value ? qmx_menu_flag_value(value) : -1;
+            read.stage = QmxMenuStage::BandLimits;
+            return;
+        case QmxMenuStage::BandLimits:
+            // "None" lifts them; any other value names a region whose limits apply.
+            r.band_limits = !value || !value[0] ? -1 : strcmp(value, "None") == 0 ? 0 : 1;
+            read.stage = QmxMenuStage::RxOutside;
+            return;
+        case QmxMenuStage::RxOutside:
+            r.rx_outside_band = !value ? -1 : strcmp(value, "ON") == 0 ? 1 : strcmp(value, "OFF") == 0 ? 0 : -1;
             read.setting = 0;
             read.stage = kQmxSettingCount > 0 ? QmxMenuStage::Setting : QmxMenuStage::Finished;
             return;
