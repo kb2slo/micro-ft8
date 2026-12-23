@@ -1,4 +1,5 @@
 #include "storage_service.h"
+#include "storage_format_guard.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -45,6 +46,19 @@ public:
 private:
     bool held_;
 };
+
+// Whether the partition's first two blocks hold a LittleFS superblock (storage_format_guard.h). A partition that
+// cannot be read is taken to hold one: unread is not empty.
+bool partition_holds_littlefs() {
+    const esp_partition_t* part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, kPartitionLabel);
+    uint8_t block0[kStorageHeadBytes], block1[kStorageHeadBytes];
+    if (!part || esp_partition_read(part, 0, block0, sizeof block0) != ESP_OK ||
+        esp_partition_read(part, part->erase_size, block1, sizeof block1) != ESP_OK) {
+        return true;
+    }
+    return storage_holds_littlefs(block0, block1);
+}
 
 bool firmware_owns_storage_locked() {
     return s_owner == StorageOwner::FIRMWARE && s_lfs_mounted;
@@ -224,12 +238,27 @@ esp_err_t storage_service_init() {
     esp_vfs_littlefs_conf_t conf = {};
     conf.base_path = kBasePath;
     conf.partition_label = kPartitionLabel;
-    conf.format_if_mount_failed = true;
+    // Never by the mount itself: a mount that fails on a file system that is whole would erase it
+    // (storage_format_guard.h). Formatted below, and only a partition with no LittleFS to lose.
+    conf.format_if_mount_failed = false;
     // A partition table that gave `storage` more of the flash (docs/architecture/main_board.md, Flash
     // layout): the file system takes the room at the next mount, and one already that size is left alone.
     conf.grow_on_mount = true;
     conf.dont_mount = false;
     esp_err_t err = esp_vfs_littlefs_register(&conf);
+    if (err != ESP_OK) {
+        if (partition_holds_littlefs()) {
+            ESP_LOGE(TAG, "LittleFS on '%s' did not mount (%s) and is left as it is: no settings or log until a "
+                          "start that mounts it (docs/architecture/main_board.md, Flash layout)",
+                     kPartitionLabel, esp_err_to_name(err));
+            return err;
+        }
+        ESP_LOGW(TAG, "'%s' holds no LittleFS: formatting it", kPartitionLabel);
+        err = esp_littlefs_format(kPartitionLabel);
+        if (err == ESP_OK) {
+            err = esp_vfs_littlefs_register(&conf);
+        }
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "LittleFS mount failed on '%s': %s", kPartitionLabel, esp_err_to_name(err));
         return err;
