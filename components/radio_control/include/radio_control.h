@@ -169,6 +169,9 @@ typedef enum { RADIO_WRITE_PTT = 0, RADIO_WRITE_SETTING = 1 } radio_write_kind_t
 // The last write of that kind for the config reply ("writing", "done 12", "nothing to write",
 // "failed at <path>: ..."); false when none has run since this radio connected.
 bool radio_control_config_write_status(radio_write_kind_t kind, char* out, size_t cap);
+// Reads the radio's configuration again, as at link-up: for when the radio has shown that what was read no
+// longer holds, a setting changed on its own menu since. radio_control_get_config() is false until it is read.
+void radio_control_reread_config(void);
 // `config` as the config reply's lines (architecture/webapp.md, Settings > Amplifier): radio_model,
 // radio_bands (metres, space-separated, as active_bands), radio_band_tx (1, 0 or ? a band),
 // radio_ptt (four characters a band: TX PTT +5V, TX PTT grounded, RX PTT +5V, RX PTT grounded, each

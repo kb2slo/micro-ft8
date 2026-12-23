@@ -329,6 +329,11 @@ const char* radio_control_set_setting(radio_setting_t setting, const char* value
     return ops->set_setting(setting, value);
 }
 
+void radio_control_reread_config(void) {
+    const radio_control_ops_t* ops = current_ops();
+    if (ops && ops->reread_config) ops->reread_config();
+}
+
 bool radio_control_config_write_status(radio_write_kind_t kind, char* out, size_t cap) {
     const radio_control_ops_t* ops = current_ops();
     return ops && ops->config_write_status && ops->config_write_status(kind, out, cap);
