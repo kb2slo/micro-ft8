@@ -125,6 +125,11 @@ Listen has the radio**.
 * **Scan**, beside the list's heading, steps through the signals in use by itself (`scanNext()`): six seconds
   on each one on the air, in the list's order, round and round, passing over the ones gone quiet. Anything
   tapped ends it: a signal (the one playing, to stay there), the dial, the waterfall, a band, or Scan again.
+* **Save last 30 s**, beside the volume, downloads what was just heard as a sound file. The page keeps the
+  last half minute of the audio as it arrives (`newTape()`, 180 KB), so the button works after the thing
+  worth keeping was heard. A retune empties it, so a file is one frequency, and it is named for it:
+  `listen-14285.0kHz-usb-20261223-031507Z.wav`, 16-bit mono at 6 kHz (`tapeWav()`), the time UTC. It is the
+  audio as the station sent it: CW is saved 2.7 kHz wide, before the page's CW filter.
 * **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
   a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
   would overlap another already written is left out.

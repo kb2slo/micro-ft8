@@ -884,6 +884,56 @@ var ListenCore = (function () {
   // is that much more delay between the dial and the ear. It comes back down over a few minutes without one.
   var TARGET_MOST = 2.0, TARGET_ROOM = 1.15, TARGET_EASE_S = 180;
 
+  // The tape: the last half minute of what the station sent, kept as it arrived (one byte a sample), so
+  // "save that" works after the thing worth saving was heard. A retune empties it: a file is one frequency.
+  var TAPE_SECONDS = 30;
+
+  function newTape(seconds) {
+    var cap = Math.round((seconds || TAPE_SECONDS) * AUDIO_RATE);
+    return { q: new Uint8Array(cap), cap: cap, head: 0, count: 0 };
+  }
+
+  function tapeClear(t) { t.head = 0; t.count = 0; }
+
+  function tapePut(t, b) {
+    t.q[(t.head + t.count) % t.cap] = b;
+    if (t.count < t.cap) t.count++; else t.head = (t.head + 1) % t.cap;
+  }
+
+  function tapePush(t, ulaw, gap) {
+    var i;
+    // As the player does: a short gap is silence (0xFF is zero), so the file keeps time; a long one starts over.
+    if (gap) {
+      if (gap > 0 && gap <= AUDIO_RATE / 2) { for (i = 0; i < gap; i++) tapePut(t, 0xFF); } else tapeClear(t);
+    }
+    for (i = 0; i < ulaw.length; i++) tapePut(t, ulaw[i]);
+  }
+
+  function tapeSeconds(t) { return t.count / AUDIO_RATE; }
+
+  // A 16-bit mono WAV at the rate the station sends, which every player opens.
+  function tapeWav(t) {
+    var n = t.count, out = new Uint8Array(44 + 2 * n), v = new DataView(out.buffer), i;
+    function tag(at, text) { for (var k = 0; k < 4; k++) out[at + k] = text.charCodeAt(k); }
+    tag(0, 'RIFF'); v.setUint32(4, 36 + 2 * n, true); tag(8, 'WAVE');
+    tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, AUDIO_RATE, true); v.setUint32(28, 2 * AUDIO_RATE, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    tag(36, 'data'); v.setUint32(40, 2 * n, true);
+    for (i = 0; i < n; i++) {
+      var x = Math.round(ULAW[t.q[(t.head + i) % t.cap]] * 32768);
+      v.setInt16(44 + 2 * i, x > 32767 ? 32767 : x < -32768 ? -32768 : x, true);
+    }
+    return out;
+  }
+
+  // listen-14285.0kHz-usb-20261223-031507Z.wav: where, how and when (UTC, the end of the recording).
+  function tapeName(hz, mode, ms) {
+    var d = new Date(ms).toISOString();
+    return 'listen-' + (hz / 1000).toFixed(1) + 'kHz-' + mode + '-' + d.slice(0, 10).replace(/-/g, '') + '-' +
+      d.slice(11, 19).replace(/:/g, '') + 'Z.wav';
+  }
+
+
   function newPlayer(outRate, opts) {
     opts = opts || {};
     var cap = 8 * AUDIO_RATE, base = Math.round((opts.target || 0.45) * AUDIO_RATE);
@@ -1032,6 +1082,8 @@ var ListenCore = (function () {
     newHold: newHold, holdRow: holdRow, floorOf: floorOf, findSignals: findSignals, tapTune: tapTune, bars: bars,
     palette: palette, colourRow: colourRow,
     ULAW: ULAW, newPlayer: newPlayer, playerMode: playerMode, playerFlush: playerFlush, playerPush: playerPush,
-    playerPull: playerPull, playerQueuedMs: playerQueuedMs
+    playerPull: playerPull, playerQueuedMs: playerQueuedMs,
+    TAPE_SECONDS: TAPE_SECONDS, newTape: newTape, tapeClear: tapeClear, tapePush: tapePush, tapeSeconds: tapeSeconds,
+    tapeWav: tapeWav, tapeName: tapeName
   };
 })();

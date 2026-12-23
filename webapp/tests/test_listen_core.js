@@ -558,5 +558,32 @@ function play(p, hz, seconds, burst, outRate) {
   check(loud > 0.3 && loud < 0.75, 'CW: levelled to a steady loudness (' + loud.toFixed(2) + ')');
 }
 
+// The tape: the last seconds heard, as a WAV file.
+{
+  const t = L.newTape(2);
+  check(L.tapeSeconds(t) === 0 && L.tapeWav(t).length === 44, 'an empty tape is a header alone');
+  L.tapePush(t, tone(800, 6000, 0.3), 0);
+  check(L.tapeSeconds(t) === 1, 'a second pushed is a second kept');
+  L.tapePush(t, tone(800, 600, 0.3), 300);
+  check(t.count === 6900, 'a short gap is kept as silence, so the file keeps time');
+  const mark = new Uint8Array(9000).fill(0x80);     // full scale negative
+  L.tapePush(t, mark, 0);
+  check(t.count === 12000 && L.tapeSeconds(t) === 2, 'it holds no more than its length');
+  const w = L.tapeWav(t), v = new DataView(w.buffer);
+  const text = (at) => String.fromCharCode(w[at], w[at + 1], w[at + 2], w[at + 3]);
+  check(text(0) === 'RIFF' && text(8) === 'WAVE' && text(12) === 'fmt ' && text(36) === 'data', 'the file is a WAV');
+  check(v.getUint32(4, true) === w.length - 8 && v.getUint32(40, true) === 24000 && w.length === 24044, 'its lengths are right');
+  check(v.getUint16(20, true) === 1 && v.getUint16(22, true) === 1 && v.getUint32(24, true) === 6000 &&
+    v.getUint32(28, true) === 12000 && v.getUint16(32, true) === 2 && v.getUint16(34, true) === 16, '16-bit mono at 6 kHz');
+  check(v.getInt16(44 + 2 * 11999, true) === Math.round(L.ULAW[0x80] * 32768) && v.getInt16(44 + 2 * 2999, true) !== v.getInt16(44 + 2 * 11999, true),
+    'the newest sample is last and the oldest kept is the tone');
+  L.tapePush(t, tone(800, 10, 0.3), -1);
+  check(t.count === 10, 'a long gap starts it again');
+  L.tapeClear(t);
+  check(t.count === 0, 'and a retune empties it');
+  check(L.tapeName(14285000, 'usb', Date.UTC(2026, 11, 23, 3, 15, 7)) === 'listen-14285.0kHz-usb-20261223-031507Z.wav', 'the file is named for where, how and when');
+  check(L.tapeName(7030400, 'cw', Date.UTC(2026, 0, 2, 13, 4, 5)) === 'listen-7030.4kHz-cw-20260102-130405Z.wav', 'to a tenth of a kHz');
+}
+
 if (failed) process.exit(1);
 console.log('listen_core: all passed');

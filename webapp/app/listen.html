@@ -68,7 +68,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #map i{position:absolute;top:0;bottom:0;border:2px solid var(--accent);border-radius:3px;box-sizing:border-box;pointer-events:none;min-width:5px}
 .sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
 #listHead{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
-#scan{font:inherit;font-size:.85rem;padding:.3rem .8rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:34px}
+#scan,#save{font:inherit;font-size:.85rem;padding:.3rem .8rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:34px}
 #scan[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
 #signals{display:flex;flex-direction:column;gap:.3rem;margin:.4rem 0}
 #signals button{display:flex;align-items:center;gap:.7rem;text-align:left;font-weight:400;background:transparent;color:CanvasText;border:1px solid var(--grid);padding:.4rem .7rem}
@@ -121,7 +121,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=gotoOpen>kHz&hellip;</button>
   <span class=note id=spanNote></span>
 </div>
-<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70></div>
+<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=save>Save last 30 s</button></div>
 <p class=note>Tap a signal to hear it, then swipe the dial to bring it in. Drag the waterfall to move along the band; pinch, or + and &minus;, to zoom.</p>
 
 <div id=listHead><span class=sechd>In use</span><button type=button id=scan aria-pressed=false>Scan</button></div>
@@ -329,6 +329,7 @@ function setTune(t, quiet) {
   if (player && (!t || !was || t.mode !== was.mode || Math.abs(t.hz - was.hz) > 1500)) {
     L.playerFlush(player);
     L.playerMode(player, !!t && t.mode === 'cw');
+    L.tapeClear(tape);
   }
   renderTune();
   dirty = true;
@@ -505,6 +506,7 @@ function stopLocally(why) {
   elStop.hidden = true;
   $('takes').hidden = false;
   if (player) L.playerFlush(player);
+  L.tapeClear(tape);
   setStatus(why || '', why ? 'err' : '');
 }
 
@@ -556,8 +558,9 @@ function took(got) {
     else if (elStatus.className === 'warn') setStatus('');
   }
   for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
-  if (player) {
-    for (i = 0; i < got.audio.length; i++) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap);
+  for (i = 0; i < got.audio.length; i++) {
+    if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap);
+    if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap);
   }
 }
 
@@ -653,6 +656,22 @@ function renderSignals() {
 
 // Scan: a few seconds on each signal in use, in the list's order, round and round, until anything is tapped:
 // a signal (the one playing, to stay on it), the dial, the waterfall, a band, or Scan again.
+// Save: the last half minute of this frequency, as a sound file. Kept as it goes, so the button works after
+// the thing worth keeping was heard.
+var tape = L.newTape();
+$('save').onclick = function () {
+  var secs = Math.round(L.tapeSeconds(tape));
+  if (!tune || secs < 1) { setStatus('Nothing to save yet: listen to a signal first.'); return; }
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([L.tapeWav(tape)], { type: 'audio/wav' }));
+  a.download = L.tapeName(tune.hz, tune.mode, Date.now());
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+  setStatus('Saved the last ' + secs + ' s as ' + a.download + '.');
+};
+
 var SCAN_DWELL_MS = 6000, scanning = false, scanTimer = 0;
 function scanOff() {
   if (!scanning) return;
