@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "porta_proto.h"
 #include "rx_placement.h"
 
 // The HL2 over the P4's Ethernet port (docs/architecture/hl2.md; hl2_transport.cpp). Receive, and in a build with
@@ -65,3 +66,12 @@ bool hl2_transport_mac(char* out, size_t cap);
 // The gateware version the HL2 last answered discovery with this boot (74.2 is 74 and 2), for the drawer, so a
 // report names it (docs/architecture/hl2.md, Gateware). False until an HL2 has answered. Any task.
 bool hl2_transport_gateware(unsigned* major, unsigned* minor);
+
+// Listen (docs/architecture/listen.md): the HL2 leaves FT8's stream for one wide receiver, whose waterfall rows
+// and one sideband's audio go to the sidekick as LISTEN messages, until told to stop with null, when FT8's
+// stream comes back. Called again while on, it retunes; another rate restarts the stream. It waits for a
+// transmission under way to end, and nothing it sends can key the radio. False where Listen's task could not be
+// made. Main loop only.
+bool hl2_transport_listen(const porta_listen_t* want);
+// Listen is wanted: FT8's stream is off, or about to be. Any task.
+bool hl2_transport_listen_on(void);

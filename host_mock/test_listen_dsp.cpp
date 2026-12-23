@@ -1,0 +1,242 @@
+// Listen's receive DSP (components/listen_dsp): a waterfall row puts a signal on the byte of its frequency at its
+// level, in a whole view and a narrow one; the audio is the sideband asked for and not the other, levelled into
+// the byte; and mu-law survives its round trip. The stream is the HL2's, Q negated (hl2_rx_frontend.h).
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "listen_dsp.h"
+
+static int g_fails = 0;
+
+static void expect(bool ok, const char* msg)
+{
+    if (!ok) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        ++g_fails;
+    }
+}
+
+// A complex tone offset_hz from the stream's centre as the HL2 sends it: I = cos, Q = -sin.
+static void add_tone(std::vector<float>& iq, double rate, double offset_hz, double amplitude)
+{
+    for (size_t i = 0; i < iq.size() / 2; ++i) {
+        const double p = 2.0 * M_PI * offset_hz * (double)i / rate;
+        iq[2 * i] += (float)(amplitude * std::cos(p));
+        iq[2 * i + 1] += (float)(-amplitude * std::sin(p));
+    }
+}
+
+static double tone_power(const std::vector<float>& x, double hz, double rate)
+{
+    const double w = 2.0 * M_PI * hz / rate;
+    const double c = 2.0 * std::cos(w);
+    double s1 = 0, s2 = 0;
+    const size_t from = x.size() / 2;
+    for (size_t i = from; i < x.size(); ++i) {
+        const double s0 = x[i] + c * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    return (s1 * s1 + s2 * s2 - c * s1 * s2) / ((double)(x.size() - from) * (double)(x.size() - from) / 4.0);
+}
+
+static int byte_of_db(double db)
+{
+    return (int)std::lround((db - LISTEN_ROW_FLOOR_DB) * LISTEN_ROW_STEPS_PER_DB);
+}
+
+static void test_spectrum(uint32_t rate)
+{
+    static listen_spectrum_t s;
+    listen_spectrum_init(&s, rate, true, 5);
+    std::vector<float> iq(2 * (size_t)rate);
+    // -20 dBFS above the centre and -60 dBFS below it (30 kHz and -10.4 kHz at 192 kHz), on noise far below.
+    const double strong = rate * 0.15625, weak_hz = -(rate * 13.0 / 240.0);
+    add_tone(iq, rate, strong, 0.1);
+    add_tone(iq, rate, weak_hz, 0.001);
+    for (size_t i = 0; i < iq.size(); ++i) {
+        iq[i] += 1.0e-6f * (float)((int)(i * 2654435761u % 2001u) - 1000) / 1000.0f;
+    }
+    expect(!listen_spectrum_feed(&s, iq.data(), 100), "no block from a hundred frames");
+    uint8_t row[LISTEN_ROW_BINS_MAX];
+    expect(!listen_spectrum_row(&s, -1000, 1000, row, 16), "no row with no block held");
+    bool ready = false;
+    size_t at = 100;
+    for (; at < iq.size() / 2 && !ready; at += 126) {
+        ready = listen_spectrum_feed(&s, iq.data() + 2 * at, 126);
+    }
+    expect(ready && at <= (size_t)LISTEN_FFT_SIZE + 252, "a block after its frames, in packets");
+
+    // The whole stream in 1,024 bytes.
+    const int half = (int)rate / 2;
+    expect(listen_spectrum_row(&s, -half, half, row, 1024), "a row of the whole stream");
+    const auto byte_at = [&](double hz, int lo, int hi, int bins) {
+        return (int)std::floor((hz - lo) * bins / (double)(hi - lo));
+    };
+    int peak = 0;
+    for (int j = 1; j < 1024; ++j) {
+        peak = row[j] > row[peak] ? j : peak;
+    }
+    expect(std::abs(peak - byte_at(strong, -half, half, 1024)) <= 1, "the strong tone is on its byte");
+    expect(std::abs(row[peak] - byte_of_db(-20.0)) <= 4, "and reads -20 dBFS, within the window's 1.4 dB and a step");
+    const int weak = byte_at(weak_hz, -half, half, 1024);
+    int weak_peak = 0;
+    for (int j = weak - 1; j <= weak + 1; ++j) {
+        weak_peak = row[j] > weak_peak ? row[j] : weak_peak;
+    }
+    expect(std::abs(weak_peak - byte_of_db(-60.0)) <= 4, "the weak tone reads -60 dBFS on its own side of the centre");
+    expect(row[byte_at(-weak_hz, -half, half, 1024)] < byte_of_db(-100.0), "and nothing mirrors it");
+    expect(row[byte_at(-strong, -half, half, 1024)] < byte_of_db(-90.0), "nor the strong one");
+
+    // The same block again, in a narrow view: 8 kHz about the weak tone, a second read of one transform.
+    expect(listen_spectrum_row(&s, (int32_t)weak_hz - 4000, (int32_t)weak_hz + 4000, row, 500), "a second view of the same block");
+    peak = 0;
+    for (int j = 1; j < 500; ++j) {
+        peak = row[j] > row[peak] ? j : peak;
+    }
+    const int tol = (int)std::ceil(((double)rate / LISTEN_FFT_SIZE) / 16.0) + 1;  // a transform bin, in bytes of 16 Hz
+    expect(std::abs(peak - 250) <= tol, "the weak tone is in the middle of a view centred on it");
+    expect(std::abs(row[peak] - byte_of_db(-60.0)) <= 4, "at its level");
+
+    // A view past the stream's edge is 0 there.
+    expect(listen_spectrum_row(&s, half - 1000, half + 1000, row, 100), "a view over the edge");
+    expect(row[99] == 0 && row[60] == 0, "is empty past half the rate");
+
+    // Released, the next block comes a period after the last began.
+    listen_spectrum_release(&s);
+    expect(!listen_spectrum_row(&s, -1000, 1000, row, 16), "released: no row");
+    size_t fed = 0;
+    while (!listen_spectrum_feed(&s, iq.data(), 126)) {
+        fed += 126;
+    }
+    const size_t period = rate / 5 > (uint32_t)LISTEN_FFT_SIZE ? rate / 5 : LISTEN_FFT_SIZE;
+    expect(fed + 126 >= period - 126 && fed <= period + 252, "the next block a period on");
+}
+
+// Four seconds of a tone tone_hz from the stream's centre through the audio of a carrier, as decoded samples.
+static std::vector<float> hear(uint32_t rate, int32_t carrier_hz, bool lower, double tone_hz, double amplitude,
+                               float* level_db = nullptr, double also_hz = 0.0)
+{
+    static listen_audio_t a;
+    expect(listen_audio_init(&a, rate, true, carrier_hz, lower), "the audio starts");
+    // Four seconds: the level follows a peak and falls slowly, and a tone's sudden start rings the filters.
+    std::vector<float> iq(2 * (size_t)rate * 4);
+    add_tone(iq, rate, tone_hz, amplitude);
+    if (also_hz != 0.0) {
+        add_tone(iq, rate, also_hz, amplitude);
+    }
+    std::vector<float> out;
+    uint8_t ulaw[256];
+    for (size_t at = 0; at < iq.size() / 2; at += 126) {
+        const size_t take = iq.size() / 2 - at < 126 ? iq.size() / 2 - at : 126;
+        expect(listen_audio_capacity(&a, take) <= sizeof ulaw, "a packet's audio fits");
+        const int n = listen_audio_process(&a, iq.data() + 2 * at, take, ulaw, sizeof ulaw);
+        expect(n >= 0, "a packet is taken");
+        for (int i = 0; i < n; ++i) {
+            out.push_back(listen_ulaw_decode(ulaw[i]) / 32768.0f);
+        }
+    }
+    if (level_db) {
+        *level_db = listen_audio_level_db(&a);
+    }
+    return out;
+}
+
+static void test_audio(uint32_t rate)
+{
+    const double fs = LISTEN_AUDIO_RATE_HZ;
+    const int32_t carrier = (int32_t)rate / 5, low = -(int32_t)(rate * 7 / 24);
+    // Upper sideband: a signal above the carrier is audio at its distance from it.
+    float level = 0;
+    std::vector<float> usb = hear(rate, carrier, false, carrier + 1013.0, 0.01, &level);
+    expect(usb.size() > 23900 && usb.size() <= 24000, "four seconds of stream are four of audio at 6 kHz");
+    const double want = 0.5 * 0.5;  // the gain's target peak, as the power of a sine of that peak
+    // Tones a little off 1 kHz and 700 Hz: the level is the largest sample, and a tone at a sixth of the audio
+    // rate is sampled at the same six phases for ever, up to 1.25 dB under its peak.
+    expect(std::fabs(10 * std::log10(tone_power(usb, 1013.0, fs) / want)) < 1.0, "USB: 1,013 Hz above the carrier is 1,013 Hz of audio, levelled to half scale");
+    expect(std::fabs(level - -40.0f) < 0.5f, "and its level before the gain is the signal's, -40 dBFS");
+    // The same signal a thousand times weaker fills the byte the same.
+    std::vector<float> quiet = hear(rate, carrier, false, carrier + 1013.0, 0.00001, &level);
+    expect(std::fabs(10 * std::log10(tone_power(quiet, 1013.0, fs) / want)) < 1.0, "a -100 dBFS signal is levelled too");
+    expect(std::fabs(level - -100.0f) < 0.5f, "and reads -100 dBFS");
+    // A second signal as strong, 1.7 kHz below the carrier, is the other sideband. The front end's own rejection
+    // is host_test_hl2_frontend's, 104 dB; through the byte, whose noise is 38 dB under the signal, 50 dB shows.
+    std::vector<float> both = hear(rate, carrier, false, carrier + 1013.0, 0.01, nullptr, carrier - 1700.0);
+    expect(tone_power(both, 1700.0, fs) < tone_power(both, 1013.0, fs) * 1.0e-5, "USB rejects the lower sideband");
+    // Lower sideband: the mirror.
+    std::vector<float> lsb = hear(rate, carrier, true, carrier - 707.0, 0.01, &level);
+    expect(std::fabs(10 * std::log10(tone_power(lsb, 707.0, fs) / want)) < 1.0, "LSB: 707 Hz below the carrier is 707 Hz of audio");
+    expect(std::fabs(level - -40.0f) < 0.5f, "at the signal's level");
+    both = hear(rate, carrier, true, carrier - 707.0, 0.01, nullptr, carrier + 1900.0);
+    expect(tone_power(both, 1900.0, fs) < tone_power(both, 707.0, fs) * 1.0e-5, "LSB rejects the upper sideband");
+    // A carrier below the centre, and its sidebands.
+    hear(rate, low, false, low + 2011.0, 0.01, &level);
+    expect(std::fabs(level - -40.0f) < 0.5f, "USB below the centre");
+    hear(rate, low, true, low - 2011.0, 0.01, &level);
+    expect(std::fabs(level - -40.0f) < 0.5f, "LSB below the centre");
+    // A dial turned: the carrier moves 200 Hz under a running signal, and the level does not start again.
+    {
+        static listen_audio_t d;
+        expect(listen_audio_init(&d, rate, true, carrier, false), "a sideband to turn");
+        std::vector<float> iq(2 * (size_t)rate);  // a second
+        add_tone(iq, rate, carrier + 1013.0, 0.01);
+        std::vector<uint8_t> ulaw(listen_audio_capacity(&d, iq.size() / 2));
+        listen_audio_process(&d, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size());
+        const float before = listen_audio_level_db(&d);
+        expect(listen_audio_retune(&d, carrier + 200), "the carrier moves");
+        expect(std::fabs(listen_audio_level_db(&d) - before) < 0.01f, "and the level carries over");
+        const int n = listen_audio_process(&d, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size());
+        std::vector<float> after;
+        int loudest = 0;
+        for (int i = 0; i < n; ++i) {
+            const int v = listen_ulaw_decode(ulaw[i]);
+            after.push_back(v / 32768.0f);
+            loudest = std::max(loudest, std::abs(v));
+        }
+        expect(tone_power(after, 813.0, fs) > 100.0 * tone_power(after, 1013.0, fs), "the signal is now 813 Hz of audio");
+        expect(loudest < 24000, "with no thump: nothing near full scale");
+        expect(!listen_audio_retune(&d, (int32_t)rate / 2 - 500), "a carrier past the edge is refused");
+        expect(std::fabs(listen_audio_level_db(&d) - before) < 3.0f, "and the audio is as it was");
+        listen_audio_process(&d, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size());
+        expect(std::fabs(listen_audio_level_db(&d) - -40.0f) < 0.5f, "still hearing the signal");
+    }
+    // A carrier whose sideband the stream does not hold is refused.
+    static listen_audio_t a;
+    expect(!listen_audio_init(&a, rate, true, (int32_t)rate / 2 - 500, false), "a sideband past the edge is refused");
+    expect(!listen_audio_init(&a, 44100, true, 0, false), "and a rate the front end has no ratio for");
+}
+
+static void test_ulaw()
+{
+    expect(listen_ulaw_encode(0) == 0xFF && listen_ulaw_decode(0xFF) == 0, "silence is 0xFF");
+    expect(listen_ulaw_encode(32767) == 0x80 && listen_ulaw_encode(-32768) == 0x00, "the extremes");
+    bool close = true, monotonic = true;
+    int last = -40000;
+    for (int v = -32768; v <= 32767; v += 7) {
+        const int back = listen_ulaw_decode(listen_ulaw_encode((int16_t)v));
+        const int mag = v < 0 ? -v : v;
+        // A step is at most 1/16 of its segment's base, and 8 at the bottom.
+        close = close && std::abs(back - v) <= (mag > 32635 ? 1200 : mag / 16 + 8);
+        monotonic = monotonic && back >= last;
+        last = back;
+    }
+    expect(close, "a sample comes back within its segment's step");
+    expect(monotonic, "and the code keeps order");
+}
+
+int main()
+{
+    for (uint32_t rate : {48000u, 192000u, 384000u}) {
+        test_spectrum(rate);
+        test_audio(rate);
+    }
+    test_ulaw();
+    if (g_fails) {
+        fprintf(stderr, "%d failure(s)\n", g_fails);
+        return 1;
+    }
+    printf("listen_dsp: all passed\n");
+    return 0;
+}

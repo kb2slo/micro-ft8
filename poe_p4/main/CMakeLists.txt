@@ -3,6 +3,7 @@ idf_component_register(
          "qmx_transport.cpp"
          "hl2_transport.cpp"
          "hl2_radio.cpp"
+         "listen_task.cpp"
          "radio_select.cpp"
          "decode_seams.cpp"
          "porta_board.cpp"
@@ -16,7 +17,7 @@ idf_component_register(
              autoseq callsign_hashtable protocol ft8_audio_pipeline decode_pipeline
              rtc_core iq_frontend porta porta_proto debug_log
              storage_service station qso_log adif flash_table spi_flash app_update
-             hl2_proto hl2_tx gfsk_tx esp_eth esp_netif esp_event lwip
+             hl2_proto hl2_tx gfsk_tx listen_dsp esp_eth esp_netif esp_event lwip
     # decode_seams.cpp defines this board's side of the seams
     # (log_rxtx_line, ...) that shared components bare-forward-declare
     # rather than REQUIRES --

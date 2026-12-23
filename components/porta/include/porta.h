@@ -119,6 +119,11 @@ void porta_emit_activity(uint8_t channel, uint8_t mode, uint32_t slot_idx, uint8
 // (UNDECODED, porta_undecoded_why_t, see porta_proto.h).
 void porta_emit_undecoded(uint32_t slot_idx, uint8_t slot_len_ds, uint8_t why);
 
+// Listen's stream (LISTEN, see porta_proto.h): its status, part of a waterfall row, audio. Any task.
+void porta_emit_listen_status(const porta_listen_status_t* status);
+void porta_emit_listen_row(uint8_t gen, uint16_t row, uint16_t offset, const uint8_t* bytes, size_t n);
+void porta_emit_listen_audio(uint32_t first_sample, const uint8_t* ulaw, size_t n);
+
 // One SWR sweep progress event (docs/architecture/radio.md, The SWR sweep): `kind` and `reason` are porta_sweep_kind_t and
 // porta_sweep_reason_t wire values. `swr_hundredths` is -1 where there is no reading.
 void porta_emit_sweep(uint8_t kind, uint8_t range_index, uint32_t freq_hz, int swr_hundredths,
