@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "porta_proto.h"
 #include "rx_placement.h"
 
 #ifdef __cplusplus
@@ -28,6 +29,13 @@ int qmx_audio_read_ft8_samples(void *ctx, float *const *out, int n_channels, int
 // before a pipeline run starts; the read sets every channel's front end up from it.
 void qmx_audio_set_placement(const RxPlacement* placement);
 bool qmx_audio_should_stop(void *ctx);
+
+// Listen (docs/architecture/listen.md): the radio's audio goes to Listen's task and FT8's ingest reads none
+// until it is given back. `want` is what to hear, every time; nullptr gives the audio back. False when the
+// radio's audio is not open. The radio is tuned by the caller, by CAT: the stream's centre is the QMX's LO,
+// kQmxIqLoBelowDialHz below the dial (qmx_iq_channel.h).
+bool qmx_transport_listen(const porta_listen_t* want);
+bool qmx_transport_listen_on(void);
 
 // ft8_audio_pipeline_config_t::take_frontend_us: the front end's time since the last call.
 uint32_t qmx_audio_take_frontend_us(void *ctx);

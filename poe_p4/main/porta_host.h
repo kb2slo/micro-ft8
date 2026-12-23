@@ -54,3 +54,5 @@ int porta_p4_station_hl2_power_mw(void);
 void porta_p4_companion_status_tick(void);
 void porta_p4_tx_hud_tick(void);
 void porta_p4_radio_push_tick(void);
+// Gives the radio back from Listen once its page has stopped asking (porta_host.cpp, Listen). Main loop.
+void porta_p4_listen_tick(void);

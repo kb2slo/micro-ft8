@@ -989,6 +989,114 @@ static void test_action_tx_cancel()
     }
 }
 
+// Listen (porta_proto.h, the Listen section): the action carries the whole of what is wanted, stop is two bytes,
+// and nothing is encoded that the other end would refuse; the status round-trips; a row and audio are cut to a frame.
+static void test_listen()
+{
+    uint8_t buf[PORTA_PROTO_MAX_FRAME];
+    const auto decode_all = [](const uint8_t *bytes, size_t len) {
+        porta_decoder_t d;
+        porta_decoder_init(&d);
+        return run(&d, std::vector<uint8_t>(bytes, bytes + len));
+    };
+    porta_listen_t want = {PORTA_LISTEN_RATE_384K, 14175000u, 14000000u, 14350000u, 14195000u, 0};
+    size_t n = porta_proto_encode_listen(true, &want, buf, sizeof(buf));
+    auto got = decode_all(buf, n);
+    check(got.size() == 1 && got[0].type == PORTA_MSG_ACTION && got[0].len == 20, "listen is verb, on and 18 bytes");
+    if (got.size() == 1) {
+        bool on = false;
+        porta_listen_t back = {};
+        check(porta_proto_parse_listen(&got[0], &on, &back) && on, "listen parses");
+        check(back.rate == want.rate && back.center_hz == want.center_hz && back.view_lo_hz == want.view_lo_hz &&
+                  back.view_hi_hz == want.view_hi_hz && back.carrier_hz == want.carrier_hz && back.lower == 0,
+              "with every field");
+        check(!porta_proto_parse_tune(&got[0], &on, nullptr), "listen is not tune");
+        porta_frame_t cut = got[0];
+        cut.len = 19;
+        check(!porta_proto_parse_listen(&cut, &on, &back), "a short one is refused");
+        cut = got[0];
+        cut.payload[2] = 4;
+        check(!porta_proto_parse_listen(&cut, &on, &back), "and a rate that is not one");
+    }
+    want.lower = 1;
+    want.carrier_hz = 0;
+    n = porta_proto_encode_listen(true, &want, buf, sizeof(buf));
+    got = decode_all(buf, n);
+    if (got.size() == 1) {
+        bool on = false;
+        porta_listen_t back = {};
+        check(porta_proto_parse_listen(&got[0], &on, &back) && back.lower == 1 && back.carrier_hz == 0,
+              "the lower sideband, and no carrier");
+    }
+    want.view_hi_hz = want.view_lo_hz;
+    check(porta_proto_encode_listen(true, &want, buf, sizeof(buf)) == 0, "an empty view is not encoded");
+    want.view_hi_hz = 14350000u;
+    want.rate = 9;
+    check(porta_proto_encode_listen(true, &want, buf, sizeof(buf)) == 0, "nor an unknown rate");
+    check(porta_proto_encode_listen(true, nullptr, buf, sizeof(buf)) == 0, "nor on with nothing wanted");
+    n = porta_proto_encode_listen(false, nullptr, buf, sizeof(buf));
+    got = decode_all(buf, n);
+    check(got.size() == 1 && got[0].len == 2, "stop is verb and 0");
+    if (got.size() == 1) {
+        bool on = true;
+        check(porta_proto_parse_listen(&got[0], &on, nullptr) && !on, "stop parses");
+    }
+    check(porta_listen_rate_hz(PORTA_LISTEN_RATE_48K) == 48000u && porta_listen_rate_hz(PORTA_LISTEN_RATE_384K) == 384000u &&
+              porta_listen_rate_hz(4) == 0,
+          "the rates");
+
+    porta_listen_status_t st = {};
+    st.gen = 7;
+    st.now = {PORTA_LISTEN_RATE_192K, 7200000u, 7125000u, 7300000u, 7185000u, 1};
+    st.bins = 1024;
+    st.floor_db = -135;
+    st.level_db = -93;
+    st.lna_db = 20;
+    st.flags = PORTA_LISTEN_FLAG_AUDIO;
+    st.lost = 3;
+    n = porta_proto_encode_listen_status(&st, buf, sizeof(buf));
+    got = decode_all(buf, n);
+    check(got.size() == 1 && got[0].type == PORTA_MSG_LISTEN && got[0].len == PORTA_LISTEN_STATUS_LEN &&
+              got[0].payload[0] == PORTA_LISTEN_STATUS,
+          "a status frame");
+    if (got.size() == 1) {
+        porta_listen_status_t back = {};
+        check(porta_proto_parse_listen_status(&got[0], &back), "status parses");
+        check(back.gen == 7 && back.now.rate == PORTA_LISTEN_RATE_192K && back.now.center_hz == 7200000u &&
+                  back.now.view_lo_hz == 7125000u && back.now.view_hi_hz == 7300000u && back.now.carrier_hz == 7185000u &&
+                  back.now.lower == 1 && back.bins == 1024 && back.floor_db == -135 && back.level_db == -93 &&
+                  back.lna_db == 20 && back.flags == PORTA_LISTEN_FLAG_AUDIO && back.lost == 3,
+              "with every field");
+    }
+
+    uint8_t bytes[PORTA_PROTO_MAX_PAYLOAD];
+    for (size_t i = 0; i < sizeof(bytes); ++i) {
+        bytes[i] = (uint8_t)(i * 3);
+    }
+    n = porta_proto_encode_listen_row(7, 0x1234, 498, bytes, PORTA_LISTEN_ROW_BYTES_MAX, buf, sizeof(buf));
+    got = decode_all(buf, n);
+    check(got.size() == 1 && got[0].type == PORTA_MSG_LISTEN && got[0].len == PORTA_PROTO_MAX_PAYLOAD, "a full row frame");
+    if (got.size() == 1) {
+        const uint8_t *p = got[0].payload;
+        check(p[0] == PORTA_LISTEN_ROW && p[1] == 7 && p[2] == 0x34 && p[3] == 0x12 && p[4] == (498 & 0xFF) && p[5] == (498 >> 8) &&
+                  memcmp(p + PORTA_LISTEN_ROW_HEADER, bytes, PORTA_LISTEN_ROW_BYTES_MAX) == 0,
+              "kind, gen, row, offset, bytes");
+    }
+    check(porta_proto_encode_listen_row(7, 1, 0, bytes, PORTA_LISTEN_ROW_BYTES_MAX + 1, buf, sizeof(buf)) == 0, "a row frame too long");
+    n = porta_proto_encode_listen_audio(0x01020304u, bytes, PORTA_LISTEN_AUDIO_BYTES_MAX, buf, sizeof(buf));
+    got = decode_all(buf, n);
+    check(got.size() == 1 && got[0].len == PORTA_PROTO_MAX_PAYLOAD, "a full audio frame");
+    if (got.size() == 1) {
+        const uint8_t *p = got[0].payload;
+        check(p[0] == PORTA_LISTEN_AUDIO && p[1] == 4 && p[2] == 3 && p[3] == 2 && p[4] == 1 &&
+                  memcmp(p + PORTA_LISTEN_AUDIO_HEADER, bytes, PORTA_LISTEN_AUDIO_BYTES_MAX) == 0,
+              "kind, the sample count, samples");
+    }
+    check(porta_proto_encode_listen_audio(0, bytes, 0, buf, sizeof(buf)) == 0 &&
+              porta_proto_encode_listen_audio(0, bytes, PORTA_LISTEN_AUDIO_BYTES_MAX + 1, buf, sizeof(buf)) == 0,
+          "no audio frame of none or too many");
+}
+
 static void test_action_connect_and_tune()
 {
     porta_decoder_t d;
@@ -2327,6 +2435,7 @@ static void test_link_run()
 
 int main()
 {
+    test_listen();
     test_round_trip();
     test_empty_and_max_payload();
     test_sync_byte_inside_payload();
