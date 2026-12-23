@@ -4,7 +4,7 @@
 // asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
 // asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
-// unanswered is asked again; another browser's Tools says Listen has the radio;
+// unanswered is asked again, and so is the request that keeps the station listening; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
 // activator spotted is a chip, a frequency typed is gone to and the star keeps it, and Ham goes back
 // to its band; and Stop gives the
@@ -117,6 +117,21 @@ run(async (st) => {
   await A.unroute('**/api/listen/data*');
   await held.abort().catch(() => {});
   check('and the sound goes on', await until(async () => (await dbg()).playing, WAIT), await dbg());
+
+  // The request that keeps the station listening, never answered: it too is given up and sent again, and
+  // Listen goes on. Unanswered and waited for, the main board would hear none and give the radio back.
+  let heldPost = null, heldCount = 0;
+  const isPost = (url) => url.pathname === '/api/listen';
+  await A.route(isPost, (route) => {
+    if (!heldPost) { heldPost = route; heldCount = asked.length; return; }
+    route.continue();
+  });
+  // Two more than were asked when it was held: the held one itself may not be counted yet, and one after it.
+  check('a request that gets no answer is given up and sent again',
+    await until(() => !!heldPost && asked.length >= heldCount + 2, 12000), [heldCount, asked.length]);
+  check('and Listen goes on', (await dbg()).running && await until(async () => (await dbg()).playing, WAIT), await dbg());
+  await A.unroute(isPost);
+  if (heldPost) await heldPost.abort().catch(() => {});
 
   // Another browser's Tools says why FT8 has stopped.
   const B = await st.browser('B');

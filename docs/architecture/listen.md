@@ -256,6 +256,13 @@ says what a listener would have heard. Pings ran beside it, four a second.
   (`giveUpAfter()`): the same two stalls left 15,808 and 15,264, and at 25 s 14,552 and 18,796, each no
   lower than that run's own start, with no allocation failed in any. Reads given up in a row also wait
   longer, 0.8 s, 1.6, then 3.2, so fewer are left to cut.
+* **After a long stall the sound came back, and went again for half a minute.** Through 25 s of nothing
+  leaving the sidekick the page's request, the one that keeps the main board listening, sat unanswered: its
+  reply was lost, the sidekick sends a lost reply again only after a wait that doubles each time, and the
+  page sent no other request until that one was answered. The main board heard none for 20 s and gave the
+  radio back, so when the stall ended the page played the 2.6 s the sidekick's ring held and then nothing for
+  26 s more. The request is now given up after 2.5 s and sent again (`POST_GIVE_UP_MS`), and no answer stops
+  Listen only after 90 s of it (`QUIET_STOP_MS`), where three in a row once did.
 * **The page itself**, in Chrome on the bench for ten minutes with 18 swipes of the dial: 5 pauses after the
   start, 15 s of silence in all, 12 of them one outage of the WiFi; Listen was not stopped by it (at a hold of
   ten seconds an outage of eight had stopped it, in two runs of three).

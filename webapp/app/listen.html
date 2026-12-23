@@ -152,6 +152,7 @@ var L = ListenCore;
 var VOL_KEY = 'microft8_listen_vol_v1';
 var KEPT_KEY = 'microft8_listen_kept_v1', kept = [];
 try { kept = L.keptParse(localStorage.getItem(KEPT_KEY)); } catch (e) { /* none kept */ }
+var POST_GIVE_UP_MS = 2500, QUIET_STOP_MS = 90000;
 var KEEP_ALIVE_MS = 3000;   // the main board lets go after PORTA_LISTEN_HOLD_MS (20 s) without a request
 var WF_ROWS = 300;          // the waterfall kept: a minute at five rows a second
 var HOLD_ROWS = 15;         // three seconds of rows find a signal
@@ -433,8 +434,17 @@ async function post(body) {
     MicroFT8Pairing.needsReauth();
     return { ok: false, why: 'Press the button on the sidekick first.' };
   }
-  var r;
-  try { r = await MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: body }); } catch (e) { return { ok: false, why: 'No answer from the station.', quiet: true }; }
+  // Given up after POST_GIVE_UP_MS and asked again, as a read is: an answer lost in the WiFi is sent again by
+  // the sidekick only after a wait that doubles each time, half a minute after a long outage, and until this
+  // request is answered no other is sent, so the main board, hearing none, gave the radio back to FT8.
+  var r, giveUp = new AbortController(), timer = setTimeout(function () { giveUp.abort(); }, POST_GIVE_UP_MS);
+  try {
+    r = await MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: body, signal: giveUp.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    return { ok: false, why: 'No answer from the station.', quiet: true };
+  }
+  clearTimeout(timer);
   if (r.status === 401) {
     MicroFT8Pairing.needsReauth();
     return { ok: false, why: 'Press the button on the sidekick.' };
@@ -446,7 +456,7 @@ async function post(body) {
 
 // The whole of what is wanted, sent on every change and every few seconds: the request is also what
 // keeps the main board listening.
-var sending = false, sendAgain = false, missed = 0;
+var sending = false, sendAgain = false, quietSince = 0;
 function sendSoon(ms) {
   clearTimeout(sendTimer);
   sendTimer = setTimeout(send, ms);
@@ -465,12 +475,16 @@ async function send() {
   sending = false;
   if (!running || id !== runId) return;
   if (j.ok === false) {
-    // One request lost on the way is not the station saying no: three in a row is the station gone.
-    if (j.quiet && ++missed < 3) { sendSoon(1000); return; }
+    // No answer is not the station saying no: the WiFi is out, and it is asked again until it has been
+    // QUIET_STOP_MS, which is the station gone.
+    if (j.quiet) {
+      if (!quietSince) quietSince = Date.now();
+      if (Date.now() - quietSince < QUIET_STOP_MS) { sendSoon(500); return; }
+    }
     stopLocally('Listen stopped: ' + (REFUSALS[j.why] || j.why || 'the station refused.'));
     return;
   }
-  missed = 0;
+  quietSince = 0;
   if (sendAgain) { sendAgain = false; sendSoon(0); return; }
   sendSoon(KEEP_ALIVE_MS);
 }
@@ -495,7 +509,7 @@ async function start() {
   }
   running = true;
   runId++;
-  missed = 0;
+  quietSince = 0;
   reader = fresh;
   hold = null;
   signals = [];
