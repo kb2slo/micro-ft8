@@ -209,10 +209,14 @@ static void ring_write_packet(const float* frames, int values)
 // them to the sidekick. It is a stream of its own (listen_stream()), sent with receive's packets alone: FT8's
 // stream ends for it and comes back after, and nothing in it can key the radio.
 //
-// What is wanted is written by the main loop and read by the HL2's task and Listen's, so it is a sequence-locked
-// copy: a reader takes it again if a write crossed its read.
+// What is wanted is written by the main loop and read by the HL2's task and Listen's, under a spinlock held for
+// the copy alone, with a count of its changes. It was a sequence lock whose readers spun while a write was
+// under way: the HL2's task outranks the main loop on the same core, so a read that began inside a write spun
+// for ever with the writer never run again, and the main board hung (bench, 2026-12-22, seconds into the first
+// swipe of the dial, which writes eight times a second).
 static std::atomic<bool> s_listen_on{false};
-static std::atomic<uint32_t> s_listen_seq{0};  // odd while being written; even and changed after each write
+static std::atomic<uint32_t> s_listen_seq{0};  // bumped by each change of s_listen_want, inside s_listen_lock
+static portMUX_TYPE s_listen_lock = portMUX_INITIALIZER_UNLOCKED;
 static porta_listen_t s_listen_want;
 static std::atomic<bool> s_listening{false};      // Listen's stream is in the ring
 static std::atomic<uint32_t> s_listen_gen{0};     // bumped at each such stream's start
@@ -223,16 +227,11 @@ static TaskHandle_t s_listen_task = nullptr;
 
 static uint32_t listen_wanted(porta_listen_t* out)
 {
-    while (true) {
-        const uint32_t seq = s_listen_seq.load();
-        if (seq & 1u) {
-            continue;
-        }
-        *out = s_listen_want;
-        if (s_listen_seq.load() == seq) {
-            return seq;
-        }
-    }
+    portENTER_CRITICAL(&s_listen_lock);
+    *out = s_listen_want;
+    const uint32_t seq = s_listen_seq.load();
+    portEXIT_CRITICAL(&s_listen_lock);
+    return seq;
 }
 
 constexpr int kListenReadFrames = 8 * kFramesPerPacketMax;
@@ -1400,9 +1399,10 @@ bool hl2_transport_listen(const porta_listen_t* want)
     const porta_listen_t& w = s_listen_want;  // the main loop is its one writer
     if (w.rate != want->rate || w.center_hz != want->center_hz || w.view_lo_hz != want->view_lo_hz ||
         w.view_hi_hz != want->view_hi_hz || w.carrier_hz != want->carrier_hz || w.lower != want->lower) {
-        s_listen_seq.fetch_add(1);  // odd: being written
+        portENTER_CRITICAL(&s_listen_lock);
         s_listen_want = *want;
         s_listen_seq.fetch_add(1);
+        portEXIT_CRITICAL(&s_listen_lock);
     }
     s_listen_on.store(true);
     return true;
