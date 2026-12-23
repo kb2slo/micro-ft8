@@ -308,8 +308,8 @@ std::string sim_listen_post(const std::string& body, bool radio_is_hl2)
     if (!ok || porta_proto_encode_listen(on, &want, frame, sizeof frame) == 0) {
         return "{\"ok\":false,\"why\":\"malformed\"}";
     }
-    if (on && !radio_is_hl2) {
-        return "{\"ok\":false,\"why\":\"Listen needs a Hermes-Lite 2\"}";
+    if (on && !radio_is_hl2 && want.rate != PORTA_LISTEN_RATE_48K) {
+        return "{\"ok\":false,\"why\":\"not a frequency this radio hears\"}";  // a QMX's audio is 48 kHz
     }
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_started) {

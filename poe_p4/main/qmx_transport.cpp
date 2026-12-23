@@ -6,6 +6,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "debug_log.h"
 #include "decode_tx_state.h"
@@ -14,6 +15,7 @@
 #include "qmx_transport.h"
 #include "cat_reply_parser.h"
 #include "iq_frontend.h"
+#include "listen_task.h"
 #include "qmx_iq_channel.h"
 #include "esp_attr.h"
 #include "radio_transport.h"
@@ -166,6 +168,10 @@ static bool s_frontends_ready = false;
 static float s_iq_frames[2 * (UAC_READ_BUFFER_SIZE / 6)];  // one read's frames, I then Q, ±1
 static std::atomic<uint32_t> s_frontend_us;  // the front end's time, for BDRY's fe
 static DMA_ATTR uint8_t s_usb_buffer[UAC_READ_BUFFER_SIZE];
+// One reader at a time has the radio's audio and s_usb_buffer: FT8's ingest, or Listen's task while Listen is on
+// (below). Each holds this for one read, so the one that is leaving finishes its read before the other's first.
+static SemaphoreHandle_t s_uac_read_lock = nullptr;
+static std::atomic<bool> s_listen_on{false};
 
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
@@ -615,6 +621,9 @@ static void usb_lib_task(void * /*arg*/) {
 }
 
 void qmx_transport_start(void) {
+    if (!s_uac_read_lock) {
+        s_uac_read_lock = xSemaphoreCreateMutex();
+    }
     s_uac_event_queue = xQueueCreate(10, sizeof(uac_event_t));
     if (!s_uac_event_queue) {
         ESP_LOGE(TAG, "Failed to create UAC event queue");
@@ -818,6 +827,18 @@ static bool ensure_frontends(int n_channels) {
     return s_frontends_ready && n_channels <= placed;
 }
 
+// The first `frames` 24-bit stereo frames in s_usb_buffer as I then Q, each ±1.
+static void usb_frames_to_iq(float *iq, int frames) {
+    for (int i = 0; i < 2 * frames; ++i) {
+        const uint8_t *p = s_usb_buffer + 3 * i;
+        int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
+        if (v & 0x800000) {
+            v |= (int32_t)0xFF000000;
+        }
+        iq[i] = (float)v / 8388608.0f;
+    }
+}
+
 // The 24-bit stereo frames in s_usb_buffer as I/Q, through each placed channel's front end into out[] at 6 kHz.
 static int read_iq_samples(int frames, float *const *out, int n_channels, int max_samples) {
     static_assert(kUacBitResolution == 24 && kUacChannels == 2, "the I/Q path reads 24-bit stereo");
@@ -825,14 +846,7 @@ static int read_iq_samples(int frames, float *const *out, int n_channels, int ma
         return 0;
     }
     const int64_t t0 = esp_timer_get_time();
-    for (int i = 0; i < 2 * frames; ++i) {
-        const uint8_t *p = s_usb_buffer + 3 * i;
-        int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
-        if (v & 0x800000) {
-            v |= (int32_t)0xFF000000;
-        }
-        s_iq_frames[i] = (float)v / 8388608.0f;
-    }
+    usb_frames_to_iq(s_iq_frames, frames);
     if (!ensure_frontends(n_channels)) {
         return 0;
     }
@@ -864,19 +878,67 @@ int qmx_audio_read_ft8_samples(void * /*ctx*/, float *const *out, int n_channels
         return 0;
     }
 
+    // Listen has the radio's audio (below): nothing to decode, for about as long as a read with none would take.
+    if (s_listen_on.load(std::memory_order_relaxed) || xSemaphoreTake(s_uac_read_lock, pdMS_TO_TICKS(300)) != pdTRUE) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        return 0;
+    }
     uint32_t bytes_read = 0;
     esp_err_t err = uac_host_device_read(handle, s_usb_buffer, UAC_READ_BUFFER_SIZE,
                                          &bytes_read, pdMS_TO_TICKS(200));
-    if (err != ESP_OK || bytes_read == 0) {
-        return 0;
-    }
-
     const int frame_bytes = (kUacBitResolution / 8) * kUacChannels;
-    if ((int)bytes_read < frame_bytes) {
+    int n = 0;
+    if (err == ESP_OK && (int)bytes_read >= frame_bytes) {
+        n = read_iq_samples((int)bytes_read / frame_bytes, out, n_channels, max_samples);
+    }
+    xSemaphoreGive(s_uac_read_lock);
+    return n;
+}
+
+// ---- Listen (docs/architecture/listen.md) ------------------------------------------------------------------------
+//
+// The radio's I/Q is the same 48 kHz either way, so Listen takes no other stream from the QMX: its task
+// (listen_task.h) reads the audio in FT8's place, and FT8's ingest reads nothing meanwhile. Where the radio is
+// tuned is the main loop's, by CAT (porta_host_listen()). Nothing here can key the radio.
+static size_t listen_read(float *iq, size_t max_frames) {
+    uac_host_device_handle_t handle = s_uac_handle;
+    if (!handle || xSemaphoreTake(s_uac_read_lock, pdMS_TO_TICKS(300)) != pdTRUE) {
+        vTaskDelay(pdMS_TO_TICKS(100));
         return 0;
     }
+    uint32_t bytes_read = 0;
+    size_t frames = 0;
+    if (uac_host_device_read(handle, s_usb_buffer, UAC_READ_BUFFER_SIZE, &bytes_read, pdMS_TO_TICKS(200)) == ESP_OK) {
+        frames = bytes_read / ((kUacBitResolution / 8) * kUacChannels);
+        if (frames > max_frames) {
+            frames = max_frames;
+        }
+        usb_frames_to_iq(iq, (int)frames);
+    }
+    xSemaphoreGive(s_uac_read_lock);
+    return frames;
+}
+static const ListenSource kListenSource = {false, listen_read, nullptr};
 
-    return read_iq_samples((int)bytes_read / frame_bytes, out, n_channels, max_samples);
+bool qmx_transport_listen(const porta_listen_t *want) {
+    if (!want) {
+        if (s_listen_on.exchange(false)) {
+            listen_task_stream_ended();
+        }
+        return true;
+    }
+    if (!qmx_audio_ready() || !listen_task_start()) {
+        return false;
+    }
+    listen_task_want(want);
+    if (!s_listen_on.exchange(true)) {
+        listen_task_stream_began(&kListenSource, 0);
+    }
+    return true;
+}
+
+bool qmx_transport_listen_on(void) {
+    return s_listen_on.load();
 }
 
 uint32_t qmx_audio_take_frontend_us(void * /*ctx*/) {

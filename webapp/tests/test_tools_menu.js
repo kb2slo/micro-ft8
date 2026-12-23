@@ -85,7 +85,7 @@ const pages = [...section.matchAll(/class="setpage sub" data-page=(\w+)/g)].map(
 assert.deepStrictEqual(rows, ['hears', 'wx', 'swr', 'listen']);
 assert.deepStrictEqual(pages, ['hears', 'wx']);
 assert(/<a id=toolsSwrLink class=navrow data-page=swr href=swr\.html>/.test(section), 'SWR sweep opens its own page');
-assert(/<a id=toolsListenLink class=navrow data-page=listen href=listen\.html hidden>/.test(section), 'Listen opens its own page, and shows only for a radio that can');
+assert(/<a id=toolsListenLink class=navrow data-page=listen href=listen\.html>/.test(section), 'Listen opens its own page');
 pages.forEach((p) => assert(section.includes('id=toolsp-' + p + ' '), 'page id for ' + p));
 assert.strictEqual((section.match(/class=setback>&lsaquo; Tools</g) || []).length, pages.length);
 assert.strictEqual((section.match(/<h2 tabindex=-1>/g) || []).length, pages.length);

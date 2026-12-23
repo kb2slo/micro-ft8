@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Listen (docs/architecture/listen.md), in a browser on a simulated station, whose band is made up and
-// always the same (host_mock/sim_listen.cpp): Tools offers it for a Hermes-Lite 2 and no other radio; Start
+// always the same (host_mock/sim_listen.cpp): Tools offers it; on a QMX Start asks for a 48 kHz stream, on a Hermes-Lite 2 for one as wide as the stretch; Start
 // asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
 // asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
@@ -26,13 +26,24 @@ run(async (st) => {
   };
   const A = await st.browser('A', { route: outside });
   await A.evaluate(() => showView('tools'));
-  check('a QMX has no Listen row', await A.evaluate(() => document.getElementById('toolsListenLink').hidden));
-  await st.put('radio=6');
-  check('the station is a Hermes-Lite 2', await until(async () => (await st.station()).radio === '6', 5000));
-  check('and its Tools offers Listen', await until(() => A.evaluate(() => !document.getElementById('toolsListenLink').hidden), 10000));
-
   const asked = [];
   A.on('request', (r) => { if (new URL(r.url()).pathname === '/api/listen' && r.method() === 'POST') asked.push(r.postData()); });
+
+  // A QMX, which the station starts as: its audio is 48 kHz wide, so the stream is that and holds less of the band.
+  await A.click('#toolsListenLink');
+  await A.waitForSelector('#sections button');
+  await A.click('#start');
+  check('on a QMX Start asks for a 48 kHz stream, the low end of 20 m phone',
+    await until(() => asked.length >= 1, 5000) && asked[0] === 'on 48000 14172000 14150000 14194160 0 usb', asked[0]);
+  check('and a waterfall arrives', await until(async () => (await A.evaluate(() => window.listenDebug())).rows > 0, WAIT));
+  await A.click('#stop');
+  check('Stop gives the QMX back', await until(async () => (await st.station()).listen === '0', 5000));
+  await A.goBack();
+  await A.evaluate(() => showView('tools'));
+  asked.length = 0;
+
+  await st.put('radio=6');
+  check('the station is a Hermes-Lite 2', await until(async () => (await st.station()).radio === '6', 5000));
   await A.click('#toolsListenLink');
   await A.waitForSelector('#sections button');
   const dbg = () => A.evaluate(() => window.listenDebug());

@@ -162,7 +162,7 @@ var REFUSALS = {
   'a CQ is queued': 'A CQ is queued. Stop it on Operate first.',
   'transmitting': 'The station is transmitting.',
   'Tune is on': 'Tune is on.',
-  'Listen needs a Hermes-Lite 2': 'Listen needs a Hermes-Lite 2 for now.',
+  'the radio did not tune': 'The radio did not tune there.',
   'the radio is not streaming': 'The radio is not connected.',
   'an update is running': 'An update is running.'
 };
@@ -172,8 +172,7 @@ var elGroups = $('groups'), elBands = $('bands'), elSections = $('sections'), el
 var elStatus = $('status'), elTuned = $('tuned'), elFreq = $('freq'), elModes = $('modes'), elDialWrap = $('dialWrap'), elDial = $('dial');
 var elCanvas = $('wf'), elSignals = $('signals'), elNoSignals = $('noSignals'), elDiag = $('diag'), elVol = $('vol');
 
-var maxRate = 384000;
-var isHl2 = true;
+var maxRate = 384000;  // the widest stream this station's radio gives: an HL2's; a QMX's is 48 kHz (init())
 var band = 20, sectionKey = 'phone';
 var hamBand = 20, lastIn = {};   // the band each group was last on, so going back to a group goes back there
 var view = null;            // { rate, center, viewLo, viewHi }: what is asked for and drawn
@@ -1061,7 +1060,7 @@ window.listenDebug = function () {
   var khz = 14200;
   try {
     var j = await (await fetch('/api/config', { cache: 'no-store' })).json();
-    isHl2 = String(j.radio) === '6';
+    if (String(j.radio) !== '6') maxRate = 48000;
     if (Number(j.freq_khz) > 0) khz = Number(j.freq_khz);
     home = gridToLatLon(String(j.grid || ''));
     if (j.dist_unit === 'mi') distUnit = 'mi';
@@ -1069,10 +1068,6 @@ window.listenDebug = function () {
   } catch (e) { setStatus('Could not read the station\'s settings.', 'err'); }
   var b = khzToBand(khz);
   band = b && L.sections(b.n).length && b.n >= 10 ? b.n : 20;
-  if (!isHl2) {
-    elStart.disabled = true;
-    setStatus('Listen needs a Hermes-Lite 2 for now: this station\'s radio is not one.', 'warn');
-  }
   hamBand = band;
   chooseBand(band, null);
   loadSpots(true);

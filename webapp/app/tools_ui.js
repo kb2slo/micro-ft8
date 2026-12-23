@@ -64,8 +64,6 @@ function renderToolsMenu() {
     sweep: yn(lastCfg.swr_sweep) === 'yes',
     listen: yn(lastCfg.listen) === 'yes'
   }));
-  // Listen is a Hermes-Lite 2's for now (docs/architecture/listen.md): no row for a radio that cannot.
-  document.getElementById('toolsListenLink').hidden = String(lastCfg.radio) !== '6';
 }
 
 // ---- online-optional: band conditions ----

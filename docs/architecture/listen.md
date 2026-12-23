@@ -2,9 +2,10 @@
 
 Tools › **Listen** turns the station into a receiver for the ear: a waterfall of a wide stretch of a band,
 the signals in it found and offered with their mode, and the audio of the one tapped. It is a first cut,
-built off the roadmap as an experiment (2026-12-22), for a Hermes-Lite 2 only. It never transmits.
+built off the roadmap as an experiment (2026-12-22), for a Hermes-Lite 2, with a QMX added the next day and
+not yet run on one. It never transmits.
 
-**Listen takes the radio.** While it runs the HL2's receiver is one wide stream, FT8 and FT4 are not
+**Listen takes the radio.** While it runs the radio's receiver is one wide stream, FT8 and FT4 are not
 decoded, and the station refuses a CQ, a reply, Tune, a sweep, and a change of band or channels ("Listen is
 on"). It will not start during a transmission, with Tune on, with a CQ or a QSO queued, or during a sweep or
 an update. The page asks again every 3 s; twenty seconds without a request (`PORTA_LISTEN_HOLD_MS`) and the main
@@ -25,14 +26,28 @@ flowchart LR
   page -- "POST /api/listen, every 3 s" --> sk -- "LISTEN action" --> p4
 ```
 
-## The stream (`poe_p4/main/hl2_transport.cpp`)
+## The stream
 
-`listen_stream()` runs in place of `stream()` while Listen is wanted. It asks the HL2 for one receiver at
+**The task is one, the radio's part a source** (`poe_p4/main/listen_task.cpp`). `listen_task()` on core 1
+holds what the page wants (`listen_task_want()`), runs `listen_dsp` and sends the rows and audio. A transport
+hands it a `ListenSource`, a function that reads I/Q frames as floats and says whether Q is negated, when its
+stream begins (`listen_task_stream_began()`) and takes it back when it ends. `porta_host_listen()` picks the
+transport by the station's radio and refuses any other radio ("Listen needs a Hermes-Lite 2 or a QMX").
+
+**An HL2** (`poe_p4/main/hl2_transport.cpp`). `listen_stream()` runs in place of `stream()` while Listen is wanted. It asks the HL2 for one receiver at
 the rate wanted, sets the N2ADR filters for the centre, and builds its packets with
 `hl2_encode_control_packet()` alone, which cannot set MOX: nothing in the Listen path can key the radio. The
 receiver's gain starts at +20 dB and steps down while the ADC clips. The centre retunes live as the page
-pans; a new rate ends the stream and starts another. Samples go through the transport's ring to
-`listen_task()` on core 1.
+pans; a new rate ends the stream and starts another. Samples go through the transport's ring to the task.
+
+**A QMX** (`poe_p4/main/qmx_transport.cpp`, **not yet run on a radio**). Its I/Q is the 48 kHz stream FT8
+already reads over USB, so Listen has one rate, 48 kHz, and a view about 44 kHz wide; the page offers no
+other (`maxRate`), and the main board refuses one. The QMX's oscillator sits 12 kHz below its dial
+(`kQmxIqLoBelowDialHz`), so the centre is set by tuning the dial to the centre plus 12 kHz, by CAT, each time
+the centre moves; a tune the radio does not take ends in "the radio did not tune". While Listen is on, FT8's
+read of the stream returns nothing and the task reads it instead, the two kept apart by one lock
+(`s_uac_read_lock`). Stopping puts the dial back on the band's FT8 frequency (`sync_vfo()`). The QMX's own
+leakage shows as a line at the centre of the waterfall.
 
 ## The DSP (`components/listen_dsp`)
 
@@ -87,7 +102,7 @@ the oldest audio and is told.
 
 Logic in `listen_core.js`, tested under node (`webapp/tests/test_listen_core.js`, which reads the firmware's
 constants from its headers); markup, polling, drawing and sound in `listen.html`. Reached from Tools, whose
-row shows only for an HL2 and turns amber while Listen has the radio; Operate's slot bar reads **No audio ·
+row turns amber while Listen has the radio; Operate's slot bar reads **No audio ·
 Listen has the radio**.
 
 * **Four groups** head the page (`groups()`): **Ham**, **Broadcast**, **Utility** and **Parks**. Under one are its
@@ -281,16 +296,14 @@ through 12 s of no network. The runs of 2026-12-22 above were also on a sidekick
 counts of pauses were not.
 
 ## The simulator
-## The simulator
 
 `host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
 carrier on 20 m, a steady carrier, a voice and CW on 40 m) run through the real `listen_dsp`, the real
 message codec and the sidekick's own rings. `tools/serve_webapp_local.py --sim` therefore runs Listen with no
-radio, once the station is set to an HL2, and `webapp/tests/browser/test_listen.js` holds the page to it.
+radio, as an HL2 or, at 48 kHz alone, a QMX, and `webapp/tests/browser/test_listen.js` holds the page to it.
 
 ## Not built
 
-* **A QMX.** Its I/Q is 48 kHz wide, so the same DSP would serve, but its transport has no Listen stream.
 * **An AM detector, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.** Another
   band or place is a line in `CHANNELLED` or `PLACES`.
 * **What other receivers have that this has not**, noted from KiwiSDR and OpenWebRX+ (read for what they do;

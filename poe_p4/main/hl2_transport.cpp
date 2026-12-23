@@ -38,7 +38,6 @@
 #include "hl2_proto.h"
 #include "hl2_rx_frontend.h"
 #include "iq_frontend.h"
-#include "listen_dsp.h"
 #include "porta.h"
 #include "porta_proto.h"
 #include "rtc_core.h"
@@ -46,6 +45,7 @@
 #include "hl2_radio.h"
 #include "hl2_transport.h"
 #include "hl2_filter_seq.h"
+#include "listen_task.h"
 #include "hl2_tx.h"
 #include "porta_host.h"
 
@@ -205,168 +205,21 @@ static void ring_write_packet(const float* frames, int values)
 // ---- Listen (docs/architecture/listen.md) ------------------------------------------------------------------------
 //
 // Hearing a band instead of decoding it: one receiver, as wide as asked for, whose I/Q goes through the same ring
-// to a task of its own, which makes waterfall rows and one sideband's audio (components/listen_dsp) and sends
-// them to the sidekick. It is a stream of its own (listen_stream()), sent with receive's packets alone: FT8's
-// stream ends for it and comes back after, and nothing in it can key the radio.
-//
-// What is wanted is written by the main loop and read by the HL2's task and Listen's, under a spinlock held for
-// the copy alone, with a count of its changes. It was a sequence lock whose readers spun while a write was
-// under way: the HL2's task outranks the main loop on the same core, so a read that began inside a write spun
-// for ever with the writer never run again, and the main board hung (bench, 2026-12-22, seconds into the first
-// swipe of the dial, which writes eight times a second).
+// to Listen's own task (listen_task.h), which makes waterfall rows and one sideband's audio and sends them to the
+// sidekick. It is a stream of its own (listen_stream()), sent with receive's packets alone: FT8's stream ends for
+// it and comes back after, and nothing in it can key the radio.
 static std::atomic<bool> s_listen_on{false};
-static std::atomic<uint32_t> s_listen_seq{0};  // bumped by each change of s_listen_want, inside s_listen_lock
-static portMUX_TYPE s_listen_lock = portMUX_INITIALIZER_UNLOCKED;
-static porta_listen_t s_listen_want;
-static std::atomic<bool> s_listening{false};      // Listen's stream is in the ring
-static std::atomic<uint32_t> s_listen_gen{0};     // bumped at each such stream's start
-static std::atomic<int> s_listen_lna_db{0};
-static std::atomic<uint32_t> s_listen_lost{0};
-static std::atomic<int64_t> s_listen_clipped_us{0};  // when the ADC last clipped in Listen's stream
-static TaskHandle_t s_listen_task = nullptr;
 
-static uint32_t listen_wanted(porta_listen_t* out)
+// Listen's task is the ring's one reader while Listen's stream is in it.
+static size_t listen_read(float* iq, size_t max_frames)
 {
-    portENTER_CRITICAL(&s_listen_lock);
-    *out = s_listen_want;
-    const uint32_t seq = s_listen_seq.load();
-    portEXIT_CRITICAL(&s_listen_lock);
-    return seq;
+    return xStreamBufferReceive(s_ring, iq, max_frames * 2 * sizeof(float), pdMS_TO_TICKS(100)) / (2 * sizeof(float));
 }
-
-constexpr int kListenReadFrames = 8 * kFramesPerPacketMax;
-constexpr int kListenRowBins = 1024;
-constexpr uint32_t kListenRowsPerSecond = 5;
-static EXT_RAM_BSS_ATTR listen_spectrum_t s_listen_spectrum;
-static EXT_RAM_BSS_ATTR listen_audio_t s_listen_audio;
-static EXT_RAM_BSS_ATTR float s_listen_frames[2 * kListenReadFrames];
-
-static int32_t listen_offset_hz(uint32_t hz, uint32_t center_hz)
+static size_t listen_waiting(void)
 {
-    const int64_t d = static_cast<int64_t>(hz) - static_cast<int64_t>(center_hz);
-    return d > INT32_MAX ? INT32_MAX : d < INT32_MIN ? INT32_MIN : static_cast<int32_t>(d);
+    return xStreamBufferBytesAvailable(s_ring);
 }
-
-// Listen's own task, on the core decode has (it has nothing to decode meanwhile): the ring's I/Q into rows and
-// audio. It is the ring's one reader while Listen's stream is in it.
-static void listen_task(void* /*arg*/)
-{
-    static uint8_t row[kListenRowBins];
-    static uint8_t ulaw[256];
-    static uint8_t audio_out[PORTA_LISTEN_AUDIO_BYTES_MAX];
-    while (true) {
-        if (!s_listening.load()) {
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
-            continue;
-        }
-        const uint32_t stream_gen = s_listen_gen.load();
-        porta_listen_t want{};
-        uint32_t seq = listen_wanted(&want);
-        const uint32_t rate_hz = porta_listen_rate_hz(want.rate);
-        const uint8_t stream_rate = want.rate;
-        listen_spectrum_init(&s_listen_spectrum, rate_hz, kHl2RxFrontendConfig.negate_q, kListenRowsPerSecond);
-        bool audio = false, audio_stale = true;
-        uint8_t gen = static_cast<uint8_t>(esp_timer_get_time() >> 10);  // unlike the last stream's
-        uint16_t row_number = 0;
-        uint32_t audio_sent = 0;
-        size_t audio_held = 0;
-        int64_t next_status = 0;
-        uint32_t work_us = 0;
-        int64_t work_since = esp_timer_get_time();
-        const auto send_status = [&] {
-            porta_listen_status_t st{};
-            st.gen = gen;
-            st.now = want;
-            st.now.rate = stream_rate;
-            st.bins = kListenRowBins;
-            st.floor_db = static_cast<int16_t>(LISTEN_ROW_FLOOR_DB);
-            const float level = audio ? listen_audio_level_db(&s_listen_audio) : -200.0f;
-            st.level_db = static_cast<int8_t>(level < -128.0f ? -128.0f : level > 0.0f ? 0.0f : level);
-            st.lna_db = static_cast<int8_t>(s_listen_lna_db.load());
-            st.flags = static_cast<uint8_t>((audio ? PORTA_LISTEN_FLAG_AUDIO : 0) |
-                                            (esp_timer_get_time() - s_listen_clipped_us.load() < 1500 * 1000
-                                                 ? PORTA_LISTEN_FLAG_OVERLOAD
-                                                 : 0));
-            const uint32_t lost = s_listen_lost.load();
-            st.lost = static_cast<uint16_t>(lost > 0xFFFFu ? 0xFFFFu : lost);
-            porta_emit_listen_status(&st);
-            next_status = esp_timer_get_time() + 1000 * 1000;
-        };
-        while (s_listening.load() && s_listen_gen.load() == stream_gen) {
-            const size_t got = xStreamBufferReceive(s_ring, s_listen_frames, sizeof s_listen_frames, pdMS_TO_TICKS(100));
-            const size_t frames = got / (2 * sizeof(float));
-            const int64_t began = esp_timer_get_time();
-            if (s_listen_seq.load() != seq) {
-                porta_listen_t now{};
-                seq = listen_wanted(&now);
-                audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.lower != want.lower ||
-                              now.center_hz != want.center_hz;
-                const bool view_moved = now.center_hz != want.center_hz || now.view_lo_hz != want.view_lo_hz ||
-                                        now.view_hi_hz != want.view_hi_hz;
-                want = now;  // a new rate is a new stream: the HL2's task ends this one
-                if (view_moved) {
-                    ++gen;
-                    // A block gathered across a retune is of neither place.
-                    listen_spectrum_release(&s_listen_spectrum);
-                }
-                next_status = 0;
-            }
-            if (audio_stale) {
-                audio_stale = false;
-                // The same sideband somewhere else is a dial being turned: the audio's level carries over.
-                const int32_t carrier = listen_offset_hz(want.carrier_hz, want.center_hz);
-                if (audio && want.carrier_hz != 0 && s_listen_audio.lower == (want.lower != 0)) {
-                    audio = listen_audio_retune(&s_listen_audio, carrier) ||
-                            listen_audio_init(&s_listen_audio, rate_hz, kHl2RxFrontendConfig.negate_q, carrier, want.lower != 0);
-                } else {
-                    audio = want.carrier_hz != 0 &&
-                            listen_audio_init(&s_listen_audio, rate_hz, kHl2RxFrontendConfig.negate_q, carrier, want.lower != 0);
-                }
-                next_status = 0;
-            }
-            if (began >= next_status) {
-                send_status();
-            }
-            if (frames == 0) {
-                continue;
-            }
-            if (listen_spectrum_feed(&s_listen_spectrum, s_listen_frames, frames)) {
-                if (listen_spectrum_row(&s_listen_spectrum, listen_offset_hz(want.view_lo_hz, want.center_hz),
-                                        listen_offset_hz(want.view_hi_hz, want.center_hz), row, kListenRowBins)) {
-                    for (int at = 0; at < kListenRowBins; at += PORTA_LISTEN_ROW_BYTES_MAX) {
-                        const int n = kListenRowBins - at < static_cast<int>(PORTA_LISTEN_ROW_BYTES_MAX)
-                                          ? kListenRowBins - at
-                                          : static_cast<int>(PORTA_LISTEN_ROW_BYTES_MAX);
-                        porta_emit_listen_row(gen, row_number, static_cast<uint16_t>(at), row + at, static_cast<size_t>(n));
-                    }
-                    ++row_number;
-                }
-                listen_spectrum_release(&s_listen_spectrum);
-            }
-            if (audio) {
-                const int n = listen_audio_process(&s_listen_audio, s_listen_frames, frames, ulaw, sizeof ulaw);
-                for (int i = 0; i < n; ++i) {
-                    audio_out[audio_held++] = ulaw[i];
-                    if (audio_held == sizeof audio_out) {
-                        porta_emit_listen_audio(audio_sent, audio_out, audio_held);
-                        audio_sent += static_cast<uint32_t>(audio_held);
-                        audio_held = 0;
-                    }
-                }
-            }
-            const int64_t ended = esp_timer_get_time();
-            work_us += static_cast<uint32_t>(ended - began);
-            if (ended - work_since >= kStatusEveryUs) {
-                ESP_LOGI(TAG, "listen: %lu ms of DSP in %lu ms, %u rows, %lu audio samples, ring %u bytes waiting",
-                         (unsigned long)(work_us / 1000), (unsigned long)((ended - work_since) / 1000),
-                         (unsigned)row_number, (unsigned long)audio_sent,
-                         (unsigned)xStreamBufferBytesAvailable(s_ring));
-                work_us = 0;
-                work_since = ended;
-            }
-        }
-    }
-}
+static const ListenSource kListenSource = {kHl2RxFrontendConfig.negate_q, listen_read, listen_waiting};
 
 static void on_eth_event(void* /*arg*/, esp_event_base_t /*base*/, int32_t id, void* data)
 {
@@ -907,7 +760,7 @@ static void stream(int sock, const sockaddr_in& hl2)
 static void listen_stream(int sock, const sockaddr_in& hl2)
 {
     porta_listen_t want{};
-    uint32_t seq = listen_wanted(&want);
+    uint32_t seq = listen_task_wanted(&want);
     const uint8_t rate = want.rate;
     const uint32_t rate_hz = porta_listen_rate_hz(rate);
     Hl2Register config{}, nco{}, lna{};
@@ -947,13 +800,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     s_ring_drops.store(0);
-    s_listen_lost.store(0);
-    s_listen_lna_db.store(lna_db);
-    s_listen_gen.fetch_add(1);
-    s_listening = true;
-    if (s_listen_task) {
-        xTaskNotifyGive(s_listen_task);
-    }
+    listen_task_stream_began(&kListenSource, lna_db);
     set_state(Hl2State::Listening);
     int64_t last_rx = esp_timer_get_time();
     int64_t next_status = last_rx + kStatusEveryUs;
@@ -970,9 +817,9 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
             lost = true;
             break;
         }
-        if (s_listen_seq.load(std::memory_order_relaxed) != seq) {
+        if (listen_task_seq() != seq) {
             porta_listen_t moved{};
-            seq = listen_wanted(&moved);
+            seq = listen_task_wanted(&moved);
             if (moved.rate != rate) {
                 break;  // another rate is another stream
             }
@@ -1004,7 +851,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
             continue;
         }
         if (missing) {
-            s_listen_lost.fetch_add(missing, std::memory_order_relaxed);
+            listen_task_note_lost(missing);
         }
         for (uint32_t i = 0; i < missing && i < 400; ++i) {
             ring_write_packet(s_zero_frames, packet_values);
@@ -1023,7 +870,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
                 if (tel.adc_clipped) {
                     ++clipped;
                     ++window_clipped;
-                    s_listen_clipped_us.store(last_rx, std::memory_order_relaxed);
+                    listen_task_note_clipped(last_rx);
                 }
             }
         }
@@ -1032,7 +879,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
             if (window_clipped * 100 > window_status0 && lna_db > kLnaFloorDb) {
                 lna_db = lna_db - kLnaStepDb < kLnaFloorDb ? kLnaFloorDb : lna_db - kLnaStepDb;
                 hl2_lna_register(lna_db, &lna);
-                s_listen_lna_db.store(lna_db);
+                listen_task_set_lna_db(lna_db);
                 ESP_LOGI(TAG, "listen: ADC clipped in %lu of %lu status words: LNA %+d dB", (unsigned long)window_clipped,
                          (unsigned long)window_status0, lna_db);
             }
@@ -1043,7 +890,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
             send_receive_packet();
         }
     }
-    s_listening = false;
+    listen_task_stream_ended();
     uint8_t stop[HL2_START_STOP_LEN];
     hl2_encode_stop(stop, sizeof stop);
     send_to(sock, hl2, stop, sizeof stop);
@@ -1388,22 +1235,10 @@ bool hl2_transport_listen(const porta_listen_t* want)
         s_listen_on.store(false);
         return true;
     }
-    if (!s_listen_task) {
-        // Core 1, decode's: Listen runs only while nothing is decoded.
-        if (xTaskCreatePinnedToCore(listen_task, "hl2_listen", 6144, nullptr, 4, &s_listen_task, 1) != pdPASS) {
-            s_listen_task = nullptr;
-            ESP_LOGE(TAG, "could not create Listen's task");
-            return false;
-        }
+    if (!listen_task_start()) {
+        return false;
     }
-    const porta_listen_t& w = s_listen_want;  // the main loop is its one writer
-    if (w.rate != want->rate || w.center_hz != want->center_hz || w.view_lo_hz != want->view_lo_hz ||
-        w.view_hi_hz != want->view_hi_hz || w.carrier_hz != want->carrier_hz || w.lower != want->lower) {
-        portENTER_CRITICAL(&s_listen_lock);
-        s_listen_want = *want;
-        s_listen_seq.fetch_add(1);
-        portEXIT_CRITICAL(&s_listen_lock);
-    }
+    listen_task_want(want);
     s_listen_on.store(true);
     return true;
 }

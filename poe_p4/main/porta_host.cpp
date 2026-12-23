@@ -31,6 +31,7 @@
 #include "porta_proto.h"
 #include "swr_trip.h"
 #include "porta_host.h"
+#include "qmx_iq_channel.h"
 #include "qmx_transport.h"
 #include "queue_event.h"
 #include "qso_browse.h"
@@ -375,6 +376,8 @@ struct SyncGuard {
     }
 };
 
+bool porta_host_listen_active(void);  // below: Listen has the radio
+
 // nullptr = VFO updated (or already at target with CAT up). Non-null = why not.
 static const char *sync_vfo(const char *reason) {
     SyncGuard guard;
@@ -409,7 +412,7 @@ static const char *sync_vfo(const char *reason) {
     if (swr_sweep_busy()) {
         return "SWR sweep active";
     }
-    if (hl2_transport_listen_on()) {
+    if (porta_host_listen_active()) {
         return "Listen is on";
     }
     if (amp_band_prime_busy()) {
@@ -988,29 +991,43 @@ static void sweep_event_to_porta(const swr_sweep_event_t *event, void * /*user*/
 // Listen takes the radio from FT8: its receiver goes where the page asks and nothing is decoded or sent until it
 // is given back. So it starts only with nothing to send, and it is given back when the page says so or has said
 // nothing for PORTA_LISTEN_HOLD_MS (porta_p4_listen_tick()): a page that went away cannot keep the station off
-// FT8. The HL2 alone, for now: it is the radio whose receiver is ours to place and as wide as a band.
-static bool s_listen_held = false;       // Listen was started and not yet given back; main loop only
-static uint32_t s_listen_heard_ms = 0;   // when the page last asked
+// FT8. An HL2's receiver is placed by its own stream; a QMX's is its dial, set here by CAT, with the stream's
+// centre the radio's LO, kQmxIqLoBelowDialHz below it, and put back on the station's dial when Listen ends.
+static bool s_listen_held = false;            // Listen was started and not yet given back; main loop only
+static uint32_t s_listen_heard_ms = 0;        // when the page last asked
+static uint32_t s_listen_qmx_center_hz = 0;   // where Listen last put a QMX's LO; 0 when it has not
 
 bool porta_host_listen_active(void) {
-    return hl2_transport_listen_on();
+    return hl2_transport_listen_on() || qmx_transport_listen_on();
+}
+
+static void listen_stop(void) {
+    if (hl2_transport_listen_on()) {
+        hl2_transport_listen(nullptr);
+    }
+    if (qmx_transport_listen_on()) {
+        qmx_transport_listen(nullptr);
+        s_listen_qmx_center_hz = 0;
+        (void)sync_vfo("Listen off");  // the dial back where the station's channels are
+    }
 }
 
 const char *porta_host_listen(bool on, const porta_listen_t *want) {
     ensure_seeded();
     if (!on) {
-        if (hl2_transport_listen_on()) {
-            hl2_transport_listen(nullptr);
+        if (porta_host_listen_active()) {
+            listen_stop();
             debug_log_line("Listen off: back to the station's channels");
         }
         return nullptr;
     }
-    if (s_station.radio != kStationRadioHl2) {
-        return "Listen needs a Hermes-Lite 2";
+    const bool hl2 = s_station.radio == kStationRadioHl2;
+    if (!hl2 && s_station.radio != kStationRadioQmx) {
+        return "Listen needs a Hermes-Lite 2 or a QMX";
     }
-    if (!hl2_transport_listen_on()) {
+    if (!porta_host_listen_active()) {
         // Starting: only from a station with nothing to send. Once on, nothing can be queued (components/porta).
-        if (strcmp(hl2_transport_state_name(), "streaming") != 0) {
+        if (hl2 ? strcmp(hl2_transport_state_name(), "streaming") != 0 : !(qmx_audio_ready() && radio_control_ready())) {
             return "the radio is not streaming";
         }
         if (decode_tx_state_get_tx_active()) {
@@ -1029,13 +1046,37 @@ const char *porta_host_listen(bool on, const porta_listen_t *want) {
             return "a QSO is queued";
         }
     }
-    Hl2Register nco{};
     const uint32_t rate_hz = porta_listen_rate_hz(want->rate);
-    if (rate_hz == 0 || want->center_hz < rate_hz / 2 || !hl2_nco_register(0, want->center_hz, &nco)) {
-        return "not a frequency this radio hears";
-    }
-    if (!hl2_transport_listen(want)) {
-        return "Listen could not start";
+    if (hl2) {
+        Hl2Register nco{};
+        if (rate_hz == 0 || want->center_hz < rate_hz / 2 || !hl2_nco_register(0, want->center_hz, &nco)) {
+            return "not a frequency this radio hears";
+        }
+        if (!hl2_transport_listen(want)) {
+            return "Listen could not start";
+        }
+    } else {
+        // The QMX's audio is 48 kHz and nothing else, and its dial is in hertz from 0 up.
+        if (want->rate != PORTA_LISTEN_RATE_48K || want->center_hz < rate_hz / 2 || want->center_hz > 60000000u) {
+            return "not a frequency this radio hears";
+        }
+        // The audio first: FT8's ingest must not decode a band the dial has left.
+        if (!qmx_transport_listen(want)) {
+            return "Listen could not start";
+        }
+        if (want->center_hz != s_listen_qmx_center_hz) {
+            const int dial_hz = (int)want->center_hz + kQmxIqLoBelowDialHz;
+            const esp_err_t err = radio_control_sync_frequency_mode(dial_hz);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Listen: dial %d Hz refused: %s", dial_hz, esp_err_to_name(err));
+                if (s_listen_qmx_center_hz == 0) {
+                    listen_stop();  // never placed: nothing to hear
+                }
+                return "the radio did not tune";
+            }
+            ESP_LOGI(TAG, "Listen: QMX dial %d Hz, its LO at %lu Hz", dial_hz, (unsigned long)want->center_hz);
+            s_listen_qmx_center_hz = want->center_hz;
+        }
     }
     if (!s_listen_held) {
         debug_log_line("Listen on: the station's channels are not heard meanwhile");
@@ -1050,12 +1091,15 @@ void porta_p4_listen_tick(void) {
         return;
     }
     const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
-    if (!hl2_transport_listen_on()) {
+    const bool wrong_radio = (hl2_transport_listen_on() && s_station.radio != kStationRadioHl2) ||
+                             (qmx_transport_listen_on() && (s_station.radio != kStationRadioQmx || !qmx_audio_ready()));
+    if (!porta_host_listen_active()) {
         s_listen_held = false;  // stopped by the page, or by the transport itself
-    } else if (now_ms - s_listen_heard_ms > PORTA_LISTEN_HOLD_MS || s_station.radio != kStationRadioHl2) {
-        hl2_transport_listen(nullptr);
+    } else if (now_ms - s_listen_heard_ms > PORTA_LISTEN_HOLD_MS || wrong_radio) {
+        listen_stop();
         s_listen_held = false;
-        debug_log_line("Listen off: the page stopped asking; back to the station's channels");
+        debug_log_line(wrong_radio ? "Listen off: its radio is gone; back to the station's channels"
+                                   : "Listen off: the page stopped asking; back to the station's channels");
     }
 }
 
@@ -1230,7 +1274,7 @@ size_t porta_host_config_snapshot(char *out, size_t out_cap, bool mask_secrets) 
              band_name,
              freq_khz, radio_select_audio_ready() ? 1 : 0, rtc_is_set() ? 1 : 0, s_decode_failed ? 1 : 0,
              hl2_transport_state_name(), hl2_transport_overloaded() ? 1 : 0,
-             hl2_transport_listen_on() ? 1 : 0);  // Listen has the radio: every page can say why nothing decodes
+             porta_host_listen_active() ? 1 : 0);  // Listen has the radio: every page can say why nothing decodes
     text += live;
 
     // The most this build asks an HL2 for, in a build that transmits on one: Settings offers the power levels up
@@ -1473,7 +1517,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
         if (swr_sweep_busy()) {
             return "SWR sweep is running";
         }
-        if (hl2_transport_listen_on()) {
+        if (porta_host_listen_active()) {
             return "Listen is on";
         }
         if (amp_band_prime_busy()) {
@@ -1489,7 +1533,7 @@ const char *porta_host_config_set(const char *key, const char *value) {
         if (swr_sweep_busy()) {
             return "SWR sweep is running";
         }
-        if (hl2_transport_listen_on()) {
+        if (porta_host_listen_active()) {
             return "Listen is on";
         }
         if (amp_band_prime_busy()) {

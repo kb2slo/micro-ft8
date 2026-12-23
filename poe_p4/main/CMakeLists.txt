@@ -3,6 +3,7 @@ idf_component_register(
          "qmx_transport.cpp"
          "hl2_transport.cpp"
          "hl2_radio.cpp"
+         "listen_task.cpp"
          "radio_select.cpp"
          "decode_seams.cpp"
          "porta_board.cpp"

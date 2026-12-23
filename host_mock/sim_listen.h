@@ -7,7 +7,7 @@
 #include <string>
 
 // POST /api/listen: the body the sidekick takes. The reply is the JSON it would give.
-std::string sim_listen_post(const std::string& body, bool radio_is_hl2);
+std::string sim_listen_post(const std::string& body, bool radio_is_hl2);  // a QMX otherwise: 48 kHz alone
 
 // GET /api/listen/data?since=&rows=: the bytes the sidekick would give.
 std::string sim_listen_data(uint32_t since, uint32_t rows_since);
