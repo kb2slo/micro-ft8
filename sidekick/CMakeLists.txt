@@ -25,5 +25,8 @@ set(PROJECT_VER "${BUILD_VERSION}")
 # module-placement rule, and a second copy of a wire format is how the two ends drift.
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../components/porta_proto")
 
+# The full configuration is build output, made again when sdkconfig.defaults changes.
+include("${CMAKE_CURRENT_LIST_DIR}/../tools/sdkconfig_in_build.cmake")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(sidekick)

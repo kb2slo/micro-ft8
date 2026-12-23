@@ -142,7 +142,7 @@ Everything the app needs crosses Port A: decodes at slot cadence, TX control, co
 
 ## Tasks and cores
 
-Nothing of ours is pinned to a core: FreeRTOS places our tasks, and ESP-IDF pins some of its own to CPU0 by configuration (`sidekick/sdkconfig`). As of 2026-09-25:
+Nothing of ours is pinned to a core: FreeRTOS places our tasks, and ESP-IDF pins some of its own to CPU0 by configuration (`sidekick/build/sdkconfig`, generated from `sidekick/sdkconfig.defaults`). As of 2026-09-25:
 
 | Task | Created by | Priority | Core | Stack | Job |
 |---|---|---|---|---|---|

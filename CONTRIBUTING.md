@@ -46,6 +46,11 @@ and, once per clone, the web build's packages:
 npm ci --prefix webapp/tools
 ```
 
+**A board's configuration is its `sdkconfig.defaults`.** The full `sdkconfig` ESP-IDF generates from it is
+build output, kept in the board's `build/` and made again whenever the defaults change
+(`tools/sdkconfig_in_build.cmake` says why). A setting changed with `idf.py menuconfig` therefore lasts only
+until then: one worth keeping goes in `sdkconfig.defaults`, with its reason beside it.
+
 Once per machine:
 
 - **Serial access on Linux.** The boards' USB ports belong to the `dialout` group:

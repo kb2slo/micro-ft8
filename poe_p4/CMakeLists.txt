@@ -52,6 +52,9 @@ set(EXTRA_COMPONENT_DIRS
     "${CMAKE_CURRENT_LIST_DIR}/../components/gfsk_tx"
 )
 
+# The full configuration is build output, made again when sdkconfig.defaults changes.
+include("${CMAKE_CURRENT_LIST_DIR}/../tools/sdkconfig_in_build.cmake")
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(poe_p4)
 
