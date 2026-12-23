@@ -182,7 +182,25 @@ size_t radio_config_format(const radio_config_t* config, char* out, size_t cap);
 // one of its bands' ranges, and, where the radio keeps to the amateur bands, inside one (`in_ham_band`, the
 // caller's: station_band_of_khz()). What was not read is not held against the dial: a radio that then stays
 // where it was is caught by its own report of where it is.
-bool radio_config_hears(const radio_config_t* config, uint32_t dial_hz, bool in_ham_band);
+// Inline, so the simulator applies the same rule without the radio's backends (host_mock/sim_station.cpp).
+static inline bool radio_config_hears(const radio_config_t* config, uint32_t dial_hz, bool in_ham_band) {
+    if (!config) {
+        return true;
+    }
+    const int count = config->band_count < RADIO_CONFIG_BANDS_MAX ? config->band_count : RADIO_CONFIG_BANDS_MAX;
+    bool any_range = false, in_range = false;
+    for (int i = 0; i < count; ++i) {
+        const radio_band_config_t* b = &config->bands[i];
+        if (b->min_hz && b->max_hz) {
+            any_range = true;
+            in_range = in_range || (dial_hz >= b->min_hz && dial_hz <= b->max_hz);
+        }
+    }
+    if (any_range && !in_range) {
+        return false;
+    }
+    return config->rx_outside_bands != 0 || in_ham_band;
+}
 // Asks the radio to push its state when it changes (QMX AI2;), or to stop (AI0;);
 // ESP_ERR_NOT_SUPPORTED where it cannot. A radio without the command ignores it.
 esp_err_t radio_control_set_push(bool on);

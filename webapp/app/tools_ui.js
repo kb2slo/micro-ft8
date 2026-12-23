@@ -14,8 +14,8 @@ var ToolsUi = (function () {
 var toolsLoadedOnce = false;
 
 // ---- the menu and its pages ----
-// One of them shows at a time, as in Settings (showMenuPage(), page.js). SWR sweep's row is a link to its own
-// page, not a page here.
+// One of them shows at a time, as in Settings (showMenuPage(), page.js). SWR sweep's row and Listen's are links to their own
+// pages, not pages here.
 var toolsPage = 'root';
 function showToolsPage(name) {
   var from = toolsPage, view = document.getElementById('view-tools');
@@ -30,8 +30,8 @@ function showToolsPage(name) {
 // What each menu row says under its name, and its tone. Pure, so webapp/tests/test_tools_menu.js runs it.
 // s: call (the station's; undefined before the first config reply), hearsStatus (PskrLive.status()), stations
 // (distinct stations reporting us in the last hour), wxLoaded (band conditions were asked for and the reply, or its
-// absence, is in), sfi, kp, wxAgo (how long ago they were observed, in words), sweep (an SWR sweep is running).
-// Amber is for what wants the operator now: only a running sweep. No internet is ordinary on a summit, so an
+// absence, is in), sfi, kp, wxAgo (how long ago they were observed, in words), sweep (an SWR sweep is running),
+// listen (Listen has the radio). Amber is for what wants the operator now: a running sweep, and Listen, which stops FT8. No internet is ordinary on a summit, so an
 // unreachable source says so quietly.
 function toolsMenuModel(s) {
   var m = {};
@@ -48,6 +48,7 @@ function toolsMenuModel(s) {
   if (wx.length) m.wx = row(wx.concat(s.wxAgo ? [s.wxAgo] : []).join(' \u00b7 '));
   else m.wx = row(s.wxLoaded ? 'Can\u2019t reach solar.w5mmw.net' : 'Loading\u2026');
   m.swr = s.sweep ? row('Sweep running', 'amber', '!') : row('Tune an antenna \u00b7 keys the radio');
+  m.listen = s.listen ? row('Listening \u00b7 FT8 is stopped', 'amber', '!') : row('Voice and CW by ear \u00b7 stops FT8');
   return m;
 }
 // Drawn when Tools or its menu shows, when the feed or the band conditions say something new, and once a second while the
@@ -60,7 +61,8 @@ function renderToolsMenu() {
     stations: state ? PskrCore.hourFacts(state, now, pskrDistKm).stations : 0,
     wxLoaded: wxLoaded, sfi: condx && condx.sfi, kp: condx && condx.kp,
     wxAgo: condx && !isNaN(condx.at) ? fmtAgo(condx.at) : '',
-    sweep: yn(lastCfg.swr_sweep) === 'yes'
+    sweep: yn(lastCfg.swr_sweep) === 'yes',
+    listen: yn(lastCfg.listen) === 'yes'
   }));
 }
 
