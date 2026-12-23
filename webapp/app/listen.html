@@ -128,6 +128,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 
 <script src=/pairing.js></script>
 <script src=bands.js></script>
+<script src=helpers.js></script>
 <script src=listen_core.js></script>
 <script>
 'use strict';
@@ -741,6 +742,7 @@ function draw() {
 // and at once when Parks is chosen. A phone on the sidekick's own network has no internet and gets none.
 var POTA_URL = 'https://api.pota.app/spot/activator', SOTA_URL = 'https://api-db2.sota.org.uk/api/spots/50/all/all';
 var spotsState = 'loading', spotsAt = 0, spotsBusy = false;
+var home = null, distUnit = 'km';   // the station's grid as a place, and its distance unit: Parks is nearest first
 async function loadSpots(now) {
   if (spotsBusy || (!now && Date.now() - spotsAt < 110000) || (now && Date.now() - spotsAt < 15000)) return;
   spotsBusy = true;
@@ -752,7 +754,7 @@ async function loadSpots(now) {
   spotsAt = Date.now();
   spotsState = both[0] || both[1] ? 'ok' : 'failed';
   var was = band === 'ota' && sectionKey ? sectionNow() : null;
-  L.setSpots(L.parseSpots(both[0], both[1], Date.now()));
+  L.setSpots(L.parseSpots(both[0], both[1], Date.now(), home, distUnit));
   if (band === 'ota') {
     // The chips are the spots: keep the one chosen chosen, by its name, since its place in the list moved.
     var all = L.sections('ota'), same = was ? all.filter(function (s) { return s.name === was.name; })[0] : null;
@@ -951,6 +953,8 @@ window.listenDebug = function () {
     var j = await (await fetch('/api/config', { cache: 'no-store' })).json();
     isHl2 = String(j.radio) === '6';
     if (Number(j.freq_khz) > 0) khz = Number(j.freq_khz);
+    home = gridToLatLon(String(j.grid || ''));
+    if (j.dist_unit === 'mi') distUnit = 'mi';
     if (j.listen === '1') setStatus('Listen is already on, from this or another browser: Start takes it over.');
   } catch (e) { setStatus('Could not read the station\'s settings.', 'err'); }
   var b = khzToBand(khz);

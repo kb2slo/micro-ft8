@@ -114,12 +114,14 @@ Listen has the radio**.
   ionosphere's to say, and the Coast Guard weather entries in particular were not confirmed as still on
   the air.
 * **Parks** is who is activating now: POTA's and SOTA's spots (`parseSpots()`; the two feeds `callinfo.js`
-  reads for Operate), the voice and CW ones on the HF ham bands from the last half hour, newest first, each a
+  reads for Operate), the voice and CW ones on the HF ham bands from the last half hour, each a
   place: its chip, "K1ABC 14,285 SSB · US-VA", opens 24 kHz about the spot and tunes it, CW as CW and phone as
   the band's sideband. The page asks both when it opens and every two minutes while it is in front, from the
   phone and not through the station, so a phone on the sidekick's own network gets none and the group says so.
-  A spot is what somebody typed: where to start looking. They are the world's, not what this station can
-  hear; sorting by distance from the station's grid is not built.
+  A spot is what somebody typed: where to start looking. They are the world's, not what this station
+  can hear, so with the station's grid set they are nearest first and each says how far, in the station's
+  unit (`dist_unit`): nearest is not heard, on HF least of all, but it puts the other side of the world at
+  the far end of the row.
 * **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
   a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
   would overlap another already written is left out.

@@ -119,32 +119,46 @@ var ListenCore = (function () {
     return isNaN(t) ? 0 : t;
   }
 
-  // The two programmes' replies (arrays, or null for one that did not answer) as places, newest first, one for
-  // each activator and frequency.
-  function parseSpots(pota, sota, nowMs) {
+  // Kilometres between two { lat, lon }, on a sphere.
+  function kmBetween(a, b) {
+    var rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    var h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.pow(Math.sin(dLon / 2), 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  }
+
+  // The two programmes' replies (arrays, or null for one that did not answer) as places, one for each activator
+  // and frequency. With `home` ({ lat, lon }, the station) they are nearest first and say how far, in `unit`
+  // ('km' or 'mi'), one with no position last; with none, newest first. Nearest is not the same as heard, on
+  // HF least of all, but it puts the other side of the world at the far end of the row.
+  function parseSpots(pota, sota, nowMs, home, unit) {
     var out = [], seen = {};
-    var add = function (call, khz, modeText, ref, where, when) {
+    var add = function (call, khz, modeText, ref, where, when, lat, lon) {
       var hz = Math.round(khz * 1000), mode = spotMode(modeText, hz), at = spotTime(when);
       call = String(call || '').toUpperCase();
       if (!call || !mode || !(hz >= 1800000 && hz <= 29700000) || !bandOfHz(hz)) return;
       if (at && nowMs - at > SPOT_MAX_AGE_MS) return;
       var shown = fmtKhz(hz).replace(/\.0$/, '');
       var region = /^[A-Z0-9]{1,3}-[A-Z0-9]{1,3}$/.test(String(where || '')) ? ' \u00b7 ' + where : '';
-      out.push({ name: call + ' ' + shown + ' ' + (mode === 'cw' ? 'CW' : 'SSB') + region, label: call, khz: hz / 1000, mode: mode,
+      var km = home && isFinite(lat) && isFinite(lon) && (lat || lon) ? kmBetween(home, { lat: lat, lon: lon }) : null;
+      var far = km === null ? '' : ' \u00b7 ' + String(Math.round(unit === 'mi' ? km * 0.621371 : km)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' ' + (unit === 'mi' ? 'mi' : 'km');
+      out.push({ name: call + ' ' + shown + ' ' + (mode === 'cw' ? 'CW' : 'SSB') + region + far, label: call, km: km, khz: hz / 1000, mode: mode,
                  ref: String(ref || ''), where: String(where || ''), at: at });
     };
-    (pota || []).forEach(function (s) { add(s.activator, parseFloat(s.frequency), s.mode, s.reference, s.locationDesc, s.spotTime); });
+    (pota || []).forEach(function (s) { add(s.activator, parseFloat(s.frequency), s.mode, s.reference, s.locationDesc, s.spotTime, parseFloat(s.latitude), parseFloat(s.longitude)); });
     (sota || []).forEach(function (s) {
       if (!s.summitCode || s.summitCode === 'DEPRECATED') return;
-      add(s.activatorCallsign, parseFloat(s.frequency) * 1000, s.mode, s.summitCode, '', s.timeStamp);
+      add(s.activatorCallsign, parseFloat(s.frequency) * 1000, s.mode, s.summitCode, '', s.timeStamp, parseFloat(s.latitude), parseFloat(s.longitude));
     });
     out.sort(function (a, b) { return b.at - a.at; });
-    return out.filter(function (x) {
+    // One for a call and frequency, the newest; then by distance, the sort keeping the newest first among equals.
+    out = out.filter(function (x) {
       var key = x.label + ' ' + Math.round(x.khz);
       if (seen[key]) return false;
       seen[key] = true;
       return true;
-    }).slice(0, SPOT_MOST);
+    });
+    if (home) out.sort(function (a, b) { return (a.km === null ? 1e9 : a.km) - (b.km === null ? 1e9 : b.km); });
+    return out.slice(0, SPOT_MOST);
   }
 
   function setSpots(list) {
@@ -243,7 +257,7 @@ var ListenCore = (function () {
   // page chooses phone.
   function sectionOpens(band, hour) {
     var p = placesOf(band);
-    if (band === 'ota') return spots.length ? 'p0' : null;  // the newest
+    if (band === 'ota') return spots.length ? 'p0' : null;  // the first: the nearest, or the newest
     return p ? 'p' + openAt(p.places.map(function (x) { return x.khz; }), hour) : null;
   }
 

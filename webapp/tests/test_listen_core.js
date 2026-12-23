@@ -81,6 +81,21 @@ same([L.sectionOpens('time', 22), L.sectionOpens('time', 12), L.sectionOpens(20,
   same(got.map((x) => x.name), ['W2X 7,035.5 CW', 'W6R 5,357 SSB', 'K1ABC 14,285 SSB \u00b7 US-VA', 'G4ABC/P 7,118 SSB'], 'the spots worth a tap, newest first');
   same(got.map((x) => x.mode), ['cw', 'usb', 'usb', 'lsb'], 'CW as CW, phone as the band\'s sideband, 60 m the upper');
   same(L.parseSpots(null, sota, now).length, 1, 'one programme that did not answer leaves the other\'s');
+  // From a station in Texas: nearest first, with how far; one with no position last.
+  {
+    const here = { lat: 30.27, lon: -97.79 };
+    const p2 = [
+      { activator: 'JA1FAR', frequency: '14250', mode: 'SSB', locationDesc: 'JP-TK', spotTime: '2026-12-23T02:59:00', latitude: 35.7, longitude: 139.7 },
+      { activator: 'W5NEAR', frequency: '7200', mode: 'SSB', locationDesc: 'US-TX', spotTime: '2026-12-23T02:40:00', latitude: 31.0, longitude: -97.0 },
+      { activator: 'K9MID', frequency: '14285', mode: 'SSB', locationDesc: 'US-IL', spotTime: '2026-12-23T02:50:00', latitude: 41.9, longitude: -87.6 },
+      { activator: 'N0WHERE', frequency: '14290', mode: 'SSB', spotTime: '2026-12-23T02:58:00' }
+    ];
+    same(L.parseSpots(p2, null, now, here, 'mi').map((x) => x.name),
+         ['W5NEAR 7,200 SSB \u00b7 US-TX \u00b7 69 mi', 'K9MID 14,285 SSB \u00b7 US-IL \u00b7 983 mi', 'JA1FAR 14,250 SSB \u00b7 JP-TK \u00b7 6,547 mi', 'N0WHERE 14,290 SSB'],
+         'from the station\'s grid: nearest first, in its unit, the unplaced last');
+    check(/ 111 km$/.test(L.parseSpots(p2, null, now, here, 'km')[0].name), 'or in kilometres');
+    same(L.parseSpots(p2, null, now).map((x) => x.label), ['JA1FAR', 'N0WHERE', 'K9MID', 'W5NEAR'], 'with no grid, newest first and no distance');
+  }
   same(L.sections('ota'), [], 'no spots, no places');
   L.setSpots(got);
   same(L.sections('ota')[0], { key: 'p0', name: 'W2X 7,035.5 CW', lo: 7023.5, hi: 7047.5, tune: { hz: 7035500, mode: 'cw' } }, 'a spot is a place: 24 kHz about it, tuned');
