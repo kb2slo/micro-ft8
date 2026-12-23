@@ -106,6 +106,18 @@ same([L.sectionOpens('time', 22), L.sectionOpens('time', 12), L.sectionOpens(20,
   same([L.labelsIn(27150000, 27250000).length, L.labelsIn(26960000, 27313280).length], [9, 0], 'CB\'s channels are numbered when 100 kHz is in view, not 350');
   L.setSpots([]);
 }
+// Scan: the next signal on the air, in the list's order, round and round; quiet ones are passed over.
+{
+  const sg = (hz, active, mode) => ({ tune: { hz, mode: mode || 'usb' }, active });
+  const list = [sg(14200000, true), sg(14230000, false), sg(14250000, true), sg(14300000, true)];
+  same(L.scanNext(list, null), { hz: 14200000, mode: 'usb' }, 'from nothing, the first on the air');
+  same(L.scanNext(list, { hz: 14200000, mode: 'usb' }), { hz: 14250000, mode: 'usb' }, 'then the next, past one gone quiet');
+  same(L.scanNext(list, { hz: 14300000, mode: 'usb' }), { hz: 14200000, mode: 'usb' }, 'and from the last, round to the first');
+  same(L.scanNext(list, { hz: 14260000, mode: 'usb' }), { hz: 14300000, mode: 'usb' }, 'from a frequency not in the list, the next above it');
+  same(L.scanNext(list, { hz: 14400000, mode: 'usb' }), { hz: 14200000, mode: 'usb' }, 'or, above them all, the first');
+  same([L.scanNext([sg(14200000, true)], { hz: 14200000, mode: 'usb' }), L.scanNext([sg(14200000, false)], null), L.scanNext([], null)], [null, null, null],
+       'nowhere to go with one signal that is the one heard, or none on the air');
+}
 // A frequency typed, and the band it is in.
 same(['14285', '14,285.5', '7.2', ' 0.81 ', '810', '99', 'abc', '', '-5', '31000', '50'].map(L.parseFreq),
      [14285000, 14285500, 7200000, 810000, 810000, 0, 0, 0, 0, 0, 0], 'kilohertz, or megahertz under 100; nothing off HF');

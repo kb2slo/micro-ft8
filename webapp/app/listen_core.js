@@ -762,6 +762,23 @@ var ListenCore = (function () {
     return { hz: Math.round((mode === 'lsb' ? hz + mid : hz - mid) / 1000) * 1000, mode: mode };
   }
 
+  // Scan: the signal to move to from `tune` (or from nothing), the next one on the air in the list's order,
+  // round from its end to its start. Null when there is none but the one heard.
+  function scanNext(signals, tune) {
+    var on = (signals || []).filter(function (s) { return s.active; });
+    if (!on.length) return null;
+    var at = -1, i;
+    for (i = 0; i < on.length; i++) if (tune && on[i].tune.hz === tune.hz && on[i].tune.mode === tune.mode) at = i;
+    if (at < 0 && tune) {
+      // What is heard is not in the list: go on from where it would be.
+      for (i = 0; i < on.length && at < 0; i++) if (on[i].tune.hz > tune.hz) at = i - 1;
+      if (at < 0) at = on.length - 1;
+    }
+    var next = on[(at + 1) % on.length];
+    if (tune && next.tune.hz === tune.hz && next.tune.mode === tune.mode) return null;
+    return { hz: next.tune.hz, mode: next.tune.mode };
+  }
+
   // A signal's strength for the list, as bars 1 to 5.
   function bars(db) {
     return db >= 40 ? 5 : db >= 30 ? 4 : db >= 21 ? 3 : db >= 13 ? 2 : 1;
@@ -1007,7 +1024,7 @@ var ListenCore = (function () {
     ROW_HEADER: ROW_HEADER, AUDIO_HEADER: AUDIO_HEADER,
     groups: groups, groupBands: groupBands, groupOf: groupOf, groupOpens: groupOpens, sectionOpens: sectionOpens,
     channelName: channelName, edgesOf: edgesOf, parseSpots: parseSpots, setSpots: setSpots, labelsIn: labelsIn,
-    parseFreq: parseFreq, bandFor: bandFor,
+    parseFreq: parseFreq, bandFor: bandFor, scanNext: scanNext,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,

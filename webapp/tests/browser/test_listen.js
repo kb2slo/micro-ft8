@@ -3,7 +3,7 @@
 // always the same (host_mock/sim_listen.cpp): Tools offers it for a Hermes-Lite 2 and no other radio; Start
 // asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
-// asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; a read left
+// asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; a read left
 // unanswered is asked again; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
 // activator spotted is a chip, a frequency typed is gone to, and Ham goes back
@@ -79,6 +79,16 @@ run(async (st) => {
   const rowWas = await row.elementHandle();
   await A.waitForTimeout(2500);
   check('a row of the list is the same row seconds later', await A.evaluate((el) => el.isConnected, rowWas));
+
+  // Scan: steps through the signals in use by itself, and a tap on one stays there.
+  await A.click('#scan');
+  const scanFrom = asked.length;
+  check('Scan moves to another signal by itself', await until(() => asked.slice(scanFrom).some((b) => / 14250000 usb$/.test(b)) || asked.slice(scanFrom).some((b) => / 14200000 usb$/.test(b)), 10000), asked.slice(-3));
+  check('and on to the next after a few seconds', await until(() => new Set(asked.slice(scanFrom).map((b) => b.split(' ')[5])).size >= 2, 15000), asked.slice(-4));
+  await A.locator('#signals button', { hasText: '14,200.0' }).click();
+  check('a tap on a signal ends the scan there', await until(async () => (await A.getAttribute('#scan', 'aria-pressed')) === 'false' && (await dbg()).tune.hz === 14200000, 5000), await dbg());
+  const stayed = asked.length;
+  check('and it stays: nothing else is asked for through two dwells', !(await until(() => asked.slice(stayed).some((b) => !/ 14200000 usb$/.test(b)), 13000)), asked.slice(stayed));
 
   // The waterfall: a tap on the other voice tunes it.
   const box = await A.locator('#wf').boundingBox();

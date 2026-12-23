@@ -67,6 +67,9 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #map span.phone,#map span.am{background:color-mix(in srgb, var(--accent) 12%, transparent)}
 #map i{position:absolute;top:0;bottom:0;border:2px solid var(--accent);border-radius:3px;box-sizing:border-box;pointer-events:none;min-width:5px}
 .sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
+#listHead{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+#scan{font:inherit;font-size:.85rem;padding:.3rem .8rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:34px}
+#scan[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
 #signals{display:flex;flex-direction:column;gap:.3rem;margin:.4rem 0}
 #signals button{display:flex;align-items:center;gap:.7rem;text-align:left;font-weight:400;background:transparent;color:CanvasText;border:1px solid var(--grid);padding:.4rem .7rem}
 #signals button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 14%, transparent)}
@@ -121,7 +124,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70></div>
 <p class=note>Tap a signal to hear it, then swipe the dial to bring it in. Drag the waterfall to move along the band; pinch, or + and &minus;, to zoom.</p>
 
-<div class=sechd>In use</div>
+<div id=listHead><span class=sechd>In use</span><button type=button id=scan aria-pressed=false>Scan</button></div>
 <div id=signals></div>
 <p class=note id=noSignals>Nothing found yet: the frequencies in use show here once Listen runs, and stay a while after a station stops.</p>
 <p id=diag></p>
@@ -251,6 +254,7 @@ function chooseBand(n, key) {
   band = n;
   var all = L.sections(n);
   lastIn[L.groupOf(n)] = n;
+  scanOff();
   if (n === 'ota') loadSpots(true);
   if (!all.length) {
     // Parks with nobody spotted, or the spots not yet in: the chips say so and the view stays.
@@ -352,6 +356,7 @@ function renderTune() {
 // station can follow.
 function tuneTo(hz, live) {
   if (!tune || hz === tune.hz) return;
+  scanOff();
   var t = { hz: hz, mode: tune.mode };
   var h = L.heardBand(t), span = view.viewHi - view.viewLo, moved = false;
   if (h.lo < view.viewLo) { view = L.placeView({ rate: view.rate, center: view.center, viewLo: h.lo - span * 0.2, viewHi: h.lo + span * 0.8 }); moved = true; }
@@ -491,6 +496,7 @@ async function start() {
 }
 
 function stopLocally(why) {
+  scanOff();
   running = false;
   runId++;
   clearTimeout(sendTimer);
@@ -645,7 +651,37 @@ function renderSignals() {
   Array.prototype.slice.call(elSignals.children).forEach(function (b) { if (!keep[b.dataset.key]) b.remove(); });
 }
 
+// Scan: a few seconds on each signal in use, in the list's order, round and round, until anything is tapped:
+// a signal (the one playing, to stay on it), the dial, the waterfall, a band, or Scan again.
+var SCAN_DWELL_MS = 6000, scanning = false, scanTimer = 0;
+function scanOff() {
+  if (!scanning) return;
+  scanning = false;
+  clearTimeout(scanTimer);
+  $('scan').setAttribute('aria-pressed', 'false');
+  $('scan').textContent = 'Scan';
+}
+function scanStep() {
+  if (!scanning) return;
+  var next = L.scanNext(signals, tune);
+  if (next) {
+    setTune(next);
+    renderSignals();
+  }
+  // With nothing else on the air, look again soon: the list fills as the band is watched.
+  scanTimer = setTimeout(scanStep, next ? SCAN_DWELL_MS : 2000);
+}
+$('scan').onclick = function () {
+  if (scanning) { scanOff(); return; }
+  if (!running) { setStatus('Press Start listening first: Scan steps through what is found.'); return; }
+  scanning = true;
+  this.setAttribute('aria-pressed', 'true');
+  this.textContent = 'Scanning \u00b7 tap a signal to stay';
+  scanStep();
+};
+
 function listenTo(t) {
+  scanOff();
   setTune(t);
   renderSignals();
   if (running && elStatus.className === '') setStatus('');
@@ -768,6 +804,7 @@ setInterval(function () { if (!document.hidden) loadSpots(false); }, 30000);
 
 // A frequency typed: the view goes there if it is not, and it is tuned, in the mode that place uses.
 function goTo(hz) {
+  scanOff();
   var b = L.bandFor(hz);
   if (b !== null && b !== band) {
     band = b;

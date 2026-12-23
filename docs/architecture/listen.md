@@ -122,6 +122,9 @@ Listen has the radio**.
   can hear, so with the station's grid set they are nearest first and each says how far, in the station's
   unit (`dist_unit`): nearest is not heard, on HF least of all, but it puts the other side of the world at
   the far end of the row.
+* **Scan**, beside the list's heading, steps through the signals in use by itself (`scanNext()`): six seconds
+  on each one on the air, in the list's order, round and round, passing over the ones gone quiet. Anything
+  tapped ends it: a signal (the one playing, to stay there), the dial, the waterfall, a band, or Scan again.
 * **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
   a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
   would overlap another already written is left out.
@@ -236,7 +239,7 @@ radio, once the station is set to an HL2, and `webapp/tests/browser/test_listen.
 * **An AM detector, FM, a notch, noise reduction, a squelch, memories, a signal meter in S-units.** Another
   band or place is a line in `CHANNELLED` or `PLACES`.
 * **What other receivers have that this has not**, noted from KiwiSDR and OpenWebRX+ (read for what they do;
-  both are GPL and none of their code is here): memories, a scan that stops on a signal, a squelch, an S-meter, a recording, a schedule that names the
+  both are GPL and none of their code is here): memories, a squelch, an S-meter, a recording, a schedule that names the
   broadcaster on a channel (EiBi), and decoders for CW, RTTY, fax and SSTV.
 * **Audio in the background or with the screen off.** A browser throttles a hidden page's timers; the
   stream then lapses and FT8 returns.
