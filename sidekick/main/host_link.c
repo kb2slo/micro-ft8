@@ -1308,7 +1308,8 @@ static bool query_uint(httpd_req_t *req, const char *key, unsigned long dflt, un
 // has for LISTEN_IDLE_MS: this board has no PSRAM, and nothing listens most of the time. s_listen_lock covers
 // both; it is never held with s_lock.
 #define LISTEN_RING_BYTES 16384u   // a power of two (listen_ring.h): 2.6 s of audio, at 6.1 KB a second
-#define LISTEN_ROWS_BYTES 8192u    // a power of two: seven rows, 1.4 s of waterfall
+#define LISTEN_ROWS_BYTES 8192u
+#define LISTEN_REPLY_DEADLINE_MS 2000u    // a power of two: seven rows, 1.4 s of waterfall
 #define LISTEN_IDLE_MS 5000u
 static SemaphoreHandle_t s_listen_lock;
 static listen_ring_t s_listen_ring;      // audio and status
@@ -1366,6 +1367,10 @@ static esp_err_t get_listen_data(httpd_req_t *req)
     const size_t n = listen_reply(&s_listen_ring, &s_listen_rows, (uint32_t)since, (uint32_t)rows, (uint8_t *)b->buf,
                                   sizeof(b->buf));
     xSemaphoreGive(s_listen_lock);
+    // A page gives a read up after 0.8 s, and a few seconds at most (listen_core.js, giveUpAfter()): a reply
+    // that has not gone by then is wanted by nobody, and at the usual deadline each one held a sender and 6 KB
+    // for 20 s, which is all three senders and the heap after a few seconds without WiFi (listen.md, Measured).
+    http_worker_reply_within(httpd_req_to_sockfd(req), LISTEN_REPLY_DEADLINE_MS);
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(req, b->buf, (ssize_t)n);
 }

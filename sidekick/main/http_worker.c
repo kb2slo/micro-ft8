@@ -406,6 +406,7 @@ typedef struct {
     volatile bool     cut;
     volatile int64_t  started_us;
     volatile uint32_t last_ms;
+    volatile uint32_t deadline_ms;  // this reply's own (http_worker_reply_within()), 0 for HTTP_SEND_DEADLINE_MS
 } send_clock_t;
 
 static send_clock_t      s_send[CONFIG_LWIP_MAX_SOCKETS];
@@ -441,6 +442,11 @@ static void set_send_timeout(int fd, int64_t ms)
 // which frees those bytes with the connection. It also keeps the close itself from
 // waiting on the server's task when there is no memory for a FIN (lwip_netconn_do_close_internal()). If the
 // option cannot be set, for want of memory, the close is the plain one.
+static uint32_t deadline_of(const send_clock_t *c)
+{
+    return c->deadline_ms ? c->deadline_ms : HTTP_SEND_DEADLINE_MS;
+}
+
 static void cut_reply(int fd, send_clock_t *c)
 {
     c->cut = true;
@@ -448,7 +454,7 @@ static void cut_reply(int fd, send_clock_t *c)
     const struct linger reset = { .l_onoff = 1, .l_linger = 0 };
     setsockopt(fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
     char line[64];
-    snprintf(line, sizeof(line), "SK send cut at %d ms", HTTP_SEND_DEADLINE_MS);
+    snprintf(line, sizeof(line), "SK send cut at %d ms", (int)deadline_of(c));
     host_link_log(line);
 }
 
@@ -474,7 +480,7 @@ static int deadline_send(httpd_handle_t hd, int fd, const char *buf, size_t len,
         if (!c->started_us) {
             c->started_us = now;
         }
-        const int64_t left_ms = HTTP_SEND_DEADLINE_MS - (now - c->started_us) / 1000;
+        const int64_t left_ms = (int64_t)deadline_of(c) - (now - c->started_us) / 1000;
         if (left_ms <= 0) {
             cut_reply(fd, c);
             return HTTPD_SOCK_ERR_FAIL;
@@ -487,7 +493,7 @@ static int deadline_send(httpd_handle_t hd, int fd, const char *buf, size_t len,
     if (ret < 0) {
         const bool timed_out = err == EAGAIN || err == EWOULDBLOCK;
         const int64_t spent_ms = timed ? (esp_timer_get_time() - c->started_us) / 1000 : 0;
-        if (timed && timed_out && spent_ms + SEND_DEADLINE_SLACK_MS >= HTTP_SEND_DEADLINE_MS) {
+        if (timed && timed_out && spent_ms + SEND_DEADLINE_SLACK_MS >= (int64_t)deadline_of(c)) {
             // The wait that just ran out was the last of the deadline, and the handler may not send again.
             cut_reply(fd, c);
             return HTTPD_SOCK_ERR_FAIL;
@@ -534,9 +540,18 @@ void http_worker_send_begin(int sockfd)
     if (c) {
         c->started_us = 0;
         c->cut = false;
+        c->deadline_ms = 0;
         c->armed = true;
     }
     stamp(c);
+}
+
+void http_worker_reply_within(int sockfd, uint32_t ms)
+{
+    send_clock_t *c = send_clock(sockfd);
+    if (c) {
+        c->deadline_ms = ms;
+    }
 }
 
 bool http_worker_send_end(int sockfd)
@@ -551,6 +566,7 @@ bool http_worker_send_end(int sockfd)
         c->armed = false;
         c->cut = false;
         c->started_us = 0;
+        c->deadline_ms = 0;
     }
     stamp(c);
     return cut;

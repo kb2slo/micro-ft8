@@ -192,8 +192,8 @@ var ListenCore = (function () {
 
   // How long a read waits before it is given up and asked again: 0.8 s, and twice as long after each one given
   // up in a row, to 3.2 s. The first is a lost packet, which asking again gets round; several in a row are the
-  // station out of reach, and every read given up then is a connection the sidekick still meets when it is
-  // back, at about 1.7 KB of its heap each (measured, listen.md).
+  // station out of reach, and every read given up then is one the sidekick holds, 6.6 KB of its heap, until it
+  // cuts the reply at 2 s (listen.md, Measured).
   var GIVE_UP_MS = 800, GIVE_UP_MOST_MS = 3200;
   function giveUpAfter(misses) {
     return Math.min(GIVE_UP_MOST_MS, GIVE_UP_MS * Math.pow(2, Math.max(0, misses)));

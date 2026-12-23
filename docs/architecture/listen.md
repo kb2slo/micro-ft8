@@ -222,6 +222,15 @@ says what a listener would have heard. Pings ran beside it, four a second.
   time, while the router lost 6 of 2,475; and two or three times in ten minutes it was out of reach for 5 to
   12 s. A lost packet of a reply waits a second or more to be sent again, so reads took over a second 5 to
   23 times in each run.
+* **And the cause of that was one access point's radio, not the sidekick.** The sidekick was joined at
+  -80 dBm to a node of the bench's mesh a room away while it heard the node beside it at -63 dBm, the one it
+  had used at -56 to -68 dBm a week before. Told to join only the near one, it was never answered through an
+  association or its key exchange (reasons 4, 4, 2, then 15, 2, 2; twelve tries in a minute; under another
+  hardware address as well), and each join by signal ended on the far one. A laptop put on the near node's
+  2.4 GHz radio, at -37 dBm, lost 16 pings of 40 to the router with the node sending to it at 2 Mbit/s and 18
+  of its frames unacknowledged; on the far node's, at -57 dBm, it lost 2 of 40 at 287 Mbit/s with none; on the
+  near node's 6 GHz radio it loses none. All three nodes share channel 11. So the figures above are a link
+  at -80 dBm, there because the radio that should serve the bench does not hear its clients.
 * **One ring, as first built:** five minutes, 8 holes, 2.5 s of audio lost, each at a read over 1.4 s; through
   the page's queue as it then was, 24 pauses heard.
 * **Two rings:** ten minutes, audio lost only in the two outages over 5 s. The same trace through the old
@@ -231,20 +240,31 @@ says what a listener would have heard. Pings ran beside it, four a second.
   played backwards and faded out over 50 ms, and fades what follows in over 5 ms (`playerPush()`), since
   silence cut in mid-wave is a click.
 * **Reads given up at 0.8 s:** replies more than 1.5 s apart went from 12 in ten minutes to 5.
-* **The sidekick's heap** (2026-12-23): its low-water mark (`sk_heap_min`) is 75,000 idle and 37,844 after two
-  minutes of Listen, whose rings are 24 KB of it. Each connection open at once costs about 1.7 KB more: twelve
-  reads opened together and abandoned took it to 17,188. It had read 11,168 after an evening of runs, which
-  the fifteen reads given up through one 12 s outage would account for; that was not seen happening. So reads given up in a row wait longer, 0.8 s, 1.6, then 3.2
-  (`giveUpAfter()`): an outage of 12 s is five connections met on return and not fifteen. **That is not
-  enough:** the one outage seen since, with the page giving up so, left the mark at 11,856, down from 17,188.
-  No allocation failed (`sk_alloc_fails` 0) and the station carried on, but what takes those bytes through an
-  outage is not found, and with Listen's rings held the sidekick has 24 KB less to meet it with.
+* **The sidekick's heap** (2026-12-23, a sidekick built from its defaults). Free at rest 67 KB, and 40 KB
+  while Listen runs: the rings are 24 KB of that, taken at start and given back within 4 s of Stop. Six
+  sessions one after another each left the same 62,984 bytes free, 780 fewer than a fresh start, once. The
+  main board holds Listen's working memory statically, in PSRAM, and its heap reads the same before, during
+  and after. The lowest the sidekick's heap goes in a session without a fault is its start, a page load
+  with the rings taken behind it: 15 to 21 KB (`sk_heap_min`).
+* **A WiFi stall took it much lower, and no longer does.** With frames arriving and none leaving for 12 s
+  (`tools/sidekick_load/tx_stall.py`, with a page listening and nothing else asking), the mark fell to 5,456
+  bytes, and to 11,556 when only frames over 200 bytes were dropped. Each read the page had given up was
+  still open at the sidekick, a sender blocked in its 4 KB reply until the 20 s every reply is allowed
+  ([sidekick.md](sidekick.md), **Tasks and cores**): 6.6 KB each, and with three the whole pool of senders,
+  so nothing else was answered either. A Listen reply is now cut 2 s after its first byte
+  (`LISTEN_REPLY_DEADLINE_MS`, `http_worker_reply_within()`), since its page gives it up sooner than that
+  (`giveUpAfter()`): the same two stalls left 15,808 and 15,264, and at 25 s 14,552 and 18,796, each no
+  lower than that run's own start, with no allocation failed in any. Reads given up in a row also wait
+  longer, 0.8 s, 1.6, then 3.2, so fewer are left to cut.
 * **The page itself**, in Chrome on the bench for ten minutes with 18 swipes of the dial: 5 pauses after the
   start, 15 s of silence in all, 12 of them one outage of the WiFi; Listen was not stopped by it (at a hold of
   ten seconds an outage of eight had stopped it, in two runs of three).
 
 What is left is the outages themselves, which are the sidekick's link and not Listen's: nothing here plays
-through 12 s of no network.
+through 12 s of no network. The runs of 2026-12-22 above were also on a sidekick built from a stale
+`sdkconfig`, its WiFi transmit buffers taken from the heap as frames were sent and not set aside
+([sidekick.md](sidekick.md), **Tasks and cores**); the heap figures were taken again without that, and the
+counts of pauses were not.
 
 ## The simulator
 ## The simulator

@@ -88,6 +88,10 @@ esp_err_t http_worker_session_open(httpd_handle_t hd, int sockfd);
 // returns true the reply was cut at its deadline and the caller has the connection closed: the client holds
 // part of a reply, and the close resets the connection, so lwIP drops the rest at once.
 void http_worker_send_begin(int sockfd);
+// The reply being sent on `sockfd` is cut after `ms`, not HTTP_SEND_DEADLINE_MS: for a reply its client gives
+// up sooner than that, which held a sender and its bytes for nothing until then. Called by the handler before
+// it sends; the next request on the connection has the usual deadline again.
+void http_worker_reply_within(int sockfd, uint32_t ms);
 bool http_worker_send_end(int sockfd);
 // Replies cut at their deadline since boot.
 uint32_t http_worker_send_cuts(void);
