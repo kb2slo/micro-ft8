@@ -694,9 +694,10 @@ bool porta_proto_parse_tx_cancel(const porta_frame_t *f);
 //
 // The LISTEN action says the whole of what is wanted, every time: a retune, another view and a keep-alive are the
 // same message. The main board stops listening when none has come for PORTA_LISTEN_HOLD_MS, so a page that went
-// away, or a sidekick that restarted, cannot leave the station off FT8.
+// away, or a sidekick that restarted, cannot leave the station off FT8. Twenty seconds, since a sidekick on weak
+// WiFi is out of reach for eight at a time (listen.md, Measured), and at ten that ended a Listen in progress.
 
-#define PORTA_LISTEN_HOLD_MS 10000u
+#define PORTA_LISTEN_HOLD_MS 20000u
 
 // The stream's rate, as the HL2 numbers its own (hl2_proto.h, Hl2RxRate).
 typedef enum {

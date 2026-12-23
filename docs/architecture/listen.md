@@ -7,7 +7,7 @@ built off the roadmap as an experiment (2026-12-22), for a Hermes-Lite 2 only. I
 **Listen takes the radio.** While it runs the HL2's receiver is one wide stream, FT8 and FT4 are not
 decoded, and the station refuses a CQ, a reply, Tune, a sweep, and a change of band or channels ("Listen is
 on"). It will not start during a transmission, with Tune on, with a CQ or a QSO queued, or during a sweep or
-an update. The page asks again every 3 s; ten seconds without a request (`PORTA_LISTEN_HOLD_MS`) and the main
+an update. The page asks again every 3 s; twenty seconds without a request (`PORTA_LISTEN_HOLD_MS`) and the main
 board gives the radio back to FT8, so a page that vanishes cannot strand the station. Running FT8 beside it,
 as two receivers, was not built: the HL2's receivers share one sample rate, and a wide one would put FT8's
 decoder on a stream eight times its usual rate.
