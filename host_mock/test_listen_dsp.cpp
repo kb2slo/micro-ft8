@@ -176,6 +176,32 @@ static void test_audio(uint32_t rate)
     expect(std::fabs(level - -40.0f) < 0.5f, "USB below the centre");
     hear(rate, low, true, low - 2011.0, 0.01, &level);
     expect(std::fabs(level - -40.0f) < 0.5f, "LSB below the centre");
+    // A dial turned: the carrier moves 200 Hz under a running signal, and the level does not start again.
+    {
+        static listen_audio_t d;
+        expect(listen_audio_init(&d, rate, true, carrier, false), "a sideband to turn");
+        std::vector<float> iq(2 * (size_t)rate);  // a second
+        add_tone(iq, rate, carrier + 1013.0, 0.01);
+        std::vector<uint8_t> ulaw(listen_audio_capacity(&d, iq.size() / 2));
+        listen_audio_process(&d, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size());
+        const float before = listen_audio_level_db(&d);
+        expect(listen_audio_retune(&d, carrier + 200), "the carrier moves");
+        expect(std::fabs(listen_audio_level_db(&d) - before) < 0.01f, "and the level carries over");
+        const int n = listen_audio_process(&d, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size());
+        std::vector<float> after;
+        int loudest = 0;
+        for (int i = 0; i < n; ++i) {
+            const int v = listen_ulaw_decode(ulaw[i]);
+            after.push_back(v / 32768.0f);
+            loudest = std::max(loudest, std::abs(v));
+        }
+        expect(tone_power(after, 813.0, fs) > 100.0 * tone_power(after, 1013.0, fs), "the signal is now 813 Hz of audio");
+        expect(loudest < 24000, "with no thump: nothing near full scale");
+        expect(!listen_audio_retune(&d, (int32_t)rate / 2 - 500), "a carrier past the edge is refused");
+        expect(std::fabs(listen_audio_level_db(&d) - before) < 3.0f, "and the audio is as it was");
+        listen_audio_process(&d, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size());
+        expect(std::fabs(listen_audio_level_db(&d) - -40.0f) < 0.5f, "still hearing the signal");
+    }
     // A carrier whose sideband the stream does not hold is refused.
     static listen_audio_t a;
     expect(!listen_audio_init(&a, rate, true, (int32_t)rate / 2 - 500, false), "a sideband past the edge is refused");

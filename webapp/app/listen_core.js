@@ -150,6 +150,25 @@ var ListenCore = (function () {
     return text + '.' + Math.round((k - whole) * 10);
   }
 
+  // To 10 Hz, for what is tuned: "14,200.25".
+  function fmtKhzFine(hz) {
+    var tens = Math.round(hz / 10), whole = Math.floor(tens / 100), frac = tens - whole * 100;
+    return String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + (frac < 10 ? '0' : '') + frac;
+  }
+
+  // The tuning dial: a scale under a fixed pointer, dragged as a slide rule's is, so the frequencies move
+  // with the finger and a drag to the right tunes down. A phone's width is about 2 kHz of voice or 800 Hz
+  // of CW; the tune lands on whole steps of `snap`.
+  function dialScale(mode) {
+    return mode === 'cw' ? { hzPerPx: 2, snap: 10, tick: 50, label: 200 } : { hzPerPx: 5, snap: 10, tick: 100, label: 500 };
+  }
+
+  // Where a drag of dx pixels from a tune at startHz lands.
+  function dialDrag(mode, startHz, dx) {
+    var d = dialScale(mode);
+    return Math.round((startHz - dx * d.hzPerPx) / d.snap) * d.snap;
+  }
+
   // ---- The stream -----------------------------------------------------------------------------------------------
 
   function u32(b, at) {
@@ -284,14 +303,36 @@ var ListenCore = (function () {
   var SIGNAL_OVER_DB = 7;       // a signal is this far over the floor
   var SIGNAL_GAP_HZ = 350;      // a dip no wider than this is inside one signal: a voice has them
   var NARROW_HZ = 600;          // no wider: a carrier, or CW
-  var VOICE_MIN_HZ = 1200, VOICE_MAX_HZ = 4500;
-  var VOICE_EDGE_HZ = 250;      // a voice's energy starts about this far from its carrier
+  var VOICE_MIN_HZ = 1000, VOICE_MAX_HZ = 4500;
+  var EDGE_DOWN_DB = 14;        // a voice's edge is where its average falls this far under its top
+  var VOICE_EDGE_HZ = 250;      // and that edge is about this far from its carrier,
+  var VOICE_FAR_HZ = 2800;      // as its far edge is about this far
 
-  // The signals in a hold's peaks across viewLo..viewHi (Hz), strongest first, at most `most`: each
+  // The carrier of a voice whose near edge (the low one of an upper sideband, the high one of a lower) and far
+  // edge are these: the whole kilohertz, where nearly every station sits, that the near edge points at, or,
+  // where the near edge falls between two, the one the far edge agrees with.
+  function voiceCarrier(mode, lo, hi) {
+    var near = mode === 'lsb' ? hi + VOICE_EDGE_HZ : lo - VOICE_EDGE_HZ;
+    var far = mode === 'lsb' ? lo + VOICE_FAR_HZ : hi - VOICE_FAR_HZ;
+    var k = Math.round(near / 1000) * 1000;
+    if (Math.abs(near - k) > 350) {
+      var other = near > k ? k + 1000 : k - 1000;
+      if (Math.abs(far - other) < Math.abs(far - k)) k = other;
+    }
+    return k;
+  }
+
+  // The signals in a hold across viewLo..viewHi (Hz), strongest first, at most `most`: each
   // { lo, hi, db (over the floor), kind, tune }.
-  //   kind 'voice': as wide as speech, in a band's phone stretch. Its tune is the sideband the band uses, the
-  //     carrier put just outside the signal's edge and on a whole kilohertz, where nearly every station sits.
-  //   kind 'cw': narrow, outside the phone stretch. Its tune is CW, on its strongest bin.
+  //
+  // Where they are comes from each bin's peak over the hold, which keeps a voice between its syllables: runs
+  // over the floor, joined across a voice's dips. A run's edges, though, are the skirts of a strong signal as
+  // much as the signal, so a voice's own edges are taken from its average over the hold, where it falls 14 dB
+  // under its top, placed between bins by the slope there.
+  //   kind 'voice': as wide as speech, in a band's phone stretch. Its tune is the sideband the band uses and
+  //     voiceCarrier()'s carrier.
+  //   kind 'cw': narrow, outside the phone stretch, and there in three of the hold's rows. Its tune is CW, on
+  //     its strongest bin.
   //   kind 'data': wide, outside the phone stretch (FT8, RTTY): the upper sideband from a whole kilohertz below it.
   // A narrow signal in a phone stretch is a carrier and is left out, as is anything too wide to be one voice.
   function findSignals(h, viewLo, viewHi, most) {
@@ -301,22 +342,57 @@ var ListenCore = (function () {
     var over = floor + SIGNAL_OVER_DB * STEPS_PER_DB;
     var gapBins = Math.max(1, Math.floor(SIGNAL_GAP_HZ / binHz));
     var found = [], start = -1, last = -1, top = 0, topAt = 0;
+    // A bin's average power over the hold, in the row's steps.
+    var meanOf = function (j) {
+      if (j < 0 || j >= bins) return 0;
+      var sum = 0;
+      for (var r = 0; r < h.rows.length; r++) sum += Math.pow(10, h.rows[r][j] / (10 * STEPS_PER_DB));
+      return 10 * STEPS_PER_DB * Math.log10(sum / h.rows.length);
+    };
     var close = function () {
       if (start < 0) return;
       var lo = viewLo + start * binHz, hi = viewLo + (last + 1) * binHz, width = hi - lo;
       var mid = (lo + hi) / 2, mode = modeAt(mid), kind = null, tune = null;
       if (mode === 'cw') {
         if (width <= Math.max(NARROW_HZ, 2 * binHz)) {
-          kind = 'cw';
-          tune = { hz: Math.round(viewLo + (topAt + 0.5) * binHz), mode: 'cw' };
+          // Noise alone puts one bin in a thousand this far up once in a few seconds: a signal is there
+          // in several of the hold's rows, as a keyed carrier is even between its dits.
+          var rowsUp = 0;
+          for (var r = 0; r < h.rows.length; r++) {
+            if (Math.max(h.rows[r][topAt], h.rows[r][Math.max(0, topAt - 1)], h.rows[r][Math.min(bins - 1, topAt + 1)]) >= over) rowsUp++;
+          }
+          if (rowsUp >= Math.min(3, h.depth)) {
+            kind = 'cw';
+            tune = { hz: Math.round(viewLo + (topAt + 0.5) * binHz), mode: 'cw' };
+          }
         } else if (width <= VOICE_MAX_HZ) {
           kind = 'data';
           tune = { hz: Math.floor((lo - AUDIO_LOW) / 1000 + 0.3) * 1000, mode: 'usb' };
         }
-      } else if (width >= Math.max(VOICE_MIN_HZ, 3 * binHz) && width <= VOICE_MAX_HZ + 2 * binHz) {
-        kind = 'voice';
-        var carrier = mode === 'lsb' ? hi + VOICE_EDGE_HZ : lo - VOICE_EDGE_HZ;
-        tune = { hz: Math.round(carrier / 1000) * 1000, mode: mode };
+      } else if (width >= Math.max(VOICE_MIN_HZ, 3 * binHz)) {
+        // The voice's own edges, from its average.
+        var m = [], j, best = [];
+        for (j = start - 1; j <= last + 1; j++) m.push(meanOf(j));
+        best = m.slice(1, m.length - 1).sort(function (x, y) { return y - x; });
+        var n = Math.max(1, best.length >> 2), sum = 0;
+        for (j = 0; j < n; j++) sum += best[j];
+        var cut = Math.max(sum / n - EDGE_DOWN_DB * STEPS_PER_DB, floor + 3 * STEPS_PER_DB);
+        var a = 1, b = m.length - 2;
+        while (a < b && m[a] < cut) a++;
+        while (b > a && m[b] < cut) b--;
+        // m[i] is bin start - 1 + i, whose middle is at start - 0.5 + i bins: the crossing is between two middles.
+        var edge = function (inside, outside) {
+          var f = m[inside] > m[outside] ? (cut - m[outside]) / (m[inside] - m[outside]) : 1;
+          f = f < 0 ? 0 : f > 1 ? 1 : f;
+          return viewLo + (start - 0.5 + outside + (inside - outside) * f) * binHz;
+        };
+        var vlo = edge(a, a - 1), vhi = edge(b, b + 1), vwidth = vhi - vlo;
+        if (vwidth >= VOICE_MIN_HZ && vwidth <= VOICE_MAX_HZ + binHz) {
+          kind = 'voice';
+          tune = { hz: voiceCarrier(mode, vlo, vhi), mode: mode };
+          lo = vlo;
+          hi = vhi;
+        }
       }
       if (kind) found.push({ lo: Math.round(lo), hi: Math.round(hi), db: (top - floor) / STEPS_PER_DB, kind: kind, tune: tune });
       start = -1;
@@ -332,6 +408,68 @@ var ListenCore = (function () {
     close();
     found.sort(function (a, b) { return b.db - a.db; });
     return most ? found.slice(0, most) : found;
+  }
+
+  // ---- The list: frequencies in use ------------------------------------------------------------------------------
+  //
+  // What findSignals() sees changes every second: a voice stops between overs, its edge moves with what is
+  // said, and its carrier's estimate moves a kilohertz with it. A list of that would jump under the finger. So
+  // the list is of frequencies in use: one found is kept, with when it was last heard, for a while after it
+  // goes quiet (a QSO's other side is about to answer there), and its frequency changes only when three looks
+  // running agree on another.
+  var TRACK_KEEP_MS = { voice: 90000, cw: 20000, data: 30000 };
+  var TRACK_ACTIVE_MS = 4000;
+  var TRACK_MOST = 14;
+
+  function newTracks() {
+    return { list: [] };
+  }
+
+  // Takes one findSignals() result at nowMs; returns the list, by frequency: each
+  // { lo, hi, db, kind, tune, seen, active }.
+  function trackSignals(t, signals, nowMs) {
+    var i, k;
+    for (i = 0; i < signals.length; i++) {
+      var s = signals[i], reach = s.kind === 'cw' ? 120 : 1600, best = null;
+      for (k = 0; k < t.list.length; k++) {
+        var c = t.list[k], d = Math.abs(c.tune.hz - s.tune.hz);
+        if (c.kind === s.kind && c.tune.mode === s.tune.mode && d <= reach && (!best || d < Math.abs(best.tune.hz - s.tune.hz))) best = c;
+      }
+      if (!best) {
+        t.list.push({ lo: s.lo, hi: s.hi, db: s.db, kind: s.kind, tune: { hz: s.tune.hz, mode: s.tune.mode }, seen: nowMs, alt: 0, altCount: 0 });
+        continue;
+      }
+      best.seen = nowMs;
+      best.db += (s.db - best.db) * 0.5;
+      if (s.tune.hz === best.tune.hz) {
+        best.altCount = 0;
+        best.lo = s.lo;
+        best.hi = s.hi;
+      } else if (s.tune.hz === best.alt) {
+        if (++best.altCount >= 3) {
+          best.tune.hz = s.tune.hz;
+          best.lo = s.lo;
+          best.hi = s.hi;
+          best.altCount = 0;
+        }
+      } else {
+        best.alt = s.tune.hz;
+        best.altCount = 1;
+      }
+    }
+    // Gone quiet too long; two that came to the same frequency; and no more than the list holds.
+    t.list = t.list.filter(function (c) { return nowMs - c.seen <= TRACK_KEEP_MS[c.kind]; });
+    t.list.sort(function (x, y) { return y.seen - x.seen || y.db - x.db; });
+    var kept = [];
+    for (i = 0; i < t.list.length && kept.length < TRACK_MOST; i++) {
+      var dupe = false;
+      for (k = 0; k < kept.length; k++) dupe = dupe || (kept[k].tune.hz === t.list[i].tune.hz && kept[k].tune.mode === t.list[i].tune.mode);
+      if (!dupe) kept.push(t.list[i]);
+    }
+    t.list = kept;
+    t.list.sort(function (x, y) { return x.tune.hz - y.tune.hz; });
+    for (i = 0; i < t.list.length; i++) t.list[i].active = nowMs - t.list[i].seen < TRACK_ACTIVE_MS;
+    return t.list;
   }
 
   // What a tap at hz means: the signal tapped, if it is on one (or within a nudge of one), and otherwise the
@@ -559,7 +697,8 @@ var ListenCore = (function () {
     KIND_STATUS: KIND_STATUS, KIND_ROW: KIND_ROW, KIND_AUDIO: KIND_AUDIO, STATUS_LEN: STATUS_LEN,
     ROW_HEADER: ROW_HEADER, AUDIO_HEADER: AUDIO_HEADER,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
-    requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz,
+    requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
+    dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,
     newReader: newReader, readerQuery: readerQuery, readerSkip: readerSkip, readReply: readReply, parseStatus: parseStatus,
     newHold: newHold, holdRow: holdRow, floorOf: floorOf, findSignals: findSignals, tapTune: tapTune, bars: bars,
     palette: palette, colourRow: colourRow,

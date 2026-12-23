@@ -164,7 +164,7 @@ function holdOf(bins, floor, marks) {
   const h = L.newHold(bins, 15), row = new Uint8Array(bins);
   for (let j = 0; j < bins; j++) row[j] = floor + (j * 7 % 3);
   marks.forEach((m) => { for (let j = m[0]; j < m[1]; j++) row[j] = floor + m[2] * 2; });
-  L.holdRow(h, row);
+  for (let r = 0; r < 3; r++) L.holdRow(h, row);  // three looks: one is not yet a signal
   return h;
 }
 let h = holdOf(1000, 64, [[250, 263, 30], [500, 513, 12], [700, 701, 40], [800, 840, 30]]);
@@ -199,6 +199,57 @@ check(sig[0].tune.mode === 'cw' && Math.abs(sig[0].tune.hz - 14030030) <= 20, 'C
 check(sig[1].tune.mode === 'usb' && sig[1].tune.hz === 14034000 - 1000 + 1000 - 0 || sig[1].tune.hz % 1000 === 0, 'data is the upper sideband from a whole kilohertz');
 check(sig[1].tune.hz <= sig[1].lo && sig[1].lo - sig[1].tune.hz < 1000 + 300, 'and that kilohertz is just below it');
 check(L.findSignals(holdOf(1000, 0, []), 14150000, 14350000, 0).length === 0, 'an empty waterfall has no signals');
+// One row's spike of noise is not CW; the same bin up in three rows is.
+h = L.newHold(1000, 15);
+for (let r = 0; r < 15; r++) { const row = fill(1000, 64); if (r === 4) row[300] = 90; if (r % 4 === 0) row[600] = 90; L.holdRow(h, row); }
+sig = L.findSignals(h, 14020000, 14040000, 0);
+check(sig.length === 1 && sig[0].kind === 'cw' && Math.abs(sig[0].tune.hz - 14032010) <= 20, 'a spike in one row is noise, a bin up in four is a signal: ' + JSON.stringify(sig));
+
+// A strong voice's skirts do not move its carrier: the run over the floor is wide, the voice's own edges are
+// where its average falls away.
+h = holdOf(1000, 64, [[244, 250, 6], [250, 263, 40], [263, 270, 6]]);
+sig = L.findSignals(h, 14150000, 14350000, 0);
+check(sig.length === 1 && sig[0].tune.hz === 14200000 && Math.abs(sig[0].lo - 14200000) < 150 && Math.abs(sig[0].hi - 14202600) < 150,
+      'skirts 34 dB down are not the voice: ' + JSON.stringify(sig));
+same(L.voiceCarrier('usb', 14200300, 14202700), 14200000, 'an upper sideband voice from 300 Hz up');
+same(L.voiceCarrier('lsb', 7197200, 7199750), 7200000, 'a lower sideband voice ending 250 Hz down');
+same(L.voiceCarrier('usb', 14200700, 14202800), 14200000, 'a near edge between two kilohertz: the far edge settles it, down');
+same(L.voiceCarrier('usb', 14200700, 14203800), 14201000, 'or up');
+
+// The list: frequencies in use, steady under the finger.
+let tr = L.newTracks();
+const seen = (hz, mode, kind, db) => ({ lo: hz, hi: hz + 2500, db: db || 20, kind: kind || 'voice', tune: { hz: hz, mode: mode || 'usb' } });
+let list = L.trackSignals(tr, [seen(14250000), seen(14200000)], 1000);
+same(list.map((t) => [t.tune.hz, t.active]), [[14200000, true], [14250000, true]], 'in order of frequency');
+list = L.trackSignals(tr, [seen(14200000)], 9000);
+same(list.map((t) => [t.tune.hz, t.active]), [[14200000, true], [14250000, false]], 'one gone quiet stays, marked');
+list = L.trackSignals(tr, [seen(14201000)], 10000);
+list = L.trackSignals(tr, [seen(14201000)], 11000);
+same(list.map((t) => t.tune.hz), [14200000, 14250000], 'two looks that say a kilohertz up do not move it');
+list = L.trackSignals(tr, [seen(14200000)], 12000);
+list = L.trackSignals(tr, [seen(14201000)], 13000);
+list = L.trackSignals(tr, [seen(14201000)], 14000);
+same(list.map((t) => t.tune.hz), [14200000, 14250000], 'nor do two more after it was seen where it is');
+list = L.trackSignals(tr, [seen(14201000)], 15000);
+same(list.map((t) => t.tune.hz), [14201000, 14250000], 'three running do');
+list = L.trackSignals(tr, [seen(14201000, 'usb', 'voice'), seen(14203500, 'usb', 'voice')], 16000);
+same(list.map((t) => t.tune.hz), [14201000, 14203500, 14250000], 'a voice 2.5 kHz away is another station');
+L.trackSignals(tr, [seen(14203500)], 60000);
+list = L.trackSignals(tr, [], 16000 + 91000);
+same(list.map((t) => t.tune.hz), [14203500], 'a voice not heard for a minute and a half is dropped');
+tr = L.newTracks();
+L.trackSignals(tr, [seen(14030000, 'cw', 'cw'), seen(14030400, 'cw', 'cw')], 0);
+same(L.trackSignals(tr, [], 21000).length, 0, 'CW is kept for less, and 400 Hz apart is two signals');
+tr = L.newTracks();
+for (let i = 0; i < 20; i++) L.trackSignals(tr, [seen(14150000 + i * 5000, 'usb', 'voice', i)], i);
+check(L.trackSignals(tr, [], 30).length === 14, 'the list holds no more than fourteen');
+
+// The dial.
+same(L.dialDrag('usb', 14200000, -100), 14200500, 'a drag of 100 pixels to the left tunes a voice up 500 Hz');
+same(L.dialDrag('usb', 14200000, 3), 14199990, 'in steps of 10 Hz');
+same(L.dialDrag('cw', 14030000, 100), 14029800, 'CW moves 2 Hz a pixel');
+same(L.fmtKhzFine(14200250), '14,200.25', 'what is tuned reads to 10 Hz');
+same(L.fmtKhzFine(7199996), '7,200.00', 'and rounds across a kilohertz');
 
 // Taps.
 sig = L.findSignals(holdOf(1000, 64, [[250, 263, 30]]), 14150000, 14350000, 0);

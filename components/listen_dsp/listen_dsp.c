@@ -171,7 +171,27 @@ bool listen_audio_init(listen_audio_t* a, uint32_t rate_hz, bool negate_q, int32
     a->envelope = 0.0f;
     a->decay = expf(-1.0f / (LEVEL_DECAY_S * LISTEN_AUDIO_RATE_HZ));
     a->gain = 0.0f;
+    a->negate_q = negate_q;
+    a->lower = lower;
+    a->carrier_hz = carrier_hz;
     return true;
+}
+
+bool listen_audio_retune(listen_audio_t* a, int32_t carrier_hz)
+{
+    // The front end is designed again where it now sits: its filters start empty, a few milliseconds of
+    // nothing, and the level carries over. In place, since a copy of it is more than a task's stack.
+    const float envelope = a->envelope, gain = a->gain;
+    const uint32_t rate_hz = a->frontend.config.input_rate_hz;
+    const int32_t was_hz = a->carrier_hz;
+    const bool negate_q = a->negate_q, lower = a->lower;
+    const bool ok = listen_audio_init(a, rate_hz, negate_q, carrier_hz, lower);
+    if (!ok) {
+        listen_audio_init(a, rate_hz, negate_q, was_hz, lower);
+    }
+    a->envelope = envelope;
+    a->gain = gain;
+    return ok;
 }
 
 size_t listen_audio_capacity(const listen_audio_t* a, size_t frames)

@@ -314,9 +314,15 @@ static void listen_task(void* /*arg*/)
             }
             if (audio_stale) {
                 audio_stale = false;
-                audio = want.carrier_hz != 0 &&
-                        listen_audio_init(&s_listen_audio, rate_hz, kHl2RxFrontendConfig.negate_q,
-                                          listen_offset_hz(want.carrier_hz, want.center_hz), want.lower != 0);
+                // The same sideband somewhere else is a dial being turned: the audio's level carries over.
+                const int32_t carrier = listen_offset_hz(want.carrier_hz, want.center_hz);
+                if (audio && want.carrier_hz != 0 && s_listen_audio.lower == (want.lower != 0)) {
+                    audio = listen_audio_retune(&s_listen_audio, carrier) ||
+                            listen_audio_init(&s_listen_audio, rate_hz, kHl2RxFrontendConfig.negate_q, carrier, want.lower != 0);
+                } else {
+                    audio = want.carrier_hz != 0 &&
+                            listen_audio_init(&s_listen_audio, rate_hz, kHl2RxFrontendConfig.negate_q, carrier, want.lower != 0);
+                }
                 next_status = 0;
             }
             if (began >= next_status) {

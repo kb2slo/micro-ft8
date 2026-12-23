@@ -73,12 +73,20 @@ typedef struct {
     float envelope;  // the audio's recent peak, before the gain
     float decay;     // the envelope's fall a sample
     float gain;      // the gain applied to the last sample
+    bool negate_q;   // the stream's, as given to listen_audio_init()
+    bool lower;      // the sideband
+    int32_t carrier_hz;  // from the stream's centre
 } listen_audio_t;
 
 // One sideband of a carrier carrier_hz from the stream's centre (negative: below it): the upper, or with `lower`
 // the lower. False where the stream cannot hold it (the rate, or a carrier whose sideband passes half the rate).
 // Calls libm.
 bool listen_audio_init(listen_audio_t* audio, uint32_t rate_hz, bool negate_q, int32_t carrier_hz, bool lower);
+
+// Moves the carrier of an audio already running, as a dial being turned does, keeping its sideband and its
+// level: the gain does not start again, so a turn is heard as the pitch moving and not as a thump. False,
+// and the audio is as it was, where the stream cannot hold the new carrier. Calls libm.
+bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
 
 // Samples listen_audio_process() may write for this many frames.
 size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);

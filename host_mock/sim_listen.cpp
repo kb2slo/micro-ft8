@@ -177,10 +177,12 @@ void run()
             }
             if (audio_stale) {
                 audio_stale = false;
-                audio = want.carrier_hz != 0 &&
-                        listen_audio_init(&audio_dsp, rate, false,
-                                          static_cast<int32_t>(want.carrier_hz) - static_cast<int32_t>(want.center_hz),
-                                          want.lower != 0);
+                const int32_t carrier = static_cast<int32_t>(want.carrier_hz) - static_cast<int32_t>(want.center_hz);
+                if (audio && want.carrier_hz != 0 && audio_dsp.lower == (want.lower != 0)) {
+                    audio = listen_audio_retune(&audio_dsp, carrier) || listen_audio_init(&audio_dsp, rate, false, carrier, want.lower != 0);
+                } else {
+                    audio = want.carrier_hz != 0 && listen_audio_init(&audio_dsp, rate, false, carrier, want.lower != 0);
+                }
                 next_status = clock::now();
             }
             if (clock::now() >= next_status) {

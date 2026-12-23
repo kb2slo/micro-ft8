@@ -3,7 +3,7 @@
 // always the same (host_mock/sim_listen.cpp): Tools offers it for a Hermes-Lite 2 and no other radio; Start
 // asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
-// asks for that signal's audio, which arrives and plays; another browser's Tools says Listen has the radio;
+// asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; and Stop gives the radio back.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
 'use strict';
@@ -44,10 +44,29 @@ run(async (st) => {
   check('the list offers 14,200.0 USB', /14,200\.0\s*USB\s*Voice/.test(await row.textContent()), await row.textContent());
   await row.click();
   check('a tap on it asks for its audio', await until(() => asked.some((b) => / 14200000 usb$/.test(b)), 5000), asked);
-  check('the page shows what is heard', (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '14,200.0 kHz' &&
+  check('the page shows what is heard', (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '14,200.00 kHz' &&
     (await pressed('#modes button')).join() === 'USB', await A.textContent('#freq'));
   check('audio arrives', await until(async () => { const d = await dbg(); return d.status && d.status.audio && d.queuedMs > 0; }, WAIT), await dbg());
   check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
+
+  // The dial: a swipe brings a signal in, a little at a time, and what is heard follows it.
+  const dial = await A.locator('#dial').boundingBox();
+  await A.mouse.move(dial.x + dial.width / 2, dial.y + dial.height / 2);
+  await A.mouse.down();
+  await A.mouse.move(dial.x + dial.width / 2 - 50, dial.y + dial.height / 2, { steps: 5 });
+  await A.mouse.move(dial.x + dial.width / 2 - 100, dial.y + dial.height / 2, { steps: 5 });
+  await A.mouse.up();
+  check('a swipe of 100 pixels to the left on the dial tunes up 500 Hz', (await dbg()).tune.hz === 14200500 &&
+    (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '14,200.50 kHz', await A.textContent('#freq'));
+  check('and the station is asked for it', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14200500 usb', 5000), asked.slice(-3));
+  check('on the way there too, not only at the end', asked.some((b) => { const m = / (\d+) usb$/.exec(b); return m && +m[1] > 14200000 && +m[1] < 14200500; }), asked.slice(-6));
+  check('the sound did not start again for it', (await dbg()).playing, await dbg());
+  await A.click('#stepDown');
+  check('the step button goes a kilohertz down', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 usb', 5000), asked.slice(-2));
+  // The list holds still: the row tapped is the row that was there.
+  const rowWas = await row.elementHandle();
+  await A.waitForTimeout(2500);
+  check('a row of the list is the same row seconds later', await A.evaluate((el) => el.isConnected, rowWas));
 
   // The waterfall: a tap on the other voice tunes it.
   const box = await A.locator('#wf').boundingBox();

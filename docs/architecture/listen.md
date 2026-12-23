@@ -45,7 +45,9 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`), shared with the simulator
 * **Audio.** One `iq_frontend` channel: 150 to 2,850 Hz of one sideband of the carrier asked for, at 6 kHz.
   The lower sideband is the same channel on the mirrored stream. A gain that follows the peak (down at once,
   up over 1.5 s) fills the byte, then G.711 µ-law: 6,000 bytes a second. CW has no path of its own: the page
-  asks for the upper sideband of a carrier 600 Hz below the signal, and narrows it itself.
+  asks for the upper sideband of a carrier 600 Hz below the signal, and narrows it itself. A carrier moved
+  under a running sideband (`listen_audio_retune()`) designs the channel again in place and keeps the level:
+  a few milliseconds of empty filter, no jump in gain.
 
 ## The wire (Port A v35, `components/porta_proto`)
 
@@ -89,16 +91,32 @@ Listen has the radio**.
   retunes only when the view leaves the stream's flat part.
 * **What is there.** `findSignals()` looks at each bin's peak over the last three seconds of rows, which
   holds a voice between syllables, and takes runs 7 dB over the floor (a low quantile, which a crowded band
-  does not lift), joined across dips of 350 Hz. In a phone stretch a run as wide as speech (1.2 to 4.5 kHz)
-  is a **voice**: the band's sideband (lower below 10 MHz but for 60 m, upper above), its carrier put 250 Hz
-  outside the run's edge and rounded to a whole kilohertz, where nearly every station sits. Below the phone
-  stretch a narrow run is **CW**, tuned on its strongest bin, and a wide one is **data**, heard as the upper
-  sideband from the kilohertz below. A narrow run in a phone stretch is a carrier and is not offered. The
-  eight strongest are listed, with bars, and marked on the axis. **This is a suggestion, not a measurement:**
-  at 200 kHz across a byte is 195 Hz wide, so a voice's carrier can be a kilohertz out, and the −100/+100
-  buttons are there for it.
+  does not lift), joined across dips of 350 Hz. In a phone stretch a run as wide as speech is a **voice**. A
+  run's edges are a strong signal's skirts as much as the signal, so the voice's own edges come from its
+  average over the hold, where it falls 14 dB under its top, placed between bins by the slope there. Its
+  sideband is the band's (lower below 10 MHz but for 60 m, upper above), and its carrier
+  (`voiceCarrier()`) the whole kilohertz, where nearly every station sits, that the near edge points at from
+  250 Hz away; where that falls between two, the one the far edge, 2.8 kHz from a carrier, agrees with. Below
+  the phone stretch a narrow run is **CW**, tuned on its strongest bin, and a wide one is **data**, heard as
+  the upper sideband from the kilohertz below. A narrow run in a phone stretch is a carrier and is not
+  offered. On 40 m one evening the same voices came out on the same kilohertz from one 15 s window to the
+  next (2026-12-22); whether each was the right kilohertz was not checked against the ear.
+* **The list is of frequencies in use** (`trackSignals()`), not of what the last second showed, which would
+  jump under the finger: a voice stops between overs and its estimate moves with what is said. One found is
+  kept, by frequency, for 90 s after it was last heard (CW 20 s, data 30 s), dimmed with how long ago, since a
+  QSO's other side is about to answer there; its frequency changes only when three looks running agree on
+  another; fourteen at most. The rows are changed in place, so a row built again under a finger does not lose
+  the tap. The same list marks the waterfall's axis.
 * **A tap** on the list tunes that signal; on the waterfall, the signal under it, or failing one, the
   band's mode there with the tap taken as the middle of a voice. LSB, USB and CW override the mode.
+* **The dial brings it in.** Under the frequency, which reads to 10 Hz, is a scale with a fixed pointer,
+  swiped as a slide rule is: the frequencies move with the finger, so a swipe to the right tunes down
+  (`dialDrag()`; 5 Hz a pixel for a voice, 2 for CW, in 10 Hz steps), with a button at each end for a
+  kilohertz (200 Hz for CW). A drag that starts on what is heard, on the waterfall, tunes too, at the
+  waterfall's scale; anywhere else it moves the view. While a drag lasts the request goes out at most eight
+  times a second, the queue of audio is not emptied (it is for a move over 1.5 kHz or a new mode), and the
+  main board moves the carrier under the running audio (`listen_audio_retune()`), keeping its level, so the
+  ear hears the pitch move about half a second behind the finger, the audio's queue, and no thump.
 * **The sound.** The sidekick serves plain HTTP ([sidekick.md](sidekick.md), **Why the sidekick has no
   TLS**), where a browser offers no AudioWorklet, so samples are handed over in a ScriptProcessorNode's
   callback. Between the polls' bursts and that callback is a queue (`newPlayer()`): it plays once 0.45 s is
