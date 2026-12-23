@@ -2,8 +2,7 @@
 
 Tools › **Listen** turns the station into a receiver for the ear: a waterfall of a wide stretch of a band,
 the signals in it found and offered with their mode, and the audio of the one tapped. It is a first cut,
-built off the roadmap as an experiment (2026-12-22), for a Hermes-Lite 2, with a QMX added the next day and
-not yet run on one. It never transmits.
+built off the roadmap as an experiment (2026-12-22), for a Hermes-Lite 2, with a QMX added the next day. It never transmits.
 
 **Listen takes the radio.** While it runs the radio's receiver is one wide stream, FT8 and FT4 are not
 decoded, and the station refuses a CQ, a reply, Tune, a sweep, and a change of band or channels ("Listen is
@@ -40,13 +39,17 @@ the rate wanted, sets the N2ADR filters for the centre, and builds its packets w
 receiver's gain starts at +20 dB and steps down while the ADC clips. The centre retunes live as the page
 pans; a new rate ends the stream and starts another. Samples go through the transport's ring to the task.
 
-**A QMX** (`poe_p4/main/qmx_transport.cpp`, **not yet run on a radio**). Its I/Q is the 48 kHz stream FT8
+**A QMX** (`poe_p4/main/qmx_transport.cpp`). Its I/Q is the 48 kHz stream FT8
 already reads over USB, so Listen has one rate, 48 kHz, and a view about 44 kHz wide; the page offers no
 other (`maxRate`), and the main board refuses one. The QMX's oscillator sits 12 kHz below its dial
 (`kQmxIqLoBelowDialHz`), so the centre is set by tuning the dial to the centre plus 12 kHz, by CAT, each time
 the centre moves; a tune the radio does not take ends in "the radio did not tune". While Listen is on, FT8's
-read of the stream returns nothing and the task reads it instead, the two kept apart by one lock
-(`s_uac_read_lock`). Stopping puts the dial back on the band's FT8 frequency (`sync_vfo()`). The QMX's own
+ingest goes on reading the stream, decodes nothing, and hands the frames to the task through a ring a third of
+a second long (`s_listen_ring`): the USB driver holds 14 ms, a waterfall row takes longer to make, and with
+the task reading the radio itself one sample in twenty was lost (bench, 2026-12-23: 71 rows in 15 s for 75,
+then 75 and 6,000 audio samples a second with the ring). Stopping puts the dial back on the band's FT8
+frequency (`sync_vfo()`). The QMX took a dial of 9,512, 27,197 and 1,012 kHz by CAT without complaint (same
+bench, QMX on 40 m); what it hears so far from its band's filter is not measured. The QMX's own
 leakage shows as a line at the centre of the waterfall.
 
 ## The DSP (`components/listen_dsp`)
