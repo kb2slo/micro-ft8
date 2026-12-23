@@ -33,7 +33,11 @@ h1{font-size:1.1rem;margin:0}
 .chips{display:flex;gap:.4rem;margin:.4rem -16px .3rem;padding:0 16px;overflow-x:auto;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chips button{flex:none;white-space:nowrap}
-.chips button,.seg button,#dialWrap button,#zoomRow button{font:inherit;font-size:.85rem;font-weight:400;padding:.35rem .7rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
+.chips button.out{border-style:dashed;color:GrayText}
+#outside{margin:.1rem 0 .4rem;padding:.4rem .7rem .55rem;border:1px solid GrayText;border-radius:.5rem}
+#outside div{display:flex;gap:.4rem;margin-top:.3rem}
+#outsideBack button{margin-left:.3rem}
+.chips button,.seg button,#outside button,#outsideBack button,#dialWrap button,#zoomRow button{font:inherit;font-size:.85rem;font-weight:400;padding:.35rem .7rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
 .chips button[aria-pressed=true],.seg button[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
 #runRow{margin-left:auto;align-self:center}
 #top button{padding:.4rem .9rem;min-height:38px}
@@ -95,16 +99,15 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   </div>
 </div>
 <div class=chips id=groups></div>
+<!-- Opened by the chip of a group a QMX kept inside the ham bands cannot reach (renderOutside()). -->
+<div id=outside hidden>
+  <p class=note id=outsideNote></p>
+  <div><button type=button id=outsideSet></button><button type=button id=outsideNot>Not now</button></div>
+</div>
 <div class=chips id=bands></div>
 <div class=chips id=sections></div>
 <div id=map title="The band: tap to look there"></div>
 <p class=note id=takes>Listen takes the radio: FT8 stops while it runs, and starts again when you stop or leave.</p>
-<!-- A QMX's own RX outside band setting (docs/architecture/radio.md, What a QMX tunes to), written to the radio:
-     shown only for a radio that reports it, and not changed while Listen runs. -->
-<div id=outside hidden>
-  <p class=note id=outsideNote></p>
-  <button type=button id=outsideSet></button>
-</div>
 <div id=status></div>
 <div class=chips id=kept hidden></div>
 <form id=gotoForm hidden>
@@ -138,6 +141,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <div id=listHead><span class=sechd>In use</span><button type=button id=scan aria-pressed=false>Scan</button></div>
 <div id=signals></div>
 <p class=note id=noSignals>Nothing found yet: the frequencies in use show here once Listen runs, and stay a while after a station stops.</p>
+<p class=note id=outsideBack hidden>This radio tunes outside the ham bands: its own knob does too, and 60 m is not held to its channels. <button type=button id=outsideKeep></button></p>
 <p id=diag></p>
 
 <script src=/pairing.js></script>
@@ -216,6 +220,13 @@ function sectionsOf(n) {
 function listenBands() {
   return BANDS.filter(function (b) { return b.n >= 10 && sectionsOf(b.n).length; });
 }
+// The band a group opens on: where it was last, else by the hour, and always one the radio reaches.
+function groupBand(key) {
+  var n = lastIn[key] || (key === 'ham' ? hamBand : L.groupOpens(key, new Date().getHours()));
+  if (key === 'ham' || key === 'ota' || sectionsOf(n).length) return n;
+  var first = L.groupBands(key).filter(function (b) { return sectionsOf(b.key).length; })[0];
+  return first ? first.key : n;
+}
 function groupOffered(key) {
   if (key === 'ham' || key === 'ota') return true;
   return L.groupBands(key).some(function (b) { return sectionsOf(b.key).length; });
@@ -223,18 +234,22 @@ function groupOffered(key) {
 
 // ---------------------------------------------------------------- a QMX's RX outside band
 
-var radioOutside = '', outsideBusy = false;
+// The radio's own setting (docs/architecture/radio.md, What a QMX tunes to), written to its EEPROM, so never
+// the page's main business: a radio kept inside the ham bands shows the group it cannot reach as a chip that
+// opens a note with the way out, and one let out has the way back in a line at the foot of the page.
+var radioOutside = '', outsideBusy = false, outsideOpen = false, outsideFor = '';
 function renderOutside() {
-  var el = $('outside'), on = radioOutside === 'ON';
-  el.hidden = !(on || radioOutside === 'OFF');
-  if (el.hidden) return;
-  $('outsideNote').textContent = on
-    ? 'This radio tunes outside the ham bands. Its own knob does too, and 60 m is not held to its channels.'
-    : 'This radio stays inside the ham bands, so broadcast and utility stations are out of reach.';
-  $('outsideSet').textContent = outsideBusy ? 'Setting the radio\u2026' : on ? 'Keep it inside the ham bands' : 'Let it tune outside them';
+  $('outside').hidden = !(radioOutside === 'OFF' && outsideOpen);
+  $('outsideNote').textContent = 'This radio stays inside the ham bands, so these are out of its reach. Letting it out is a setting kept in the radio: '
+    + 'its own knob then tunes outside the bands too, and 60 m is not held to its channels.' + (running ? ' Stop Listen to change it.' : '');
+  $('outsideSet').textContent = outsideBusy ? 'Setting the radio\u2026' : 'Let it tune outside';
   $('outsideSet').disabled = outsideBusy || running;
+  $('outsideNot').disabled = outsideBusy;
+  $('outsideBack').hidden = radioOutside !== 'ON';
+  $('outsideKeep').textContent = outsideBusy ? 'Setting the radio\u2026' : 'Keep it inside';
+  $('outsideKeep').disabled = outsideBusy || running;
 }
-// The station's settings as they bear on what is offered; a view the radio no longer tunes to goes home.
+// The station's settings as they bear on what is offered.
 function takeConfig(j) {
   reach = L.reachOf(j);
   radioOutside = String(j.radio_rx_outside_band || '');
@@ -242,8 +257,7 @@ function takeConfig(j) {
 }
 // Writes the setting to the radio, which the main board then reads again: its settings are absent from the
 // config reply meanwhile, so the reply is asked for until it says what was written.
-async function setOutside() {
-  var want = radioOutside === 'ON' ? 'OFF' : 'ON';
+async function setOutside(want) {
   if (!MicroFT8Pairing.getToken()) { MicroFT8Pairing.needsReauth(); return; }
   outsideBusy = true;
   renderOutside();
@@ -267,14 +281,18 @@ async function setOutside() {
     setStatus(done ? '' : 'The radio did not take the change.', done ? '' : 'err');
   }
   outsideBusy = false;
+  if (done) outsideOpen = false;
   renderOutside();
-  if (done) {
-    // What is offered has changed: a band no longer offered gives way to the ham band.
-    if (!sectionsOf(band).length) chooseBand(hamBand, null);
-    else renderBands();
-  }
+  if (!done) return;
+  // What is offered has changed. Let out, the page goes to the group that was asked for; kept in, a band no
+  // longer offered gives way to the ham band.
+  if (want === 'ON' && outsideFor && groupOffered(outsideFor)) chooseBand(groupBand(outsideFor), null);
+  else if (!sectionsOf(band).length) chooseBand(hamBand, null);
+  else renderBands();
 }
-$('outsideSet').onclick = setOutside;
+$('outsideSet').onclick = function () { setOutside('ON'); };
+$('outsideNot').onclick = function () { outsideOpen = false; renderOutside(); renderBands(); };
+$('outsideKeep').onclick = function () { setOutside('OFF'); };
 
 // A frequency typed or kept can be outside every band, or outside a band's stretches: then no chip is lit.
 var awayBand = false, awaySection = false;
@@ -291,13 +309,27 @@ function renderBands() {
   // Three groups: the ham bands, broadcast, and the rest of HF (CB, time signals, aircraft, ships).
   var group = L.groupOf(band), hour = new Date().getHours();
   elGroups.textContent = '';
-  L.groups().filter(function (g) { return groupOffered(g.key); }).forEach(function (g) {
+  // A group a radio kept inside the ham bands cannot reach still has its chip, which says why and how.
+  L.groups().filter(function (g) { return groupOffered(g.key) || radioOutside === 'OFF'; }).forEach(function (g) {
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = g.name;
+    if (!groupOffered(g.key)) {
+      btn.className = 'out';
+      btn.setAttribute('aria-label', g.name + ': out of this radio\u2019s reach');
+      btn.setAttribute('aria-expanded', String(outsideOpen && outsideFor === g.key));
+      btn.onclick = function () {
+        outsideOpen = !(outsideOpen && outsideFor === g.key);
+        outsideFor = g.key;
+        renderOutside();
+        renderBands();
+      };
+      elGroups.appendChild(btn);
+      return;
+    }
     btn.setAttribute('aria-pressed', String(g.key === group));
     btn.onclick = function () {
-      if (g.key !== L.groupOf(band)) chooseBand(lastIn[g.key] || (g.key === 'ham' ? hamBand : L.groupOpens(g.key, hour)), null);
+      if (g.key !== L.groupOf(band)) chooseBand(groupBand(g.key), null);
     };
     elGroups.appendChild(btn);
   });

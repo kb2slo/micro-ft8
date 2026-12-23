@@ -36,39 +36,50 @@ run(async (st) => {
   check('on a QMX Start asks for a 48 kHz stream, the low end of 20 m phone',
     await until(() => asked.length >= 1, 5000) && asked[0] === 'on 48000 14172000 14150000 14194160 0 usb', asked[0]);
   check('and a waterfall arrives', await until(async () => (await A.evaluate(() => window.listenDebug())).rows > 0, WAIT));
-  check('the radio\'s own setting is not changed while Listen runs', await A.evaluate(() => document.getElementById('outsideSet').disabled));
-  await A.click('#stop');
-  check('Stop gives the QMX back', await until(async () => (await st.station()).listen === '0', 5000));
-
-  // A QMX as shipped stays inside the ham bands, and the page offers only what it tunes to and the way out:
-  // the radio's own RX outside band, written from here (docs/architecture/radio.md, What a QMX tunes to).
-  const texts = (sel) => A.evaluate((q) => [...document.querySelectorAll(q)].map((b) => b.textContent), sel);
+  // A QMX as shipped stays inside the ham bands. The group it cannot reach keeps its chip, which opens a note with
+  // the way out: the radio's own RX outside band, written from here (docs/architecture/radio.md, What a QMX tunes to).
+  const texts = (sel) => A.evaluate((q) => [...document.querySelectorAll(q)].map((b) => b.textContent + (b.className === 'out' ? '*' : '')), sel);
+  const shown = (id) => A.evaluate((i) => !document.getElementById(i).hidden, id);
   const statusText = () => A.evaluate(() => document.getElementById('status').textContent);
   const typeFreq = async (text) => {
     await A.click('#gotoOpen');
     await A.fill('#gotoInput', text);
     await A.press('#gotoInput', 'Enter');
   };
-  // Utility stays: some of its places are inside a ham band (the beacons, the nets).
-  check('a QMX kept to the ham bands is offered no Broadcast', (await texts('#groups button')).join() === 'Ham,Utility,Parks', await texts('#groups button'));
-  check('and the bands its ranges hold, not 80 m or 10 m', (await texts('#bands button')).join() === '60 m,40 m,30 m,20 m,17 m,15 m', await texts('#bands button'));
-  check('the page says the radio stays inside the ham bands, and offers to let it out',
-    /stays inside the ham bands/.test(await A.textContent('#outsideNote')) && (await A.textContent('#outsideSet')) === 'Let it tune outside them',
+  // Utility is in reach: some of its places are inside a ham band (the beacons, the nets).
+  check('a QMX kept to the ham bands shows Broadcast as out of reach', (await texts('#groups button')).join() === 'Ham,Broadcast*,Utility,Parks', await texts('#groups button'));
+  check('nothing about the radio\'s setting shows until it is asked for', !(await shown('outside')) && !(await shown('outsideBack')));
+  await A.click('#groups button.out');
+  check('while Listen runs the chip\'s note says to stop first, and its button is off',
+    (await shown('outside')) && / Stop Listen to change it\.$/.test(await A.textContent('#outsideNote')) && await A.evaluate(() => document.getElementById('outsideSet').disabled),
     await A.textContent('#outsideNote'));
+  await A.click('#outsideNot');
+  check('Not now closes it', !(await shown('outside')));
+  await A.click('#stop');
+  check('Stop gives the QMX back', await until(async () => (await st.station()).listen === '0', 5000));
+
+  check('the bands are those its ranges hold, not 80 m or 10 m', (await texts('#bands button')).join() === '60 m,40 m,30 m,20 m,17 m,15 m', await texts('#bands button'));
   await typeFreq('9500');
-  check('a frequency typed outside them is refused in words',
+  check('a frequency typed outside the ham bands is refused in words',
     await until(async () => /does not tune to 9,500\.0 kHz: it stays inside the ham bands/.test(await statusText()), 5000), await statusText());
+  await A.click('#groups button.out');
+  check('the chip\'s note says why, and what letting the radio out changes',
+    /stays inside the ham bands/.test(await A.textContent('#outsideNote')) && /its own knob then tunes outside the bands too/.test(await A.textContent('#outsideNote'))
+      && (await A.textContent('#outsideSet')) === 'Let it tune outside', await A.textContent('#outsideNote'));
+  check('nothing is written by opening it', (await st.station()).radio_rx_outside_band === 'OFF');
   await A.click('#outsideSet');
-  check('the button writes RX outside band ON to the radio', await until(async () => (await st.station()).radio_rx_outside_band === 'ON', 5000));
-  check('and Broadcast is then offered', await until(async () => (await texts('#groups button')).join() === 'Ham,Broadcast,Utility,Parks', 10000),
+  check('Let it tune outside writes RX outside band ON to the radio', await until(async () => (await st.station()).radio_rx_outside_band === 'ON', 5000));
+  check('and the page goes to Broadcast, now in reach', await until(async () => (await texts('#groups button')).join() === 'Ham,Broadcast,Utility,Parks'
+    && (await A.evaluate(() => [...document.querySelectorAll('#groups button')].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent))).join() === 'Broadcast', 10000),
     await texts('#groups button'));
-  check('the page says what else that changes on the radio', /Its own knob does too/.test(await A.textContent('#outsideNote')), await A.textContent('#outsideNote'));
+  check('the note is gone, and the way back is a line at the foot of the page', !(await shown('outside')) && (await shown('outsideBack'))
+    && (await A.textContent('#outsideKeep')) === 'Keep it inside');
   await typeFreq('9500');
   check('9,500 kHz is then gone to', await until(async () => ((await A.evaluate(() => window.listenDebug())).tune || {}).hz === 9500000, 5000),
     await A.evaluate(() => window.listenDebug().tune));
-  await A.click('#outsideSet');
-  check('the button again writes OFF', await until(async () => (await st.station()).radio_rx_outside_band === 'OFF', 5000));
-  check('and the page is back on the ham band it left', await until(async () => (await texts('#groups button')).join() === 'Ham,Utility,Parks'
+  await A.click('#outsideKeep');
+  check('Keep it inside writes OFF', await until(async () => (await st.station()).radio_rx_outside_band === 'OFF', 5000));
+  check('and the page is back on the ham band it left', await until(async () => (await texts('#groups button')).join() === 'Ham,Broadcast*,Utility,Parks'
     && (await A.evaluate(() => [...document.querySelectorAll('#bands button')].filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent))).join() === '20 m', 10000),
     await texts('#bands button'));
   await A.goBack();

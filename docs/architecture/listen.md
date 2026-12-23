@@ -125,13 +125,17 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   kept or spotted outside it is refused in words (`reachHolds()`). The main board refuses the same things and
   reads the dial back, so the page's copy of the rule only saves asking. An HL2 has no reach: it tunes
   anywhere.
-* **A QMX's `RX outside band` is set here** (maintainer, 2026-12-23: not in Settings, so what is experimental
-  stays in one place). Under the note that Listen takes the radio, a QMX that reports the setting gets a line
-  saying which way it is and a button that writes the other (`setOutside()`, `POST /api/radio/setting` with
-  `radio_rx_outside_band`, [radio.md](radio.md), **The radio's settings in Radio & bands**). The page then
-  asks for the config reply until it says what was written, for up to 8 s, and offers what the radio now
-  reaches. ON, the line says what else changes on the radio: its own knob tunes outside the bands too, and
-  60 m is not held to its channels. The button is off while Listen runs.
+* **A QMX's `RX outside band` is set here, and never as the page's main business** (maintainer, 2026-12-23: on
+  this page and not in Settings, so what is experimental stays in one place; and not a standing button, since
+  it is a setting most change once and it writes to the radio's EEPROM). A radio kept inside the ham bands
+  shows the group it cannot reach, **Broadcast**, as a dashed chip. A tap on it opens a note under the groups:
+  why, what letting the radio out also changes (its own knob tunes outside the bands too, and 60 m is not held
+  to its channels), and **Let it tune outside** beside **Not now**. So the write is a second, deliberate tap
+  (`setOutside()`, `POST /api/radio/setting` with `radio_rx_outside_band`, [radio.md](radio.md), **The
+  radio's settings in Radio & bands**). The page then asks for the config reply until it says what was
+  written, for up to 8 s, and goes to the group that was asked for. A radio let out has nothing over the
+  waterfall: the way back is a line at the foot of the page, **Keep it inside**. Neither button works while
+  Listen runs, and the note says so. A group opens on a band the radio reaches (`groupBand()`).
 
 * **Four groups** head the page (`groups()`): **Ham**, **Broadcast**, **Utility** and **Parks**. Under one are its
   bands, and under a band its stretches. A group remembers the band it was on; a group not yet visited opens by
