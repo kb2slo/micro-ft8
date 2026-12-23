@@ -536,25 +536,28 @@ window.addEventListener('pagehide', function () {
   try { MicroFT8Pairing.authFetch('/api/listen', { method: 'POST', body: 'off', keepalive: true }); } catch (e) { /* the hold lapses */ }
 });
 
-// A read is given up after POLL_GIVE_UP_MS and asked again. Over weak WiFi one lost packet of a reply waits a
-// second or more for the sidekick to send it again; the same read asked afresh, on another connection, is
-// answered in a tenth of that, and a read is by position, so asking twice costs nothing.
-var POLL_GIVE_UP_MS = 800;
+// A read is given up after 0.8 s and asked again. Over weak WiFi one lost packet of a reply waits a second or
+// more for the sidekick to send it again; the same read asked afresh, on another connection, is answered in a
+// tenth of that, and a read is by position, so asking twice costs nothing. Reads given up in a row wait
+// longer each time (giveUpAfter()): the station is out of reach, and each is a connection it meets on return.
+var misses = 0;
 async function poll(id) {
   if (!running || id !== runId) return;
   var wait = 150, giveUp = new AbortController();
-  var timer = setTimeout(function () { giveUp.abort(); }, POLL_GIVE_UP_MS);
+  var timer = setTimeout(function () { giveUp.abort(); }, L.giveUpAfter(misses));
   try {
     var r = await fetch('/api/listen/data?' + L.readerQuery(reader), { cache: 'no-store', signal: giveUp.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     var bytes = new Uint8Array(await r.arrayBuffer());
     clearTimeout(timer);
     if (!running || id !== runId) return;
+    misses = 0;
     var got = L.readReply(reader, bytes);
     took(got);
     if (got.full) wait = 0;
   } catch (e) {
     clearTimeout(timer);
+    if (giveUp.signal.aborted) misses++;
     wait = giveUp.signal.aborted ? 0 : 600;
   }
   if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn');

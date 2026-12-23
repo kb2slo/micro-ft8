@@ -585,6 +585,14 @@ function play(p, hz, seconds, burst, outRate) {
   check(L.tapeName(7030400, 'cw', Date.UTC(2026, 0, 2, 13, 4, 5)) === 'listen-7030.4kHz-cw-20260102-130405Z.wav', 'to a tenth of a kHz');
 }
 
+// Reads given up: at once for a lost packet, slower while the station is out of reach.
+{
+  check([0, 1, 2, 3, 9].map(L.giveUpAfter).join() === '800,1600,3200,3200,3200', 'a read is given up after 0.8 s, then 1.6, then 3.2 at most');
+  let t = 0, n = 0;
+  while (t < 12000) t += L.giveUpAfter(n++);
+  check(n === 5, 'twelve seconds out of reach is five reads given up, not fifteen (' + n + ')');
+}
+
 // Kept frequencies: the star keeps and lets go, the browser's copy is checked, and the chips are in order.
 {
   let k = [];

@@ -190,6 +190,15 @@ var ListenCore = (function () {
     return hz >= 100000 && hz <= 30000000 ? hz : 0;
   }
 
+  // How long a read waits before it is given up and asked again: 0.8 s, and twice as long after each one given
+  // up in a row, to 3.2 s. The first is a lost packet, which asking again gets round; several in a row are the
+  // station out of reach, and every read given up then is a connection the sidekick still meets when it is
+  // back, at about 1.7 KB of its heap each (measured, listen.md).
+  var GIVE_UP_MS = 800, GIVE_UP_MOST_MS = 3200;
+  function giveUpAfter(misses) {
+    return Math.min(GIVE_UP_MOST_MS, GIVE_UP_MS * Math.pow(2, Math.max(0, misses)));
+  }
+
   // Kept frequencies: what the listener starred, held by the browser. A list of { hz, mode }, newest last;
   // past KEPT_MOST the oldest goes. Within KEPT_NEAR_HZ is the same one: a voice is tuned by ear.
   var KEPT_MOST = 24, KEPT_NEAR_HZ = 100;
@@ -1108,7 +1117,7 @@ var ListenCore = (function () {
     groups: groups, groupBands: groupBands, groupOf: groupOf, groupOpens: groupOpens, sectionOpens: sectionOpens,
     channelName: channelName, edgesOf: edgesOf, parseSpots: parseSpots, setSpots: setSpots, labelsIn: labelsIn,
     parseFreq: parseFreq, bandFor: bandFor, scanNext: scanNext,
-    KEPT_MOST: KEPT_MOST, keptParse: keptParse, keptFind: keptFind, keptToggle: keptToggle, keptShown: keptShown,
+    giveUpAfter: giveUpAfter, KEPT_MOST: KEPT_MOST, keptParse: keptParse, keptFind: keptFind, keptToggle: keptToggle, keptShown: keptShown,
     sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,

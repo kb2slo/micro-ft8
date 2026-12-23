@@ -227,6 +227,12 @@ says what a listener would have heard. Pings ran beside it, four a second.
 * **Two rings:** ten minutes, audio lost only in the two outages over 5 s. The same trace through the old
   queue is 34 pauses, through the one that grows its target 8.
 * **Reads given up at 0.8 s:** replies more than 1.5 s apart went from 12 in ten minutes to 5.
+* **The sidekick's heap** (2026-12-23): its low-water mark (`sk_heap_min`) is 75,000 idle and 37,844 after two
+  minutes of Listen, whose rings are 24 KB of it. Each connection open at once costs about 1.7 KB more: twelve
+  reads opened together and abandoned took it to 17,188. It had read 11,168 after an evening of runs, which
+  the fifteen reads given up through one 12 s outage would account for; that was not seen happening. So reads given up in a row wait longer, 0.8 s, 1.6, then 3.2
+  (`giveUpAfter()`): an outage of 12 s is five connections met on return and not fifteen. Not measured: that
+  figure after an outage with the page as it now is, since the bench cannot make one to order.
 * **The page itself**, in Chrome on the bench for ten minutes with 18 swipes of the dial: 5 pauses after the
   start, 15 s of silence in all, 12 of them one outage of the WiFi; Listen was not stopped by it (at a hold of
   ten seconds an outage of eight had stopped it, in two runs of three).
