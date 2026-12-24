@@ -95,7 +95,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <a id=back href=app.html>&larr; Tools</a>
   <h1>Listen</h1>
   <div id=runRow>
-    <button id=start type=button>Start listening</button>
+    <button id=start type=button disabled>Start listening</button>
     <button id=stop type=button hidden>Stop</button>
   </div>
 </div>
@@ -1032,6 +1032,7 @@ function goTo(hz, how) {
   renderSignals();
   renderBands();
   viewChanged(true);
+  if (running && elStatus.className === '') setStatus('');
   if (!running) setStatus('Press Start listening to hear it.');
 }
 var elGoto = $('gotoForm'), elGotoInput = $('gotoInput');
@@ -1206,6 +1207,9 @@ window.listenDebug = function () {
   band = b && sectionsOf(b.n).length && b.n >= 10 ? b.n : (listenBands()[0] || { n: 20 }).n;
   hamBand = band;
   chooseBand(band, null);
+  // Start waits for this: until the settings are in there is no view to ask for, and a press then raised an
+  // error that left the button dead until the page was loaded again.
+  elStart.disabled = false;
   loadSpots(true);
   MicroFT8Pairing.boot({ status: null, onPaired: function () {} });
   requestAnimationFrame(draw);

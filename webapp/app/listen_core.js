@@ -110,12 +110,13 @@ var ListenCore = (function () {
   // Bands whose stations sit on channels, in kHz: a channel is offset + a multiple of step, in Hz. There is no
   // AM detector: an AM station is heard as its upper sideband from its carrier, which is the same speech, and
   // exact since the dial is set on the channel.
-  //   Broadcast: medium wave (10 kHz channels, as in the Americas; 9 kHz elsewhere is not known here) and the
+  //   Broadcast: the US AM band, medium wave (10 kHz channels, as in the Americas; 9 kHz elsewhere is not
+  //     known here), and the
   //     shortwave broadcast bands, 5 kHz. 41 m starts where 40 m ends in the Americas.
   //   CB, 11 m: forty channels 10 kHz apart from 26,965, AM on most and sideband, the lower by custom, on the
   //     top few. `ssb` says voices with no carrier are looked for too, as that sideband.
   var CHANNELLED = [
-    { key: 'mw', group: 'bc', name: 'Medium wave', lo: 530, hi: 1700, step: 10000, offset: 0 },
+    { key: 'mw', group: 'bc', name: 'US AM broadcast', lo: 530, hi: 1700, step: 10000, offset: 0 },
     { key: 'bc90', group: 'bc', name: '90 m', lo: 3200, hi: 3400, step: 5000, offset: 0 },
     { key: 'bc60', group: 'bc', name: '60 m', lo: 4750, hi: 5060, step: 5000, offset: 0 },
     { key: 'bc49', group: 'bc', name: '49 m', lo: 5900, hi: 6200, step: 5000, offset: 0 },
@@ -389,9 +390,27 @@ var ListenCore = (function () {
     return c ? [c.lo, c.hi] : BAND_EDGES_KHZ[band] || null;
   }
 
+  // A channelled band's stretches. One, the band, where the widest stream holds it. A wider band (the US AM
+  // band is three times that) is as few equal stretches as each fit a stream, each starting and ending on a
+  // channel and sharing one with the next, so every channel is in a stretch that can be opened and none is
+  // only at a stream's edge.
+  function channelStretches(bc) {
+    var name = bc.section || 'Broadcast', most = RATES[RATES.length - 1] * USABLE / 1000;
+    var width = bc.hi - bc.lo, step = bc.step / 1000, n = Math.ceil(width / most), apart, out = [];
+    if (n <= 1) return [{ key: 'am', name: name, lo: bc.lo, hi: bc.hi }];
+    for (;; n++) {
+      apart = Math.floor(width / n / step) * step;
+      if (apart + step <= most && width - (n - 1) * apart <= most) break;
+    }
+    for (var i = 0; i < n; i++) {
+      out.push({ key: 'am' + i, name: name, lo: bc.lo + i * apart, hi: i === n - 1 ? bc.hi : bc.lo + (i + 1) * apart + step });
+    }
+    return out;
+  }
+
   function sections(n) {
     var bc = channelledOf(n), pl = n === 'ota' ? { places: spots } : placesOf(n);
-    if (bc) return [{ key: 'am', name: bc.section || 'Broadcast', lo: bc.lo, hi: bc.hi }];
+    if (bc) return channelStretches(bc);
     if (pl) {
       // Each place is a stretch of its own, and says what to tune.
       return pl.places.map(function (x, i) {

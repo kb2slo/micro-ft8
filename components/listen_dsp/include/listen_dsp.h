@@ -72,6 +72,7 @@ void listen_spectrum_release(listen_spectrum_t* spectrum);
 
 #define LISTEN_AUDIO_RATE_HZ 6000  // a sideband's
 #define LISTEN_AM_RATE_HZ 12000    // AM's
+#define LISTEN_AUDIO_TURN_HZ 3000   // a carrier moved no further than this is the dial turned on the same signal
 
 // What is heard of the carrier. The numbers are the wire's (porta_proto.h, porta_listen_t's side).
 typedef enum {
@@ -158,6 +159,8 @@ typedef struct {
     float decay;     // the envelope's fall a sample
     float gain;      // the gain applied to the last sample
     float rise;      // the gain's climb a sample toward its target
+    uint32_t find;   // the last of a settle's samples, whose peak is the level begun with
+    uint32_t settle; // samples still silent, while the level is found
     bool negate_q;   // the stream's, as given to listen_audio_init()
     uint8_t side;    // listen_side_t
     uint32_t rate_hz;    // the stream's
@@ -169,10 +172,16 @@ typedef struct {
 // rate). Calls libm.
 bool listen_audio_init(listen_audio_t* audio, uint32_t rate_hz, bool negate_q, int32_t carrier_hz, uint8_t side);
 
-// Moves the carrier of an audio already running, as a dial being turned does, keeping its side and its
-// level: the gain does not start again, so a turn is heard as the pitch moving and not as a thump. False,
-// and the audio is as it was, where the stream cannot hold the new carrier. Calls libm.
+// Moves the carrier of an audio already running, keeping its side. Moved no further than
+// LISTEN_AUDIO_TURN_HZ, as a dial being turned does, it keeps its level too: the gain does not start again, so
+// a turn is heard as the pitch moving and not as a thump. Moved further it is on another signal, and finds its
+// level as a start does. False, and the audio is as it was, where the stream cannot hold the new carrier.
+// Calls libm.
 bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
+
+// Has the audio find its level as a start does. For what listen_audio_retune() cannot see: the stream's own
+// centre moved, so the same carrier_hz is another signal, and the radio's samples jumped on the way there.
+void listen_audio_settle(listen_audio_t* audio);
 
 // AM alone: whether the loop is locked to a carrier, so that both sidebands are heard.
 bool listen_audio_locked(const listen_audio_t* audio);
@@ -184,7 +193,8 @@ size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);
 // rate (listen_audio_rate_hz()). Returns the number written, or -1 where cap is under listen_audio_capacity().
 //
 // Levelled first: the gain follows the audio's own peak, down at once and back up over seconds, so speech and
-// the band's noise both fill the byte. What it was before the gain is listen_audio_level_db().
+// the band's noise both fill the byte. What it was before the gain is listen_audio_level_db(). The first fifth
+// of a second after a start is silence, while the level is found from the signal and not from the start.
 int listen_audio_process(listen_audio_t* audio, const float* iq, size_t frames, uint8_t* ulaw, size_t cap);
 
 // The audio's recent peak before the gain, in dB against full scale; -200 with none yet.

@@ -8,7 +8,7 @@
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
 // activator spotted is a chip, a frequency typed is gone to and the star keeps it, and Ham goes back
 // to its band; and Stop gives the
-// radio back.
+// radio back; and Start cannot be pressed before the page has the station's settings.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -46,6 +46,10 @@ run(async (st) => {
     await A.fill('#gotoInput', text);
     await A.press('#gotoInput', 'Enter');
   };
+  // Started with nothing tuned, the page says how to hear something, until something is tuned.
+  check('with nothing tuned the page says how to hear something', await until(async () => /^Tap a signal/.test(await statusText()), 5000), await statusText());
+  await typeFreq('14.2');
+  check('and a frequency typed takes that line away', await until(async () => (await statusText()) === '', 5000), await statusText());
   // Utility is in reach: some of its places are inside a ham band (the beacons, the nets).
   check('a QMX kept to the ham bands shows Broadcast as out of reach', (await texts('#groups button')).join() === 'Ham,Broadcast*,Utility,Parks', await texts('#groups button'));
   check('nothing about the radio\'s setting shows until it is asked for', !(await shown('outside')) && !(await shown('outsideBack')));
@@ -236,6 +240,14 @@ run(async (st) => {
     !(await until(async () => (await dbg()).signals.some((s) => s.tune.hz > 6500000), 3000)), await tunes());
   check('as one stretch, Broadcast', (await pressed('#sections button')).join() === 'Broadcast · 5,900–6,200', await pressed('#sections button'));
 
+  // A band wider than the receiver is several stretches, so all of it can be opened: the US AM band is four.
+  await A.locator('#bands button', { hasText: 'US AM broadcast' }).click();
+  check('the US AM band is four stretches, opened on its first',
+    await until(async () => (await A.locator('#sections button').allTextContents()).join('|') === 'Broadcast \u00b7 530\u2013830|Broadcast \u00b7 820\u20131,120|Broadcast \u00b7 1,110\u20131,410|Broadcast \u00b7 1,400\u20131,700' &&
+      (await pressed('#sections button')).join() === 'Broadcast \u00b7 530\u2013830', 5000), await A.locator('#sections button').allTextContents());
+  await A.locator('#sections button', { hasText: '1,110' }).click();
+  check('and the third asks for 1,110 to 1,410, where 1,300 kHz is', await until(() => asked.some((b) => /^on 384000 1260000 1110000 1410000 0 usb$/.test(b)), 5000), asked.slice(-3));
+
   // A place is one frequency: its chip goes there and asks for its audio at once.
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   check('Utility opens on the time signals', await until(async () => (await pressed('#bands button')).join() === 'Time signals', 5000), await pressed('#bands button'));
@@ -283,12 +295,36 @@ run(async (st) => {
 
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   await A.locator('#bands button', { hasText: 'CB 11 m' }).click();
-  check('CB asks for its forty channels', await until(() => asked.some((b) => /^on 384000 \d+ 26960000 27313280 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('CB asks for the first of its two stretches', await until(() => asked.some((b) => /^on 384000 27075000 26960000 27190000 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('and offers the second, to channel 40', (await A.locator('#sections button').allTextContents()).join('|') === 'CB \u00b7 26,960\u201327,190|CB \u00b7 27,180\u201327,410', await A.locator('#sections button').allTextContents());
   await A.locator('#groups button', { hasText: 'Ham' }).click();
   check('Ham goes back to the band it was on', await until(async () => (await pressed('#bands button')).join() === '20 m', 5000), await pressed('#bands button'));
 
   await A.click('#stop');
   check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));
   check('and the station has the radio back', await until(async () => (await st.station()).listen === '0', 5000));
+
+  // A page whose settings are slow to come: Start cannot be pressed until they are in, since there is nothing
+  // to ask for before, and then it starts.
+  let settingsIn, slow = false;
+  const gate = new Promise((go) => { settingsIn = go; });
+  const C = await st.browser('C', { route: async (ctx) => {
+    await outside(ctx);
+    await ctx.route('**/api/config', async (r) => { if (slow) await gate; await r.continue(); });
+  } });
+  const askedC = [];
+  C.on('request', (r) => { if (new URL(r.url()).pathname === '/api/listen' && r.method() === 'POST') askedC.push(r.postData()); });
+  await C.evaluate(() => showView('tools'));
+  slow = true;
+  await C.click('#toolsListenLink');
+  await C.waitForSelector('#start');
+  check('before the settings are in, Start cannot be pressed', await C.isDisabled('#start'));
+  settingsIn();
+  check('and once they are it can', await until(() => C.isEnabled('#start'), 5000));
+  await C.click('#start');
+  check('and it asks the station for the band', await until(() => askedC.some((b) => /^on \d+ \d+ \d+ \d+ 0 usb$/.test(b)), 5000), askedC);
+  check('whose waterfall arrives', await until(async () => (await C.evaluate(() => window.listenDebug())).rows > 0, WAIT));
+  await C.click('#stop');
+  check('and Stop gives the radio back again', await until(async () => (await st.station()).listen === '0', 5000));
   check('no page raised an error', st.errors.length === 0, st.errors);
 });
