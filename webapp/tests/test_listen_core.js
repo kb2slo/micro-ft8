@@ -375,15 +375,51 @@ check(sig[1].tune.hz <= sig[1].lo && sig[1].lo - sig[1].tune.hz < 1000 + 300, 'a
 check(L.findSignals(holdOf(1000, 0, []), 14150000, 14350000, 0).length === 0, 'an empty waterfall has no signals');
 // A broadcast band, 5,900 to 6,100 in 200 Hz bins: stations are found by channel. One at 6,000 with its
 // sidebands, a weak carrier at 6,050, a strong one at 5,950 whose sidebands cover the channels beside it, and
-// a carrier on no channel.
+// a carrier on no channel. The weak one fades, as a station on shortwave does: one that does not is below.
 {
-  const bc = holdOf(1000, 64, [[475, 525, 20], [500, 501, 40], [750, 751, 15], [220, 280, 30], [250, 251, 45], [610, 611, 30]]);
+  const bc = L.newHold(1000, 15);
+  for (let r = 0; r < 20; r++) {
+    const fade = r % 10 < 5 ? 12 : 18;
+    L.holdRow(bc, holdOf(1000, 64, [[475, 525, 20], [500, 501, 40], [750, 751, fade], [220, 280, 30], [250, 251, 45], [610, 611, 30]]).rows[0]);
+  }
   const am = L.findSignals(bc, 5900000, 6100000, 0);
   same(am.map((x) => x.kind + ' ' + x.tune.hz + ' ' + x.tune.mode), ['am 5950000 am', 'am 6000000 am', 'am 6050000 am'],
        'stations on their 5 kHz channels, strongest first, as upper sideband; splatter and an off-channel carrier are not');
   const tr = L.newTracks();
   L.trackSignals(tr, am, 1000);
   check(L.trackSignals(tr, [], 50000).length === 3 && L.trackSignals(tr, [], 70000).length === 0, 'a station that fades stays in the list a minute');
+}
+// The same band over time, a row at a time: a carrier at 6,000 that does not move and has nothing beside it,
+// one at 5,950 that fades 8 dB, and one at 6,050 that does not move and has sidebands.
+{
+  const rowAt = (r) => {
+    const row = new Uint8Array(1000);
+    for (let j = 0; j < 1000; j++) row[j] = 64 + (j * 7 + r) % 3;
+    row[500] = 64 + 50 + r % 2;
+    row[250] = 64 + 50 + (r % 40 < 20 ? 0 : 16);
+    for (let j = 735; j < 766; j++) row[j] = 64 + 20;
+    row[750] = 64 + 50;
+    return row;
+  };
+  const listed = (h, lo, hi) => L.findSignals(h, lo, hi, 0).map((x) => x.tune.hz).sort((a, b) => a - b);
+  const bc = L.newHold(1000, 15);
+  for (let r = 0; r < 18; r++) L.holdRow(bc, rowAt(r));
+  same(listed(bc, 5900000, 6100000), [6050000], 'on shortwave a still carrier with sidebands is a station at once; one with none is not yet');
+  for (let r = 18; r < 45; r++) L.holdRow(bc, rowAt(r));
+  same(listed(bc, 5900000, 6100000), [5950000, 6050000], 'the one that fades is a station once it has, and the one that never moves is none');
+  for (let r = 45; r < 400; r++) L.holdRow(bc, rowAt(r));
+  same(listed(bc, 5900000, 6100000), [5950000, 6050000], 'and so it stays');
+  // A view's first rows are the radio arriving, 20 dB under what follows: they are not a carrier moving.
+  const late = L.newHold(1000, 15);
+  for (let r = 0; r < 60; r++) {
+    const row = rowAt(r);
+    if (r < 5) row[500] = 64 + 10;
+    L.holdRow(late, row);
+  }
+  same(listed(late, 5900000, 6100000), [5950000, 6050000], 'nor do a view\'s first rows, the radio still arriving, make a still carrier a station');
+  const mw = L.newHold(1000, 15);
+  for (let r = 0; r < 15; r++) L.holdRow(mw, rowAt(r));
+  same(listed(mw, 900000, 1100000), [950000, 1000000, 1050000], 'on medium wave a still carrier is a station');
 }
 // CB, 27,100 to 27,300 in 200 Hz bins: an AM signal on channel 19 (27,185: bin 425) is found by its carrier, and
 // a sideband voice with none, under 27,265 (bins 812 to 825), as the lower sideband of that channel.
