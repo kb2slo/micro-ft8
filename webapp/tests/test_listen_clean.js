@@ -125,11 +125,81 @@ function through(rate, x, opts) {
   }
 }
 
+// ---- Hum
+{
+  const RATE = 12000;
+  // A tone's level in x from `from` on, dB, by a windowed look at its frequency alone.
+  const level = (x, hz, from) => {
+    let re = 0, im = 0;
+    const m = x.length - from;
+    for (let i = 0; i < m; i++) {
+      const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / m);
+      re += x[from + i] * w * Math.cos(2 * Math.PI * hz * i / RATE);
+      im += x[from + i] * w * Math.sin(2 * Math.PI * hz * i / RATE);
+    }
+    return db((re * re + im * im) / m / m);
+  };
+  // `seconds` of programme (noise) with tones over it: [hz, amplitude, from second, to second] each.
+  const made = (seconds, tones, seed) => {
+    const noise = noiseMaker(seed), x = new Float64Array(seconds * RATE);
+    for (let i = 0; i < x.length; i++) {
+      x[i] = 0.02 * noise();
+      for (const [hz, amp, from, to] of tones) if (i >= (from || 0) * RATE && i < (to || seconds) * RATE) x[i] += amp * Math.sin(2 * Math.PI * hz * i / RATE);
+    }
+    return x;
+  };
+  const run = (x) => {
+    const h = C.newHum(RATE), y = new Float64Array(x.length), found = [];
+    for (let i = 0; i < x.length; i++) {
+      y[i] = C.hum(h, x[i]);
+      if ((i + 1) % RATE === 0) found.push(C.humLines(h).join(','));
+    }
+    return { y, found, lines: C.humLines(h) };
+  };
+
+  // A transmitter's hum: twice the mains and its multiples, and a programme tone between two of them.
+  let x = made(16, [[120, 0.05], [240, 0.02], [360, 0.01], [180, 0.02], [135, 0.02]], 7);
+  let got = run(x);
+  check(got.lines.join(',') === '120,180,240,360', 'hum at 120 Hz and its multiples is found, got ' + got.lines);
+  check(got.found[1] === '' && got.found[5] === '120,180,240,360', 'not on one block\'s word, and within six seconds: ' + got.found.slice(0, 6).join(' | '));
+  for (const hz of [120, 180, 240, 360]) {
+    const down = level(x, hz, 8 * RATE) - level(got.y, hz, 8 * RATE);
+    check(down > 25, hz + ' Hz comes down by 25 dB or more, got ' + down.toFixed(1));
+  }
+  let moved = Math.abs(level(x, 135, 8 * RATE) - level(got.y, 135, 8 * RATE));
+  check(moved < 0.5, 'a tone 15 Hz from a line is left within half a dB, moved ' + moved.toFixed(2));
+  moved = Math.abs(db(power(x, 8 * RATE, 16 * RATE) - (0.05 * 0.05 + 0.02 * 0.02 + 0.01 * 0.01 + 0.02 * 0.02) / 2) - db(power(got.y, 8 * RATE, 16 * RATE)));
+  check(moved < 0.3, 'and the programme is as loud as it was, moved ' + moved.toFixed(2));
+
+  // The other mains: 50 Hz and twice it.
+  got = run(made(10, [[50, 0.03], [100, 0.05], [150, 0.02]], 8));
+  check(got.lines.join(',') === '50,100,150', '50 Hz hum is found too, got ' + got.lines);
+
+  // No hum, nothing done: the samples themselves come back.
+  x = made(10, [], 9);
+  got = run(x);
+  check(got.lines.length === 0 && got.y.every((v, i) => v === x[i]), 'programme with no hum is not touched');
+
+  // A steady tone alone on a multiple is programme (a time station's 500 Hz is over the top line; 300 Hz is not).
+  x = made(12, [[300, 0.05], [350, 0.05]], 10);
+  got = run(x);
+  check(got.found.every((f) => f === '') && got.y.every((v, i) => v === x[i]), 'a tone alone on a multiple, with no mains line, is not hum');
+
+  // A bass note on a line for under two seconds is not hum either.
+  got = run(made(12, [[120, 0.05, 2, 3.9]], 11));
+  check(got.found.every((f) => f === ''), 'a note that lasts under two seconds is not hum: ' + got.found.join('|'));
+
+  // Hum that stops is let go, and its multiples with it.
+  got = run(made(24, [[120, 0.05, 0, 10], [240, 0.02]], 12));
+  check(got.found[9] === '120,240' && got.lines.length === 0, 'when the line at twice the mains goes, the notches go: ' + got.found.join('|'));
+}
+
 // ---- The two together
 {
   const plain = C.newCleaner(6000, {}), am = C.newCleaner(12000, { am: true }), both = C.newCleaner(12000, { am: true, nr: true });
   check(C.clean(plain, 0.25) === 0.25, 'a sideband with noise reduction off is left as it is');
   check(am.de && !am.dn && both.de && both.dn && !plain.de && !plain.dn, 'AM has its de-emphasis, and noise reduction is there when asked for');
+  check(am.hum && both.hum && !plain.hum, 'and only AM is looked over for hum');
   let y = 0;
   for (let i = 0; i < 2000; i++) y = C.clean(am, 0.25);
   check(Math.abs(y - 0.25) < 1e-3, 'de-emphasis leaves a steady level where it was');
