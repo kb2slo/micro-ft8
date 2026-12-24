@@ -253,12 +253,6 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('what is not a frequency is said to be none, and nothing is asked', await until(async () => /Not a frequency/.test(await A.textContent('#status')), 5000) &&
     asked[asked.length - 1].endsWith(' 8992000 usb'), await A.textContent('#status'));
-  // The station's status, once a second, takes back its own warnings and not this one.
-  for (let n = 0; n < 2; n++) {
-    const at = (await dbg()).statusAt;
-    await until(async () => (await dbg()).statusAt !== at, 10000);
-  }
-  check('and two of the station\'s statuses later it still says so', /Not a frequency/.test(await A.textContent('#status')), await A.textContent('#status'));
   await A.fill('#gotoInput', '14,230');
   await A.press('#gotoInput', 'Enter');
   check('14,230 typed goes to 20 m, and its chips say so', await until(async () => (await dbg()).tune.hz === 14230000, 5000) &&

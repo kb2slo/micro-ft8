@@ -204,13 +204,9 @@ var dirty = true;
 // The sound: made on Start, which is a tap, as browsers require.
 var audioCtx = null, gainNode = null, scriptNode = null, player = null;
 
-// The line under the frequency. `stations` marks a warning that is the station's own to take back (an overload,
-// a silence): its next status clears that one, and no other.
-var stationWarned = false;
-function setStatus(text, kind, stations) {
+function setStatus(text, kind) {
   elStatus.textContent = text || '';
   elStatus.className = kind || '';
-  stationWarned = !!stations;
 }
 
 // ---------------------------------------------------------------- bands and stretches
@@ -687,7 +683,7 @@ async function poll(id) {
     if (giveUp.signal.aborted) misses++;
     wait = giveUp.signal.aborted ? 0 : 600;
   }
-  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn', true);
+  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn');
   pollTimer = setTimeout(function () { poll(id); }, wait);
 }
 
@@ -697,8 +693,8 @@ function took(got) {
     lastStatus = got.status;
     statusAt = Date.now();
     renderDiag();
-    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn', true);
-    else if (stationWarned) setStatus('');
+    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn');
+    else if (elStatus.className === 'warn') setStatus('');
   }
   for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
   for (i = 0; i < got.audio.length; i++) {
@@ -1168,7 +1164,7 @@ try { var keptVol = localStorage.getItem(VOL_KEY); if (keptVol !== null) elVol.v
 
 // Seen by the browser tests: what is asked for, drawn and queued, without reading pixels.
 window.listenDebug = function () {
-  return { running: running, view: view, tune: tune, signals: signals, status: lastStatus, statusAt: statusAt,
+  return { running: running, view: view, tune: tune, signals: signals, status: lastStatus,
            rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null,
            playing: !!(player && player.playing) };
 };
