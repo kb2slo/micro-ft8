@@ -138,12 +138,22 @@ typedef struct {
     float pll_alpha, pll_beta, pll_omega_max, pll_leak;
     iq_frontend_complex_t near;  // the turned channel within PLL_RANGE_HZ or so of 0 Hz: what the loop steers by
     float near_step;
-    float amp;          // the channel's level: |v|, averaged
+    float amp;          // the channel's level: the size of the real part within the audio's width, averaged
     float carrier;      // the carrier's: the real part of the turned channel, averaged
     float average;      // what a sample adds to either average
     bool locked;
     float both;         // 0: the upper sideband alone; 1: both. Slews between, so a lock is not a click
     float both_step;
+    // The lean: which sideband is heard alone, when the other has a neighbour's in it.
+    float lean_b0, lean_a1, lean_a2;  // a high-pass, a section for each sideband
+    float lean_u1, lean_u2, lean_l1, lean_l2;
+    float over_upper, over_lower;     // each sideband's power over the high-pass, averaged
+    float lean_average;
+    int lean_to;        // -1: the lower sideband alone; 0: both; 1: the upper alone
+    float lean;         // where the audio is between them, slewing toward lean_to
+    float lean_step;
+    uint32_t lean_hold, lean_hold_all;  // samples a lean still lasts with no sign of its cause
+    uint32_t lean_wait, lean_wait_all;  // samples after a lock before the sidebands are compared
     // Both sidebands: a real low-pass as long as the sideband's filter, so the two paths are the same age.
     float dsb[(LISTEN_WIDE_CHANNEL_TAPS_MAX + 1) / 2];
     float dsb_line[2 * LISTEN_WIDE_CHANNEL_TAPS_MAX];
@@ -185,6 +195,10 @@ void listen_audio_settle(listen_audio_t* audio);
 
 // AM alone: whether the loop is locked to a carrier, so that both sidebands are heard.
 bool listen_audio_locked(const listen_audio_t* audio);
+
+// Which sideband AM is heard by: 0 both, 1 the upper alone, -1 the lower alone. Locked, it leaves a sideband
+// that holds much more than the other does above 3 kHz, which is the next station's, 5 kHz that side.
+int listen_audio_lean(const listen_audio_t* audio);
 
 // Samples listen_audio_process() may write for this many frames.
 size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);

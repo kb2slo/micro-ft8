@@ -741,7 +741,9 @@ typedef enum {
 
 #define PORTA_LISTEN_FLAG_OVERLOAD 0x01u  // the ADC clipped in the last second
 #define PORTA_LISTEN_FLAG_AUDIO    0x02u  // audio is being made (a carrier is set and the stream holds its sideband)
-#define PORTA_LISTEN_FLAG_LOCKED   0x04u  // AM: the detector is locked to the station's carrier, and both sidebands are heard
+#define PORTA_LISTEN_FLAG_LOCKED   0x04u  // AM: the detector is locked to the station's carrier, and both sidebands are heard,
+#define PORTA_LISTEN_FLAG_UPPER    0x08u  // unless this says the upper one alone is, the lower holding the next station's,
+#define PORTA_LISTEN_FLAG_LOWER    0x10u  // or this the lower alone
 
 typedef struct {
     uint8_t gen;          // changes with the view: a ROW belongs to the STATUS of its gen

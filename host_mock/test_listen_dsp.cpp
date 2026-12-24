@@ -282,7 +282,7 @@ static std::vector<float> am_station(uint32_t rate, double carrier_hz, double to
 
 // Four seconds of a stream through AM at a carrier, as decoded samples.
 static std::vector<float> hear_am(uint32_t rate, int32_t carrier_hz, const std::vector<float>& iq, float* level_db = nullptr,
-                                  bool* locked = nullptr)
+                                  bool* locked = nullptr, int* lean = nullptr)
 {
     static listen_audio_t a;
     expect(listen_audio_init(&a, rate, true, carrier_hz, LISTEN_SIDE_AM), "AM starts");
@@ -301,6 +301,9 @@ static std::vector<float> hear_am(uint32_t rate, int32_t carrier_hz, const std::
     }
     if (locked) {
         *locked = listen_audio_locked(&a);
+    }
+    if (lean) {
+        *lean = listen_audio_lean(&a);
     }
     return out;
 }
@@ -347,8 +350,33 @@ static void test_am(uint32_t rate)
     {
         std::vector<float> iq = am_station(rate, carrier, 1013.0, 0.0);
         add_tone(iq, rate, carrier - 1700.0, 0.0025);
+        add_tone(iq, rate, carrier + 2300.0, 0.0025);
         std::vector<float> am = hear_am(rate, carrier, iq, nullptr, &locked);
         expect(locked && std::fabs(10 * std::log10(tone_power(am, 1700.0, fs) / (half / 4.0))) < 1.0, "locked, the lower sideband is heard too");
+    }
+    // The next station 5 kHz away and 12 dB stronger, a tone on it 700 Hz toward this one: its sideband is in
+    // this station's, 4,300 Hz of audio and as strong as this carrier. The loop still locks, and the audio
+    // leaves that sideband for the other.
+    for (double side : {-1.0, 1.0}) {
+        std::vector<float> iq = am_station(rate, carrier, 1013.0, 0.5);
+        std::vector<float> next = am_station(rate, carrier + side * 5000.0, 700.0, 0.5);
+        for (size_t i = 0; i < iq.size(); ++i) {
+            iq[i] += 4.0f * next[i];
+        }
+        int lean = 0;
+        std::vector<float> am = hear_am(rate, carrier, iq, nullptr, &locked, &lean);
+        expect(locked, "a stronger station 5 kHz away does not keep the loop from locking");
+        expect(lean == (side < 0 ? 1 : -1), "and the audio is the sideband away from it");
+        std::vector<float> last(am.end() - (size_t)fs, am.end());  // the last second
+        expect(std::fabs(10 * std::log10(tone_power(last, 1013.0, fs) / half)) < 1.0, "this station's tone as loud as it was");
+        expect(tone_power(last, 4300.0, fs) < tone_power(last, 1013.0, fs) * 1.0e-3, "and the next one's gone");
+    }
+    // A station alone is heard by both sidebands, whatever its programme: music to the top of the audio.
+    {
+        std::vector<float> iq = am_station(rate, carrier, 3900.0, 0.5);
+        int lean = 7;
+        hear_am(rate, carrier, iq, nullptr, &locked, &lean);
+        expect(locked && lean == 0, "a station alone is heard by both");
     }
     // The next station's carrier on shortwave, 5 kHz up and as strong as this one's, is not a whistle.
     {
