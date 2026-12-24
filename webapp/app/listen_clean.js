@@ -170,17 +170,120 @@ var ListenClean = (function () {
     return y;
   }
 
+  // ---- Hum -----------------------------------------------------------------------------------------------------
+  //
+  // Some broadcast transmitters hum: a line at twice the mains frequency and its multiples, from a power
+  // supply, 45 dB over the audio beside it on one tropical-band station and 29 dB on another (120, 240 and
+  // 360 Hz; 4,840 and 5,935 kHz, an HL2, 2026-12-24). Locked to the carrier (listen_dsp.c) the audio is at
+  // its true pitch, so the lines sit on multiples of 50 or 60 Hz exactly, and each can be found and taken
+  // out by itself with a notch a few hertz wide, which costs the programme nothing an ear misses.
+  //
+  // Each HUM_BLOCK_S of audio, Hann-windowed, is measured at every multiple of 50 and of 60 Hz up to
+  // HUM_TOP_HZ and HUM_SIDE_HZ each side of each. A line is hum once it has stood HUM_ON_DB over its sides on
+  // average (the average moves HUM_SMOOTH of the way each block and no block counts for more than HUM_MOST_DB: a
+  // strong line is found in two blocks, one just over the mark in four or five), and until it is under HUM_OFF_DB: a note of music lands on a
+  // multiple for a moment, not for seconds on end, and a notch put in for one costs 5 Hz of bass until it
+  // goes. Two seconds and not one: a line stands 3 dB further over programme beside it for each doubling.
+  // What is measured is the audio as it came, before the notches, so a line that goes is let go.
+  //
+  // A multiple is only hum while the mains line or twice it is: a rectifier's hum always has one of the two,
+  // and a steady tone alone on a multiple is programme (WWV's 500 Hz tone; a held note at 350 Hz on
+  // 7,355 kHz, each taken for hum before this rule). The lines stop at HUM_TOP_HZ because no recording showed
+  // one higher, and tones a station sends on purpose start above it. WWV's 100 Hz time code is taken for
+  // 50 Hz hum and notched, which costs a listener nothing.
+  var HUM_MAINS = [50, 60], HUM_TOP_HZ = 360, HUM_SIDE_HZ = 8, HUM_BLOCK_S = 2;
+  var HUM_ON_DB = 12, HUM_OFF_DB = 6, HUM_SMOOTH = 0.4;
+  var HUM_MOST_DB = 20;   // the most one block counts for, so that no line is hum on one block's word
+  var HUM_WIDTH_HZ = 5;   // a notch's width at 3 dB down: the mains wanders a tenth of a hertz, its sixth multiple six times that
+
+  function newHum(rate) {
+    var lines = [], seen = {};
+    HUM_MAINS.forEach(function (mains) {
+      for (var hz = mains; hz <= HUM_TOP_HZ; hz += mains) {
+        if (seen[hz]) continue;   // 300 Hz is a multiple of both
+        seen[hz] = true;
+        // The notch: a biquad with zeros on the line and poles just inside them.
+        var w = 2 * Math.PI * hz / rate, alpha = Math.sin(w) / (2 * hz / HUM_WIDTH_HZ), a0 = 1 + alpha;
+        lines.push({
+          hz: hz, over: 0, on: false,
+          // Goertzel filters on the line and each side of it: [coefficient, s1, s2] each
+          probes: [hz, hz - HUM_SIDE_HZ, hz + HUM_SIDE_HZ].map(function (f) { return [2 * Math.cos(2 * Math.PI * f / rate), 0, 0]; }),
+          b0: 1 / a0, b1: -2 * Math.cos(w) / a0, a1: -2 * Math.cos(w) / a0, a2: (1 - alpha) / a0,
+          x1: 0, x2: 0, y1: 0, y2: 0
+        });
+      }
+    });
+    lines.forEach(function (l) {
+      l.roots = lines.filter(function (r) { return HUM_MAINS.some(function (m) { return l.hz % m === 0 && (r.hz === m || r.hz === 2 * m); }); });
+    });
+    return { rate: rate, lines: lines, at: 0, block: Math.round(HUM_BLOCK_S * rate) };
+  }
+
+  // One sample through the hum notches, measuring as it goes.
+  function hum(h, x) {
+    var lines = h.lines, n = lines.length, i, k, y = x;
+    var windowed = x * (0.5 - 0.5 * Math.cos(2 * Math.PI * h.at / h.block));
+    for (i = 0; i < n; i++) {
+      var line = lines[i];
+      for (k = 0; k < 3; k++) {
+        var g = line.probes[k], s0 = windowed + g[0] * g[1] - g[2];
+        g[2] = g[1];
+        g[1] = s0;
+      }
+      if (line.on) {
+        var out = line.b0 * y + line.b1 * line.x1 + line.b0 * line.x2 - line.a1 * line.y1 - line.a2 * line.y2;
+        line.x2 = line.x1;
+        line.x1 = y;
+        line.y2 = line.y1;
+        line.y1 = out;
+        y = out;
+      }
+    }
+    if (++h.at >= h.block) {
+      h.at = 0;
+      for (i = 0; i < n; i++) {
+        var l = lines[i], p = [0, 0, 0];
+        for (k = 0; k < 3; k++) {
+          var q = l.probes[k];
+          p[k] = q[1] * q[1] + q[2] * q[2] - q[0] * q[1] * q[2];
+          q[1] = q[2] = 0;
+        }
+        var sides = (p[1] + p[2]) / 2;
+        var db = p[0] > 0 && sides > 0 ? 10 * Math.log10(p[0] / sides) : 0;
+        l.over += (Math.min(db, HUM_MOST_DB) - l.over) * HUM_SMOOTH;
+      }
+      for (i = 0; i < n; i++) {
+        l = lines[i];
+        var rooted = l.roots.some(function (r) { return r.over >= (r.on ? HUM_OFF_DB : HUM_ON_DB); });
+        if (!l.on && rooted && l.over >= HUM_ON_DB) {
+          l.on = true;
+          l.x1 = l.x2 = l.y1 = l.y2 = 0;
+        } else if (l.on && !(rooted && l.over >= HUM_OFF_DB)) {
+          l.on = false;
+        }
+      }
+    }
+    return y;
+  }
+
+  // The lines being taken out, Hz, lowest first.
+  function humLines(h) {
+    return h.lines.filter(function (l) { return l.on; }).map(function (l) { return l.hz; }).sort(function (a, b) { return a - b; });
+  }
+
   // ---- The two together ----------------------------------------------------------------------------------------
   //
-  // opts.am: these samples are an AM station's, so their treble comes down. opts.nr: noise reduction, which
-  // also makes what comes out one piece (21 ms) later than what went in.
+  // opts.am: these samples are an AM station's, so their treble comes down, and a transmitter's hum is taken
+  // out where there is any. opts.nr: noise reduction, which also makes what comes out one piece (21 ms) later
+  // than what went in. Hum goes first: it is not noise, and the noise's size is better found without it.
   function newCleaner(rate, opts) {
     opts = opts || {};
     return { rate: rate, am: !!opts.am, nr: !!opts.nr,
-             de: opts.am ? newDeemphasis(rate) : null, dn: opts.nr ? newDenoiser(rate) : null };
+             hum: opts.am ? newHum(rate) : null, de: opts.am ? newDeemphasis(rate) : null, dn: opts.nr ? newDenoiser(rate) : null };
   }
 
   function clean(c, x) {
+    if (c.hum) x = hum(c.hum, x);
     if (c.dn) x = denoise(c.dn, x);
     if (c.de) x = deemphasis(c.de, x);
     return x;
@@ -190,6 +293,7 @@ var ListenClean = (function () {
     DEEMPH_POLE_HZ: DEEMPH_POLE_HZ, DEEMPH_ZERO_HZ: DEEMPH_ZERO_HZ, deemphasisCurve: deemphasisCurve,
     newDeemphasis: newDeemphasis, deemphasis: deemphasis,
     NR_DEPTH_DB: NR_DEPTH_DB, NR_BIAS: NR_BIAS, newDenoiser: newDenoiser, denoise: denoise, fft: fft,
+    newHum: newHum, hum: hum, humLines: humLines,
     newCleaner: newCleaner, clean: clean
   };
 })();
