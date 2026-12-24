@@ -444,10 +444,19 @@ h = holdOf(1000, 64, [[244, 250, 6], [250, 263, 40], [263, 270, 6]]);
 sig = L.findSignals(h, 14150000, 14350000, 0);
 check(sig.length === 1 && sig[0].tune.hz === 14200000 && Math.abs(sig[0].lo - 14200000) < 150 && Math.abs(sig[0].hi - 14202600) < 150,
       'skirts 34 dB down are not the voice: ' + JSON.stringify(sig));
-same(L.voiceCarrier('usb', 14200300, 14202700), 14200000, 'an upper sideband voice from 300 Hz up');
-same(L.voiceCarrier('lsb', 7197200, 7199750), 7200000, 'a lower sideband voice ending 250 Hz down');
-same(L.voiceCarrier('usb', 14200700, 14202800), 14200000, 'a near edge between two kilohertz: the far edge settles it, down');
-same(L.voiceCarrier('usb', 14200700, 14203800), 14201000, 'or up');
+same(L.voiceCarrier(14200120), 14200000, 'a carrier read near a whole kilohertz is on it');
+same(L.voiceCarrier(7199620), 7200000, 'from either side');
+same(L.voiceCarrier(7199480), 7199500, 'and one read between two is taken as read, to 100 Hz');
+// A strong lower sideband voice on 7,133 in 200 Hz bins from 7,100: its bass against the carrier, the rest
+// tailing off below, and splatter past the carrier 14 dB under it. The carrier is at the cliff, not at
+// where the skirt ends.
+{
+  const loud = holdOf(1000, 64, [[150, 165, 28], [161, 165, 40], [165, 171, 26], [171, 174, 12]]);
+  const v = L.findSignals(loud, 7100000, 7300000, 0).filter((x) => x.kind === 'voice');
+  same(v.map((x) => x.tune.hz + ' ' + x.tune.mode), ['7133000 lsb'], 'a strong voice\'s splatter past its carrier does not move the carrier');
+  const up = holdOf(1000, 64, [[505, 520, 28], [505, 509, 40], [499, 505, 26], [496, 499, 12]]);
+  same(L.findSignals(up, 14100000, 14300000, 0).filter((x) => x.kind === 'voice').map((x) => x.tune.hz + ' ' + x.tune.mode), ['14201000 usb'], 'nor an upper sideband voice\'s, below it');
+}
 
 // The list: frequencies in use, steady under the finger.
 let tr = L.newTracks();

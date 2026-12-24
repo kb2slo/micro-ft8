@@ -341,13 +341,19 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   does not lift), joined across dips of 350 Hz. In a phone stretch a run as wide as speech is a **voice**. A
   run's edges are a strong signal's skirts as much as the signal, so the voice's own edges come from its
   average over the hold, where it falls 14 dB under its top, placed between bins by the slope there. Its
-  sideband is the band's (lower below 10 MHz but for 60 m, upper above), and its carrier
-  (`voiceCarrier()`) the whole kilohertz, where nearly every station sits, that the near edge points at from
-  250 Hz away; where that falls between two, the one the far edge, 2.8 kHz from a carrier, agrees with. Below
+  sideband is the band's (lower below 10 MHz but for 60 m, upper above). Its carrier is read at its
+  **cliff**: a sideband ends at once on its carrier's side, where its bass is about 150 Hz off, and only
+  tails off on the other, so the carrier is put where the average falls most from one bin to the next, on
+  the carrier's side of the strongest bin. A reading within 400 Hz of a whole kilohertz, where nearly every
+  station sits, is taken as that kilohertz (`voiceCarrier()`), and any other as read, to 100 Hz. The edge is
+  not used for it: a strong station's splatter past its carrier, 12 to 20 dB down while it is loud, carries
+  the edge out with it, and the strongest voice on 40 m, on 7,133 kHz by its own cliff in a 48 kHz view and
+  by ear, was read as 7,134 in 25 of 81 looks over two minutes and in none from the cliff, the band's nine
+  other strong voices reading the same either way (an HL2, 2026-12-24; upper sideband, the same code
+  mirrored, was not tried on the air). Below
   the phone stretch a narrow run is **CW**, tuned on its strongest bin, and a wide one is **data**, heard as
   the upper sideband from the kilohertz below. A narrow run in a phone stretch is a carrier and is not
-  offered. On 40 m one evening the same voices came out on the same kilohertz from one 15 s window to the
-  next (2026-12-22); whether each was the right kilohertz was not checked against the ear.
+  offered. The 150 and 400 Hz come from those two minutes of one band.
 * **The list is of frequencies in use** (`trackSignals()`), not of what the last second showed, which would
   jump under the finger: a voice stops between overs and its estimate moves with what is said. One found is
   kept, by frequency, for 90 s after it was last heard (CW 20 s, data 30 s), dimmed with how long ago, since a
