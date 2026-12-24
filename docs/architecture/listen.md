@@ -451,32 +451,62 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     station pausing for an answer is not left for another's; with none standing anywhere the decoder stays
     near the pitch. It moves to another frequency only when that holds twice the power, or to come back
     near the pitch.
-  * **The key** is the audio mixed down from the pitch and averaged over 24 ms: down while that is over 0.45
-    of the signal's size (its average while down, and no more than its recent peak) and up under 0.32, a move
-    taken once it has lasted 6 ms or a quarter of a dot. It must also be four times the noise, and twice what
-    is each side of the pitch at that moment. The noise is read 250 Hz each side of the pitch, where the
-    average hears nothing of the tone, keyed or not, and the quieter side is taken. So the station's levelling,
-    which brings the noise up between words, does not open it, and a crash of static, as loud each side as on
-    the pitch, is not a mark. Once the speed is known the average is a third of a dot, 8 to 32 ms: slow
-    sending is read through a narrower filter.
+  * **The key, through six lengths at once** (`LANE_S`). The audio is mixed down from the pitch and summed as
+    a wave over 16 ms (60 Hz wide, so a tone a little off the pitch, or sliding, is all there), and those
+    sizes are averaged over 20, 30, 45, 68, 100 and 150 ms, each a **lane** with its own marks, dot and text.
+    How long the average is decides how weak a signal is read: over a whole dot it holds the least noise a
+    dot can be told through, and the speed is not known beforehand, so every length is read and the text
+    given is one lane's (`choose()`): of the lanes reading, the one whose marks are nearest dots and dashes
+    of its own dot, then whose length is nearest the sender's dots; another is gone to only when it has been
+    the better by a margin for half a second, since a change can cost a letter, and never to one that reads
+    worse because the given lane's signal has stopped. Lanes time their letters alike, so the one that takes
+    over goes on from the last letter given.
+  * **Down** is over 0.45 of the way from the noise's size to the signal's, and up under 0.35, a move taken
+    once it has lasted a sixth of the lane's length. The moment read is three lane lengths back, and the
+    signal's size is its average while down, no more than its greatest from three lengths before that moment
+    to three after: it rides a fade, and the first milliseconds of a mark, which stand over the rest where
+    the station's levelling opened up in the gap before, do not set it. It must also be 1.6 times what is
+    each side of the pitch at that moment, and the signal over the noise by a margin that is the lane's own
+    (3.2 times the noise through the shortest, 1.7 through the longest, which hears less of it) and a quarter
+    of the strongest it has been in the last seconds. The noise is read 250 Hz each side of the pitch and
+    the quieter side taken. So the station's levelling, which brings the noise up between words, does not
+    open it, a crash of static is not a mark, and what is left when a strong station stops is not read.
   * **The speed** is the dot's length that most of the last 24 marks fit, as a dot or as a dash three times
     it (`dotOf()`); a few false marks do not move it, and marks all of one length say nothing. A mark is a dot
     when it is shorter than the middle, as ratios go, of this sender's dots and dashes, so a hand whose
-    dashes are short of three dots is still read (a `73` came out `74` when the line was at two dots); a
-    gap of two dots ends a letter, and a word is ended by one of five dots or, for a hand that spaces its
-    letters wide, 1.7 times its own letters' gaps (`wordGap()`), which otherwise came out a letter a word. When the last eight marks
-    alone give a length a quarter off, another station has answered and the older marks are let go.
-  * **Nothing is read that is not sending** (`fits()`): text is given only while four fifths of the marks
-    kept are a dot or a dash within 1.3 times, with two of each, and the signal five times the noise; until
-    then marks are held, and read from the last word's gap once they are. A dot is 30 to 300 ms, 40 to 4
-    words a minute: what static leaves over the threshold is shorter. A minute of 40 m's noise read as four
-    letters in its first seconds and nothing after, where the first version made words of it (an HL2,
-    2026-12-24).
-  * **On the air** (20 m, an HL2, 2026-12-24, three stations of a minute each): `CQ W1AW/0 MN`, `KE2DC BK TU
-    W1AW/0 MN`, `73 MERRY XMAI ES HNY SM3DMP DE W1AW/8 MI TU`, `5NN GA TU W1AW/4GA`, read as sent but for a
-    letter here and there, and from a conversation on 30 m `BAD FOR SURE TU` and `U G OT THAT PADDLE
-    MASTERED`; a weaker station answering through them came out in pieces. It is a help to the
-    ear, not a replacement for it.
+    dashes are short of three dots is still read (a `73` came out `74` when the line was at two dots). A
+    letter ends at a gap of a dot's mark and the gap inside a letter together (`unit2()`): where the key is
+    taken to move shortens the one as it lengthens the other, and the pair is two dots when neither is one.
+    A word is ended by a gap of two and a half of those or, for a hand that spaces its letters wide, 1.7
+    times its own letters' gaps (`wordGap()`), which otherwise came out a letter a word. When the last eight
+    marks alone give a length a quarter off, another station has answered and the older marks are let go.
+    The speed shown is from that pair too.
+  * **Nothing is read that is not sending** (`fits()`): a lane gives text only while four fifths of its marks
+    are a dot or a dash within 1.3 times, a fifth of them dashes (what noise leaves through a lane is about
+    the lane's length, a dot's, and seldom three times it), and its sender's dots 0.7 to 2.2 of the lane's
+    length; until then marks are held, and read from the first word's gap they fit after. A dot is 26 to
+    300 ms, 40 to 4 words a minute.
+  * **Measured** (`node webapp/tests/listen_cw_bench.js`, 2026-12-24: the share of a 118-letter text right,
+    two runs, the tone key down over the noise in 50 Hz). The first decoder, one 24 ms average and a
+    threshold on the peak, is in brackets.
+
+    | Words a minute | 16 dB | 13 dB | 10 dB | 8 dB | 6 dB |
+    | --- | --- | --- | --- | --- | --- |
+    | 13 | 99 (100) | 100 (93) | 100 (0) | 95 (0) | 64 (0) |
+    | 20 | 100 (100) | 99 (0) | 96 (0) | 79 (0) | 34 (0) |
+    | 28 | 100 (9) | 97 (0) | 84 (0) | 61 (0) | 20 (0) |
+    | 35 | 100 (1) | 99 (0) | 73 (0) | 50 (0) | 2 (0) |
+
+    Fading 14 dB every three seconds with every length up to 15% off, at 30 dB: 98 to 99 (76 to 88); at
+    20 dB, where the troughs are under the noise, 69 to 80 (22 to 41).
+  * **On the air** (20 m and 30 m, an HL2, 2026-12-24; seven recordings of stations whose text is known from
+    its sense, scored by the nearest stretch of what came out): 92.7% of 245 characters, against 93.5% for the
+    first decoder, so no better on strong stations: `CQ DE W1AW/4NC` and `SOUNDS L IKE U G OT THAT PADDLE
+    MASTERED` now right where they were not, `CQ POTA` now `C□OTAN` where it was right. Two recordings of an
+    empty frequency gave nothing and eight letters. A recording of a weak, broken signal the maintainer
+    could hear (20 m, 14,041 kHz) gave nothing from either. It is a help to the ear, not a replacement for
+    it, and a recording whose text is known, such as W1AW's code practice, is what would measure it on the
+    air.
 * **Starting** passes over what the rings still hold, the last run's, before asking. **Leaving** sends
   `off`; a page that cannot is covered by the hold.
 
