@@ -148,15 +148,19 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
   stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its
   carrier, averaged over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which
-  a carrier is over its own sidebands and a strong neighbour's splatter is not. **On shortwave a carrier that
-  has held still is left out:** one that stayed within 4 dB for twenty seconds (the hold keeps each bin's
-  least and most over that long) with nothing 3 dB over the floor beside it. Such a carrier is something in
-  the house, since a station's comes by the sky and fades, and without this they led the list: eight of
-  them 80 kHz apart across 31 m on the bench, 20 dB over the floor, each within 3.5 dB of itself over 22 s,
-  where fifteen stations on 49 m with no sidebands to see in so wide a view each moved 15 dB or more (an
-  HL2, 2026-12-24). A still carrier with sidebands to see is a strong station nearby and stays; medium wave
-  is not asked at all, a station there coming along the ground and as still; and for its first twenty
-  seconds in a view every carrier is listed. On CB a voice with no carrier
+  a carrier is over its own sidebands and a strong neighbour's splatter is not. **On shortwave a carrier with
+  nothing beside it is a station only once it has moved:** the hold keeps each bin's least and most over its
+  last twenty seconds, and a carrier that has stayed within 4 dB for all of that, with nothing 3 dB over the
+  floor 1.5 and 2.5 kHz to its sides, is not listed. Such a carrier is something in the house, since a
+  station's comes by the sky and fades, and without this they led the list: six of them 80 kHz apart across
+  31 m on the bench, 20 dB over the floor, each within 3.5 dB of itself over 22 s, where fifteen stations on
+  49 m with no sidebands to see in so wide a view each moved 15 dB or more (an HL2, 2026-12-24). Replayed
+  through `findSignals()`, 90 s each of 60, 49, 41 and 31 m at dawn: none of the six was listed at any look,
+  and of some forty stations all were listed as before, three of them 2 to 5 s later, and WWV on 5,000, the
+  stillest, at nine looks in ten, which the list's own memory covers. A still carrier with sidebands to see
+  is a strong station nearby and is listed at once; medium wave is not asked at all, a station there coming
+  along the ground and as still. A view's first two seconds of rows are left out of this: they are the radio
+  arriving, 20 dB under what follows, and would make every carrier one that moved. On CB a voice with no carrier
   is also looked for, as the lower sideband its sideband users keep to, and a channel is named by its number
   (`channelName()`).
 * **Places** (`PLACES`), the rest of Utility: single frequencies by kind, **Time signals** (WWV, CHU),
