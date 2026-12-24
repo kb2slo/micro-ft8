@@ -148,7 +148,15 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
   stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its
   carrier, averaged over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which
-  a carrier is over its own sidebands and a strong neighbour's splatter is not. On CB a voice with no carrier
+  a carrier is over its own sidebands and a strong neighbour's splatter is not. **On shortwave a carrier that
+  has held still is left out:** one that stayed within 4 dB for twenty seconds (the hold keeps each bin's
+  least and most over that long) with nothing 3 dB over the floor beside it. Such a carrier is something in
+  the house, since a station's comes by the sky and fades, and without this they led the list: eight of
+  them 80 kHz apart across 31 m on the bench, 20 dB over the floor, each within 3.5 dB of itself over 22 s,
+  where fifteen stations on 49 m with no sidebands to see in so wide a view each moved 15 dB or more (an
+  HL2, 2026-12-24). A still carrier with sidebands to see is a strong station nearby and stays; medium wave
+  is not asked at all, a station there coming along the ground and as still; and for its first twenty
+  seconds in a view every carrier is listed. On CB a voice with no carrier
   is also looked for, as the lower sideband its sideband users keep to, and a channel is named by its number
   (`channelName()`).
 * **Places** (`PLACES`), the rest of Utility: single frequencies by kind, **Time signals** (WWV, CHU),

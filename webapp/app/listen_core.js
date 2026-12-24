@@ -623,13 +623,30 @@ var ListenCore = (function () {
 
   // A waterfall's memory for finding signals: each bin's strongest reading over the last `depth` rows, which
   // holds a voice between its syllables and a CW signal between its dits.
+  //
+  // And a longer one, for telling a station from a carrier that is not one (findSignals(), kind 'am'): each
+  // bin's least and most reading in each of the last STILL_SPANS spans of STILL_ROWS rows, twenty seconds at
+  // five rows a second.
+  var STILL_ROWS = 5, STILL_SPANS = 20;
+
   function newHold(bins, depth) {
-    return { bins: bins, depth: depth, rows: [], peak: new Uint8Array(bins) };
+    return { bins: bins, depth: depth, rows: [], peak: new Uint8Array(bins), spans: [], spanRows: 0 };
   }
 
   function holdRow(h, bytes) {
     h.rows.push(bytes);
     if (h.rows.length > h.depth) h.rows.shift();
+    if (h.spanRows === 0) {
+      h.spans.push({ least: new Uint8Array(bytes), most: new Uint8Array(bytes) });
+      if (h.spans.length > STILL_SPANS + 1) h.spans.shift();
+    } else {
+      var span = h.spans[h.spans.length - 1];
+      for (var k = 0; k < h.bins; k++) {
+        if (bytes[k] < span.least[k]) span.least[k] = bytes[k];
+        if (bytes[k] > span.most[k]) span.most[k] = bytes[k];
+      }
+    }
+    h.spanRows = (h.spanRows + 1) % STILL_ROWS;
     var peak = h.peak;
     peak.fill(0);
     for (var r = 0; r < h.rows.length; r++) {
@@ -691,8 +708,16 @@ var ListenCore = (function () {
   //   kind 'am': in a channelled band (CHANNELLED), a channel whose carrier is there throughout the hold
   //     and stands well over what is 1.5 and 2.5 kHz to each side of it, as a carrier does over its own
   //     sidebands and a neighbour's splatter does not. Its tune is the channel, upper sideband.
+  //     On shortwave a carrier that has held still for twenty seconds with nothing beside it is left out:
+  //     it is something in the house. A station's carrier there comes by the sky and is never still, and
+  //     these are otherwise the strongest things in the list (eight of them 80 kHz apart across 31 m, each
+  //     within 3.5 dB of itself over 22 s, where the fifteen stations of 49 m with no sidebands to see each
+  //     moved 15 dB or more: an HL2, 2026-12-24). Medium wave is not asked: a station there comes along the
+  //     ground and is as still. Nor is a still carrier with sidebands to see, which is a strong station nearby.
   // A narrow signal in a phone stretch is a carrier and is left out, as is anything too wide to be one voice.
   var AM_OVER_SIDES_DB = 8;
+  var STILL_DB = 4;             // a carrier that stays within this is still,
+  var STILL_SIDES_DB = 3;       // and has nothing beside it when that is no further over the floor
 
   function findSignals(h, viewLo, viewHi, most) {
     var peak = h.peak, bins = h.bins, binHz = (viewHi - viewLo) / bins;
@@ -714,12 +739,29 @@ var ListenCore = (function () {
       for (var k = at - reach; k <= at + reach; k++) best = Math.max(best, meanOf(k));
       return best;
     };
+    // Whether the strongest bin within a bin or 300 Hz of hz has stayed within STILL_DB for all the hold keeps.
+    var stillAt = function (hz) {
+      if (h.spans.length <= STILL_SPANS) return false;
+      var at = Math.floor((hz - viewLo) / binHz), reach = Math.max(1, Math.round(300 / binHz)), bin = at, best = 0;
+      for (var k = at - reach; k <= at + reach; k++) {
+        var m = meanOf(k);
+        if (m > best) { best = m; bin = k; }
+      }
+      var least = 255, most = 0;
+      for (var n = h.spans.length - STILL_SPANS; n < h.spans.length; n++) {
+        least = Math.min(least, h.spans[n].least[bin]);
+        most = Math.max(most, h.spans[n].most[bin]);
+      }
+      return most - least <= STILL_DB * STEPS_PER_DB;
+    };
     CHANNELLED.forEach(function (band) {
+      var sky = band.group === 'bc' && band.key !== 'mw';
       var from = Math.max(viewLo, band.lo * 1000), to = Math.min(viewHi, band.hi * 1000);
       for (var c = Math.ceil((from - band.offset) / band.step) * band.step + band.offset; c <= to; c += band.step) {
         var carrier = meanNear(c);
         if (carrier < over) continue;
         var sides = Math.max(meanNear(c - 1500), meanNear(c + 1500), meanNear(c - 2500), meanNear(c + 2500));
+        if (sky && sides < floor + STILL_SIDES_DB * STEPS_PER_DB && stillAt(c)) continue;
         if (carrier - sides < AM_OVER_SIDES_DB * STEPS_PER_DB) continue;
         found.push({ lo: c - 4000, hi: c + 4000, db: (carrier - floor) / STEPS_PER_DB, kind: 'am', tune: { hz: c, mode: 'usb' } });
       }
