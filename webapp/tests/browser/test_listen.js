@@ -229,10 +229,11 @@ run(async (st) => {
   await A.locator('#groups button', { hasText: 'Broadcast' }).click();
   check('Broadcast opens on a broadcast band', await until(async () => ['49 m', '25 m'].includes((await pressed('#bands button')).join()), 5000), await pressed('#bands button'));
   await A.locator('#bands button', { hasText: '49 m' }).click();
-  check('49 m asks for 5,900 to 6,200', await until(() => asked.some((b) => /^on 384000 6050000 5900000 6200000 0 usb$/.test(b)), 5000), asked.slice(-3));
-  check('and the list no longer offers 40 m\'s signals, nor do they come back', await until(async () => (await dbg()).rows > 0 && (await dbg()).view.viewLo === 5900000 && (await dbg()).status && (await dbg()).status.viewLo === 5900000, WAIT) &&
+  check('49 m asks for its first stretch, 5,800 to 6,055', await until(() => asked.some((b) => /^on 384000 5928000 5800000 6055000 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('and the list no longer offers 40 m\'s signals, nor do they come back', await until(async () => (await dbg()).rows > 0 && (await dbg()).view.viewLo === 5800000 && (await dbg()).status && (await dbg()).status.viewLo === 5800000, WAIT) &&
     !(await until(async () => (await dbg()).signals.some((s) => s.tune.hz > 6500000), 3000)), await tunes());
-  check('as one stretch, Broadcast', (await pressed('#sections button')).join() === 'Broadcast · 5,900–6,200', await pressed('#sections button'));
+  check('as two stretches, on its first', (await A.locator('#sections button').allTextContents()).join('|') === 'Broadcast \u00b7 5,800\u20136,055|Broadcast \u00b7 6,050\u20136,300' &&
+    (await pressed('#sections button')).join() === 'Broadcast \u00b7 5,800\u20136,055', await A.locator('#sections button').allTextContents());
 
   // A band wider than the receiver is several stretches, so all of it can be opened: the US AM band is four.
   await A.locator('#bands button', { hasText: 'US AM broadcast' }).click();

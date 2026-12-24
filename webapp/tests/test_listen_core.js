@@ -105,7 +105,10 @@ same(L.groups().map((g) => g.key), ['ham', 'bc', 'util', 'ota'], 'the groups of 
 same(L.groupBands('bc').map((b) => b.name), ['US AM broadcast', '90 m', '60 m', '49 m', '41 m', '31 m', '25 m', '22 m', '19 m', '16 m', '13 m', '11 m'], 'the broadcast bands offered');
 same(L.groupBands('util').map((b) => b.name), ['CB 11 m', 'Time signals', 'Aviation', 'Military', 'Marine', 'Beacons & nets'], 'and the rest of HF');
 same([L.groupOf(20), L.groupOf('bc49'), L.groupOf('cb'), L.groupOf('time')], ['ham', 'bc', 'util', 'util'], 'each band\'s group');
-same(L.sections('bc49'), [{ key: 'am', name: 'Broadcast', lo: 5900, hi: 6200 }], 'a broadcast band is one stretch');
+same(L.sections('bc41'), [{ key: 'am', name: 'Broadcast', lo: 7300, hi: 7600 }], 'a broadcast band is one stretch');
+same(L.sections('bc49').map((x) => [x.lo, x.hi]), [[5800, 6055], [6050, 6300]], '49 m is two: it is as wide as its stations are, not as its allocation');
+same([L.tapTune(5850300, []), L.tapTune(9394800, []), L.tapTune(7489000, []), L.tapTune(5130100, [])].map((t) => t.hz), [5850000, 9395000, 7490000, 5130000],
+  'a tap on a broadcaster outside the allocation (5,850, 9,395, 7,490, 5,130) is its channel, its carrier');
 same(L.sections('mw'), [{ key: 'am0', name: 'Broadcast', lo: 530, hi: 830 }, { key: 'am1', name: 'Broadcast', lo: 820, hi: 1120 },
   { key: 'am2', name: 'Broadcast', lo: 1110, hi: 1410 }, { key: 'am3', name: 'Broadcast', lo: 1400, hi: 1700 }],
   'the US AM band, three times a stream wide, is four stretches that share a channel with the next');
@@ -202,7 +205,7 @@ same(L.tapTune(27187000, []), { hz: 27185000, mode: 'am' }, 'a tap on CB lands o
 same(L.tapTune(27384000, [{ lo: 27382200, hi: 27384800, db: 20, kind: 'voice', tune: { hz: 27385000, mode: 'lsb' } }]), { hz: 27385000, mode: 'lsb' }, 'but on a sideband voice found there, that voice');
 same(L.tapTune(1012000, []), { hz: 1010000, mode: 'am' }, 'medium wave is 10 kHz channels');
 same([L.tuneSteps('usb', 1010000), L.tuneSteps('usb', 27185000)], [[100, 10000], [100, 10000]], 'and steps by them, as CB does');
-same([L.edgesOf('bc41'), L.edgesOf(20), L.edgesOf('nope')], [[7300, 7450], [14000, 14350], null], 'a band\'s edges, ham or broadcast');
+same([L.edgesOf('bc41'), L.edgesOf(20), L.edgesOf('nope')], [[7300, 7600], [14000, 14350], null], 'a band\'s edges, ham or broadcast');
 check(L.modeAt(6000000) === 'am' && L.modeAt(7350000) === 'am' && L.modeAt(1010000) === 'am' && L.modeAt(7250000) === 'lsb', 'a broadcast station is AM; 40 m phone stays the lower sideband');
 same(L.tapTune(6012300, []), { hz: 6010000, mode: 'am' }, 'a tap in a broadcast band lands on the 5 kHz channel');
 same([L.tuneSteps('usb', 6010000), L.tuneSteps('usb', 14200000), L.tuneSteps('cw')], [[100, 5000], [100, 1000], [20, 200]], 'and its step is a channel');
