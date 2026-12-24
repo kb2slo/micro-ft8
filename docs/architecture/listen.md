@@ -509,14 +509,14 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     it, and a recording whose text is known, such as W1AW's code practice, is what would measure it on the
     air.
 * **The SSTV decoder** (`listen_sstv.js`, under node in `webapp/tests/test_listen_sstv.js`): on a sideband,
-  the audio as it arrives is watched for the header a slow-scan picture starts with, and the picture is drawn
+  the audio as it arrives is watched for the header a slow-scan picture starts with, or the lines of one
+  already going, and the picture is drawn
   above the waterfall as its lines come, 320 by 256, with **Save picture** (a PNG named for the frequency and
-  the time). Nothing switches it on: a header is not something a voice makes. The picture stays, with where
+  the time). Nothing switches it on: neither is something a voice makes. The picture stays, with where
   and when it was heard, until the next begins. In the page for the CW decoder's reasons, and read from what
   arrives, not from what is played. Written from the modes' published timings, not from another decoder.
   * **The modes:** Scottie 1 and 2 and Martin 1 and 2 (`MODES`, by the header's code), nearly all of what is
-    sent on HF. A header for any other starts nothing. **A picture already going when it is tuned in is not
-    read,** since it is the header that names the mode: that, Robot and PD modes are not built.
+    sent on HF. A header for any other starts nothing; Robot and PD modes are not built.
   * **The frequency.** A picture is one tone whose frequency is the brightness, 1,500 Hz black to 2,300 Hz
     white. The audio is turned down by 1,700 Hz and kept to 900 Hz each side (`hear()`), and the turn of
     that from one sample to the next is the frequency, a value a sample at 6 kHz. A pixel is 1.4 to 2.7
@@ -534,6 +534,16 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     clock alone such a picture slants. A line whose pulse is not found is drawn where the lines before put
     it, so a fade costs its own lines and not the shape of the rest. 15 s of lines with none found ends the
     picture as lost, and so does tuning away.
+  * **A picture already going when it is tuned in is joined** (`seek()`, `pulse()`), since most are: a tap
+    on a signal comes after its header, and so does every program that reads these (QSSTV finds the mode
+    without the header by default; OpenWebRX+ does not, and says it loses such pictures). With no picture
+    going, the audio is looked through for line pulses: a stretch of a pulse's length within 200 Hz of
+    1,200 Hz, steady, and 200 Hz under what is each side of it. Four of them a mode's line apart are that mode
+    (the four lines are 227, 278, 428 and 446 ms), the picture is drawn from the fourth, from its top, and
+    how far the pulses are from 1,200 Hz is how far off the dial the sender is. Black in a picture sent low
+    of the dial looks like a pulse and comes a line apart too: it is told by the true pulses 300 Hz below it.
+    The page says "joined part way" and counts its lines. **A picture ended as lost, or one joined that ran
+    to the full height, gives back what it drew after the last two pulses found in a row:** that was noise.
   * **Samples the station says went missing are counted in** (the audio's `gap`, **The wire**), drawn
     black, so the lines after are on time: the eighth of a second a weak WiFi link loses now and then (bench,
     2026-12-24: 750 samples once in five minutes, where two reads together went 2.8 s unanswered and the
@@ -544,11 +554,15 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     clock a fifth of a percent out, colours right and no slant; in noise with the tone 5 dB over it in 3 kHz,
     rough and in place, with no header found at 3 dB; with 750 and 250 samples missing, and through
     a fade of 8 s. Noise, a voice's tones, a carrier on 1,900 Hz, a header with its parity wrong and one for
-    Robot 36 start nothing.
+    Robot 36 start nothing. Joined sixty lines in, each mode is known and drawn from four lines on to the
+    picture's end and no further, and so 140 Hz off the dial with the clock out; Morse on 1,200 Hz and a
+    teleprinter start nothing.
   * **Off the air, one picture** (bench, 2026-12-24, an HL2 on 20 m): fifteen minutes of 14,230 kHz kept by
     `tools/listen_probe.py --wav` and given to this file under node held one header, a Scottie 2 picture 18 Hz
     off the dial from a clock 0.005% off ours: all 256 lines, upright, its colours right and its lettering
-    read. Not yet through the page from a station on the air, and not the other three modes.
+    read. With joining, the same recording gave two more, each Scottie 2 and joined part way: the last 58
+    lines of one, clean, and 120 lines of one under another station. Not yet through the page from a station
+    on the air, and not the other three modes.
 * **Starting** passes over what the rings still hold, the last run's, before asking. **Leaving** sends
   `off`; a page that cannot is covered by the hold.
 

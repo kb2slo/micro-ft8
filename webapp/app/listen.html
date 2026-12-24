@@ -959,8 +959,8 @@ $('save').onclick = function () {
 };
 
 // The SSTV decoder (listen_sstv.js): on a sideband, the audio as it arrives is watched for the header a
-// slow-scan picture starts with, and the picture is drawn above the waterfall as its lines come. Nothing is
-// switched on: a header is not something a voice makes. The picture stays, with where and when it was heard,
+// slow-scan picture starts with, or the lines of one already going, and the picture is drawn above the
+// waterfall as its lines come. Nothing is switched on: neither is something a voice makes. The picture stays, with where and when it was heard,
 // until the next begins, so it can be saved after it is seen.
 var elSstv = $('sstv'), elSstvPic = $('sstvPic'), elSstvNote = $('sstvNote');
 var sstvDecoder = null, sstvSamples = new Float32Array(0), sstvShown = null;   // sstvShown: { pic, hz, at }
@@ -985,8 +985,11 @@ function renderSstv() {
   if (!s) return;
   var p = s.pic;
   elSstvPic.getContext('2d').putImageData(new ImageData(p.rgba, p.width, p.height), 0, 0);
-  elSstvNote.textContent = 'SSTV \u00b7 ' + p.name + ' \u00b7 ' + (!p.done ? 'line ' + p.lines + ' of ' + p.height
-    : (p.lost ? 'lost at line ' + p.lines + ' \u00b7 ' : '') + (s.hz / 1000).toFixed(1) + ' kHz, ' + new Date(s.at).toISOString().slice(11, 16) + ' UTC');
+  // One joined part way has no line numbers of its own: it says so, and how many lines it has.
+  elSstvNote.textContent = 'SSTV \u00b7 ' + p.name + ' \u00b7 ' + (p.joined ? 'joined part way \u00b7 ' : '') +
+    (!p.done ? (p.joined ? p.lines + ' lines' : 'line ' + p.lines + ' of ' + p.height)
+      : (p.joined ? p.lines + ' lines \u00b7 ' : p.lost ? 'lost at line ' + p.lines + ' \u00b7 ' : '') +
+        (s.hz / 1000).toFixed(1) + ' kHz, ' + new Date(s.at).toISOString().slice(11, 16) + ' UTC');
 }
 $('sstvSave').onclick = function () {
   var s = sstvShown;

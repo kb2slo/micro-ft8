@@ -42,15 +42,26 @@ var ListenSstv = (function () {
   // A line's pulse is looked for SEARCH_MS each side of where the last lines put it, as the stretch of its
   // length with the lowest frequency, and counts when that is within SYNC_SLACK_HZ of 1,200 and its samples
   // within SYNC_SPREAD_HZ of it on average: noise alone averages to any frequency now and then, with its
-  // samples all over the audio. The first found
-  // sets the time; after it each moves the time PULL of the way and the line's length RATE_PULL, which
-  // follows a sender's clock up to RATE_MOST off ours: a picture drawn to our clock alone slants. A line whose
-  // pulse is not found is drawn where the lines before put it, so a fade costs its lines and not the
-  // picture's shape; LOST_S' worth not found is the end of it, one found taking FOUND_WORTH misses off the
-  // count, since noise passes for a pulse once in a few dozen lines. (At 5 dB over the noise in 3 kHz a pulse
-  // averages within 40 Hz of 1,200 with its samples 160 from it; noise's lowest stretch is seldom under 1,370,
-  // its samples 240 to 430 from it.)
-  var SEARCH_MS = 4, SYNC_SLACK_HZ = 100, SYNC_SPREAD_HZ = 250, PULL = 0.5, RATE_PULL = 0.03, RATE_MOST = 0.005, LOST_S = 15, FOUND_WORTH = 4;
+  // samples all over the audio. (At 5 dB over the noise in 3 kHz a pulse averages within 40 Hz of 1,200 with
+  // its samples 160 from it; noise's lowest stretch is seldom under 1,370, its samples 240 to 430 from it.)
+  // The first found sets the time; after it each moves the time PULL of the way and the line's length
+  // RATE_PULL, which follows a sender's clock up to RATE_MOST off ours: a picture drawn to our clock alone
+  // slants. A line whose pulse is not found is drawn where the lines before put it, so a fade costs its lines
+  // and not the picture's shape; LOST_S' worth not found is the end of it, a second found in a row taking
+  // FOUND_WORTH misses off the count, since noise passes for one pulse now and then and seldom for two running.
+  // What was drawn after the last two found in a row is then taken back: it was drawn from noise.
+  var SEARCH_MS = 4, SYNC_SLACK_HZ = 80, SYNC_SPREAD_HZ = 200, PULL = 0.5, RATE_PULL = 0.03, RATE_MOST = 0.005, LOST_S = 15, FOUND_WORTH = 4;
+  // A picture already going when it is tuned in has no header to name it, and is known by its lines: their
+  // pulses come a line apart, and the four modes' lines are four lengths. A pulse is a stretch of its family's
+  // length (JOIN) whose frequency is within OFF_MOST_HZ of 1,200, steady as a line's pulse is, and JOIN_DIP_HZ
+  // under the JOIN_FLANK_MS each side of it beyond JOIN_GUARD_MS, since everything else in a picture is 300 Hz
+  // or more above its pulses. JOIN_PULSES of them a mode's line apart within JOIN_TOL_MS (and what a clock
+  // RATE_MOST off adds), each within JOIN_SAME_HZ of the last, are that mode: the picture is drawn from the
+  // last of them, and how far they are from 1,200 Hz is how far off the dial the sender is. A stretch of black
+  // in a picture sent low of the dial looks the same, a line apart as well, and is told by the true pulses
+  // JOIN_UNDER_HZ or more below it: nothing in a picture is lower than its pulses.
+  var JOIN = [{ ms: 4.862, codes: [44, 40] }, { ms: 9, codes: [60, 56] }];
+  var JOIN_DIP_HZ = 200, JOIN_GUARD_MS = 1, JOIN_FLANK_MS = 3, JOIN_PULSES = 4, JOIN_TOL_MS = 1, JOIN_SAME_HZ = 50, JOIN_UNDER_HZ = 150, JOIN_UNDER_S = 0.5, JOIN_HELD_S = 2.2;
   // Samples the station says went missing are counted in, so the lines after them are still on time (a hole
   // of an eighth of a second is part of one line, not a shear); more than GAP_MOST_S, or an unknown number,
   // ends the picture.
@@ -74,7 +85,8 @@ var ListenSstv = (function () {
       turn: 0, zr: 0, zi: 0, pr: 0, pi: 0,
       f: new Float32Array(Math.round(HELD_S * rate)), base: 0, n: 0,   // f[i] is the frequency at sample base + i
       hop: Math.max(1, Math.round(HOP_S * rate)), bit: Math.round(BIT_S * rate), leader: Math.round(LEADER_S * rate),
-      next: 0, found: null, pic: null
+      next: 0, found: null, pic: null,
+      scan: 0, runs: [null, null], pulses: [[], []]   // joining: how far it has looked, and each family's pulses
     };
   }
 
@@ -139,13 +151,72 @@ var ListenSstv = (function () {
     return { end: e, code: code, off: off, err: err };
   }
 
+  // h: a header ({ end, code, off }), or a picture joined at a line's pulse ({ at, code, off }).
   function begin(d, h) {
-    var m = MODES[h.code], r = d.rate / 1000;
+    var m = MODES[h.code], r = d.rate / 1000, joined = h.at !== undefined;
     d.pic = {
       code: h.code, name: m.name, width: WIDTH, height: LINES, rgba: new Uint8ClampedArray(WIDTH * LINES * 4),
-      lines: 0, done: false, lost: false,
-      m: m, off: h.off, s: h.end + m.first * r, T: m.line * r, locked: false, miss: 0
+      lines: 0, done: false, lost: false, joined: joined,
+      m: m, off: h.off, s: joined ? h.at : h.end + m.first * r, T: m.line * r, locked: joined, miss: 0, good: 0, row: 0
     };
+    d.runs = [null, null];
+    d.pulses = [[], []];
+  }
+
+  // A pulse of family k found at sample x, its frequency hz: the mode it makes with the pulses before it, begun.
+  function pulse(d, k, x, hz) {
+    var list = d.pulses[k], r = d.rate / 1000, tol = JOIN_TOL_MS * r, c, T, n, i, want, sum, last, got;
+    for (c = 0; c < d.pulses.length; c++) {
+      while (d.pulses[c].length && d.pulses[c][0].x < x - JOIN_HELD_S * d.rate) d.pulses[c].shift();
+      for (i = 0; i < d.pulses[c].length; i++) {
+        if (d.pulses[c][i].x > x - JOIN_UNDER_S * d.rate && d.pulses[c][i].hz < hz - JOIN_UNDER_HZ) return false;
+      }
+    }
+    for (c = 0; c < JOIN[k].codes.length; c++) {
+      T = MODES[JOIN[k].codes[c]].line * r;
+      sum = last = hz;
+      for (n = 1; n < JOIN_PULSES; n++) {
+        want = x - n * T;
+        got = null;
+        for (i = 0; i < list.length; i++) {
+          if (Math.abs(list[i].x - want) <= tol + RATE_MOST * n * T && Math.abs(list[i].hz - last) < JOIN_SAME_HZ) got = list[i];
+        }
+        if (!got) break;
+        sum += last = got.hz;
+      }
+      if (n === JOIN_PULSES) { begin(d, { at: x, code: JOIN[k].codes[c], off: sum / JOIN_PULSES - SYNC_HZ }); return true; }
+    }
+    list.push({ x: x, hz: hz });
+    return false;
+  }
+
+  // With no picture going, the new samples looked through for the pulses of one already under way.
+  function seek(d) {
+    var r = d.rate / 1000, guard = Math.round(JOIN_GUARD_MS * r), flank = Math.round(JOIN_FLANK_MS * r), end = d.base + d.n;
+    var k, n, x, m, i, dev, run;
+    if (d.scan < d.base + guard + flank) d.scan = d.base + guard + flank;
+    for (x = d.scan; x + Math.round(JOIN[1].ms * r) + guard + flank <= end; x++) {
+      d.scan = x + 1;
+      for (k = 0; k < JOIN.length; k++) {
+        n = Math.round(JOIN[k].ms * r);
+        run = d.runs[k];
+        m = mean(d, x, x + n);
+        if (Math.abs(m - SYNC_HZ) <= OFF_MOST_HZ && mean(d, x - guard - flank, x - guard) >= m + JOIN_DIP_HZ &&
+            mean(d, x + n + guard, x + n + guard + flank) >= m + JOIN_DIP_HZ) {
+          for (i = x - d.base, dev = 0; i < x - d.base + n; i++) dev += Math.abs(d.f[i] - m);
+          if (dev / n < SYNC_SPREAD_HZ) {
+            if (!run || m < run.hz) d.runs[k] = run = { x: x, hz: m, last: x };
+            run.last = x;
+            continue;
+          }
+        }
+        if (run && x - run.last > n) {
+          d.runs[k] = null;
+          if (pulse(d, k, run.x, run.hz)) return true;
+        }
+      }
+    }
+    return false;
   }
 
   // The picture's next line, once all of it has been heard. False while it has not.
@@ -169,8 +240,9 @@ var ListenSstv = (function () {
         S = p.s + PULL * (where - p.s);
         p.T = Math.max(nominal * (1 - RATE_MOST), Math.min(nominal * (1 + RATE_MOST), p.T + RATE_PULL * (where - p.s)));
       }
-      p.miss = Math.max(0, p.miss - FOUND_WORTH);
-    } else p.miss++;
+      // Two in a row count: noise passes for one now and then, more often the higher the sender is of the dial.
+      if (++p.row >= 2) { p.good = p.lines + 1; p.miss = Math.max(0, p.miss - FOUND_WORTH); }
+    } else { p.miss++; p.row = 0; }
     for (c = 0; c < 3; c++) {
       a = S + m.at[c] * r;
       for (i = 0; i < WIDTH; i++) {
@@ -184,6 +256,12 @@ var ListenSstv = (function () {
     p.s = S + p.T;
     if (p.lines >= LINES) p.done = true;
     else if (p.miss * m.line > LOST_S * 1000) p.done = p.lost = true;
+    // Lost, or one joined part way that ran on past its sender's end to the full height: what was drawn since
+    // the last pulses found was drawn from noise, and is taken back.
+    if (p.done && (p.lost || p.joined)) {
+      p.rgba.fill(0, p.good * WIDTH * 4);
+      p.lines = p.good;
+    }
     return true;
   }
 
@@ -195,7 +273,13 @@ var ListenSstv = (function () {
       if (h && (!d.found || h.err < d.found.err)) { h.until = d.found ? d.found.until : d.next + BEST_HOPS * d.hop; d.found = h; }
       if (d.found && d.next >= d.found.until) { begin(d, d.found); d.found = null; changed = true; }
     }
-    while (d.pic && !d.pic.done && line(d)) changed = true;
+    if (d.pic && !d.pic.done) {
+      while (!d.pic.done && line(d)) changed = true;
+      d.scan = d.base + d.n;   // what was heard of a picture is not looked through for another
+    } else if (seek(d)) {
+      changed = true;
+      while (!d.pic.done && line(d)) { /* the lines already heard */ }
+    }
     return changed;
   }
 
@@ -249,8 +333,8 @@ var ListenSstv = (function () {
     return changed;
   }
 
-  // The picture going or last finished, or null: { name, width, height, rgba, lines, done, lost }. Lines not yet
-  // drawn are clear.
+  // The picture going or last finished, or null: { name, width, height, rgba, lines, done, lost, joined }.
+  // Lines not yet drawn are clear; `joined` is one begun part way, its first line the first heard.
   function picture(d) { return d.pic; }
 
   return { MODES: MODES, WIDTH: WIDTH, LINES: LINES, newDecoder: newDecoder, push: push, end: end, picture: picture };
