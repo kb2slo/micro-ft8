@@ -214,6 +214,7 @@ static void listen_task(void* /*arg*/)
             st.level_db = static_cast<int8_t>(level < -128.0f ? -128.0f : level > 0.0f ? 0.0f : level);
             st.lna_db = static_cast<int8_t>(s_lna_db.load());
             st.flags = static_cast<uint8_t>((audio ? PORTA_LISTEN_FLAG_AUDIO : 0) |
+                                            (audio && listen_audio_locked(&channel) ? PORTA_LISTEN_FLAG_LOCKED : 0) |
                                             (esp_timer_get_time() - s_clipped_us.load() < 1500 * 1000
                                                  ? PORTA_LISTEN_FLAG_OVERLOAD
                                                  : 0));

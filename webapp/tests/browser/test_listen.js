@@ -141,6 +141,12 @@ run(async (st) => {
   check('USB asks for the sideband again', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 usb', 5000), asked.slice(-2));
   check('and the player is back at 6 kHz, playing',
     await until(async () => { const d = await dbg(); return d.status && d.status.side === 'usb' && d.audioRate === 6000 && d.playing; }, WAIT), await dbg());
+  // On a carrier, AM locks to it, and the page says so.
+  await typeFreq('14300');
+  await A.click('#modes button[data-mode=am]');
+  check('AM on the steady carrier is asked for', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14300000 am', 5000), asked.slice(-2));
+  check('the station locks to the carrier', await until(async () => { const d = await dbg(); return d.status && d.status.side === 'am' && d.status.locked; }, WAIT), await dbg());
+  check('and the page says so', await until(async () => /carrier locked/.test(await A.textContent('#diag')), WAIT), await A.textContent('#diag'));
   // The list holds still: the row tapped is the row that was there.
   const rowWas = await row.elementHandle();
   await A.waitForTimeout(2500);

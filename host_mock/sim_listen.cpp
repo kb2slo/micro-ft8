@@ -201,7 +201,8 @@ void run()
                 const float level = audio ? listen_audio_level_db(&audio_dsp) : -200.0f;
                 st.level_db = static_cast<int8_t>(level < -128.0f ? -128.0f : level > 0.0f ? 0.0f : level);
                 st.lna_db = 20;
-                st.flags = audio ? PORTA_LISTEN_FLAG_AUDIO : 0;
+                st.flags = static_cast<uint8_t>((audio ? PORTA_LISTEN_FLAG_AUDIO : 0) |
+                                                (audio && listen_audio_locked(&audio_dsp) ? PORTA_LISTEN_FLAG_LOCKED : 0));
                 uint8_t frame[PORTA_PROTO_MAX_FRAME];
                 push_frame(frame, porta_proto_encode_listen_status(&st, frame, sizeof frame));
                 next_status = clock::now() + std::chrono::seconds(1);

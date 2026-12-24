@@ -68,18 +68,40 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
 * **Audio, AM** (the wide channel, `listen_wide_t`): a side of its own, at 12 kHz, since a broadcast is wider
   than speech on a sideband. A sideband's 2.85 kHz of a strong local station was "narrow and thin" beside a car
   radio (maintainer, 2026-12-23). The stream is mixed down from the carrier and halved to 12 kHz, both
-  sidebands kept clear of aliases out to 5 kHz; then the upper sideband alone, 100 to 4,500 Hz, by a 219-tap
-  filter designed for 60 dB, well under the byte's own noise; then a 60 Hz high-pass. The same gain and µ-law:
+  sidebands kept clear of aliases out to 5 kHz; a loop turns it so the station's carrier stands still; then
+  two detectors side by side, mixed by whether the loop is locked; then a 60 Hz high-pass. The same µ-law:
   12,000 bytes a second.
-  * **Still one sideband against the dial's carrier, not an envelope:** a fade of the station's carrier does not
-    distort it, which an envelope detector's does. It needs the dial on the carrier, which a channelled band's
-    tap gives.
+  * **Locked, it is a synchronous detector** (`wide_detect()`): the real part of the turned channel, low-passed
+    at 4,500 Hz, which is both sidebands against the station's own carrier. Both sidebands are 3 dB more of
+    the station over the noise; a station off the dial's frequency is heard at its true pitch; and a carrier
+    that fades under its sidebands does not distort the audio, which an envelope detector's does. The
+    `PORTA_LISTEN_FLAG_LOCKED` bit of the status says so, and the page's line under the waterfall reads
+    **carrier locked**.
+  * **Unlocked, it is the upper sideband against the dial's carrier,** 100 to 4,500 Hz by a 219-tap filter
+    designed for 60 dB, well under the byte's own noise. It needs no carrier at all, so a station too weak to
+    lock to, or a sideband voice listened to in AM, is still heard. The two detectors' filters are the same
+    length and the sideband is put back at the phase it came in at, so they are the same age and the mix
+    between them, 50 ms long, is not a click.
+  * **The loop** is second-order, 25 Hz wide: under the audio's low edge, so it follows the carrier and not the
+    programme. It looks 300 Hz each side of the dial and pulled a carrier 150 Hz off in the host test. Its
+    error is read from the channel low-passed to about 150 Hz and taken against the whole channel's level,
+    for two reasons. The beat of anything else against the loop (a sideband with no carrier, the next
+    station's carrier) has a small steady part, which an integrator follows all the way to the range's edge:
+    unfiltered, a lone tone 1 kHz up was dragged 300 Hz. And a carrier in a fade then moves the loop little,
+    so it coasts through. It is locked once the carrier's average is 0.6 of the channel's level and until it
+    is under 0.35; unlocked, its frequency leaks back to the dial's over a second.
+  * **Locked, the level is the carrier's:** the gain's envelope is not let under 0.35 of the carrier, half
+    being what the detector makes of a fully modulated station. So a pause in the programme does not bring
+    the noise up, and the gain follows the carrier through a fade, as an AM receiver's does. A peak over that
+    still takes the gain down at once.
   * **4,500 Hz and not more:** on shortwave the next station's carrier is 5 kHz away, and would be a whistle.
-  * **The high-pass is for the carrier,** which sits at 0 Hz of the audio or a few hertz off it, at the middle
-    of the filter's skirt and stronger than anything it carries: left in, it would set the gain and fill the
-    byte with nothing a speaker plays.
+  * **The high-pass is for the carrier,** which sits at 0 Hz of the audio, stronger than anything it carries:
+    left in, it would fill the byte with nothing a speaker plays.
+  * **Not built:** a choice of sideband while locked, to get away from a neighbour on one side.
   * `iq_frontend` is FT8's and is not changed for this: its half-bands keep only its own 2.7 kHz clear. The
-    wide channel designs its filters with the same Kaiser functions (`iq_kaiser.h`).
+    wide channel designs its filters with the same Kaiser functions (`iq_kaiser.h`). The loop and the
+    detectors are written from the textbook forms; wdsp's SAM, which is GPL, was not read.
+
 ## The wire (Port A v36, `components/porta_proto`)
 
 * **`PORTA_ACT_LISTEN`**, from the sidekick: off, or the whole of what is wanted, every time: rate, centre,
@@ -162,8 +184,9 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
 * **Channelled bands** (`CHANNELLED`): medium wave (10 kHz channels, as in the Americas), the shortwave
   broadcast bands from 90 m to 11 m (5 kHz; 41 m starts at 7,300, where 40 m ends here), and under Utility
   **CB 11 m**, forty channels 10 kHz apart from 26,965. Their stations are AM, and are tuned as AM (`modeAt()`;
-  **The DSP**, Audio, AM): the upper sideband from the carrier, which is the same programme, and exact because
-  the dial sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
+  **The DSP**, Audio, AM): locked to the carrier where there is one to lock to, and otherwise the upper
+  sideband from the dial's, exact because the dial sits on the channel. So a tap there lands on the nearest
+  channel, the step buttons move a channel, and
   stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its
   carrier, averaged over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which
   a carrier is over its own sidebands and a strong neighbour's splatter is not. On CB a voice with no carrier
