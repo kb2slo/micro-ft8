@@ -113,6 +113,8 @@ run(async (st) => {
   check('a tap on it asks for its audio', await until(() => asked.some((b) => / 14200000 usb$/.test(b)), 5000), asked);
   check('the page shows what is heard', (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '14,200.00 kHz' &&
     (await pressed('#modes button')).join() === 'USB', await A.textContent('#freq'));
+  check('and what that frequency is, and who may transmit there in the US', (await A.textContent('#plan')) === '20 m \u00b7 Phone \u00b7 US: Extra, and Advanced',
+    await A.textContent('#plan'));
   check('audio arrives', await until(async () => { const d = await dbg(); return d.status && d.status.audio && d.queuedMs > 0; }, WAIT), await dbg());
   check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
 
@@ -130,6 +132,17 @@ run(async (st) => {
   check('the sound did not start again for it', (await dbg()).playing, await dbg());
   await A.click('#stepDown');
   check('the step button goes a kilohertz down', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 usb', 5000), asked.slice(-2));
+
+  // AM: a side of its own, whose audio is wider and at 12 kHz. The page learns the rate from the station's status.
+  await A.click('#modes button[data-mode=am]');
+  check('AM asks for the carrier as AM', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 am', 5000), asked.slice(-2));
+  check('the station says it is AM, and the player takes its 12 kHz',
+    await until(async () => { const d = await dbg(); return d.status && d.status.side === 'am' && d.audioRate === 12000; }, WAIT), await dbg());
+  check('and it plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
+  await A.click('#modes button[data-mode=usb]');
+  check('USB asks for the sideband again', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 usb', 5000), asked.slice(-2));
+  check('and the player is back at 6 kHz, playing',
+    await until(async () => { const d = await dbg(); return d.status && d.status.side === 'usb' && d.audioRate === 6000 && d.playing; }, WAIT), await dbg());
   // The list holds still: the row tapped is the row that was there.
   const rowWas = await row.elementHandle();
   await A.waitForTimeout(2500);
@@ -221,7 +234,7 @@ run(async (st) => {
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   check('Utility opens on the time signals', await until(async () => (await pressed('#bands button')).join() === 'Time signals', 5000), await pressed('#bands button'));
   await A.locator('#sections button', { hasText: 'WWV 10' }).click();
-  check('WWV 10 asks for 24 kHz about 10 MHz, and its audio', await until(() => asked.some((b) => b === 'on 48000 10000000 9988000 10012000 10000000 usb'), 5000), asked.slice(-3));
+  check('WWV 10 asks for 24 kHz about 10 MHz, and its audio, as AM', await until(() => asked.some((b) => b === 'on 48000 10000000 9988000 10012000 10000000 am'), 5000), asked.slice(-3));
   check('and shows it tuned', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '10,000.00 kHz', 5000), await A.textContent('#freq'));
   // Parks: the activators spotted, each a chip that goes to it.
   await A.locator('#groups button', { hasText: 'Parks' }).click();
@@ -238,6 +251,7 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('8.992 typed tunes 8,992 kHz as the upper sideband', await until(() => asked.some((b) => /^on 48000 \d+ 8980000 9004000 8992000 usb$/.test(b)), 5000), asked.slice(-3));
   check('and reads so', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '8,992.00 kHz', 5000), await A.textContent('#freq'));
+  check('with no line about a ham band, outside them', await A.isHidden('#plan'));
   check('outside every band, no band chip is lit', await until(async () => (await pressed('#bands button')).length === 0, 5000), await pressed('#bands button'));
   // The star keeps it as a chip, in this browser.
   await A.click('#keep');
@@ -249,6 +263,8 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('what is not a frequency is said to be none, and nothing is asked', await until(async () => /Not a frequency/.test(await A.textContent('#status')), 5000) &&
     asked[asked.length - 1].endsWith(' 8992000 usb'), await A.textContent('#status'));
+  // The station's status comes each second, and took the line down with it.
+  check('and it is still said three statuses later', !(await until(async () => !/Not a frequency/.test(await A.textContent('#status')), 3500)), await A.textContent('#status'));
   await A.fill('#gotoInput', '14,230');
   await A.press('#gotoInput', 'Enter');
   check('14,230 typed goes to 20 m, and its chips say so', await until(async () => (await dbg()).tune.hz === 14230000, 5000) &&

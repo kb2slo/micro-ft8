@@ -49,6 +49,7 @@
 #include <string.h>
 
 #include "iq_frontend.h"
+#include "iq_kaiser.h"
 
 #define DESIGN_ATTENUATION_DB 80.0
 #define AUDIO_LOW_HZ 150            // L: the flat band's low edge (see the top of this file)
@@ -58,13 +59,12 @@
 
 #define TWO_PI 6.283185307179586476925286766559
 
-// Kaiser's estimate of the taps for a given attenuation and transition (as a fraction of fs).
-static int kaiser_taps(double attenuation_db, double transition)
+int iq_kaiser_taps(double attenuation_db, double transition)
 {
     return (int)ceil((attenuation_db - 7.95) / (14.36 * transition)) + 1;
 }
 
-static double kaiser_beta(double attenuation_db)
+double iq_kaiser_beta(double attenuation_db)
 {
     return 0.1102 * (attenuation_db - 8.7);
 }
@@ -83,8 +83,7 @@ static double bessel_i0(double x)
     return sum;
 }
 
-// Windowed sinc, cutoff `cutoff` as a fraction of fs, at offset n from the middle of `taps`.
-static double kaiser_sinc(int n, int taps, double cutoff, double beta)
+double iq_kaiser_sinc(int n, int taps, double cutoff, double beta)
 {
     double half = (taps - 1) / 2.0;
     double r = n / half;
@@ -105,17 +104,17 @@ static int gcd(int a, int b)
 
 static void design_halfband(iq_frontend_halfband_t* stage, int taps)
 {
-    double beta = kaiser_beta(DESIGN_ATTENUATION_DB);
+    double beta = iq_kaiser_beta(DESIGN_ATTENUATION_DB);
     int sides = (taps + 1) / 4;
-    double sum = kaiser_sinc(0, taps, 0.25, beta);
+    double sum = iq_kaiser_sinc(0, taps, 0.25, beta);
     double side[(IQ_FRONTEND_MAX_HALFBAND_TAPS + 1) / 4];
     for (int j = 0; j < sides; ++j) {
-        side[j] = kaiser_sinc(2 * j + 1, taps, 0.25, beta);
+        side[j] = iq_kaiser_sinc(2 * j + 1, taps, 0.25, beta);
         sum += 2.0 * side[j];
     }
     memset(stage, 0, sizeof(*stage));
     stage->taps = taps;
-    stage->center = (float)(kaiser_sinc(0, taps, 0.25, beta) / sum);
+    stage->center = (float)(iq_kaiser_sinc(0, taps, 0.25, beta) / sum);
     for (int j = 0; j < sides; ++j) stage->side[j] = (float)(side[j] / sum);
 }
 
@@ -150,7 +149,7 @@ iq_frontend_status_t iq_frontend_init(iq_frontend_t* frontend, const iq_frontend
     double stage_rate = fs;
     for (int s = 0; s < stages; ++s) {
         double transition = (stage_rate / 2.0 - 2.0 * half_width) / stage_rate;
-        int taps = kaiser_taps(DESIGN_ATTENUATION_DB, transition);
+        int taps = iq_kaiser_taps(DESIGN_ATTENUATION_DB, transition);
         while (taps % 4 != 3) ++taps;
         if (taps > IQ_FRONTEND_MAX_HALFBAND_TAPS) return IQ_FRONTEND_TOO_MANY_TAPS;
         design_halfband(&frontend->halfband[s], taps);
@@ -158,19 +157,19 @@ iq_frontend_status_t iq_frontend_init(iq_frontend_t* frontend, const iq_frontend
     }
 
     // Channel low-pass: pass |b| <= P, stop |b| >= P + 2L, at the output rate.
-    int taps = kaiser_taps(DESIGN_ATTENUATION_DB, (double)TRANSITION_HZ / fo);
+    int taps = iq_kaiser_taps(DESIGN_ATTENUATION_DB, (double)TRANSITION_HZ / fo);
     if (taps % 2 == 0) ++taps;
     if (taps > IQ_FRONTEND_MAX_CHANNEL_TAPS) return IQ_FRONTEND_TOO_MANY_TAPS;
     frontend->channel_taps = taps;
-    double beta = kaiser_beta(DESIGN_ATTENUATION_DB);
+    double beta = iq_kaiser_beta(DESIGN_ATTENUATION_DB);
     double cutoff = (half_width + TRANSITION_HZ / 2.0) / fo;
     // Two passes over the design rather than a coefficient array: init runs on a 4,096-byte task.
     double sum = 0.0;
     for (int k = 0; k <= taps / 2; ++k) {
-        const double c = kaiser_sinc(k, taps, cutoff, beta);
+        const double c = iq_kaiser_sinc(k, taps, cutoff, beta);
         sum += (k == 0) ? c : 2.0 * c;
     }
-    for (int k = 0; k <= taps / 2; ++k) frontend->channel[k] = (float)(kaiser_sinc(k, taps, cutoff, beta) / sum);
+    for (int k = 0; k <= taps / 2; ++k) frontend->channel[k] = (float)(iq_kaiser_sinc(k, taps, cutoff, beta) / sum);
 
     // Shift up: shift/fo is p/q in lowest terms, so the phasor repeats every q samples.
     int period = fo / gcd(shift, fo);
