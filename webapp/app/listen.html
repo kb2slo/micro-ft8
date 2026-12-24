@@ -54,6 +54,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #gotoForm input{flex:1;min-width:0;font:inherit;font-size:1.1rem;padding:.4rem .6rem;border:1px solid GrayText;border-radius:8px;background:Canvas;color:CanvasText}
 #gotoForm button{font:inherit;padding:.4rem 1rem;border:1px solid var(--accent);border-radius:8px;background:transparent;color:CanvasText}
 #freq{cursor:pointer}
+#plan{margin:0 0 .3rem;font-size:.85rem;color:GrayText}
 #freq small{font-size:.8rem;font-weight:400;color:GrayText}
 .seg{display:inline-flex;gap:.3rem}
 #zoomRow{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
@@ -118,10 +119,11 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <div id=tuned hidden>
   <span id=freq></span>
   <span class=seg id=modes>
-    <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button>
+    <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button><button type=button data-mode=am>AM</button>
   </span>
   <button type=button id=keep aria-pressed=false aria-label="Keep this frequency">&#9734;</button>
 </div>
+<p id=plan hidden></p>
 <div id=dialWrap hidden>
   <button type=button id=stepDown></button>
   <canvas id=dial role=slider tabindex=0 aria-label="Fine tune: swipe left or right"></canvas>
@@ -204,9 +206,13 @@ var dirty = true;
 // The sound: made on Start, which is a tap, as browsers require.
 var audioCtx = null, gainNode = null, scriptNode = null, player = null;
 
-function setStatus(text, kind) {
+// stream: the line is about the stream itself (nothing arriving, an overload), which the next status from the
+// station takes down. Any other line stays until something is done about it.
+var statusOfStream = false;
+function setStatus(text, kind, stream) {
   elStatus.textContent = text || '';
   elStatus.className = kind || '';
+  statusOfStream = !!stream;
 }
 
 // ---------------------------------------------------------------- bands and stretches
@@ -457,6 +463,10 @@ function setTune(t, quiet) {
 function renderTune() {
   elTuned.hidden = elDialWrap.hidden = !tune;
   renderKept();
+  // What the frequency heard is, in a ham band: its stretch, and who may transmit there in the US (planAt()).
+  var plan = tune ? L.planAt(tune.hz) : null;
+  $('plan').hidden = !plan;
+  $('plan').textContent = plan ? plan.text : '';
   if (!tune) return;
   elFreq.innerHTML = '';
   elFreq.appendChild(document.createTextNode(L.fmtKhzFine(tune.hz) + ' '));
@@ -683,7 +693,7 @@ async function poll(id) {
     if (giveUp.signal.aborted) misses++;
     wait = giveUp.signal.aborted ? 0 : 600;
   }
-  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn');
+  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn', true);
   pollTimer = setTimeout(function () { poll(id); }, wait);
 }
 
@@ -693,13 +703,13 @@ function took(got) {
     lastStatus = got.status;
     statusAt = Date.now();
     renderDiag();
-    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn');
-    else if (elStatus.className === 'warn') setStatus('');
+    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn', true);
+    else if (statusOfStream) setStatus('');
   }
   for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
   for (i = 0; i < got.audio.length; i++) {
-    if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap);
-    if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap);
+    if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
+    if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
   }
 }
 
@@ -922,6 +932,17 @@ function draw() {
     if (s.key !== 'phone') return;
     g.fillStyle = 'rgba(122,162,247,.9)';
     g.fillRect(Math.max(0, x(s.lo * 1000)), AXIS_PX - 2, Math.min(w, x(s.hi * 1000)) - Math.max(0, x(s.lo * 1000)), 2);
+  });
+  // Over the phone line, who may transmit there in the US: Extra's own stretches and a Technician's each a colour,
+  // General's left bare, with a tick where one ends and the next begins.
+  L.planIn(view.viewLo, view.viewHi).forEach(function (s) {
+    var x0 = Math.max(0, x(s.lo)), x1 = Math.min(w, x(s.hi));
+    if (s.cls !== 'G') {
+      g.fillStyle = s.cls === 'E' ? 'rgba(244,114,182,.9)' : 'rgba(52,211,153,.9)';
+      g.fillRect(x0, AXIS_PX - 5, x1 - x0, 2);
+    }
+    g.fillStyle = 'rgba(255,255,255,.8)';
+    if (x(s.lo) >= 0 && x(s.lo) <= w) g.fillRect(Math.round(x(s.lo)), AXIS_PX - 7, 1, 7);
   });
   // The signals found: a mark each, on the axis, where a tap would tune.
   signals.forEach(function (s) {
@@ -1164,7 +1185,7 @@ try { var keptVol = localStorage.getItem(VOL_KEY); if (keptVol !== null) elVol.v
 // Seen by the browser tests: what is asked for, drawn and queued, without reading pixels.
 window.listenDebug = function () {
   return { running: running, view: view, tune: tune, signals: signals, status: lastStatus,
-           rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null,
+           rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null, audioRate: player ? player.rate : null,
            playing: !!(player && player.playing) };
 };
 

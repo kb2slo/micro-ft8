@@ -1008,7 +1008,7 @@ static void test_listen()
         porta_listen_t back = {};
         check(porta_proto_parse_listen(&got[0], &on, &back) && on, "listen parses");
         check(back.rate == want.rate && back.center_hz == want.center_hz && back.view_lo_hz == want.view_lo_hz &&
-                  back.view_hi_hz == want.view_hi_hz && back.carrier_hz == want.carrier_hz && back.lower == 0,
+                  back.view_hi_hz == want.view_hi_hz && back.carrier_hz == want.carrier_hz && back.side == PORTA_LISTEN_SIDE_UPPER,
               "with every field");
         check(!porta_proto_parse_tune(&got[0], &on, nullptr), "listen is not tune");
         porta_frame_t cut = got[0];
@@ -1018,16 +1018,28 @@ static void test_listen()
         cut.payload[2] = 4;
         check(!porta_proto_parse_listen(&cut, &on, &back), "and a rate that is not one");
     }
-    want.lower = 1;
+    want.side = PORTA_LISTEN_SIDE_LOWER;
     want.carrier_hz = 0;
     n = porta_proto_encode_listen(true, &want, buf, sizeof(buf));
     got = decode_all(buf, n);
     if (got.size() == 1) {
         bool on = false;
         porta_listen_t back = {};
-        check(porta_proto_parse_listen(&got[0], &on, &back) && back.lower == 1 && back.carrier_hz == 0,
+        check(porta_proto_parse_listen(&got[0], &on, &back) && back.side == PORTA_LISTEN_SIDE_LOWER && back.carrier_hz == 0,
               "the lower sideband, and no carrier");
     }
+    want.side = PORTA_LISTEN_SIDE_AM;
+    n = porta_proto_encode_listen(true, &want, buf, sizeof(buf));
+    got = decode_all(buf, n);
+    if (got.size() == 1) {
+        bool on = false;
+        porta_listen_t back = {};
+        check(porta_proto_parse_listen(&got[0], &on, &back) && back.side == PORTA_LISTEN_SIDE_AM, "AM");
+        got[0].payload[19] = 3;
+        check(!porta_proto_parse_listen(&got[0], &on, &back), "a side that is not one is refused");
+    }
+    want.side = 3;
+    check(porta_proto_encode_listen(true, &want, buf, sizeof(buf)) == 0, "and is not sent");
     want.view_hi_hz = want.view_lo_hz;
     check(porta_proto_encode_listen(true, &want, buf, sizeof(buf)) == 0, "an empty view is not encoded");
     want.view_hi_hz = 14350000u;
@@ -1064,7 +1076,7 @@ static void test_listen()
         check(porta_proto_parse_listen_status(&got[0], &back), "status parses");
         check(back.gen == 7 && back.now.rate == PORTA_LISTEN_RATE_192K && back.now.center_hz == 7200000u &&
                   back.now.view_lo_hz == 7125000u && back.now.view_hi_hz == 7300000u && back.now.carrier_hz == 7185000u &&
-                  back.now.lower == 1 && back.bins == 1024 && back.floor_db == -135 && back.level_db == -93 &&
+                  back.now.side == PORTA_LISTEN_SIDE_LOWER && back.bins == 1024 && back.floor_db == -135 && back.level_db == -93 &&
                   back.lna_db == 20 && back.flags == PORTA_LISTEN_FLAG_AUDIO && back.lost == 3,
               "with every field");
     }

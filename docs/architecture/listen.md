@@ -16,7 +16,7 @@ listener that vanishes cannot strand the station.
 **The work is on the main board.** A 384 kHz stream is 3 MB/s of samples, and Port A carries about 200 KB/s
 to a sidekick with 80 KB of heap. So the main board makes the two small things a listener needs, and only
 those cross Port A: a waterfall row five times a second (1,024 bytes), and one signal's audio (6,000 bytes a
-second). About 11 KB/s in all.
+second, or 12,000 for AM). About 11 KB/s in all, 17 with AM.
 
 ## The stream
 
@@ -29,7 +29,7 @@ transport by the station's radio and refuses any other radio ("Listen needs a He
 **An HL2** (`poe_p4/main/hl2_transport.cpp`). `listen_stream()` runs in place of `stream()` while Listen is wanted. It asks the HL2 for one receiver at
 the rate wanted, sets the N2ADR filters for the centre, and builds its packets with
 `hl2_encode_control_packet()` alone, which cannot set MOX: nothing in the Listen path can key the radio. The
-receiver's gain starts at +20 dB and steps down while the ADC clips. The centre retunes live as what is asked for moves; a new rate ends the stream and starts another. Samples go through the transport's ring to the task.
+receiver's gain starts at +20 dB and steps down while the ADC clips, never back up within a stream: 3 dB when more than 1% of a second's status words clipped, 6 dB at once when more than a quarter of a quarter-second's did, and 3 dB when more than 0.1% of four seconds' did, which is an ADC that clips now and then for as long as it is listened to (bench, 2026-12-23: medium wave at night sat at +17 dB so, under the 1%, with the page's overload message coming and going). The page is told of overload for a quarter second with more than 1% clipped, not for a stray word. What a filter byte settled at is kept for a quarter of an hour after its last use (`hl2_listen_gain_start()`), so going back to a band, medium wave above all, starts where it left it and not with seconds of a clipping ADC; a retune that changes the filters within a stream takes the new band's gain, kept or from +20 dB. The centre retunes live as what is asked for moves; a new rate ends the stream and starts another. Samples go through the transport's ring to the task.
 
 **A QMX** (`poe_p4/main/qmx_transport.cpp`). Its I/Q is the 48 kHz stream FT8
 already reads over USB, so Listen has one rate, 48 kHz, and a view about 44 kHz wide; the main board refuses any other. The QMX's oscillator sits 12 kHz below its dial
@@ -60,22 +60,39 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
   view asked for (not the whole stream) to 1,024 bytes, each the strongest bin it covers, in half-decibel
   steps above −135 dBFS, 0 where the stream holds nothing. So a view narrower than the stream is a real
   zoom, down to the FFT's own bin: 47 Hz at 384 kHz, 6 Hz at 48 kHz.
-* **Audio.** One `iq_frontend` channel: 150 to 2,850 Hz of one sideband of the carrier asked for, at 6 kHz.
+* **Audio, a sideband.** One `iq_frontend` channel: 150 to 2,850 Hz of one sideband of the carrier asked for, at 6 kHz.
   The lower sideband is the same channel on the mirrored stream. A gain that follows the peak (down at once,
   up over 1.5 s) fills the byte, then G.711 µ-law: 6,000 bytes a second. CW has no path of its own: it is heard as the upper sideband of a carrier asked for 600 Hz below the signal. A carrier moved
   under a running sideband (`listen_audio_retune()`) designs the channel again in place and keeps the level:
   a few milliseconds of empty filter, no jump in gain.
-
-## The wire (Port A v35, `components/porta_proto`)
+* **Audio, AM** (the wide channel, `listen_wide_t`): a side of its own, at 12 kHz, since a broadcast is wider
+  than speech on a sideband. A sideband's 2.85 kHz of a strong local station was "narrow and thin" beside a car
+  radio (maintainer, 2026-12-23). The stream is mixed down from the carrier and halved to 12 kHz, both
+  sidebands kept clear of aliases out to 5 kHz; then the upper sideband alone, 100 to 4,500 Hz, by a 219-tap
+  filter designed for 60 dB, well under the byte's own noise; then a 60 Hz high-pass. The same gain and µ-law:
+  12,000 bytes a second.
+  * **Still one sideband against the dial's carrier, not an envelope:** a fade of the station's carrier does not
+    distort it, which an envelope detector's does. It needs the dial on the carrier, which a channelled band's
+    tap gives.
+  * **4,500 Hz and not more:** on shortwave the next station's carrier is 5 kHz away, and would be a whistle.
+  * **The high-pass is for the carrier,** which sits at 0 Hz of the audio or a few hertz off it, at the middle
+    of the filter's skirt and stronger than anything it carries: left in, it would set the gain and fill the
+    byte with nothing a speaker plays.
+  * `iq_frontend` is FT8's and is not changed for this: its half-bands keep only its own 2.7 kHz clear. The
+    wide channel designs its filters with the same Kaiser functions (`iq_kaiser.h`).
+## The wire (Port A v36, `components/porta_proto`)
 
 * **`PORTA_ACT_LISTEN`**, from the sidekick: off, or the whole of what is wanted, every time: rate, centre,
-  the view's edges, the carrier (0 for no audio) and the sideband. The same message is the keep-alive.
+  the view's edges, the carrier (0 for no audio) and the side: the upper sideband, the lower, or AM. The same
+  message is the keep-alive.
 * **`PORTA_MSG_LISTEN`**, from the main board, its first byte a kind: **status** (once a second and on a
   change: a generation, what is being heard, the row's bins, the audio's level, the receiver's gain, overload
   and audio flags, packets lost), a **row** part (generation, row number, offset, up to 249 bytes: a row is
   five messages) and **audio** (the count of samples before these, so a lost message is a gap of known
   length, then up to 250 µ-law bytes). The generation changes when the view does, so a row is drawn in the
-  view its status gave.
+  view its status gave. **The audio's rate is its side's,** 12 kHz for AM and 6 kHz otherwise, and the side is
+  in the status: when it changes, what is held of the last side's audio is sent first, then the status, so one
+  audio message is of one rate and a reader knows which.
 
 ## The sidekick (`sidekick/main/host_link.c`, `listen_ring.c`)
 
@@ -90,13 +107,14 @@ holds a position in each that only grows, as `/api/events` readers hold a sequen
   a length byte and a payload as the main board sent it, the audio's first and the rows' in the room they
   leave. At most 4 KB a reply; a reader that got a full one asks again at once. Served by the sender pool.
 * **`POST /api/listen`**, token-guarded: `off`, or
-  `on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>`. The reply is the main board's:
+  `on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb|am>`. The reply is the main board's:
   `{"ok":true}` or its refusal.
 
 **Why two rings.** Over WiFi a poll now and then takes a second or more. The rows
 are nearly half the stream's bytes, and in one 16 KB ring with the audio, as this first was, a reader 1.5 s
 late had lost both: eight holes in the audio in five minutes on the bench. Apart, the audio's ring holds
-2.6 s and the rows' 1.4 s (seven rows), so a late reader loses a strip of waterfall and no speech, and
+2.6 s (1.3 s of AM, at twice the bytes: the sidekick's heap has no room for a longer ring) and the rows' 1.4 s
+(seven rows), so a late reader loses a strip of waterfall and no speech, and
 because the audio goes into a reply first it is caught up in a poll or two. A reader later than that loses
 the oldest audio and is told.
 
@@ -145,9 +163,10 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   broadcast bands from 90 m to 11 m (5 kHz; 41 m starts at 7,300, where 40 m ends here), and under Utility
   **CB 11 m**, forty channels 10 kHz apart from 26,965. One wider than the widest stream is as few equal
   stretches as each fit one, each sharing a channel with the next (`channelStretches()`): the US AM band is
-  four of 300 kHz, 19 m three, 31, 25, 16, 13 and 11 m and CB two, so every channel is in a stretch a tap opens. Their stations are AM, and there is no AM detector: one
-  is heard as its upper sideband from its carrier, which is the same programme, and exact because the dial
-  sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
+  four of 300 kHz, 19 m three, 31, 25, 16, 13 and 11 m and CB two, so every channel is in a stretch a tap opens.
+  Their stations are AM, and are tuned as AM (`modeAt()`;
+  **The DSP**, Audio, AM): the upper sideband from the carrier, which is the same programme, and exact because
+  the dial sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
   stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its
   carrier, averaged over the hold, is over the floor and 8 dB over what is 1.5 and 2.5 kHz to each side, which
   a carrier is over its own sidebands and a strong neighbour's splatter is not. On CB a voice with no carrier
@@ -157,7 +176,7 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   **Aviation** (the New York and Shannon weather broadcasts, the Atlantic and Caribbean air routes),
   **Military** (the US Air Force's HF network, and the Buzzer), **Marine** and **Beacons & nets** (the NCDXF
   beacons, W1AW's code practice, the maritime and hurricane nets). A place's chip opens 24 kHz about it at
-  48 kHz, the finest waterfall, and tunes it at once. Outside the ham bands a voice is taken as the upper
+  48 kHz, the finest waterfall, and tunes it at once, the time signals as AM. Outside the ham bands a voice is taken as the upper
   sideband whatever the frequency (`modeAt()`), as aircraft, ships and the military use. The list is from
   published frequency lists and memory, not from a schedule: what is on a place at a given hour is the
   ionosphere's to say, and the Coast Guard weather entries in particular were not confirmed as still on
@@ -179,9 +198,10 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   lets it go (`keptToggle()`; within 100 Hz is the same one). They are this browser's (`localStorage`), up to
   24, and the station knows nothing of them: another phone has its own.
 * **Save last 30 s**, beside the volume, downloads what was just heard as a sound file. The page keeps the
-  last half minute of the audio as it arrives (`newTape()`, 180 KB), so the button works after the thing
+  last half minute of the audio as it arrives (`newTape()`), so the button works after the thing
   worth keeping was heard. A retune empties it, so a file is one frequency, and it is named for it:
-  `listen-14285.0kHz-usb-20261223-031507Z.wav`, 16-bit mono at 6 kHz (`tapeWav()`), the time UTC. It is the
+  `listen-14285.0kHz-usb-20261223-031507Z.wav`, 16-bit mono at the audio's rate, 6 kHz or AM's 12 (`tapeWav()`;
+  360 KB at most), the time UTC. It is the
   audio as the station sent it: CW is saved 2.7 kHz wide, before the page's CW filter.
 * **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
   a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
@@ -193,14 +213,24 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
 * **On the bench** (2026-12-23, 02:30 UTC): medium wave listed 14 stations in its first 350 kHz, 49 m nine,
   41 m five, 31 m six, and 25 m, closed at that hour, none; WWV on 5 MHz and CHU on 3,330 were found and
   played from one tap. CB was closed, and listed a few voices 10 dB over the noise that were not there.
-  Whether a sideband of a fading AM signal sounds good enough is the ear's to say (TEST_PLAN, **Pending**,
-  Listen, step 9).
 * **Where to listen.** A band, then one of its stretches: **Phone**, or **CW & data** below it
   (`PHONE_FROM`, the US band plan's edges: a guide to where to look and what a tap means, never a limit).
   `planSection()` picks the slowest rate whose flat part (92% of it: the edges fall into the decimating
   filter) holds the stretch, for the finest waterfall: 384 kHz for 20 m phone, 192 kHz for 40 m's. A stretch
   wider than any stream (10 m, 80 m phone) opens on its low end; dragging moves the view, and the receiver
   retunes only when the view leaves the stream's flat part.
+* **Whose it is.** Under the readout a line says what the frequency heard is and who may transmit there in the
+  United States: `20 m · Phone · US: General and up` (`planAt()`, from `US_PLAN`: 47 CFR 97.301 and 97.305,
+  as the ARRL's chart of the bands draws them). It names the lowest of today's three classes with the stretch:
+  **Extra only**, **General and up**, **Technician and up**. A Technician has 10 m to 28.5 and CW on parts of
+  80, 40 and 15 m and nothing else on HF, so those read "General and up, Technician on CW" and no stretch says
+  all classes; Advanced, not issued since 2000, is said second where it has what General has not ("Extra, and
+  Advanced"). Along the waterfall's axis Extra's own stretches and a Technician's are each a colour over the
+  phone line, with a tick where a stretch ends (`planIn()`). Names over the waterfall mark where activity
+  gathers by convention (`HAM_SPOTS`, and FT8's and FT4's dials from `bands.js`): the beacon chain, SSTV, the
+  low-power calling frequencies, WSPR, 60 m's channels. All of it is for a listener to read: Listen does not
+  transmit, the station's own transmit rules know nothing of the table, and outside the US it is another
+  country's rules that apply.
 * **What is there.** `findSignals()` looks at each bin's peak over the last three seconds of rows, which
   holds a voice between syllables, and takes runs 7 dB over the floor (a low quantile, which a crowded band
   does not lift), joined across dips of 350 Hz. In a phone stretch a run as wide as speech is a **voice**. A
@@ -220,7 +250,7 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   another; fourteen at most. The rows are changed in place, so a row built again under a finger does not lose
   the tap. The same list marks the waterfall's axis.
 * **A tap** on the list tunes that signal; on the waterfall, the signal under it, or failing one, the
-  band's mode there with the tap taken as the middle of a voice. LSB, USB and CW override the mode.
+  band's mode there with the tap taken as the middle of a voice. LSB, USB, CW and AM override the mode.
 * **The dial brings it in.** Under the frequency, which reads to 10 Hz, is a scale with a fixed pointer,
   swiped as a slide rule is: the frequencies move with the finger, so a swipe to the right tunes down
   (`dialDrag()`; 5 Hz a pixel for a voice, 2 for CW, in 10 Hz steps), with a button at each end for a
@@ -238,7 +268,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   the cost of that much more delay between the dial and the ear. It eases back toward 0.45 s over a few
   minutes with none (a 180 s time constant). A backlog more than 1.15 s over the target is cut back to it.
   One windowed-sinc
-  interpolator takes 6 kHz straight to the browser's rate, trimmed by up to 1% toward keeping the queue at
+  interpolator takes the audio's rate straight to the browser's (the player learns it from each status,
+  `playerRate()`: a change of side starts the queue again at the new rate, its target as long in time), trimmed by up to 1% toward keeping the queue at
   its target, the queue averaged over four seconds so the trim does not follow each burst. CW goes through a
   300 Hz band-pass at 600 Hz and a levelling of its own, since the main board levelled the whole 2.7 kHz.
 * **Starting** passes over what the rings still hold, the last run's, before asking. **Leaving** sends
@@ -347,7 +378,7 @@ Two builds of one tree, with and without this (ESP-IDF v5.5.6, 2026-12-23):
 * **Image:** 988,880 bytes against 977,088, 11,792 more (1.2%).
 * **PSRAM held from boot: none.** `.ext_ram.bss` is 17,955,744 bytes either way. Listen and FT8 never run
   together, so neither holds memory for the other (maintainer, 2026-12-23): everything a stream works in
-  (`ListenWork`, about 116 KB: the FFT's block and tables, the audio channel, a read's frames) is taken from
+  (`ListenWork`, about 125 KB: the FFT's block and tables, the audio's two channels, a read's frames) is taken from
   the PSRAM heap when the stream begins and freed when it ends, and so is the QMX's ring, 96 KB more. A stream
   that cannot have it logs so and asks again each second. On a QMX ten streams in a row each took 211,520
   bytes and left 15,589,856 free when they ended, the same figure every time (bench, 2026-12-23). FT8's own buffers stay where they are while Listen
