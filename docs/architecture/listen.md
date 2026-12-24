@@ -293,6 +293,16 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     half a dB to 4.5 kHz (`newDeemphasis()`): 6.5 dB down at 4.5 kHz. Every AM signal gets it, a shortwave
     broadcaster too, which has no such standard: there it is a treble cut that costs a little brightness and
     takes as much hiss.
+  * **A transmitter's hum is taken out, in AM** (`newHum()`), before the rest. Some broadcast transmitters
+    hum at twice the mains frequency and its multiples, 45 dB over the audio beside it on one tropical-band
+    station (4,840 kHz, 2026-12-24). Locked to the carrier the audio is at its true pitch, so the lines sit
+    on multiples of 50 or 60 Hz exactly. Every two seconds the page measures each multiple up to 360 Hz
+    against the audio 8 Hz each side of it; a line that stands 12 dB over for seconds on end, while the mains
+    line or twice it does too, gets a notch 5 Hz wide, until it is under 6 dB. A steady tone alone on a
+    multiple is programme and is left, and with no hum the samples pass untouched. There is no control: it
+    does nothing an ear misses. On that night's recordings 120 Hz came down 49 dB on 4,840 kHz, 41 dB on
+    5,935 kHz and 30 dB on 5,920 kHz, with the audio 9 Hz away within half a dB; hum that comes and goes
+    (5,850 kHz) is not found, and WWV's 100 Hz time code is taken for 50 Hz hum and notched.
   * **Noise reduction, the listener's choice** (the **Noise reduction** button beside the volume, kept in
     this browser's `localStorage`; on until turned off, the maintainer preferring it on for twelve of thirteen
     stations heard both ways, 2026-12-24), in every mode. The audio in pieces of 21 ms, four
