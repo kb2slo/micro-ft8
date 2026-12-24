@@ -788,21 +788,14 @@ var ListenCore = (function () {
   var NARROW_HZ = 600;          // no wider: a carrier, or CW
   var VOICE_MIN_HZ = 1000, VOICE_MAX_HZ = 4500;
   var EDGE_DOWN_DB = 14;        // a voice's edge is where its average falls this far under its top
-  var VOICE_EDGE_HZ = 250;      // and that edge is about this far from its carrier,
-  var VOICE_FAR_HZ = 2800;      // as its far edge is about this far
+  var VOICE_BASS_HZ = 150;      // a voice's cliff is about this far from its carrier, where its bass starts
+  var VOICE_SNAP_HZ = 400;      // a carrier read this near a whole kilohertz is on it
 
-  // The carrier of a voice whose near edge (the low one of an upper sideband, the high one of a lower) and far
-  // edge are these: the whole kilohertz, where nearly every station sits, that the near edge points at, or,
-  // where the near edge falls between two, the one the far edge agrees with.
-  function voiceCarrier(mode, lo, hi) {
-    var near = mode === 'lsb' ? hi + VOICE_EDGE_HZ : lo - VOICE_EDGE_HZ;
-    var far = mode === 'lsb' ? lo + VOICE_FAR_HZ : hi - VOICE_FAR_HZ;
+  // The carrier of a voice read at `near`: the whole kilohertz, where nearly every station sits, when the
+  // reading is within VOICE_SNAP_HZ of one, and otherwise the reading itself to 100 Hz, a station between two.
+  function voiceCarrier(near) {
     var k = Math.round(near / 1000) * 1000;
-    if (Math.abs(near - k) > 350) {
-      var other = near > k ? k + 1000 : k - 1000;
-      if (Math.abs(far - other) < Math.abs(far - k)) k = other;
-    }
-    return k;
+    return Math.abs(near - k) <= VOICE_SNAP_HZ ? k : Math.round(near / 100) * 100;
   }
 
   // The signals in a hold across viewLo..viewHi (Hz), strongest first, at most `most`: each
@@ -813,7 +806,7 @@ var ListenCore = (function () {
   // much as the signal, so a voice's own edges are taken from its average over the hold, where it falls 14 dB
   // under its top, placed between bins by the slope there.
   //   kind 'voice': as wide as speech, in a band's phone stretch. Its tune is the sideband the band uses and
-  //     voiceCarrier()'s carrier.
+  //     voiceCarrier()'s carrier, read at the voice's cliff.
   //   kind 'cw': narrow, outside the phone stretch, and there in three of the hold's rows. Its tune is CW, on
   //     its strongest bin.
   //   kind 'data': wide, outside the phone stretch (FT8, RTTY): the upper sideband from a whole kilohertz below it.
@@ -924,7 +917,22 @@ var ListenCore = (function () {
         var vlo = edge(a, a - 1), vhi = edge(b, b + 1), vwidth = vhi - vlo;
         if (vwidth >= VOICE_MIN_HZ && vwidth <= VOICE_MAX_HZ + binHz) {
           kind = 'voice';
-          tune = { hz: voiceCarrier(mode, vlo, vhi), mode: mode };
+          // The carrier is at the voice's cliff: a sideband ends at once on its carrier's side, where its
+          // bass is, and only tails off on the other. So it is read where the average falls most from one bin
+          // to the next, on the carrier's side of the strongest bin, and not from the edge above: a strong
+          // station's splatter past its carrier, 12 to 20 dB down while it is loud, moved that edge 900 Hz
+          // (7,133 kHz read as 7,134, an HL2, 2026-12-24). A bin is the strongest of what it covers, so the
+          // cliff's bin ends half a bin past the bass on average.
+          var strongest = 1, cliff, fall = -1e9, i;
+          for (i = 2; i < m.length - 1; i++) if (m[i] > m[strongest]) strongest = i;
+          if (mode === 'lsb') {
+            for (i = strongest; i < m.length - 1; i++) if (m[i] - m[i + 1] > fall) { fall = m[i] - m[i + 1]; cliff = i + 1; }
+          } else {
+            for (i = strongest; i > 0; i--) if (m[i] - m[i - 1] > fall) { fall = m[i] - m[i - 1]; cliff = i; }
+          }
+          // m[i] is bin start - 1 + i: the boundary under m[cliff] is at start - 1 + cliff bins.
+          var boundary = viewLo + (start - 1 + cliff) * binHz, slack = VOICE_BASS_HZ - binHz / 2;
+          tune = { hz: voiceCarrier(mode === 'lsb' ? boundary + slack : boundary - slack), mode: mode };
           lo = vlo;
           hi = vhi;
         }
