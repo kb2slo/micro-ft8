@@ -195,7 +195,7 @@ static void listen_task(void* /*arg*/)
         const uint32_t rate_hz = porta_listen_rate_hz(want.rate);
         const uint8_t stream_rate = want.rate;
         listen_spectrum_init(&spectrum, rate_hz, source->negate_q, kListenRowsPerSecond);
-        bool audio = false, audio_stale = true;
+        bool audio = false, audio_stale = true, center_moved = false;
         uint8_t gen = static_cast<uint8_t>(esp_timer_get_time() >> 10);  // unlike the last stream's
         uint16_t row_number = 0;
         uint32_t audio_sent = 0;
@@ -230,6 +230,7 @@ static void listen_task(void* /*arg*/)
                 seq = listen_task_wanted(&now);
                 audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.side != want.side ||
                               now.center_hz != want.center_hz;
+                center_moved = center_moved || now.center_hz != want.center_hz;
                 const bool view_moved = now.center_hz != want.center_hz || now.view_lo_hz != want.view_lo_hz ||
                                         now.view_hi_hz != want.view_hi_hz;
                 want = now;  // a new rate is a new stream: the HL2's task ends this one
@@ -242,11 +243,16 @@ static void listen_task(void* /*arg*/)
             }
             if (audio_stale) {
                 audio_stale = false;
-                // The same side somewhere else is a dial being turned: the audio's level carries over.
+                // The same side somewhere else: near, a dial being turned, and the audio's level carries over.
                 const int32_t carrier = listen_offset_hz(want.carrier_hz, want.center_hz);
                 if (audio && want.carrier_hz != 0 && channel.side == want.side) {
                     audio = listen_audio_retune(&channel, carrier) ||
                             listen_audio_init(&channel, rate_hz, source->negate_q, carrier, want.side);
+                    if (audio && center_moved) {
+                        // The radio went somewhere else: the carrier's place in the stream says nothing of
+                        // whether this is the signal that was heard, and the samples jumped on the way.
+                        listen_audio_settle(&channel);
+                    }
                 } else {
                     if (audio_held > 0) {
                         // Another side is another rate: what is held of the last goes before the status says so.
@@ -257,6 +263,7 @@ static void listen_task(void* /*arg*/)
                     audio = want.carrier_hz != 0 &&
                             listen_audio_init(&channel, rate_hz, source->negate_q, carrier, want.side);
                 }
+                center_moved = false;
                 next_status = 0;
             }
             if (began >= next_status) {
