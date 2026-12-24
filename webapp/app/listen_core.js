@@ -3,7 +3,8 @@
 // audio's way from 6 kHz mu-law bytes to the samples a browser plays. listen.html draws and plays what this
 // returns; webapp/tests/test_listen_core.js runs this file under node.
 //
-// Needs bands.js first (BANDS, BAND_EDGES_KHZ). Plain global, like swr_core.js: no module system.
+// Needs bands.js first (BANDS, BAND_EDGES_KHZ) and listen_clean.js (ListenClean). Plain global, like
+// swr_core.js: no module system.
 var ListenCore = (function () {
   'use strict';
 
@@ -1180,16 +1181,19 @@ var ListenCore = (function () {
 
   function tapeSeconds(t) { return t.count / t.rate; }
 
-  // A 16-bit mono WAV at the rate the station sends, which every player opens.
-  function tapeWav(t) {
+  // A 16-bit mono WAV at the rate the station sends, which every player opens. opts.nr: as it is heard with
+  // noise reduction on. An AM station's treble comes down in the file as it does in the ear: the file is what
+  // was heard, though the tape is what was sent.
+  function tapeWav(t, opts) {
     var n = t.count, out = new Uint8Array(44 + 2 * n), v = new DataView(out.buffer), i;
+    var cleaner = ListenClean.newCleaner(t.rate, { am: t.rate === AM_RATE, nr: !!(opts && opts.nr) });
     function tag(at, text) { for (var k = 0; k < 4; k++) out[at + k] = text.charCodeAt(k); }
     tag(0, 'RIFF'); v.setUint32(4, 36 + 2 * n, true); tag(8, 'WAVE');
     tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
     v.setUint32(24, t.rate, true); v.setUint32(28, 2 * t.rate, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
     tag(36, 'data'); v.setUint32(40, 2 * n, true);
     for (i = 0; i < n; i++) {
-      var x = Math.round(ULAW[t.q[(t.head + i) % t.cap]] * 32768);
+      var x = Math.round(ListenClean.clean(cleaner, ULAW[t.q[(t.head + i) % t.cap]]) * 32768);
       v.setInt16(44 + 2 * i, x > 32767 ? 32767 : x < -32768 ? -32768 : x, true);
     }
     return out;
@@ -1215,6 +1219,7 @@ var ListenCore = (function () {
       pos: 0,                 // the output's place between q[head + half - 1] and the next, 0 to 1
       playing: false, cw: false, filter: newCwFilter(),
       envelope: 0, gain: 1,   // CW's own levelling, after its filter
+      nr: !!opts.nr, clean: ListenClean.newCleaner(AUDIO_RATE, { nr: !!opts.nr }),   // listen_clean.js, before all else
       underruns: 0, skipped: 0
     };
   }
@@ -1228,9 +1233,16 @@ var ListenCore = (function () {
     }
   }
 
-  // Empties the queue: after a retune, what is queued is the last frequency's.
+  // Noise reduction on or off. It starts over: what it knew of the noise was learnt through the other setting.
+  function playerNr(p, on) {
+    p.nr = !!on;
+    p.clean = ListenClean.newCleaner(p.rate, { am: p.rate === AM_RATE, nr: p.nr });
+  }
+
+  // Empties the queue: after a retune, what is queued is the last frequency's, and so is the noise learnt.
   function playerFlush(p) {
     restart(p);
+    playerNr(p, p.nr);
     p.dry = -1;  // this silence is the retune's, not the network's
   }
 
@@ -1277,7 +1289,7 @@ var ListenCore = (function () {
       }
     }
     for (i = 0; i < n; i++) {
-      var x = ULAW[ulaw[i]];
+      var x = ListenClean.clean(p.clean, ULAW[ulaw[i]]);
       if (p.cw) {
         // The station levelled all 2.7 kHz to the byte; what is left after the filter is levelled again.
         x = cwFilter(p.filter, x);
@@ -1378,7 +1390,7 @@ var ListenCore = (function () {
     newReader: newReader, readerQuery: readerQuery, readerSkip: readerSkip, readReply: readReply, parseStatus: parseStatus,
     newHold: newHold, holdRow: holdRow, floorOf: floorOf, findSignals: findSignals, tapTune: tapTune, bars: bars,
     palette: palette, colourRow: colourRow,
-    ULAW: ULAW, newPlayer: newPlayer, playerMode: playerMode, playerFlush: playerFlush, playerPush: playerPush,
+    ULAW: ULAW, newPlayer: newPlayer, playerMode: playerMode, playerNr: playerNr, playerFlush: playerFlush, playerPush: playerPush,
     playerPull: playerPull, playerQueuedMs: playerQueuedMs,
     TAPE_SECONDS: TAPE_SECONDS, newTape: newTape, tapeClear: tapeClear, tapePush: tapePush, tapeSeconds: tapeSeconds,
     tapeWav: tapeWav, tapeName: tapeName
