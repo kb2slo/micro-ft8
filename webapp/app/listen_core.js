@@ -36,6 +36,72 @@ var ListenCore = (function () {
   // convention, but for 60 m, upper by rule.
   var PHONE_FROM = { 160: 1843, 80: 3600, 60: 5330, 40: 7125, 20: 14150, 17: 18110, 15: 21200, 12: 24930, 10: 28300 };
 
+  // Who may transmit where, in the United States, in kHz: [lo, hi, who, note]. `who` is the lowest of today's
+  // three licence classes with the stretch: 'E' Amateur Extra alone, 'G' General and up, 'T' Technician and up.
+  // `note` is what the class letter leaves out: 'A', the stretches an Advanced licence also has (a class not
+  // issued since 2000, so said second); 'Tcw', General's stretches where a Technician has CW alone; 'Tssb', 10 m's
+  // phone stretch to 28.5, where a Technician has sideband voice and no other phone. A Technician has nothing else on
+  // HF, which is why "all classes" is said nowhere. From 47 CFR 97.301 and 97.305 and the ARRL's chart of them
+  // (listen.md, Where to listen); 60 m is 97.303(h)'s four channels and the 15 kHz between them given in 2026.
+  // Something for a listener to read, never a check: Listen does not transmit, and the station's own transmit
+  // rules know nothing of this table.
+  var US_PLAN = {
+    160: [[1800, 2000, 'G']],
+    80: [[3500, 3525, 'E'], [3525, 3600, 'G', 'Tcw'], [3600, 3700, 'E'], [3700, 3800, 'E', 'A'], [3800, 4000, 'G']],
+    60: [[5330, 5407, 'G']],
+    40: [[7000, 7025, 'E'], [7025, 7125, 'G', 'Tcw'], [7125, 7175, 'E', 'A'], [7175, 7300, 'G']],
+    30: [[10100, 10150, 'G']],
+    20: [[14000, 14025, 'E'], [14025, 14150, 'G'], [14150, 14175, 'E'], [14175, 14225, 'E', 'A'], [14225, 14350, 'G']],
+    17: [[18068, 18168, 'G']],
+    15: [[21000, 21025, 'E'], [21025, 21200, 'G', 'Tcw'], [21200, 21225, 'E'], [21225, 21275, 'E', 'A'], [21275, 21450, 'G']],
+    12: [[24890, 24990, 'G']],
+    10: [[28000, 28300, 'T'], [28300, 28500, 'T', 'Tssb'], [28500, 29700, 'G']]
+  };
+  var PLAN_WHO = { E: 'Extra only', G: 'General and up', T: 'Technician and up' };
+  var PLAN_NOTE = { A: 'Extra, and Advanced', Tcw: 'General and up, Technician on CW', Tssb: 'General and up, Technician on sideband' };
+
+  // Where activity of a kind gathers, in kHz, by convention and not by rule: the beacons of the NCDXF/IARU chain,
+  // slow-scan pictures, the low-power calling frequencies, WSPR's dials, and 60 m's four channels by their dials
+  // (each 1.5 kHz under its centre). FT8's and FT4's dials are the station's own (bands.js). Names over the
+  // waterfall, after the places and the activators.
+  var HAM_SPOTS = [[5330.5, 'Ch 1'], [5346.5, 'Ch 2'], [5371.5, 'Ch 4'], [5403.5, 'Ch 5'], [5351.5, '15 kHz band'],
+    [7030, 'QRP CW'], [7038.6, 'WSPR'], [7171, 'SSTV'], [7285, 'QRP SSB'],
+    [10106, 'QRP CW'], [10138.7, 'WSPR'],
+    [14060, 'QRP CW'], [14095.6, 'WSPR'], [14100, 'Beacons'], [14230, 'SSTV'], [14285, 'QRP SSB'],
+    [18096, 'QRP CW'], [18104.6, 'WSPR'], [18110, 'Beacons'],
+    [21060, 'QRP CW'], [21094.6, 'WSPR'], [21150, 'Beacons'], [21340, 'SSTV'], [21385, 'QRP SSB'],
+    [24906, 'QRP CW'], [24924.6, 'WSPR'], [24930, 'Beacons'],
+    [28060, 'QRP CW'], [28124.6, 'WSPR'], [28200, 'Beacons'], [28385, 'QRP SSB'], [28680, 'SSTV'],
+    [3560, 'QRP CW'], [3568.6, 'WSPR'], [3845, 'SSTV'], [3985, 'QRP SSB'], [1836.6, 'WSPR'], [1810, 'QRP CW']];
+
+  // What a frequency in a ham band is, for the line under the readout: { band, what, who, text }, or null outside
+  // them. `text` is "20 m · Phone · US: General and up".
+  function planAt(hz) {
+    var khz = hz / 1000, n = bandOfHz(hz), rows = US_PLAN[n];
+    if (!rows) return null;
+    for (var i = 0; i < rows.length; i++) {
+      // A stretch holds its low edge and not its high one, but the band's own top edge.
+      if (khz >= rows[i][0] && (khz < rows[i][1] || (i === rows.length - 1 && khz <= rows[i][1]))) {
+        var from = PHONE_FROM[n];
+        var what = n === 60 ? 'Channels' : n === 160 ? 'CW, data & phone' : from !== undefined && khz >= from ? 'Phone' : 'CW & data';
+        var who = rows[i][3] ? PLAN_NOTE[rows[i][3]] : PLAN_WHO[rows[i][2]];
+        return { band: n, what: what, who: who, cls: rows[i][2], text: n + ' m \u00b7 ' + what + ' \u00b7 US: ' + who };
+      }
+    }
+    return null;
+  }
+  // The licence stretches of the bands between viewLo and viewHi (Hz), for the waterfall's axis: { lo, hi, cls }
+  // in Hz, cls 'E', 'G' or 'T'.
+  function planIn(viewLo, viewHi) {
+    var out = [];
+    Object.keys(US_PLAN).forEach(function (n) {
+      US_PLAN[n].forEach(function (r) {
+        if (r[1] * 1000 > viewLo && r[0] * 1000 < viewHi) out.push({ lo: r[0] * 1000, hi: r[1] * 1000, cls: r[2] });
+      });
+    });
+    return out;
+  }
+
   // ---- Outside the ham bands ------------------------------------------------------------------------------------
   //
   // Bands whose stations sit on channels, in kHz: a channel is offset + a multiple of step, in Hz. There is no
@@ -166,7 +232,7 @@ var ListenCore = (function () {
   }
 
   // What to write over the waterfall between viewLo and viewHi (Hz): { hz, text }, the activators first, then
-  // the places, then, close in, CB's channel numbers. The page drops what would overlap.
+  // the places, then, close in, CB's channel numbers, then the ham bands' marks. The page drops what would overlap.
   function labelsIn(viewLo, viewHi) {
     var out = [], i, j;
     var add = function (hz, text) { if (hz >= viewLo && hz <= viewHi) out.push({ hz: hz, text: text }); };
@@ -178,6 +244,15 @@ var ListenCore = (function () {
       }
     }
     if (viewHi - viewLo <= 150000) for (i = 0; i < CB_KHZ.length; i++) add(CB_KHZ[i] * 1000, 'Ch ' + (i + 1));
+    // The ham bands' own marks last: FT8 and FT4 on the station's dials, then where else activity gathers. Not
+    // where something is named already: an activator or a place on a calling frequency is the better name for it.
+    var mark = function (hz, text) { if (!out.some(function (o) { return o.hz === hz; })) add(hz, text); };
+    for (i = 0; i < BANDS.length; i++) {
+      if (!US_PLAN[BANDS[i].n]) continue;
+      mark(BANDS[i].ft8 * 1000, 'FT8');
+      mark(BANDS[i].ft4 * 1000, 'FT4');
+    }
+    for (i = 0; i < HAM_SPOTS.length; i++) mark(Math.round(HAM_SPOTS[i][0] * 1000), HAM_SPOTS[i][1]);
     return out;
   }
 
@@ -1195,7 +1270,7 @@ var ListenCore = (function () {
     channelName: channelName, edgesOf: edgesOf, parseSpots: parseSpots, setSpots: setSpots, labelsIn: labelsIn,
     parseFreq: parseFreq, bandFor: bandFor, scanNext: scanNext,
     giveUpAfter: giveUpAfter, KEPT_MOST: KEPT_MOST, keptParse: keptParse, keptFind: keptFind, keptToggle: keptToggle, keptShown: keptShown,
-    sections: sections, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
+    sections: sections, US_PLAN: US_PLAN, planAt: planAt, planIn: planIn, modeAt: modeAt, planSection: planSection, placeView: placeView, panView: panView, zoomView: zoomView,
     reachOf: reachOf, reachOffers: reachOffers, reachView: reachView, reachHolds: reachHolds,
     requestBody: requestBody, carrierOf: carrierOf, heardBand: heardBand, tuneSteps: tuneSteps, fmtKhz: fmtKhz, fmtKhzFine: fmtKhzFine,
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,
