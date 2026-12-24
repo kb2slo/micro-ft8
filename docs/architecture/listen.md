@@ -121,7 +121,12 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
     **carrier locked, upper sideband**. 6 dB and not less: fading alone held the two sidebands of a lone
     station 3 to 6 dB apart over two seconds on the air (7355, 7435 and 11780 kHz, 2026-12-23), and a
     needless lean costs the 3 dB two sidebands have over one.
-  * **Measured on a model, not yet on the air** (`tools/listen_fading/fading.py`, 2026-12-24): speech as the
+  * **On the air** (an HL2 at night, 2026-12-24, read by an agent from the station's status): 6180 kHz and
+    6190 kHz, each 5 kHz from a station 19 dB stronger on 6185. Before this the loop was called locked in 1
+    of 36 seconds on 6180 and 0 of 41 on 6190; after, 39 of 40 on each, the far sideband alone for 26 to 29 of
+    them. 6185 itself, three stations of like strength 5 kHz apart (7360, 7365, 7370) and six stations alone
+    were locked every second and never leaned.
+  * **Measured on a model** (`tools/listen_fading/fading.py`, 2026-12-24): speech as the
     station, music as the next one 5 kHz up, each through its own two-path fading channel, noise 40 dB under
     the carrier in 9 kHz. With the next station 12 dB stronger the loop was locked 0 to 29% of the time
     before this and all of it after, and what is heard in the speech's pauses went from 3 to 7 dB under the
