@@ -40,7 +40,7 @@ def parse_status(p: bytes) -> dict:
     gen, rate, center, lo, hi, carrier, side, bins, floor, level, lna, flags, lost = struct.unpack("<xBBIIIIBHhbbBH", p)
     return {"gen": gen, "rate": [48000, 96000, 192000, 384000][rate & 3], "center": center, "view": (lo, hi),
             "carrier": carrier, "side": ["usb", "lsb", "am"][side] if side < 3 else side, "bins": bins, "floor_db": floor, "level_db": level, "lna_db": lna,
-            "overload": bool(flags & 1), "audio": bool(flags & 2), "locked": bool(flags & 4), "lost": lost}
+            "overload": bool(flags & 1), "audio": bool(flags & 2), "locked": bool(flags & 4), "alone": "upper" if flags & 8 else "lower" if flags & 16 else "", "lost": lost}
 
 
 def main() -> int:

@@ -186,6 +186,18 @@ uint32_t listen_audio_rate_hz(uint8_t side)
 #define PLL_LOCK 0.6            // locked once the carrier is this much of the channel's level,
 #define PLL_UNLOCK 0.35         // and until it is under this
 #define PLL_BLEND_S 0.05        // from one sideband to both, and back
+// The lean: locked, each sideband's power over LEAN_OVER_HZ is kept, and once one has LEAN_ON times the
+// other's the audio is the other alone, until it has under LEAN_OFF times. Over 3 kHz because that is where the
+// next station's sideband is strongest (the low end of its audio, 5 kHz away) and this one's weakest. 6 dB
+// because fading alone holds the two a few dB apart for seconds; and a side this far under the carrier is
+// nothing worth leaving.
+#define LEAN_OVER_HZ 3000.0
+#define LEAN_AVERAGE_S 0.5
+#define LEAN_ON 4.0f
+#define LEAN_OFF 2.0f
+#define LEAN_LEAST 0.03f        // of the carrier, as an amplitude: -30 dBc
+#define LEAN_BLEND_S 0.2
+#define LEAN_HOLD_S 5.0         // a lean lasts this long past the last sign of its cause: a programme has pauses
 // Locked, the gain's level is not let under this much of the carrier: half is what the detector makes of a
 // fully modulated station, and a programme is rarely over 70% of that. So a pause in it does not bring the
 // noise up, and the gain follows the carrier through a fade, as an AM receiver's does.
@@ -295,6 +307,18 @@ static bool wide_init(listen_wide_t* w, uint32_t rate_hz, bool negate_q, int32_t
     w->near_step = (float)(1.0 - exp(-TWO_PI * PLL_NEAR_HZ / fo));
     w->average = (float)(1.0 / (PLL_AVERAGE_S * fo));
     w->both_step = (float)(1.0 / (PLL_BLEND_S * fo));
+    {
+        const double l0 = TWO_PI * LEAN_OVER_HZ / fo;
+        const double la = sin(l0) / (2.0 * 0.7071067811865476), l_a0 = 1.0 + la;
+        w->lean_b0 = (float)((1.0 + cos(l0)) / 2.0 / l_a0);
+        w->lean_a1 = (float)(-2.0 * cos(l0) / l_a0);
+        w->lean_a2 = (float)((1.0 - la) / l_a0);
+        w->lean_average = (float)(1.0 / (LEAN_AVERAGE_S * fo));
+        w->lean_step = (float)(1.0 / (LEAN_BLEND_S * fo));
+        w->lean_hold_all = (uint32_t)(LEAN_HOLD_S * fo);
+        w->lean_wait_all = (uint32_t)(4.0 * LEAN_AVERAGE_S * fo);
+        w->lean_wait = w->lean_wait_all;
+    }
 
     // The mixer brings the carrier to 0 Hz. A negative frequency wraps, which unsigned arithmetic does exactly.
     w->nco_step = (uint32_t)(int64_t)llround((double)carrier_hz / rate_hz * 4294967296.0);
@@ -361,13 +385,15 @@ static float wide_detect(listen_wide_t* w, iq_frontend_complex_t x)
 {
     // The loop. v is the channel turned by what the loop holds of the carrier's phase: locked, the carrier is
     // v's real part and its imaginary part is the error, taken against the channel's own level so that a
-    // carrier in a fade moves the loop little and it coasts through. The error is read from v low-passed to
+    // carrier in a fade moves the loop little and it coasts through. That level is of what the audio's own
+    // width holds (the low-passed real part, below), not of the whole 12 kHz: the next station's carrier,
+    // 5 kHz away and stronger than this one's, is in the 12 kHz, and counted there it kept the loop from
+    // ever being called locked. The error is read from v low-passed to
     // the carrier's neighbourhood: the beat of anything else in the channel (a sideband with no carrier, the
     // next station's carrier) against the loop has a small steady part, which a loop with an integrator would
     // follow, slowly, all the way to its range's edge.
     const iq_frontend_complex_t p = w->pll;
     const iq_frontend_complex_t v = {x.re * p.re - x.im * p.im, x.re * p.im + x.im * p.re};
-    w->amp += (sqrtf(v.re * v.re + v.im * v.im) - w->amp) * w->average;
     w->carrier += (v.re - w->carrier) * w->average;
     w->near.re += (v.re - w->near.re) * w->near_step;
     w->near.im += (v.im - w->near.im) * w->near_step;
@@ -416,11 +442,45 @@ static float wide_detect(listen_wide_t* w, iq_frontend_complex_t x)
     }
     const int up = (m + LISTEN_WIDE_SHIFT_PERIOD - mid % LISTEN_WIDE_SHIFT_PERIOD) % LISTEN_WIDE_SHIFT_PERIOD;
     const float upper = re * w->shift_cos[up] - im * w->shift_sin[up];
+    w->amp += (fabsf(both) - w->amp) * w->average;
 
-    // Half the real part is each sideband's share of it: as loud as the upper one alone, so the mix has no step.
+    // The lean. The lower sideband is what the real part holds that the upper one does not.
+    const float lower = both - upper;
+    const float hu = w->lean_b0 * upper + w->lean_u1, hl = w->lean_b0 * lower + w->lean_l1;
+    w->lean_u1 = -2.0f * w->lean_b0 * upper - w->lean_a1 * hu + w->lean_u2;
+    w->lean_u2 = w->lean_b0 * upper - w->lean_a2 * hu;
+    w->lean_l1 = -2.0f * w->lean_b0 * lower - w->lean_a1 * hl + w->lean_l2;
+    w->lean_l2 = w->lean_b0 * lower - w->lean_a2 * hl;
+    w->over_upper += (hu * hu - w->over_upper) * w->lean_average;
+    w->over_lower += (hl * hl - w->over_lower) * w->lean_average;
+    if (!w->locked) {
+        w->lean_to = 0;
+        w->lean_hold = 0;
+        w->lean_wait = w->lean_wait_all;
+    } else if (w->lean_wait != 0) {
+        w->lean_wait--;  // the averages are not yet of the locked channel
+    } else {
+        const float least = LEAN_LEAST * w->carrier * LEAN_LEAST * w->carrier;
+        const float more = w->over_upper > w->over_lower ? w->over_upper : w->over_lower;
+        const float less = w->over_upper > w->over_lower ? w->over_lower : w->over_upper;
+        if (more > LEAN_ON * less && more > least) {
+            w->lean_to = w->over_upper > w->over_lower ? -1 : 1;
+            w->lean_hold = w->lean_hold_all;
+        } else if (w->lean_hold != 0) {
+            w->lean_hold--;
+        } else if (more < LEAN_OFF * less || more < least) {
+            w->lean_to = 0;
+        }
+    }
+    w->lean += w->lean < (float)w->lean_to ? w->lean_step : w->lean > (float)w->lean_to ? -w->lean_step : 0.0f;
+    w->lean = fabsf(w->lean - (float)w->lean_to) < w->lean_step ? (float)w->lean_to : w->lean;
+    // Each sideband alone is as loud as half the real part, so neither the lock nor the lean is a step.
+    const float one = w->lean > 0.0f ? upper : lower, share = fabsf(w->lean);
+    const float locked_audio = 0.5f * both + share * (one - 0.5f * both);
+
     w->both += w->locked ? w->both_step : -w->both_step;
     w->both = w->both > 1.0f ? 1.0f : w->both < 0.0f ? 0.0f : w->both;
-    const float audio = upper + w->both * (0.5f * both - upper);
+    const float audio = upper + w->both * (locked_audio - upper);
     // The high-pass, transposed direct form II.
     const float y = w->hp_b0 * audio + w->hp_z1;
     w->hp_z1 = -2.0f * w->hp_b0 * audio - w->hp_a1 * y + w->hp_z2;
@@ -557,6 +617,11 @@ int listen_audio_process(listen_audio_t* a, const float* iq, size_t frames, uint
 bool listen_audio_locked(const listen_audio_t* a)
 {
     return a->side == LISTEN_SIDE_AM && a->wide.locked;
+}
+
+int listen_audio_lean(const listen_audio_t* a)
+{
+    return a->side == LISTEN_SIDE_AM ? a->wide.lean_to : 0;
 }
 
 float listen_audio_level_db(const listen_audio_t* a)
