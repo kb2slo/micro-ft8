@@ -175,7 +175,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   49 m with no sidebands to see in so wide a view each moved 15 dB or more (an HL2, 2026-12-24). Replayed
   through `findSignals()`, 90 s each of 60, 49, 41 and 31 m at dawn: none of the six was listed at any look,
   and of some forty stations all were listed as before, three of them 2 to 5 s later, and WWV on 5,000, the
-  stillest, at nine looks in ten, which the list's own memory covers. A still carrier with sidebands to see
+  stillest, at nine looks in ten, which the list's own memory covers. By day, a minute each of 49 to
+  16 m after sunrise with the six gone quiet: 80 stations, 75 listed as before and five 1 to 5 s later. A still carrier with sidebands to see
   is a strong station nearby and is listed at once; medium wave is not asked at all, a station there coming
   along the ground and as still. A view's first two seconds of rows are left out of this: they are the radio
   arriving, 20 dB under what follows, and would make every carrier one that moved. On CB a voice with no carrier
