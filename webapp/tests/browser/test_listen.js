@@ -50,6 +50,7 @@ run(async (st) => {
   check('with nothing tuned the page says how to hear something', await until(async () => /^Tap a signal/.test(await statusText()), 5000), await statusText());
   await typeFreq('14.2');
   check('and a frequency typed takes that line away', await until(async () => (await statusText()) === '', 5000), await statusText());
+  check('a QMX, whose full scale is not known, shows no signal meter', await A.evaluate(() => document.getElementById('meter').hidden));
   // Utility is in reach: some of its places are inside a ham band (the beacons, the nets).
   check('a QMX kept to the ham bands shows Broadcast as out of reach', (await texts('#groups button')).join() === 'Ham,Broadcast*,Utility,Parks', await texts('#groups button'));
   check('nothing about the radio\'s setting shows until it is asked for', !(await shown('outside')) && !(await shown('outsideBack')));
@@ -121,6 +122,8 @@ run(async (st) => {
     await A.textContent('#plan'));
   check('audio arrives', await until(async () => { const d = await dbg(); return d.status && d.status.audio && d.queuedMs > 0; }, WAIT), await dbg());
   check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
+  const meterText = () => A.evaluate(() => document.getElementById('meter').hidden ? '' : document.getElementById('meterS').textContent + ' ' + document.getElementById('meterDbm').textContent);
+  check('the signal meter reads the voice in S units and dBm', await until(async () => /^S\d(\+\d+)? -\d+ dBm$/.test(await meterText()), WAIT), await meterText());
 
   // The dial: a swipe brings a signal in, a little at a time, and what is heard follows it.
   const dial = await A.locator('#dial').boundingBox();

@@ -835,4 +835,56 @@ function play(p, hz, seconds, burst, outRate) {
 }
 
 if (failed) process.exit(1);
+// ---- The signal meter
+{
+  const near = (got, want, by, msg) => check(Math.abs(got - want) <= by, msg + ' (got ' + got + ', want ' + want + ')');
+  same(L.FFT_SIZE, define(dsp, 'LISTEN_FFT_SIZE'), 'the transform a row is made from is listen_dsp.h\'s');
+  // A row of a 48 kHz stream seen 6 kHz across: one transform bin a byte (48000 / 8192 = 6000 / 1024). Noise
+  // at -100 dBFS a bin, and a signal's bytes over it.
+  const flat = (db) => new Uint8Array(1024).fill(Math.round((db + 135) * 2));
+  const quiet = flat(-100);
+  const p = L.bandPowerDb(quiet, 7000000, 7006000, 7001000, 7003700, 48000, -135);
+  // 2,700 Hz of bins each reading -100: 460.8 bins, less the window's 1.5: -100 + 10 log10(460.8 / 1.5).
+  near(p.db, -100 + 10 * Math.log10(2700 / (48000 / 8192) / 1.5), 0.05, 'a stretch\'s power is its bins summed, less what the window spreads');
+  same(p.top, false, 'and no byte was full');
+  const wide = L.bandPowerDb(quiet, 7000000, 7006000, 7000300, 7005700, 48000, -135);
+  near(wide.db - p.db, 10 * Math.log10(2), 0.05, 'twice the width of noise is 3 dB more');
+  const tone = flat(-100);
+  tone[400] = Math.round((-40 + 135) * 2);
+  near(L.bandPowerDb(tone, 7000000, 7006000, 7001000, 7003700, 48000, -135).db, -40 - 10 * Math.log10(1.5), 0.05, 'a strong bin is the stretch\'s power');
+  same(L.bandPowerDb(quiet, 7000000, 7006000, 6999000, 7001700, 48000, -135), null, 'a stretch the row does not hold has no reading');
+  same(L.bandPowerDb(new Uint8Array(1024), 7000000, 7006000, 7001000, 7003700, 48000, -135), null, 'nor one the stream holds nothing in');
+  const full = flat(-100);
+  full[400] = 255;
+  same(L.bandPowerDb(full, 7000000, 7006000, 7001000, 7003700, 48000, -135).top, true, 'a full byte is said');
+  // Eight bins a byte: the sum is corrected to between a tone's and noise's (rowSumGain()).
+  near(10 * Math.log10(L.rowSumGain(1)), -1.76, 0.01, 'one bin a byte: the window\'s 1.5');
+  near(10 * Math.log10(L.rowSumGain(8)), 1.66, 0.01, 'eight: between a tone, right as summed, and noise, 2.9 dB under');
+  near(10 * Math.log10(L.rowSumGain(0.5)), -1.76 - 3.01, 0.01, 'half a bin a byte: each bin is there twice');
+
+  same(L.meterDbm(-89, 0, '6'), -73, 'an HL2 with no gain reads S9 at -89 dBFS');
+  same(L.meterDbm(-60, 20, '7'), null, 'a radio whose full scale is not known has no meter');
+  near(L.meterDbm(-60, 20, '6') - L.meterDbm(-60, 8, '6'), -12, 1e-9, 'the radio\'s gain comes off the reading');
+
+  same(L.sMeter(-73).text, 'S9', 'S9 is -73 dBm');
+  same(L.sMeter(-79).text, 'S8', 'an S unit is 6 dB');
+  same(L.sMeter(-121).text, 'S1', 'S1 is -121 dBm');
+  same(L.sMeter(-140).text, 'S0', 'and nothing reads under S0');
+  same(L.sMeter(-53).text, 'S9+20', 'over S9, in decibels');
+  same(L.sMeter(-75.9).text, 'S9', 'a reading is the nearest S unit');
+  near(L.sMeter(-73).at, 0.6, 1e-9, 'S9 is six tenths along the scale');
+  near(L.sMeter(-13).at, 1, 1e-9, 'S9+60 its end');
+  near(L.sMeter(0).at, 1, 1e-9, 'which nothing passes');
+  near(L.sMeter(-130).at, 0, 1e-9, 'nor its start');
+
+  let m = L.meterStep(null, -90, 200);
+  same(m.dbm, -90, 'the needle starts on the signal');
+  m = L.meterStep(m, -70, 200);
+  same(m.dbm, -70, 'goes up with it at once');
+  m = L.meterStep(m, -100, 500);
+  near(m.dbm, -76, 1e-9, 'and comes down 12 dB a second');
+  m = L.meterStep(m, -77, 1000);
+  same(m.dbm, -77, 'to the signal and no further');
+}
+
 console.log('listen_core: all passed');

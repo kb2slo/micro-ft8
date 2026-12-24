@@ -55,6 +55,17 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #gotoForm button{font:inherit;padding:.4rem 1rem;border:1px solid var(--accent);border-radius:8px;background:transparent;color:CanvasText}
 #freq{cursor:pointer}
 #plan{margin:0 0 .3rem;font-size:.85rem;color:GrayText}
+/* The signal meter: the reading, a bar on an S meter's scale (S9 at six tenths, then decibels over), and dBm. */
+#meter{display:flex;align-items:center;gap:.6rem;margin:.1rem 0 .5rem}
+#meter[hidden]{display:none}
+#meterS{font-family:ui-monospace,monospace;font-size:1.05rem;font-weight:700;min-width:3.6rem}
+#meterDbm{font-family:ui-monospace,monospace;font-size:.75rem;color:GrayText;min-width:4.6rem;text-align:right}
+#meterScale{flex:1;position:relative;height:1.7rem}
+#meterTrack{position:absolute;left:0;right:0;top:.1rem;height:.5rem;border-radius:3px;background:var(--grid);overflow:hidden}
+#meterFill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--accent)}
+#meterScale span{position:absolute;top:.7rem;transform:translateX(-50%);font-size:.62rem;color:GrayText;font-family:ui-monospace,monospace}
+#meterScale span.over{color:var(--danger)}
+#meterScale span::before{content:'';position:absolute;left:50%;top:-.6rem;height:.5rem;border-left:1px solid GrayText;opacity:.6}
 #freq small{font-size:.8rem;font-weight:400;color:GrayText}
 .seg{display:inline-flex;gap:.3rem}
 #zoomRow{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
@@ -125,6 +136,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=keep aria-pressed=false aria-label="Keep this frequency">&#9734;</button>
 </div>
 <p id=plan hidden></p>
+<div id=meter hidden><b id=meterS></b><div id=meterScale role=meter aria-label="Signal strength" aria-valuemin=0 aria-valuemax=100><div id=meterTrack><i id=meterFill></i></div></div><span id=meterDbm></span></div>
 <div id=dialWrap hidden>
   <button type=button id=stepDown></button>
   <canvas id=dial role=slider tabindex=0 aria-label="Fine tune: swipe left or right"></canvas>
@@ -205,6 +217,7 @@ var statusAt = 0;
 var wf = document.createElement('canvas'), wfCtx = wf.getContext('2d'), wfView = null, wfSpare = document.createElement('canvas');
 var palette = L.palette(), rowPixels = null, rowIndex = new Uint8Array(1024);
 var dirty = true;
+var radioType = '', meter = null, meterAt = 0;   // the signal meter: the station's radio, the needle, and when it last moved
 
 // The sound: made on Start, which is a tap, as browsers require.
 var audioCtx = null, gainNode = null, scriptNode = null, player = null;
@@ -458,9 +471,44 @@ function setTune(t, quiet) {
     L.playerMode(player, !!t && t.mode === 'cw');
     L.tapeClear(tape);
   }
+  if (!t || !was || t.mode !== was.mode || t.hz !== was.hz) meter = null;   // another signal: the needle starts from it
   renderTune();
+  renderMeter();
   dirty = true;
   if (running && !quiet) sendSoon(0);
+}
+
+// The signal meter (listen_core.js, The signal meter): the tuned signal's strength at the antenna, from each
+// row as it comes. Shown for a radio whose full scale is known, while a signal is tuned and the view holds it.
+var elMeter = $('meter'), elMeterS = $('meterS'), elMeterFill = $('meterFill'), elMeterDbm = $('meterDbm'), elMeterScale = $('meterScale');
+[[1, -121], [3, -109], [5, -97], [7, -85], [9, -73], ['+20', -53], ['+40', -33], ['+60', -13]].forEach(function (m) {
+  var tick = document.createElement('span');
+  tick.textContent = m[0];
+  if (m[1] > -73) tick.className = 'over';   // red past S9, as a meter's scale is
+  tick.style.left = (L.sMeter(m[1]).at * 100) + '%';
+  elMeterScale.appendChild(tick);
+});
+
+function meterRow(row) {
+  var s = lastStatus;
+  if (!tune || !s) return;
+  var hb = L.heardBand(tune), p = L.bandPowerDb(row.bytes, row.viewLo, row.viewHi, hb.lo, hb.hi, s.rate, s.floorDb);
+  var dbm = p ? L.meterDbm(p.db, s.lnaDb, radioType) : null, now = Date.now();
+  if (dbm === null) return;
+  meter = L.meterStep(meter, dbm, Math.min(1000, now - meterAt));
+  meterAt = now;
+  renderMeter();
+}
+
+function renderMeter() {
+  elMeter.hidden = !tune || !running || !meter;
+  if (elMeter.hidden) return;
+  var m = L.sMeter(meter.dbm);
+  elMeterS.textContent = m.text;
+  elMeterFill.style.width = (m.at * 100) + '%';
+  elMeterDbm.textContent = Math.round(meter.dbm) + ' dBm';
+  elMeterScale.setAttribute('aria-valuenow', Math.round(m.at * 100));
+  elMeterScale.setAttribute('aria-valuetext', m.text + ', ' + Math.round(meter.dbm) + ' dBm');
 }
 
 function renderTune() {
@@ -634,6 +682,7 @@ async function start() {
   hold = null;
   signals = [];
   lastStatus = null;
+  meter = null;
   statusAt = Date.now();
   elStart.hidden = true;
   elStop.hidden = false;
@@ -647,6 +696,8 @@ async function start() {
 function stopLocally(why) {
   scanOff();
   running = false;
+  meter = null;
+  renderMeter();
   runId++;
   clearTimeout(sendTimer);
   clearTimeout(pollTimer);
@@ -764,6 +815,7 @@ function addRow(row) {
   wfCtx.globalCompositeOperation = 'source-over';
   wfCtx.putImageData(rowPixels, 0, 0);
   L.holdRow(hold, row.bytes);
+  meterRow(row);
   // Rows of a view no longer wanted still arrive for a moment after a change of band: what they hold is the
   // last band's, and listed it would stay for a minute and a tap on it would go back there.
   if (++rowsSinceFind >= 5 && view && wfView.lo === view.viewLo && wfView.hi === view.viewHi) {
@@ -1210,7 +1262,8 @@ window.listenDebug = function () {
   var khz = 14200;
   try {
     var j = await (await fetch('/api/config', { cache: 'no-store' })).json();
-    if (String(j.radio) !== '6') maxRate = 48000;
+    radioType = String(j.radio);
+    if (radioType !== '6') maxRate = 48000;
     takeConfig(j);
     if (Number(j.freq_khz) > 0) khz = Number(j.freq_khz);
     home = gridToLatLon(String(j.grid || ''));

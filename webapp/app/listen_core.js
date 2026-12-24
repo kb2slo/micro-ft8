@@ -1054,6 +1054,82 @@ var ListenCore = (function () {
     return db >= 40 ? 5 : db >= 30 ? 4 : db >= 21 ? 3 : db >= 13 ? 2 : 1;
   }
 
+  // ---- The signal meter ------------------------------------------------------------------------------------------
+
+  // What the tuned signal's strength is at the antenna, from the waterfall's rows: the power in the stretch the
+  // audio is heard from (heardBand()), in dBFS; the radio's gain taken off and its full scale put on, in dBm; and
+  // that as an operator reads it, S units and decibels over S9.
+
+  var FFT_SIZE = 8192;        // listen_dsp.h's LISTEN_FFT_SIZE: a row is made from this many points of the stream
+  var ROW_TOP = 255;          // a row byte that can hold no more
+
+  // A row's bytes summed are not yet the power in the stretch they cover. A byte is the strongest of the n
+  // transform bins it covers (n is 8 with the whole stream in view), and the Hann window spreads everything
+  // over 1.5 bins. With n at 1 the sum is 1.5 times the power, for a tone and for noise alike. With several
+  // bins a byte, a tone's byte is the tone, while noise's is the largest of n draws, 1 + 1/2 + ... + 1/n times
+  // their mean, against a true n / 1.5 of it: at 8, the sum is right for a tone and 2.9 dB under for noise. A
+  // voice is between the two, so the correction is: 1.8 dB off at 1, 1.7 dB on at 8, a straight line in
+  // log2(n) between, and so within 2 dB whatever the signal is (a simulated transform, noise and a tone, 2026-12-24). Zoomed in past the bins, n
+  // under 1, each bin fills 1/n bytes.
+  function rowSumGain(n) {
+    return n < 1 ? n / 1.5 : Math.pow(10, (-1.76 + 1.14 * Math.log(n) / Math.LN2) / 10);
+  }
+
+  // The power, dBFS, in lo..hi Hz of a row of a view viewLo..viewHi of a stream at `rate`, whose byte 0 is
+  // floorDb. null where the row does not hold all of the stretch, or holds nothing in it. `top` is
+  // set where a byte was full, so the truth is at least this.
+  function bandPowerDb(bytes, viewLo, viewHi, lo, hi, rate, floorDb) {
+    var perByte = (viewHi - viewLo) / bytes.length;
+    var a = Math.floor((lo - viewLo) / perByte), b = Math.ceil((hi - viewLo) / perByte) - 1;
+    if (!rate || a < 0 || b >= bytes.length || b < a) return null;
+    var sum = 0, top = false;
+    for (var i = a; i <= b; i++) {
+      if (!bytes[i]) continue;   // under the row's floor, or past the stream's edge: nothing to add
+      if (bytes[i] >= ROW_TOP) top = true;
+      sum += Math.pow(10, bytes[i] / STEPS_PER_DB / 10);
+    }
+    // The bytes cover a little more than lo..hi, to whole bytes: the sum is scaled to the stretch asked for.
+    if (!sum) return null;
+    sum *= (hi - lo) / ((b - a + 1) * perByte);
+    return { db: floorDb + 10 * Math.log10(sum * rowSumGain(perByte / (rate / FFT_SIZE))), top: top };
+  }
+
+  // A radio's full scale at its antenna socket with its gain at 0 dB, dBm: what a signal reading 0 dBFS in
+  // the stream is. Only a radio whose figure is known has a meter. The HL2's is from two operators' signal
+  // generators, not ours (docs/architecture/hl2.md, Facts): +16 with an
+  // N2ADR board on 80 to 20 m, good to a few dB.
+  var HL2_FULL_SCALE_DBM = 16;
+  var FULL_SCALE_DBM = { 6: HL2_FULL_SCALE_DBM };
+
+  // dBFS in the stream to dBm at the antenna, for radio type `radio` (the station's `radio` setting) with its
+  // gain at lnaDb; null for a radio with no figure.
+  function meterDbm(dbfs, lnaDb, radio) {
+    var fs = FULL_SCALE_DBM[radio];
+    return fs === undefined ? null : dbfs - lnaDb + fs;
+  }
+
+  // dBm as an S meter reads below 30 MHz (IARU Region 1 R.1): S9 is -73 dBm, 50 microvolts into 50 ohms, and
+  // an S unit 6 dB. { s: 0 to 9, over: dB over S9, text: 'S7' or 'S9+20', at: the needle's place 0 to 1, on a
+  // scale whose first six tenths are S0 to S9 and the rest S9 to S9+60 }.
+  var S9_DBM = -73, S_UNIT_DB = 6, S_OVER_MOST = 60;
+  function sMeter(dbm) {
+    var over = dbm - S9_DBM;
+    if (over >= 0.5) {
+      over = Math.round(over);
+      return { s: 9, over: over, text: 'S9+' + over, at: 0.6 + 0.4 * Math.min(over, S_OVER_MOST) / S_OVER_MOST };
+    }
+    var units = Math.max(0, 9 + (dbm - S9_DBM) / S_UNIT_DB), s = Math.min(9, Math.round(units));
+    return { s: s, over: 0, text: 'S' + s, at: 0.6 * Math.min(units, 9) / 9 };
+  }
+
+  // The needle: up at once with the signal, and down METER_FALL_DB a second when it drops, as a receiver's
+  // meter rides its AGC, so a voice reads its peaks and not the gaps between words. m is { dbm } or null.
+  var METER_FALL_DB = 12;
+  function meterStep(m, dbm, ms) {
+    if (!m || dbm >= m.dbm) return { dbm: dbm };
+    return { dbm: Math.max(dbm, m.dbm - METER_FALL_DB * ms / 1000) };
+  }
+
   // ---- The waterfall's colours ----------------------------------------------------------------------------------
 
   // 256 colours, dark to bright, as bytes r, g, b, a: black, indigo, magenta, orange, pale yellow. One ramp
@@ -1397,6 +1473,7 @@ var ListenCore = (function () {
     dialScale: dialScale, dialDrag: dialDrag, voiceCarrier: voiceCarrier, newTracks: newTracks, trackSignals: trackSignals,
     newReader: newReader, readerQuery: readerQuery, readerSkip: readerSkip, readReply: readReply, parseStatus: parseStatus,
     newHold: newHold, holdRow: holdRow, floorOf: floorOf, findSignals: findSignals, tapTune: tapTune, bars: bars,
+    bandPowerDb: bandPowerDb, rowSumGain: rowSumGain, meterDbm: meterDbm, sMeter: sMeter, meterStep: meterStep, FFT_SIZE: FFT_SIZE,
     palette: palette, colourRow: colourRow,
     ULAW: ULAW, newPlayer: newPlayer, playerMode: playerMode, playerNr: playerNr, playerFlush: playerFlush, playerPush: playerPush,
     playerPull: playerPull, playerQueuedMs: playerQueuedMs,
