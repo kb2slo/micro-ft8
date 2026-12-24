@@ -138,7 +138,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=gotoOpen>kHz&hellip;</button>
   <span class=note id=spanNote></span>
 </div>
-<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=nr aria-pressed=false>Noise reduction</button><button type=button id=save>Save last 30 s</button></div>
+<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=nr aria-pressed=true>Noise reduction</button><button type=button id=save>Save last 30 s</button></div>
 <p class=note>Tap a signal to hear it, then swipe the dial to bring it in. Drag the waterfall to move along the band; pinch, or + and &minus;, to zoom.</p>
 
 <div id=listHead><span class=sechd>In use</span><button type=button id=scan aria-pressed=false>Scan</button></div>
@@ -1186,8 +1186,8 @@ function setVolume() {
 elVol.oninput = setVolume;
 
 // Noise reduction (listen_clean.js): the listener's choice, kept with the browser like the volume.
-var nrOn = false;
-try { nrOn = localStorage.getItem(NR_KEY) === '1'; } catch (e) { /* off */ }
+var nrOn = true;
+try { nrOn = localStorage.getItem(NR_KEY) !== '0'; } catch (e) { /* on */ }
 $('nr').setAttribute('aria-pressed', String(nrOn));
 $('nr').onclick = function () {
   nrOn = !nrOn;

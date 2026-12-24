@@ -176,12 +176,12 @@ run(async (st) => {
     wav.length > 44 + 2 * 6000 && wav.readUInt32LE(40) === wav.length - 44, [saved.suggestedFilename(), wav.length]);
 
   // Noise reduction: the listener's choice, kept with the browser, and the sound goes on through the change.
-  check('noise reduction is off until asked for', (await A.getAttribute('#nr', 'aria-pressed')) === 'false' && !(await dbg()).nr);
+  check('noise reduction is on until turned off', (await A.getAttribute('#nr', 'aria-pressed')) === 'true' && (await dbg()).nr);
   await A.click('#nr');
-  check('a tap turns it on, and the sound plays on', await until(async () => { const d = await dbg(); return d.nr && d.playing && (await A.getAttribute('#nr', 'aria-pressed')) === 'true'; }, 5000), await dbg());
-  check('and the browser keeps the choice', (await A.evaluate(() => localStorage.getItem('microft8_listen_nr_v1'))) === '1');
+  check('a tap turns it off, and the sound plays on', await until(async () => { const d = await dbg(); return !d.nr && d.playing && (await A.getAttribute('#nr', 'aria-pressed')) === 'false'; }, 5000), await dbg());
+  check('and the browser keeps the choice', (await A.evaluate(() => localStorage.getItem('microft8_listen_nr_v1'))) === '0');
   await A.click('#nr');
-  check('a second tap turns it off', await until(async () => !(await dbg()).nr && (await A.evaluate(() => localStorage.getItem('microft8_listen_nr_v1'))) === '0', 5000));
+  check('a second tap turns it on', await until(async () => (await dbg()).nr && (await A.evaluate(() => localStorage.getItem('microft8_listen_nr_v1'))) === '1', 5000));
 
   // The waterfall: a tap on the other voice tunes it.
   const box = await A.locator('#wf').boundingBox();

@@ -294,7 +294,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     broadcaster too, which has no such standard: there it is a treble cut that costs a little brightness and
     takes as much hiss.
   * **Noise reduction, the listener's choice** (the **Noise reduction** button beside the volume, kept in
-    this browser's `localStorage`; off until asked for), in every mode. The audio in pieces of 21 ms, four
+    this browser's `localStorage`; on until turned off, the maintainer preferring it on for twelve of thirteen
+    stations heard both ways, 2026-12-24), in every mode. The audio in pieces of 21 ms, four
     to a sample, each to its spectrum, each bin turned down by how little of it is signal and never by more
     than 12 dB (a Wiener gain, its signal-to-noise estimate carried from piece to piece by the
     decision-directed rule, which keeps what is left from chirping). A bin's noise is the least its power,
