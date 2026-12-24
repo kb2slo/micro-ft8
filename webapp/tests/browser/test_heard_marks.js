@@ -24,7 +24,8 @@ run(async (st) => {
   });
   const got = await until(pickSender, 60000);
   check('the simulator lists a decode with a sender', !!got);
-  const { call, band } = await pickSender();
+  if (!got) return;
+  const { call, band } = got;  // the one found: a second look is another moment's list
   check('its band is known', /^\d+c?m$/.test(band), band);
   const other = band === '20m' ? '40m' : '20m';
 

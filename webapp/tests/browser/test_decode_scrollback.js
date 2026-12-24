@@ -44,17 +44,19 @@ run(async (st) => {
   await scrollEnd();
   check('scrolled to the end, older decodes load', await until(async () => A.evaluate(() => olderSlots.length > 0), 15000),
     await A.evaluate(() => olderSlots.length));
+  await until(async () => /CQ R\d+A[BCDE] FN20/.test(await A.textContent('#opDecodeOlder')), 5000);
   const text1 = await A.textContent('#opDecodeOlder');
   check('older slots show under the live list', /CQ R\d+A[BCDE] FN20/.test(text1), text1.slice(0, 200));
   check('with our transmissions among them as sent lines', /Sent\s*R\d+AA AG6AQ CM97/.test(text1), text1.slice(0, 300));
   check('a worked mark on an older row', /Worked/.test(text1));
 
   // Scroll on to the ring's start.
-  for (let i = 0; i < 40 && !(await A.evaluate(() => olderDone)); i++) {
+  // By the clock, not a count of scrolls: a page read takes as long as the machine makes it.
+  check('the ring read to its start', await until(async () => {
+    if (await A.evaluate(() => olderDone)) return true;
     await scrollEnd();
-    await A.waitForTimeout(250);
-  }
-  check('the ring read to its start', await A.evaluate(() => olderDone), reads);
+    return false;
+  }, 60000), reads);
   // The hour this ring served: a slot of the simulator's own that ages out meanwhile goes to the history too.
   // Each in the live list or the history, never both.
   const slots = await A.evaluate((top) => decodeSlots.concat(olderSlots).map((s) => s.ts)
@@ -62,11 +64,15 @@ run(async (st) => {
   check('every slot of the hour, none twice', new Set(slots).size === slots.length && slots.length === SLOTS, { n: slots.length });
   // Counted in the live list and the history together, as the slots are above, once a redraw held for the scroll has
   // run (decodeRedrawHeld()): until then the live list can still show a slot that just aged into the history.
+  // Waited for, as the rows are below: a slot that ages into the history as this is read is in both lists until the
+  // next redraw, and the ring's newest slots, our transmissions among them, start in the live list.
   await until(() => A.evaluate(() => !decodesDeferred), 3000);
-  const sentLines = await A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .dsent, #opDecodeOlder .dsent'))
+  const countSent = () => A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .dsent, #opDecodeOlder .dsent'))
     .filter((e) => /R\d+AA AG6AQ CM97/.test(e.textContent)).length);
-  check('every transmission a line', sentLines === SLOTS / 4, sentLines);
-  check('the end says where the history starts', /The station’s history starts at \d\d:\d\d:\d\dz/.test(await A.textContent('#opDecodeMore')),
+  await until(async () => (await countSent()) === SLOTS / 4, 10000);
+  check('every transmission a line', (await countSent()) === SLOTS / 4, await countSent());
+  check('the end says where the history starts', await until(async () =>
+    /The station’s history starts at \d\d:\d\d:\d\dz/.test(await A.textContent('#opDecodeMore')), 5000),
     await A.textContent('#opDecodeMore'));
   const ringRows = () => A.evaluate(() => Array.from(document.querySelectorAll('#opDecodeRows .drow .txt, #opDecodeOlder .drow .txt')).filter((e) => /^CQ R\d+A[BCDEF] FN20/.test(e.textContent)).length);
   // Waited for: a slot that ages into the history as this is read is in both lists until the next redraw, five rows

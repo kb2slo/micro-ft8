@@ -118,7 +118,7 @@ run(async (st) => {
   // Each button calls on its own mode's channel. An FT4 CQ queued is ended before CQ FT8 is tapped.
   await A.click('#cqCallFt4');
   check('CQ FT4 posts FT4 and its dial', await until(() => cqPosts.length === 2, 3000) && cqPosts[1] === 'FT4 14080000', cqPosts);
-  if (await until(() => A.isVisible('#cqCancelBtn'), 5000)) {
+  if (await until(() => A.isVisible('#cqCancelBtn'), 20000)) {
     check('queued, the status line names FT4\'s channel', /^FT4 14\.080 · /.test(await A.textContent('#cqStatusLine')), await A.textContent('#cqStatusLine'));
     await A.click('#cqCancelBtn');
     await until(async () => (await A.isVisible('#cqCallFt8')), 10000);

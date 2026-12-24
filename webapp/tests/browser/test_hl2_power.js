@@ -101,7 +101,8 @@ run(async (st) => {
   await reload(A);
   await reload(B);
   check('an HL2 that reads as it should is ready', await barIs(A, 't-quiet', /ready/), await bar(A));
-  check('and is offered Tune, as a QMX is', await tuneOffered(A) && await tuneOffered(B), [await tuneOffered(A), await tuneOffered(B)]);
+  check('and is offered Tune, as a QMX is', await until(() => tuneOffered(A), 5000) && await until(() => tuneOffered(B), 5000),
+    [await tuneOffered(A), await tuneOffered(B)]);
   await st.put('hl2_tx_max_mw=0\n');
   await reload(A);
   check('on firmware that does not transmit on an HL2 there is no Tune to offer', !(await tuneOffered(A)), await bar(A));

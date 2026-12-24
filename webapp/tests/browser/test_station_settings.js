@@ -73,7 +73,8 @@ run(async (st) => {
   await C.selectOption('#dist_unit', 'km');
   const told = await until(async () => (await C.toasts()).some((t) => /button on the sidekick/i.test(t)), 3000);
   check('C\'s change is refused, with a toast', told, await C.toasts());
-  check('C\'s control is back to miles', (await C.inputValue('#dist_unit')) === 'mi' && await C.evaluate(() => distUnit === 'mi'));
+  // Waited for: the toast comes first, the control's put-back after it.
+  check('C\'s control is back to miles', await until(async () => (await C.inputValue('#dist_unit')) === 'mi' && await C.evaluate(() => distUnit === 'mi'), 5000));
   check('the station still says mi', (await st.station()).dist_unit === 'mi');
 
   // The QRZ key, typed on A: kept on the station, masked on the open read.
@@ -82,8 +83,10 @@ run(async (st) => {
   await blur(A);
   const named = await until(async () => (await A.textContent('#qrzKeyLine')).includes(CALL + ' logbook'), 8000);
   check('A\'s line names the logbook', named, await A.textContent('#qrzKeyLine'));
-  check('A\'s field shows the key masked', (await A.inputValue('#qrzKey')) === 'xxxxxxxxxxxxxxxABCD', await A.inputValue('#qrzKey'));
-  const s1 = await st.station();
+  // Both waited for: QRZ names the logbook before the key and the logbook are written to the station, and the field
+  // is masked from the station's reply.
+  check('A\'s field shows the key masked', await until(async () => (await A.inputValue('#qrzKey')) === 'xxxxxxxxxxxxxxxABCD', 8000), await A.inputValue('#qrzKey'));
+  const s1 = await until(async () => { const c = await st.station(); return c.qrz_key && c.qrz_book ? c : null; }, 8000) || await st.station();
   check('the open read: the key masked, its logbook, sending off',
     s1.qrz_key === 'xxxxxxxxxxxxxxxABCD' && s1.qrz_book === CALL && s1.qrz_live === '', s1);
   check('GET /api/qrz_key without the token: 401', (await fetch(st.origin + '/api/qrz_key')).status === 401);
@@ -149,9 +152,13 @@ run(async (st) => {
   await A.evaluate(() => ConfigUi.loadConfig());
   check('A\'s field shows the new mask', (await A.inputValue('#qrzKey')) === 'xxxxxxxxxxxxxxx9876', await A.inputValue('#qrzKey'));
   // A run asks QRZ only for what the station holds unsent.
+  // Asked once A is idle: a run the new key started by itself would take this one as queued, to make after it, and
+  // the calls are waited for either way.
+  await until(() => A.evaluate(() => QrzUi.qrz.phase === 'idle'), 10000);
   await unmark();
   const n = A.relayCalls.length;
   await A.evaluate(() => { QrzUi.qrz.result = null; return QrzUi.qrzRun(false, true); });
+  await until(() => A.relayCalls.length > n, 10000);
   const fresh = A.relayCalls.slice(n);
   check('A\'s next run uses the new key whole', fresh.length > 0 && fresh.every((r) => r.body.key === KEY2), fresh.map((r) => r.body.key));
 

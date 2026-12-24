@@ -168,7 +168,8 @@ run(async (st) => {
   await A.evaluate(() => setDrawerOpen(true));
   check('on a channel, Ready says nothing of the VFO', await until(async () => /QMX ready/.test(await sub(A)), CYCLE_MS)
     && !/VFO/.test(await sub(A)), await sub(A));
-  check('and the drawer says where FT4 is heard', /14\.074 MHz \u00b7 the radio\u2019s dial; FT4 is heard 6 kHz above it/.test(await vfo(A)), await vfo(A));
+  check('and the drawer says where FT4 is heard', await until(async () =>
+    /14\.074 MHz \u00b7 the radio\u2019s dial; FT4 is heard 6 kHz above it/.test(await vfo(A)), 5000), await vfo(A));
   await A.click('#opListenChips .lsnplus');
   await A.fill('#opPlusInput', '14.090');
   await A.keyboard.press('Enter');
@@ -176,7 +177,7 @@ run(async (st) => {
   for (const [p, who] of [[A, 'Ready'], [B, "the other browser's Ready"]]) {
     await p.evaluate(() => { setDrawerOpen(false); setDrawerOpen(true); });  // opening asks the radio for its dial
     check(who + ' says where the VFO is', await until(async () => /^\W*QMX ready \u00b7 VFO on 14\.084$/.test(await sub(p)), CYCLE_MS), await sub(p));
-    check('and the drawer why', (await vfo(p)) === PLACED, await vfo(p));
+    check('and the drawer why', await until(async () => (await vfo(p)) === PLACED, 5000), await vfo(p));
   }
   check('all of it on the line at 320 px', await A.evaluate(() => { const e = document.getElementById('rbSub'); return e.scrollWidth <= e.clientWidth; }));
   check('the drawer inside the screen', await inside(A, '#opDrawer'));
