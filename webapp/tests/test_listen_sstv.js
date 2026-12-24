@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // listen_sstv.js (docs/architecture/listen.md, The page): a picture sent here (sstv_encode.js) in each mode,
-// off the dial, by a clock that is not ours, in noise and with samples missing, read back as that picture;
-// and noise and a voice's tones, read as none.
+// off the dial, by a clock that is not ours, in noise and with samples missing, read back as that picture; one
+// joined part way, known by its lines; and noise, a voice's tones, Morse and a teleprinter, read as none.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -162,10 +162,42 @@ for (const [code, name] of [[60, 'Scottie 1'], [56, 'Scottie 2'], [44, 'Martin 1
   check(r.pic && r.pic.name === 'Scottie 2' && r.pic.lines >= 20, 'a second header starts a second picture (' + (r.pic && r.pic.name) + ')');
 }
 
+// A picture tuned in part way, its header missed: known by its lines' pulses, drawn from where it was joined.
+// The picture's lines are nearly alike, so which was drawn first is told by how many were drawn; the colours by fit.
+function joinedAt(pic, lines) {
+  let best = { k: -1, mean: 1e9 };
+  for (let k = 0; k + lines <= 256; k++) {
+    let sum = 0, n = 0;
+    for (let y = 2; y < lines; y += 7) {
+      for (let x = 15; x < 320; x += 40) {
+        const want = pixel(x, y + k);
+        for (let c = 0; c < 3; c++) { sum += Math.abs(pic.rgba[(y * 320 + x) * 4 + c] - want[c]); n++; }
+      }
+    }
+    if (sum / n < best.mean) best = { k, mean: sum / n };
+  }
+  return best;
+}
+for (const [code, name, lineS, opts, sigma] of [[60, 'Scottie 1', 0.42822, {}, 0.02], [56, 'Scottie 2', 0.277692, {}, 0.02],
+  [44, 'Martin 1', 0.446446, {}, 0.02], [40, 'Martin 2', 0.226798, {}, 0.02],
+  [56, 'Scottie 2', 0.277692, { off: -140, clock: 1.002 }, 0.05], [44, 'Martin 1', 0.446446, { off: 110, clock: 0.9985 }, 0.1]]) {
+  const what = name + (opts.off ? ' off the dial' : '') + ' joined';
+  const cut = 0.5 + 0.91 + 60.3 * lineS * (opts.clock || 1);   // sixty lines in, and not on a line's edge
+  const audio = noisy(enc.encode(code, pixel, Object.assign({ lead: 0.5, tail: 20 }, opts)), sigma);
+  const r = read(audio.subarray(Math.round(cut * RATE)));
+  check(r.pic && r.pic.joined && r.pic.name === name, what + ': the mode is known from its lines (' + (r.pic && r.pic.name) + ')');
+  if (!r.pic || r.pic.name !== name) continue;
+  // Joined 60.3 lines in, four pulses make the mode, and the picture is drawn from the fourth: its line 64.
+  check(r.pic.done && r.pic.lines >= 256 - 66 && r.pic.lines <= 256 - 63, what + ': drawn from four lines after the join to the picture\'s end, and not into the noise after it (' + r.pic.lines + ' lines)');
+  const j = joinedAt(r.pic, Math.min(r.pic.lines, 180));
+  check(j.mean < 25, what + ': the picture sent (mean ' + j.mean.toFixed(1) + ')');
+  check(Math.abs(edge(r.pic, 20) - 40) <= 2 && Math.abs(edge(r.pic, r.pic.lines - 10) - 40) <= 2, what + ': edges in place (' + edge(r.pic, 20) + ', ' + edge(r.pic, r.pic.lines - 10) + ')');
+}
+
 // What is not a picture: noise, a voice's tones coming and going, a steady 1,900 Hz carrier, a header whose
 // parity is wrong, and one for a mode not read.
 {
-  const n = 60 * RATE, noise = new Float32Array(n), voice = new Float32Array(n), carrier = new Float32Array(n);
+  const n = 180 * RATE, noise = new Float32Array(n), voice = new Float32Array(n), carrier = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const t = i / RATE, syl = Math.sin(2 * Math.PI * 3.1 * t);
     noise[i] = 0.3 * gauss();
@@ -175,13 +207,25 @@ for (const [code, name] of [[60, 'Scottie 1'], [56, 'Scottie 2'], [44, 'Martin 1
     carrier[i] = 0.5 * Math.sin(2 * Math.PI * 1900 * t) + 0.02 * gauss();
   }
   check(!read(noise).pic, 'noise is no picture');
+  // Morse at the pulses' frequency, and a teleprinter's two tones about it: marks and gaps, but not a line apart.
+  const cw = new Float32Array(n), rtty = new Float32Array(n);
+  let ph = 0, bit = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / RATE;
+    cw[i] = ('1110101110100011101110101110000000'[Math.floor(t / 0.06) % 34] === '1' ? 0.5 * Math.sin(2 * Math.PI * 1200 * t) : 0) + 0.02 * gauss();
+    if (i % 132 === 0) bit = rnd() < 0.5;   // 45.45 baud
+    ph += 2 * Math.PI * (bit ? 1200 : 1370) / RATE;
+    rtty[i] = 0.5 * Math.sin(ph) + 0.02 * gauss();
+  }
+  check(!read(cw).pic, 'Morse on 1,200 Hz is no picture');
+  check(!read(rtty).pic, 'a teleprinter is no picture');
   check(!read(voice).pic, 'a voice is no picture');
   check(!read(carrier).pic, 'a carrier at the leader\'s frequency is no picture');
   const good = enc.encode(40, pixel, { lead: 0.5, tail: 1, lines: 4 });
   // The parity bit is the ninth 30 ms after the leaders: sent the other way.
   const bad = good.slice(), from = Math.round((0.5 + 0.61 + 0.03 * 8) * RATE), to = from + 0.03 * RATE;
-  let ph = 0;
-  for (let i = from; i < to; i++) { ph += 2 * Math.PI * 1100 / RATE; bad[i] = 0.5 * Math.sin(ph); }
+  let turn = 0;
+  for (let i = from; i < to; i++) { turn += 2 * Math.PI * 1100 / RATE; bad[i] = 0.5 * Math.sin(turn); }
   check(!!read(good).pic, 'that header, as sent, is read');
   check(!read(bad).pic, 'and with its parity wrong is not');
   enc.MODES[8] = { kind: 'm', scan: 73.216 };   // Robot 36's code: not read
