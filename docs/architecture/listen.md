@@ -384,6 +384,33 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   `playerRate()`: a change of side starts the queue again at the new rate, its target as long in time), trimmed by up to 1% toward keeping the queue at
   its target, the queue averaged over four seconds so the trim does not follow each burst. CW goes through a
   300 Hz band-pass at 600 Hz and a levelling of its own, since the main board levelled the whole 2.7 kHz.
+* **The signal meter,** under the frequency while a signal is tuned, on an HL2: the reading as an operator
+  says it (`S7`, `S9+20`), a bar on an S meter's scale, and dBm at the antenna. All of it is the page's, from
+  what the station already sends (`bandPowerDb()`, `meterDbm()`, `sMeter()`, `meterStep()`).
+  * **What is measured** is the power in the stretch the audio is heard from (`heardBand()`: a sideband's
+    2.7 kHz, CW's 300 Hz, AM's 9 kHz), summed from each waterfall row, five a second. Zoomed in past a
+    stretch's edges, it is what is in view. So band noise reads
+    higher in a wider mode, as on any receiver. A row byte is the strongest of the transform's bins it covers
+    and the window spreads everything over 1.5 bins, so the sum is corrected by how many bins a byte holds
+    (`rowSumGain()`): exact at one bin a byte, and within 2 dB at eight, where a tone and noise want
+    corrections 2.9 dB apart and the one used is midway. On the air the same signal read within 3 dB from
+    25 kHz across to the whole 384 kHz stream (a local AM station, quiet 20 m, FT8's 14,074; an HL2,
+    2026-12-24).
+  * **dBm** is that, less the radio's gain (the status's `lna_db`, which Listen steps down under a strong
+    signal), plus the radio's full scale at no gain: +16 dBm on an HL2 ([hl2.md](hl2.md), **Facts**), which
+    is other operators' measurement and not this bench's. Unproven against a signal generator
+    (TEST_PLAN **Unverified**). A QMX has no figure and shows no meter.
+    One thing on this bench agrees with it: a quiet frequency in a sideband's width read −75 dBm on 160 m,
+    −81 on 80 m, −92 on 20 m, −97 on 15 m and −107 on 10 m (mid-morning, an end-fed wire, 2026-12-24), where
+    ITU-R P.372's man-made noise for a residential place gives −75, −84, −99, −104 and −107: within 7 dB on
+    every band, which a full scale of 0 or +3 dBm, two clients' figures, would put 13 to 16 dB under it. An
+    antenna and a neighbourhood are not a signal generator, so this is a check that the figure is not far
+    off, and no more.
+  * **S units** are IARU Region 1's below 30 MHz: S9 is −73 dBm and a unit 6 dB, so S1 is −121; over S9 it
+    reads decibels. The scale gives S0 to S9 six tenths of the bar and S9 to S9+60 the rest.
+  * **The needle** rises at once and falls 12 dB a second, so a voice reads its peaks and not the gaps
+    between words, as a receiver's meter rides its AGC (the recommendation asks for a fast attack and a
+    decay of half a second or more). It starts again at another signal.
 * **The CW decoder** (`listen_cw.js`, under node in `webapp/tests/test_listen_cw.js`): in CW, the audio as it
   arrives is read as Morse, and the last of it shows in a line over the waterfall with the sender's speed.
   It is the page's, like noise reduction: it costs the station nothing and is one listener's wish. It reads
