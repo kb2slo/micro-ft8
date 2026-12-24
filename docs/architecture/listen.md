@@ -143,9 +143,14 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   (`groupOpens()`, `sectionOpens()`): rough, and right more often than a fixed choice.
 * **Channelled bands** (`CHANNELLED`): **US AM broadcast**, medium wave from 530 to 1,700 kHz (10 kHz channels, as in the Americas), the shortwave
   broadcast bands from 90 m to 11 m (5 kHz; 41 m starts at 7,300, where 40 m ends here), and under Utility
-  **CB 11 m**, forty channels 10 kHz apart from 26,965. One wider than the widest stream is as few equal
+  **CB 11 m**, forty channels 10 kHz apart from 26,965. A shortwave band is as wide as its stations are, not
+  as its allocation: 60 m to 5,150, 49 m 5,800 to 6,300, 41 m to 7,600, 31 m 9,250 to 10,000, 25 m 11,500 to
+  12,200 and 16 m from 17,400. Broadcasters sit on those shoulders (the strongest shortwave station heard
+  here on 2026-12-23 was on 5,850, and 9,395 and 9,955 were among the rest), and outside a band a tap is
+  taken for a voice on a sideband. The edges are where EiBi's schedule for winter 2026 (`sked-b26.csv`) still
+  lists five or more broadcast frequencies in 50 kHz beside the band. One wider than the widest stream is as few equal
   stretches as each fit one, each sharing a channel with the next (`channelStretches()`): the US AM band is
-  four of 300 kHz, 19 m three, 31, 25, 16, 13 and 11 m and CB two, so every channel is in a stretch a tap opens. Their stations are AM, and there is no AM detector: one
+  four of 300 kHz, 19, 25 and 31 m three, 60, 49, 16, 13 and 11 m and CB two, so every channel is in a stretch a tap opens. Their stations are AM, and there is no AM detector: one
   is heard as its upper sideband from its carrier, which is the same programme, and exact because the dial
   sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
   stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its

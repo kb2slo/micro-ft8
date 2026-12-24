@@ -43,20 +43,24 @@ var ListenCore = (function () {
   // exact since the dial is set on the channel.
   //   Broadcast: the US AM band, medium wave (10 kHz channels, as in the Americas; 9 kHz elsewhere is not
   //     known here), and the
-  //     shortwave broadcast bands, 5 kHz. 41 m starts where 40 m ends in the Americas.
+  //     shortwave broadcast bands, 5 kHz. 41 m starts where 40 m ends in the Americas. A band here is as wide
+  //     as its stations are, not as its allocation: broadcasters sit on both shoulders of most (5,850 under
+  //     49 m, 7,490 over 41 m, 9,265 to 9,395 and 9,930 to 9,980 about 31 m), and a tap there is a station's
+  //     carrier too. Edges from where EiBi's winter 2026 schedule still lists five or more broadcast
+  //     frequencies in 50 kHz beside the band.
   //   CB, 11 m: forty channels 10 kHz apart from 26,965, AM on most and sideband, the lower by custom, on the
   //     top few. `ssb` says voices with no carrier are looked for too, as that sideband.
   var CHANNELLED = [
     { key: 'mw', group: 'bc', name: 'US AM broadcast', lo: 530, hi: 1700, step: 10000, offset: 0 },
     { key: 'bc90', group: 'bc', name: '90 m', lo: 3200, hi: 3400, step: 5000, offset: 0 },
-    { key: 'bc60', group: 'bc', name: '60 m', lo: 4750, hi: 5060, step: 5000, offset: 0 },
-    { key: 'bc49', group: 'bc', name: '49 m', lo: 5900, hi: 6200, step: 5000, offset: 0 },
-    { key: 'bc41', group: 'bc', name: '41 m', lo: 7300, hi: 7450, step: 5000, offset: 0 },
-    { key: 'bc31', group: 'bc', name: '31 m', lo: 9400, hi: 9900, step: 5000, offset: 0 },
-    { key: 'bc25', group: 'bc', name: '25 m', lo: 11600, hi: 12100, step: 5000, offset: 0 },
+    { key: 'bc60', group: 'bc', name: '60 m', lo: 4750, hi: 5150, step: 5000, offset: 0 },
+    { key: 'bc49', group: 'bc', name: '49 m', lo: 5800, hi: 6300, step: 5000, offset: 0 },
+    { key: 'bc41', group: 'bc', name: '41 m', lo: 7300, hi: 7600, step: 5000, offset: 0 },
+    { key: 'bc31', group: 'bc', name: '31 m', lo: 9250, hi: 10000, step: 5000, offset: 0 },
+    { key: 'bc25', group: 'bc', name: '25 m', lo: 11500, hi: 12200, step: 5000, offset: 0 },
     { key: 'bc22', group: 'bc', name: '22 m', lo: 13570, hi: 13870, step: 5000, offset: 0 },
     { key: 'bc19', group: 'bc', name: '19 m', lo: 15100, hi: 15830, step: 5000, offset: 0 },
-    { key: 'bc16', group: 'bc', name: '16 m', lo: 17480, hi: 17900, step: 5000, offset: 0 },
+    { key: 'bc16', group: 'bc', name: '16 m', lo: 17400, hi: 17900, step: 5000, offset: 0 },
     { key: 'bc13', group: 'bc', name: '13 m', lo: 21450, hi: 21850, step: 5000, offset: 0 },
     { key: 'bc11', group: 'bc', name: '11 m', lo: 25670, hi: 26100, step: 5000, offset: 0 },
     { key: 'cb', group: 'util', name: 'CB 11 m', section: 'CB', lo: 26960, hi: 27410, step: 10000, offset: 5000, ssb: 'lsb' }
