@@ -84,12 +84,16 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
     between them, 50 ms long, is not a click.
   * **The loop** is second-order, 25 Hz wide: under the audio's low edge, so it follows the carrier and not the
     programme. It looks 300 Hz each side of the dial and pulled a carrier 150 Hz off in the host test. Its
-    error is read from the channel low-passed to about 150 Hz and taken against the whole channel's level,
+    error is read from the channel low-passed to about 150 Hz and taken against the channel's level,
     for two reasons. The beat of anything else against the loop (a sideband with no carrier, the next
     station's carrier) has a small steady part, which an integrator follows all the way to the range's edge:
     unfiltered, a lone tone 1 kHz up was dragged 300 Hz. And a carrier in a fade then moves the loop little,
     so it coasts through. It is locked once the carrier's average is 0.6 of the channel's level and until it
-    is under 0.35; unlocked, its frequency leaks back to the dial's over a second.
+    is under 0.35; unlocked, its frequency leaks back to the dial's over a second. The channel's level is of
+    what the audio's own width holds, the size of the low-passed real part, and not of the whole 12 kHz: the
+    next station's carrier is 5 kHz away, inside the 12 kHz, and counted there one 6 dB stronger kept the loop
+    from ever being called locked, and a weaker one dropped it in every fade (6185 kHz beside 6180, an HL2,
+    2026-12-24: unlocked in 7 of 61 seconds).
   * **Locked, the level is the carrier's:** the gain's envelope is not let under 0.35 of the carrier, half
     being what the detector makes of a fully modulated station. So a pause in the programme does not bring
     the noise up, and the gain follows the carrier through a fade, as an AM receiver's does. A peak over that
@@ -97,7 +101,29 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
   * **4,500 Hz and not more:** on shortwave the next station's carrier is 5 kHz away, and would be a whistle.
   * **The high-pass is for the carrier,** which sits at 0 Hz of the audio, stronger than anything it carries:
     left in, it would fill the byte with nothing a speaker plays.
-  * **Not built:** a choice of sideband while locked, to get away from a neighbour on one side.
+  * **The lean: locked, a sideband with the next station's in it is left for the other.** A station 5 kHz
+    away puts its own sideband across this one's, strongest at the top of this audio, where the low end of
+    its programme lands and this one's is weakest. So each sideband's power over 3 kHz is kept (the lower
+    sideband is the real part less the upper), averaged over half a second, and once one holds four times the
+    other's, and more than a carrier 30 dB down would, the audio is the other alone
+    (`listen_audio_lean()`); it is both again when the ratio is under two and has not been over four for
+    five seconds, since a programme has pauses. Each sideband alone is as loud as the two together, and the
+    change is a 0.2 s slide. The status says so (`PORTA_LISTEN_FLAG_UPPER`, `_LOWER`) and the page's line reads
+    **carrier locked, upper sideband**. 6 dB and not less: fading alone held the two sidebands of a lone
+    station 3 to 6 dB apart over two seconds on the air (7355, 7435 and 11780 kHz, 2026-12-23), and a
+    needless lean costs the 3 dB two sidebands have over one.
+  * **Measured on a model, not yet on the air** (`tools/listen_fading/fading.py`, 2026-12-24): speech as the
+    station, music as the next one 5 kHz up, each through its own two-path fading channel, noise 40 dB under
+    the carrier in 9 kHz. With the next station 12 dB stronger the loop was locked 0 to 29% of the time
+    before this and all of it after, and what is heard in the speech's pauses went from 3 to 7 dB under the
+    speech to 18 to 20 dB under. With the two equal and fading, locked 70 to 81% before and all of it after,
+    pauses from 6 dB under to 16 to 17. A station alone measured the same before and after, in every
+    channel, and never leaned. With noise 25 dB under the carrier the noise is most of what the pauses hold
+    and the gain is 0 to 3 dB.
+  * **Tried and not built** (the same model, 2026-12-24): each sideband detected alone and the two put
+    together band by band, the stronger chosen or the two brought into phase and added. Against both
+    sidebands on the loop's carrier it was within 1 to 2 dB of spectral distance in the worst channel and no
+    better in noise, so the detector is as it was.
   * `iq_frontend` is FT8's and is not changed for this: its half-bands keep only its own 2.7 kHz clear. The
     wide channel designs its filters with the same Kaiser functions (`iq_kaiser.h`). The loop and the
     detectors are written from the textbook forms; wdsp's SAM, which is GPL, was not read.

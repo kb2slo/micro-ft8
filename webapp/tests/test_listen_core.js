@@ -605,6 +605,11 @@ function play(p, hz, seconds, burst, outRate) {
   check(g.status.side === 'am' && g.status.audioRate === 12000 && !g.status.locked, 'a status of AM');
   amStatus[26] = 6;
   check(L.readReply(L.newReader(), reply(100, 0, [amStatus])).status.locked, 'and of AM locked to its carrier');
+  check(L.readReply(L.newReader(), reply(100, 0, [amStatus])).status.alone === '', 'heard by both sidebands');
+  amStatus[26] = 6 | 8;
+  check(L.readReply(L.newReader(), reply(100, 0, [amStatus])).status.alone === 'upper', 'or by the upper alone');
+  amStatus[26] = 6 | 16;
+  check(L.readReply(L.newReader(), reply(100, 0, [amStatus])).status.alone === 'lower', 'or the lower');
   same(g.audio.map((x) => x.rate), [6000, 12000], 'audio before it is at a sideband\'s rate and audio after it at AM\'s');
   const p = L.newPlayer(48000), out = [], block = new Float32Array(2048);
   L.playerPush(p, tone(800, 3000, 0.5), 0);

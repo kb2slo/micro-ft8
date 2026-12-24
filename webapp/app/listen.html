@@ -707,7 +707,7 @@ function renderDiag() {
   var s = lastStatus;
   if (!s) { elDiag.textContent = ''; return; }
   elDiag.textContent = Math.round(s.rate / 1000) + ' kHz stream at ' + L.fmtKhz(s.center) + ' · gain ' +
-      (s.lnaDb >= 0 ? '+' : '') + s.lnaDb + ' dB' + (s.locked ? ' · carrier locked' : '') + (s.lost ? ' · ' + s.lost + ' lost' : '') +
+      (s.lnaDb >= 0 ? '+' : '') + s.lnaDb + ' dB' + (s.locked ? ' · carrier locked' + (s.alone ? ', ' + s.alone + ' sideband' : '') : '') + (s.lost ? ' · ' + s.lost + ' lost' : '') +
       (player ? ' · audio ' + L.playerQueuedMs(player) + ' ms' + (player.underruns ? ', ' + player.underruns + ' gaps' : '') : '');
 }
 
