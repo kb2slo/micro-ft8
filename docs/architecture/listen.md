@@ -399,6 +399,17 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   `playerRate()`: a change of side starts the queue again at the new rate, its target as long in time), trimmed by up to 1% toward keeping the queue at
   its target, the queue averaged over four seconds so the trim does not follow each burst. CW goes through a
   300 Hz band-pass at 600 Hz and a levelling of its own, since the main board levelled the whole 2.7 kHz.
+* **The sound goes on with the phone locked** (`playThrough()`). A phone stops a page's Web Audio when it
+  locks or the browser goes behind another app, and keeps a playing `<audio>` element going, and the page's
+  script with it. So the sound, after everything the page does to it, is sent into a stream
+  (`createMediaStreamDestination()`) that a hidden element plays; where a browser has no such stream or the
+  element will not play, it goes straight to the speaker as before. The audio session is asked for as
+  playback (Safari's `navigator.audioSession`). The lock screen shows the frequency and mode
+  (`showPlaying()`); its pause stops Listen and gives the radio back, and its play starts Listen again on the
+  same frequency, as **Start** would. Locked, the page's timers run about
+  once a second, and the queue's growing target (**The sound**) is what covers that. The waterfall is not
+  drawn while hidden, and FT8 stays stopped until Listen is. On an iPhone (the maintainer, 2026-12-24): 590 kHz
+  AM played on with the phone locked, the lock screen reading `590.0 kHz AM`, `micro-FT8 Listen`.
 * **The signal meter,** under the frequency while a signal is tuned, on an HL2: the reading as an operator
   says it (`S7`, `S9+20`), a bar on an S meter's scale, and dBm at the antenna. All of it is the page's, from
   what the station already sends (`bandPowerDb()`, `meterDbm()`, `sMeter()`, `meterStep()`).

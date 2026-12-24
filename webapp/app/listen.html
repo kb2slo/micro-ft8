@@ -159,6 +159,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=gotoOpen>kHz&hellip;</button>
   <span class=note id=spanNote></span>
 </div>
+<audio id=out playsinline hidden></audio>
 <div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=nr aria-pressed=true>Noise reduction</button><button type=button id=save>Save last 30 s</button></div>
 <p class=note>Tap a signal to hear it, then swipe the dial to bring it in. Drag the waterfall to move along the band; pinch, or + and &minus;, to zoom.</p>
 
@@ -209,7 +210,7 @@ var REFUSALS = {
 var $ = function (id) { return document.getElementById(id); };
 var elGroups = $('groups'), elBands = $('bands'), elSections = $('sections'), elMap = $('map'), elStart = $('start'), elStop = $('stop');
 var elStatus = $('status'), elTuned = $('tuned'), elFreq = $('freq'), elModes = $('modes'), elDialWrap = $('dialWrap'), elDial = $('dial');
-var elCanvas = $('wf'), elSignals = $('signals'), elNoSignals = $('noSignals'), elDiag = $('diag'), elVol = $('vol');
+var elOut = $('out'), elCanvas = $('wf'), elSignals = $('signals'), elNoSignals = $('noSignals'), elDiag = $('diag'), elVol = $('vol');
 
 var maxRate = 384000;  // the widest stream this station's radio gives: an HL2's; a QMX's is 48 kHz (init())
 var band = 20, sectionKey = 'phone';
@@ -485,6 +486,7 @@ function setTune(t, quiet) {
   if (!t || !was || t.mode !== was.mode || t.hz !== was.hz) meter = null;   // another signal: the needle starts from it
   // Another signal, or no longer CW: what was read was the last one's.
   if (!t || !was || t.mode !== was.mode || Math.abs(t.hz - was.hz) > CW_SAME_HZ) cwStart();
+  showPlaying();
   renderTune();
   renderMeter();
   dirty = true;
@@ -734,11 +736,13 @@ async function start() {
   setStatus(tune ? '' : 'Tap a signal on the waterfall, or one in the list, to hear it.');
   sendSoon(KEEP_ALIVE_MS);
   poll(runId);
+  showPlaying();
 }
 
 function stopLocally(why) {
   scanOff();
   running = false;
+  showPlaying();
   meter = null;
   renderMeter();
   cwStart();
@@ -1283,14 +1287,55 @@ function startAudio() {
       scriptNode = audioCtx.createScriptProcessor(2048, 0, 1);
       scriptNode.onaudioprocess = function (ev) { L.playerPull(player, ev.outputBuffer.getChannelData(0)); };
       scriptNode.connect(gainNode);
-      gainNode.connect(audioCtx.destination);
+      playThrough();
       setVolume();
     }
     if (audioCtx.state !== 'running') audioCtx.resume();
+    if (elOut.srcObject && elOut.paused) elOut.play().catch(function () { /* playThrough() has the way back */ });
   } catch (e) {
     player = null;
     setStatus('This browser gave no sound: the waterfall still runs.', 'warn');
   }
+}
+
+// Where the sound goes. A phone stops a page's Web Audio when it locks or the browser is put behind another
+// app, and keeps a playing <audio> element going, and the page's script with it. So the sound is sent into a
+// stream that an element plays, where the browser can do that, and straight to the speaker where it cannot or
+// the element will not play. The audio session is asked for as playback (Safari), which also plays with the
+// phone's ring switch at silent.
+function playThrough() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  } catch (e) { /* as it was */ }
+  try {
+    var to = audioCtx.createMediaStreamDestination();
+    gainNode.connect(to);
+    elOut.srcObject = to.stream;
+    elOut.play().catch(function () {
+      elOut.srcObject = null;
+      gainNode.disconnect();
+      gainNode.connect(audioCtx.destination);
+    });
+  } catch (e) {
+    elOut.srcObject = null;
+    gainNode.connect(audioCtx.destination);
+  }
+}
+
+// What the phone's lock screen shows of it, and its pause there, which stops Listen and gives the radio back
+// (FT8 runs again while it is paused).
+function showPlaying() {
+  if (!navigator.mediaSession || !window.MediaMetadata) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: tune ? L.fmtKhz(tune.hz) + ' kHz ' + tune.mode.toUpperCase() : 'Listen', artist: 'micro-FT8 Listen' });
+    navigator.mediaSession.playbackState = running ? 'playing' : tune ? 'paused' : 'none';
+    ['pause', 'stop'].forEach(function (what) {
+      navigator.mediaSession.setActionHandler(what, function () { if (running) stop(); });
+    });
+    // And its play starts Listen again where it was, as Start would.
+    navigator.mediaSession.setActionHandler('play', function () { if (!running && !elStart.disabled) start(); });
+  } catch (e) { /* a lock screen without it */ }
 }
 
 function setVolume() {

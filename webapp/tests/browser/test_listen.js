@@ -122,6 +122,12 @@ run(async (st) => {
     await A.textContent('#plan'));
   check('audio arrives', await until(async () => { const d = await dbg(); return d.status && d.status.audio && d.queuedMs > 0; }, WAIT), await dbg());
   check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
+  // The sound is played by an <audio> element, which a phone keeps going when it locks, and the lock screen is
+  // told what is heard.
+  const out = () => A.evaluate(() => { const e = document.getElementById('out'); return { stream: !!e.srcObject, paused: e.paused,
+    title: navigator.mediaSession && navigator.mediaSession.metadata ? navigator.mediaSession.metadata.title : null }; });
+  check('the sound is played through an audio element, for a locked phone', await until(async () => { const o = await out(); return o.stream && !o.paused; }, 5000), await out());
+  check('and the lock screen is told the frequency and mode', /^14,?\d{3}\.\d kHz USB$/.test((await out()).title), await out());
   const meterText = () => A.evaluate(() => document.getElementById('meter').hidden ? '' : document.getElementById('meterS').textContent + ' ' + document.getElementById('meterDbm').textContent);
   check('the signal meter reads the voice in S units and dBm', await until(async () => /^S\d(\+\d+)? -\d+ dBm$/.test(await meterText()), WAIT), await meterText());
 
