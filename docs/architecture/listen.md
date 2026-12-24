@@ -199,6 +199,18 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   filter) holds the stretch, for the finest waterfall: 384 kHz for 20 m phone, 192 kHz for 40 m's. A stretch
   wider than any stream (10 m, 80 m phone) opens on its low end; dragging moves the view, and the receiver
   retunes only when the view leaves the stream's flat part.
+* **Whose it is.** Under the readout a line says what the frequency heard is and who may transmit there in the
+  United States: `20 m · Phone · US: General and up` (`planAt()`, from `US_PLAN`: 47 CFR 97.301 and 97.305,
+  as the ARRL's chart of the bands draws them). It names the lowest of today's three classes with the stretch:
+  **Extra only**, **General and up**, **Technician and up**. A Technician has 10 m to 28.5 and CW on parts of
+  80, 40 and 15 m and nothing else on HF, so those read "General and up, Technician on CW" and no stretch says
+  all classes; Advanced, not issued since 2000, is said second where it has what General has not ("Extra, and
+  Advanced"). Along the waterfall's axis Extra's own stretches and a Technician's are each a colour over the
+  phone line, with a tick where a stretch ends (`planIn()`). Names over the waterfall mark where activity
+  gathers by convention (`HAM_SPOTS`, and FT8's and FT4's dials from `bands.js`): the beacon chain, SSTV, the
+  low-power calling frequencies, WSPR, 60 m's channels. All of it is for a listener to read: Listen does not
+  transmit, the station's own transmit rules know nothing of the table, and outside the US it is another
+  country's rules that apply.
 * **What is there.** `findSignals()` looks at each bin's peak over the last three seconds of rows, which
   holds a voice between syllables, and takes runs 7 dB over the floor (a low quantile, which a crowded band
   does not lift), joined across dips of 350 Hz. In a phone stretch a run as wide as speech is a **voice**. A

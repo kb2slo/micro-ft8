@@ -113,6 +113,8 @@ run(async (st) => {
   check('a tap on it asks for its audio', await until(() => asked.some((b) => / 14200000 usb$/.test(b)), 5000), asked);
   check('the page shows what is heard', (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '14,200.00 kHz' &&
     (await pressed('#modes button')).join() === 'USB', await A.textContent('#freq'));
+  check('and what that frequency is, and who may transmit there in the US', (await A.textContent('#plan')) === '20 m \u00b7 Phone \u00b7 US: Extra, and Advanced',
+    await A.textContent('#plan'));
   check('audio arrives', await until(async () => { const d = await dbg(); return d.status && d.status.audio && d.queuedMs > 0; }, WAIT), await dbg());
   check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
 
@@ -238,6 +240,7 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('8.992 typed tunes 8,992 kHz as the upper sideband', await until(() => asked.some((b) => /^on 48000 \d+ 8980000 9004000 8992000 usb$/.test(b)), 5000), asked.slice(-3));
   check('and reads so', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '8,992.00 kHz', 5000), await A.textContent('#freq'));
+  check('with no line about a ham band, outside them', await A.isHidden('#plan'));
   check('outside every band, no band chip is lit', await until(async () => (await pressed('#bands button')).length === 0, 5000), await pressed('#bands button'));
   // The star keeps it as a chip, in this browser.
   await A.click('#keep');

@@ -72,6 +72,31 @@ same(L.sections(20).map((s) => [s.key, s.lo, s.hi]), [['cw', 14000, 14150], ['ph
 same(L.sections(30).map((s) => s.key), ['cw'], '30 m has no phone');
 same(L.sections(60).map((s) => s.key), ['phone'], '60 m is all channels');
 same(L.sections(999), [], 'no such band, no stretches');
+
+// Who may transmit where, in the US (planAt(), planIn()): read by a listener, checked by nothing.
+const plan = (khz) => (L.planAt(khz * 1000) || {}).text;
+same(plan(14010), '20 m \u00b7 CW & data \u00b7 US: Extra only', "20 m's first 25 kHz are Extra's alone");
+same(plan(14025), '20 m \u00b7 CW & data \u00b7 US: General and up', 'a stretch holds its low edge');
+same(plan(14160), '20 m \u00b7 Phone \u00b7 US: Extra only', "and the first 25 kHz of 20 m's phone");
+same(plan(14200), '20 m \u00b7 Phone \u00b7 US: Extra, and Advanced', 'Advanced is said second, where it has what General has not');
+same(plan(14225), '20 m \u00b7 Phone \u00b7 US: General and up', "General's phone starts at 14.225");
+same(plan(14350), '20 m \u00b7 Phone \u00b7 US: General and up', "the band's top edge is inside it");
+same(plan(7100), '40 m \u00b7 CW & data \u00b7 US: General and up, Technician on CW', 'a Technician has CW on 40 m, and no more');
+same(plan(28400), '10 m \u00b7 Phone \u00b7 US: General and up, Technician on sideband', "10 m's phone to 28.5 is a Technician's as sideband");
+same(plan(28100), '10 m \u00b7 CW & data \u00b7 US: Technician and up', "10 m's CW and data is a Technician's whole");
+same(plan(28600), '10 m \u00b7 Phone \u00b7 US: General and up', 'and above 28.5 is not');
+same(plan(10120), '30 m \u00b7 CW & data \u00b7 US: General and up', '30 m is General and up, with no phone');
+same(plan(5357), '60 m \u00b7 Channels \u00b7 US: General and up', '60 m is channels');
+same([plan(9500), plan(14350.5), plan(27185)], [undefined, undefined, undefined], 'outside the ham bands there is no line');
+check(Object.keys(L.US_PLAN).every((n) => {
+  const r = L.US_PLAN[n], e = L.edgesOf(+n);
+  return r[0][0] === e[0] && r[r.length - 1][1] === e[1] && r.every((x, i) => x[0] < x[1] && (!i || r[i - 1][1] === x[0]));
+}), "each band's stretches run edge to edge with no gap and no overlap");
+check(Object.keys(L.US_PLAN).every((n) => L.US_PLAN[n].every((x) => x[2] !== 'T' || +n === 10)), 'a Technician leads no HF stretch but on 10 m');
+same(L.planIn(14140000, 14180000).map((s) => [s.lo / 1000, s.hi / 1000, s.cls]), [[14025, 14150, 'G'], [14150, 14175, 'E'], [14175, 14225, 'E']],
+  'the stretches a view touches, for the axis');
+same(L.labelsIn(14050000, 14110000).map((l) => l.text), ['Beacons', 'FT8', 'FT4', 'QRP CW', 'WSPR'],
+  "the ham bands' marks come after the places, and not where a place is named already");
 // Shortwave broadcast, beside the ham bands.
 same(L.groups().map((g) => g.key), ['ham', 'bc', 'util', 'ota'], 'the groups of bands');
 same(L.groupBands('bc').map((b) => b.name), ['Medium wave', '90 m', '60 m', '49 m', '41 m', '31 m', '25 m', '22 m', '19 m', '16 m', '13 m', '11 m'], 'the broadcast bands offered');
