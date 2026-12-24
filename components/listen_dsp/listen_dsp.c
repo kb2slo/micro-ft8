@@ -173,6 +173,23 @@ uint32_t listen_audio_rate_hz(uint8_t side)
 #define WIDE_ATTENUATION_DB 60.0
 #define WIDE_KEEP_HZ 5000.0     // what the halvings keep clear of aliases, each side of the carrier
 #define WIDE_HIGHPASS_HZ 60.0   // under the audio's low edge: the carrier is at 0 Hz, or a few off it
+
+// The loop, a second-order one of the textbook kind (a proportional and an integral path), by its natural
+// frequency and damping. 25 Hz: under the audio's low edge, so what it follows is the carrier and not the
+// programme, and wide enough to pull a carrier 150 Hz off in a fraction of a second.
+#define PLL_NATURAL_HZ 25.0
+#define PLL_DAMPING 0.7071
+#define PLL_RANGE_HZ 300.0      // the carrier is looked for this far each side of the dial
+#define PLL_NEAR_HZ 150.0       // the loop steers by what is within about this of where it holds the carrier
+#define PLL_LEAK_S 1.0          // unlocked, the loop's frequency falls back to the dial's in this long
+#define PLL_AVERAGE_S 0.1       // the levels the lock is judged by
+#define PLL_LOCK 0.6            // locked once the carrier is this much of the channel's level,
+#define PLL_UNLOCK 0.35         // and until it is under this
+#define PLL_BLEND_S 0.05        // from one sideband to both, and back
+// Locked, the gain's level is not let under this much of the carrier: half is what the detector makes of a
+// fully modulated station, and a programme is rarely over 70% of that. So a pause in it does not bring the
+// noise up, and the gain follows the carrier through a fade, as an AM receiver's does.
+#define CARRIER_LEVEL 0.35f
 #define NCO_RESYNC 256
 
 static bool wide_init(listen_wide_t* w, uint32_t rate_hz, bool negate_q, int32_t carrier_hz)
@@ -245,6 +262,16 @@ static bool wide_init(listen_wide_t* w, uint32_t rate_hz, bool negate_q, int32_t
     for (int k = 0; k <= taps / 2; ++k) {
         w->channel[k] = (float)(iq_kaiser_sinc(k, taps, cutoff, beta) / sum);
     }
+    // Both sidebands: the same length, passing to the audio's top and stopping where the sideband's filter does.
+    const double dsb_cutoff = (LISTEN_WIDE_HIGH_HZ + LISTEN_WIDE_LOW_HZ) / fo;
+    sum = 0.0;
+    for (int k = 0; k <= taps / 2; ++k) {
+        const double c = iq_kaiser_sinc(k, taps, dsb_cutoff, beta);
+        sum += k == 0 ? c : 2.0 * c;
+    }
+    for (int k = 0; k <= taps / 2; ++k) {
+        w->dsb[k] = (float)(iq_kaiser_sinc(k, taps, dsb_cutoff, beta) / sum);
+    }
     for (int m = 0; m < LISTEN_WIDE_SHIFT_PERIOD; ++m) {
         const double angle = TWO_PI * (double)((m * shift) % LISTEN_AM_RATE_HZ) / fo;
         w->shift_cos[m] = (float)cos(angle);
@@ -258,6 +285,16 @@ static bool wide_init(listen_wide_t* w, uint32_t rate_hz, bool negate_q, int32_t
     w->hp_b0 = (float)((1.0 + cos(w0)) / 2.0 / a0);
     w->hp_a1 = (float)(-2.0 * cos(w0) / a0);
     w->hp_a2 = (float)((1.0 - alpha) / a0);
+
+    const double natural = TWO_PI * PLL_NATURAL_HZ / fo;
+    w->pll.re = 1.0f;
+    w->pll_alpha = (float)(2.0 * PLL_DAMPING * natural);
+    w->pll_beta = (float)(natural * natural);
+    w->pll_omega_max = (float)(TWO_PI * PLL_RANGE_HZ / fo);
+    w->pll_leak = (float)(1.0 - 1.0 / (PLL_LEAK_S * fo));
+    w->near_step = (float)(1.0 - exp(-TWO_PI * PLL_NEAR_HZ / fo));
+    w->average = (float)(1.0 / (PLL_AVERAGE_S * fo));
+    w->both_step = (float)(1.0 / (PLL_BLEND_S * fo));
 
     // The mixer brings the carrier to 0 Hz. A negative frequency wraps, which unsigned arithmetic does exactly.
     w->nco_step = (uint32_t)(int64_t)llround((double)carrier_hz / rate_hz * 4294967296.0);
@@ -319,29 +356,71 @@ static bool wide_push(listen_wide_t* w, float in_i, float in_q, iq_frontend_comp
     return true;
 }
 
-// The upper sideband of the carrier at 0 Hz of x, as audio, the carrier itself taken out.
-static float wide_upper(listen_wide_t* w, iq_frontend_complex_t x)
+// One sample of the carrier's 12 kHz in, one of audio out.
+static float wide_detect(listen_wide_t* w, iq_frontend_complex_t x)
 {
-    // Down by the shift, so the audio's band sits about 0 Hz.
+    // The loop. v is the channel turned by what the loop holds of the carrier's phase: locked, the carrier is
+    // v's real part and its imaginary part is the error, taken against the channel's own level so that a
+    // carrier in a fade moves the loop little and it coasts through. The error is read from v low-passed to
+    // the carrier's neighbourhood: the beat of anything else in the channel (a sideband with no carrier, the
+    // next station's carrier) against the loop has a small steady part, which a loop with an integrator would
+    // follow, slowly, all the way to its range's edge.
+    const iq_frontend_complex_t p = w->pll;
+    const iq_frontend_complex_t v = {x.re * p.re - x.im * p.im, x.re * p.im + x.im * p.re};
+    w->amp += (sqrtf(v.re * v.re + v.im * v.im) - w->amp) * w->average;
+    w->carrier += (v.re - w->carrier) * w->average;
+    w->near.re += (v.re - w->near.re) * w->near_step;
+    w->near.im += (v.im - w->near.im) * w->near_step;
+    float error = w->amp > 1.0e-12f ? w->near.im / w->amp : 0.0f;
+    error = error > 1.0f ? 1.0f : error < -1.0f ? -1.0f : error;
+    if (w->locked ? w->carrier < PLL_UNLOCK * w->amp : w->carrier > PLL_LOCK * w->amp) {
+        w->locked = !w->locked;
+    }
+    w->pll_omega += w->pll_beta * error;
+    if (!w->locked) {
+        w->pll_omega *= w->pll_leak;  // with nothing to follow, back toward the dial
+    }
+    w->pll_omega = w->pll_omega > w->pll_omega_max ? w->pll_omega_max
+                   : w->pll_omega < -w->pll_omega_max ? -w->pll_omega_max : w->pll_omega;
+    // Turn the phasor back by the step: e^{-j d}, d under a fifth of a radian, by its series, and its length
+    // held at 1 by a step of Newton's.
+    const float d = w->pll_omega + w->pll_alpha * error;
+    const float dc = 1.0f - d * d * (0.5f - d * d / 24.0f), ds = d * (1.0f - d * d / 6.0f);
+    float re = p.re * dc + p.im * ds, im = p.im * dc - p.re * ds;
+    const float fix = 1.5f - 0.5f * (re * re + im * im);
+    w->pll.re = re * fix;
+    w->pll.im = im * fix;
+
+    // The upper sideband of v: down by the shift, so the audio's band sits about 0 Hz, low-passed, and back up
+    // by the shift as it was when the filter's middle sample came in, so what comes out is that sideband as it
+    // stood, of the same age and phase as the low-passed real part beside it.
+    const int n = w->channel_taps, mid = n / 2;
     const int m = w->shift_index;
     w->shift_index = m + 1 == LISTEN_WIDE_SHIFT_PERIOD ? 0 : m + 1;
     const float c = w->shift_cos[m], s = w->shift_sin[m];
-    const iq_frontend_complex_t down = {x.re * c + x.im * s, x.im * c - x.re * s};
-    const int n = w->channel_taps;
+    const iq_frontend_complex_t down = {v.re * c + v.im * s, v.im * c - v.re * s};
     w->channel_line[w->channel_pos] = down;
     w->channel_line[w->channel_pos + n] = down;
+    w->dsb_line[w->channel_pos] = v.re;
+    w->dsb_line[w->channel_pos + n] = v.re;
     w->channel_pos = w->channel_pos + 1 == n ? 0 : w->channel_pos + 1;
     const iq_frontend_complex_t* line = &w->channel_line[w->channel_pos];
-    const int mid = n / 2;
-    float re = w->channel[0] * line[mid].re;
-    float im = w->channel[0] * line[mid].im;
+    const float* real = &w->dsb_line[w->channel_pos];
+    re = w->channel[0] * line[mid].re;
+    im = w->channel[0] * line[mid].im;
+    float both = w->dsb[0] * real[mid];
     for (int k = 1; k <= mid; ++k) {
         re += w->channel[k] * (line[mid - k].re + line[mid + k].re);
         im += w->channel[k] * (line[mid - k].im + line[mid + k].im);
+        both += w->dsb[k] * (real[mid - k] + real[mid + k]);
     }
-    // And back up, the real part: the filter's delay is a whole number of the shift's turns or it is not, and
-    // either way the audio only starts at another phase.
-    const float audio = re * c - im * s;
+    const int up = (m + LISTEN_WIDE_SHIFT_PERIOD - mid % LISTEN_WIDE_SHIFT_PERIOD) % LISTEN_WIDE_SHIFT_PERIOD;
+    const float upper = re * w->shift_cos[up] - im * w->shift_sin[up];
+
+    // Half the real part is each sideband's share of it: as loud as the upper one alone, so the mix has no step.
+    w->both += w->locked ? w->both_step : -w->both_step;
+    w->both = w->both > 1.0f ? 1.0f : w->both < 0.0f ? 0.0f : w->both;
+    const float audio = upper + w->both * (0.5f * both - upper);
     // The high-pass, transposed direct form II.
     const float y = w->hp_b0 * audio + w->hp_z1;
     w->hp_z1 = -2.0f * w->hp_b0 * audio - w->hp_a1 * y + w->hp_z2;
@@ -452,7 +531,10 @@ int listen_audio_process(listen_audio_t* a, const float* iq, size_t frames, uint
         iq_frontend_complex_t x;
         for (size_t i = 0; i < frames; ++i) {
             if (wide_push(&a->wide, iq[2 * i], iq[2 * i + 1], &x)) {
-                ulaw[written++] = level_byte(a, wide_upper(&a->wide, x));
+                const float y = wide_detect(&a->wide, x);
+                const float least = a->wide.locked ? CARRIER_LEVEL * a->wide.carrier : 0.0f;
+                a->envelope = a->envelope < least ? least : a->envelope;
+                ulaw[written++] = level_byte(a, y);
             }
         }
         return written;
@@ -470,6 +552,11 @@ int listen_audio_process(listen_audio_t* a, const float* iq, size_t frames, uint
         }
     }
     return written;
+}
+
+bool listen_audio_locked(const listen_audio_t* a)
+{
+    return a->side == LISTEN_SIDE_AM && a->wide.locked;
 }
 
 float listen_audio_level_db(const listen_audio_t* a)

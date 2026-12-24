@@ -250,7 +250,7 @@ same(L.requestBody(start, { hz: 14030000, mode: 'cw' }).split(' ').slice(5), [St
 same(L.heardBand({ hz: 14200000, mode: 'usb' }), { lo: 14200150, hi: 14202850 }, 'the upper sideband is heard above its carrier');
 same(L.heardBand({ hz: 7200000, mode: 'lsb' }), { lo: 7197150, hi: 7199850 }, 'the lower below');
 same(L.requestBody(start, { hz: 14200000, mode: 'am' }).split(' ').slice(5), ['14200000', 'am'], 'an AM tune');
-same(L.heardBand({ hz: 6000000, mode: 'am' }), { lo: 6000100, hi: 6004500 }, 'AM is heard above its carrier, and wider');
+same(L.heardBand({ hz: 6000000, mode: 'am' }), { lo: 5995500, hi: 6004500 }, 'AM is heard each side of its carrier, and wider');
 same(L.fmtKhz(14200000), '14,200.0', 'a frequency in kHz');
 same(L.fmtKhz(7074150), '7,074.2', 'rounded to 100 Hz');
 same(L.fmtKhz(14199960), '14,200.0', 'a round-up carries');
@@ -639,7 +639,9 @@ function play(p, hz, seconds, burst, outRate) {
   amStatus[19] = 2;
   const r = L.newReader();
   let g = L.readReply(r, reply(100, 0, [audio(0, fill(10, 0xFF)), amStatus, audio(10, fill(20, 0xFF))]));
-  check(g.status.side === 'am' && g.status.audioRate === 12000, 'a status of AM');
+  check(g.status.side === 'am' && g.status.audioRate === 12000 && !g.status.locked, 'a status of AM');
+  amStatus[26] = 6;
+  check(L.readReply(L.newReader(), reply(100, 0, [amStatus])).status.locked, 'and of AM locked to its carrier');
   same(g.audio.map((x) => x.rate), [6000, 12000], 'audio before it is at a sideband\'s rate and audio after it at AM\'s');
   const p = L.newPlayer(48000), out = [], block = new Float32Array(2048);
   L.playerPush(p, tone(800, 3000, 0.5), 0);

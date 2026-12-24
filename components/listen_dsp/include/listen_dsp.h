@@ -10,8 +10,9 @@
 // stream mirrored about its centre. CW is a sideband with the carrier put a pitch away from the signal, and its
 // narrow filter is the listener's (the page's).
 //
-// AM is a channel of its own, since a broadcast is wider than speech on a sideband: 100 to 4,500 Hz of the
-// upper sideband of the carrier, at 12 kHz (the wide channel, below).
+// AM is a channel of its own, since a broadcast is wider than speech on a sideband: 100 to 4,500 Hz at 12 kHz,
+// from both sidebands once a loop has locked to the station's carrier, and from the upper one against the
+// dial's carrier until then (the wide channel, below).
 //
 // State lives in the caller's structs: no statics, no heap. Any block size may be passed in.
 
@@ -85,7 +86,14 @@ typedef enum {
 uint32_t listen_audio_rate_hz(uint8_t side);
 
 // The wide channel, AM's: the stream mixed down from the carrier and halved to 12 kHz, both sidebands of it out
-// to 5 kHz, then the upper one alone, 100 to 4,500 Hz, and a high-pass that takes the carrier itself out.
+// to 5 kHz; a phase-locked loop that turns it so the station's own carrier stands still; then the upper
+// sideband alone, 100 to 4,500 Hz, and beside it both sidebands, the real part, low-passed at 4,500 Hz; the
+// two mixed by whether the loop is locked; and a high-pass that takes the carrier itself out.
+//
+// Locked, this is a synchronous detector: both sidebands, 3 dB more of the station over the noise, a station
+// off the dial's frequency heard at its true pitch, and a carrier that fades not distorting the audio as an
+// envelope detector's does. Unlocked (no carrier, or one too weak or too far off) it is the upper sideband
+// against the dial, which needs no carrier at all.
 //
 // 4,500 Hz and not more: on shortwave the next station's carrier is 5 kHz away, and would be a whistle.
 // 100 Hz and not less: the filter that keeps the other sideband out is as long as its low edge is sharp, and at
@@ -124,7 +132,22 @@ typedef struct {
     int shift_index;
     float shift_cos[LISTEN_WIDE_SHIFT_PERIOD];
     float shift_sin[LISTEN_WIDE_SHIFT_PERIOD];
-    // The high-pass after it: one second-order section.
+    // The loop: e^{-j theta}, kept as a phasor and turned a little each sample.
+    iq_frontend_complex_t pll;
+    float pll_omega;    // the carrier's frequency off the dial, in radians a sample
+    float pll_alpha, pll_beta, pll_omega_max, pll_leak;
+    iq_frontend_complex_t near;  // the turned channel within PLL_RANGE_HZ or so of 0 Hz: what the loop steers by
+    float near_step;
+    float amp;          // the channel's level: |v|, averaged
+    float carrier;      // the carrier's: the real part of the turned channel, averaged
+    float average;      // what a sample adds to either average
+    bool locked;
+    float both;         // 0: the upper sideband alone; 1: both. Slews between, so a lock is not a click
+    float both_step;
+    // Both sidebands: a real low-pass as long as the sideband's filter, so the two paths are the same age.
+    float dsb[(LISTEN_WIDE_CHANNEL_TAPS_MAX + 1) / 2];
+    float dsb_line[2 * LISTEN_WIDE_CHANNEL_TAPS_MAX];
+    // The high-pass after them: one second-order section.
     float hp_b0, hp_a1, hp_a2;
     float hp_z1, hp_z2;
 } listen_wide_t;
@@ -159,6 +182,9 @@ bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
 // Has the audio find its level as a start does. For what listen_audio_retune() cannot see: the stream's own
 // centre moved, so the same carrier_hz is another signal, and the radio's samples jumped on the way there.
 void listen_audio_settle(listen_audio_t* audio);
+
+// AM alone: whether the loop is locked to a carrier, so that both sidebands are heard.
+bool listen_audio_locked(const listen_audio_t* audio);
 
 // Samples listen_audio_process() may write for this many frames.
 size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);

@@ -261,6 +261,60 @@ static void test_audio(uint32_t rate)
     expect(!listen_audio_init(&a, 44100, true, 0, LISTEN_SIDE_UPPER), "and a rate the front end has no ratio for");
 }
 
+// An AM station: a carrier at carrier_hz from the stream's centre, of amplitude 0.01, and a tone on it at the
+// depth given, a sideband each side. fade: the carrier alone falls to a tenth and comes back, twice in the four
+// seconds, the sidebands as they were, as selective fading does.
+static std::vector<float> am_station(uint32_t rate, double carrier_hz, double tone_hz, double depth, bool fade = false)
+{
+    std::vector<float> iq(2 * (size_t)rate * 4);
+    const double a = 0.01;
+    for (size_t i = 0; i < iq.size() / 2; ++i) {
+        const double t = (double)i / rate;
+        const double c = fade ? a * (0.55 + 0.45 * std::cos(2.0 * M_PI * 0.5 * t)) : a;
+        const double pc = 2.0 * M_PI * carrier_hz * t, pt = 2.0 * M_PI * tone_hz * t;
+        // (c + a depth cos(pt)) e^{j pc}, as the HL2 sends it: Q negated.
+        const double env = c + a * depth * std::cos(pt);
+        iq[2 * i] += (float)(env * std::cos(pc));
+        iq[2 * i + 1] += (float)(-env * std::sin(pc));
+    }
+    return iq;
+}
+
+// Four seconds of a stream through AM at a carrier, as decoded samples.
+static std::vector<float> hear_am(uint32_t rate, int32_t carrier_hz, const std::vector<float>& iq, float* level_db = nullptr,
+                                  bool* locked = nullptr)
+{
+    static listen_audio_t a;
+    expect(listen_audio_init(&a, rate, true, carrier_hz, LISTEN_SIDE_AM), "AM starts");
+    expect(!listen_audio_locked(&a), "not locked before anything is heard");
+    std::vector<float> out;
+    uint8_t ulaw[256];
+    for (size_t at = 0; at < iq.size() / 2; at += 126) {
+        const size_t take = iq.size() / 2 - at < 126 ? iq.size() / 2 - at : 126;
+        const int n = listen_audio_process(&a, iq.data() + 2 * at, take, ulaw, sizeof ulaw);
+        for (int i = 0; i < n; ++i) {
+            out.push_back(listen_ulaw_decode(ulaw[i]) / 32768.0f);
+        }
+    }
+    if (level_db) {
+        *level_db = listen_audio_level_db(&a);
+    }
+    if (locked) {
+        *locked = listen_audio_locked(&a);
+    }
+    return out;
+}
+
+// The strongest reading within 4 Hz of hz: an unlocked loop is a hertz or two off the dial.
+static double tone_near(const std::vector<float>& x, double hz, double rate)
+{
+    double best = 0;
+    for (double f = hz - 4.0; f <= hz + 4.0; f += 0.25) {
+        best = std::max(best, tone_power(x, f, rate));
+    }
+    return best;
+}
+
 // AM: a carrier and its two sidebands, as a station sends them, through the wide channel.
 static void test_am(uint32_t rate)
 {
@@ -269,39 +323,74 @@ static void test_am(uint32_t rate)
                listen_audio_rate_hz(LISTEN_SIDE_LOWER) == 6000,
            "AM's audio is at 12 kHz, a sideband's at 6");
     const int32_t carrier = (int32_t)rate / 8;
-    const double want = 0.5 * 0.5;
+    // Locked, the level is the carrier's: a station modulated to half its carrier comes out at half of what a
+    // full one would, 0.35 of the carrier being taken as full. So as a power against the gain's target,
+    // (0.5 / 2 / 0.35) squared.
+    const double half = (0.5 * 0.25 / 0.35) * (0.5 * 0.25 / 0.35);
     float level = 0;
-    // A tone in the upper sideband is that tone of audio, across the band: flat from 100 Hz to 4.5 kHz.
+    bool locked = false;
+    // A tone on the carrier is that tone of audio, across the band: flat from 100 Hz to 4.5 kHz.
     for (double tone : {113.0, 1013.0, 3013.0, 4413.0}) {
-        std::vector<float> am = hear(rate, carrier, LISTEN_SIDE_AM, carrier + tone, 0.01, &level);
+        std::vector<float> am = hear_am(rate, carrier, am_station(rate, carrier, tone, 0.5), &level, &locked);
         expect(am.size() > 47900 && am.size() <= 48000, "four seconds of stream are four of audio at 12 kHz");
-        expect(std::fabs(10 * std::log10(tone_power(am, tone, fs) / want)) < 1.0, "AM: a tone above the carrier is that tone of audio, levelled");
-        expect(std::fabs(level - -40.0f) < 0.5f, "and its level before the gain is the signal's");
+        expect(locked, "a station's carrier is locked to");
+        expect(std::fabs(10 * std::log10(tone_power(am, tone, fs) / half)) < 1.0, "AM: a tone on the carrier is that tone of audio, at its depth");
+        expect(std::fabs(level - 20.0f * std::log10(0.0035f)) < 0.5f, "and the level is the carrier's, not the programme's");
     }
-    // What a sideband's channel cuts off at 2.85 kHz is heard here, and what is past 4.5 kHz is not: the next
-    // station's carrier on shortwave, 5 kHz up, beside a tone as strong.
-    std::vector<float> both = hear(rate, carrier, LISTEN_SIDE_AM, carrier + 1013.0, 0.01, nullptr, carrier + 5000.0);
-    expect(tone_power(both, 5000.0, fs) < tone_power(both, 1013.0, fs) * 1.0e-4, "a carrier 5 kHz up is not a whistle");
-    // The other sideband is kept out,
-    both = hear(rate, carrier, LISTEN_SIDE_AM, carrier + 1013.0, 0.01, nullptr, carrier - 1700.0);
-    expect(tone_power(both, 1700.0, fs) < tone_power(both, 1013.0, fs) * 1.0e-4, "AM is heard from the upper sideband alone");
-    // and so is the carrier itself, ten times the sideband and 3 Hz off the dial: it neither sets the level nor
-    // is sent as a rumble.
-    both = hear(rate, carrier, LISTEN_SIDE_AM, carrier + 1013.0, 0.01, &level, carrier + 3.0, 0.1);
-    expect(std::fabs(10 * std::log10(tone_power(both, 1013.0, fs) / want)) < 1.0, "a strong carrier does not take the level");
-    expect(std::fabs(level - -40.0f) < 1.0f, "which stays the sideband's");
+    // A station off the dial is heard at its true pitch: 30 Hz off, and 150.
+    for (double off : {30.0, -150.0}) {
+        std::vector<float> am = hear_am(rate, carrier, am_station(rate, carrier + off, 1013.0, 0.5), nullptr, &locked);
+        expect(locked, "a carrier off the dial is locked to");
+        expect(std::fabs(10 * std::log10(tone_power(am, 1013.0, fs) / half)) < 1.0, "and its 1,013 Hz is 1,013 Hz, not that less the error");
+    }
+    // Both sidebands are heard: a tone in the lower one alone comes out, at half what it would in both.
+    {
+        std::vector<float> iq = am_station(rate, carrier, 1013.0, 0.0);
+        add_tone(iq, rate, carrier - 1700.0, 0.0025);
+        std::vector<float> am = hear_am(rate, carrier, iq, nullptr, &locked);
+        expect(locked && std::fabs(10 * std::log10(tone_power(am, 1700.0, fs) / (half / 4.0))) < 1.0, "locked, the lower sideband is heard too");
+    }
+    // The next station's carrier on shortwave, 5 kHz up and as strong as this one's, is not a whistle.
+    {
+        std::vector<float> iq = am_station(rate, carrier, 1013.0, 0.5);
+        add_tone(iq, rate, carrier + 5000.0, 0.01);
+        std::vector<float> am = hear_am(rate, carrier, iq, nullptr, &locked);
+        expect(locked && tone_power(am, 5000.0, fs) < tone_power(am, 1013.0, fs) * 1.0e-3, "a carrier 5 kHz up is not a whistle");
+    }
+    // A carrier that fades to a tenth under its sidebands, which an envelope detector turns into the tone's
+    // second harmonic: here the tone stays a tone.
+    {
+        std::vector<float> am = hear_am(rate, carrier, am_station(rate, carrier, 1013.0, 0.5, true));
+        expect(tone_power(am, 2026.0, fs) < tone_power(am, 1013.0, fs) * 1.0e-3, "a fading carrier does not distort the audio");
+    }
+    // With no carrier there is nothing to lock to, and what is heard is the upper sideband against the dial:
+    // levelled by its own peak, as a sideband's audio is, and the lower sideband kept out.
+    {
+        const double want = 0.5 * 0.5;
+        std::vector<float> iq(2 * (size_t)rate * 4);
+        add_tone(iq, rate, carrier + 1013.0, 0.01);
+        add_tone(iq, rate, carrier - 1700.0, 0.01);
+        std::vector<float> am = hear_am(rate, carrier, iq, &level, &locked);
+        expect(!locked, "a sideband with no carrier is not locked to");
+        expect(std::fabs(10 * std::log10(tone_near(am, 1013.0, fs) / want)) < 1.0, "it is heard as the upper sideband, levelled");
+        expect(tone_near(am, 1700.0, fs) < tone_near(am, 1013.0, fs) * 1.0e-4, "and the lower one is kept out");
+        expect(std::fabs(level - -40.0f) < 0.5f, "its level its own");
+    }
     // A carrier whose channel the stream does not hold is refused, and a dial turned keeps the level.
     static listen_audio_t a;
     expect(!listen_audio_init(&a, rate, true, (int32_t)rate / 2 - 4000, LISTEN_SIDE_AM), "AM past the edge is refused");
     expect(!listen_audio_init(&a, rate, true, carrier, 3), "and a side that is not one");
     expect(listen_audio_init(&a, rate, true, carrier, LISTEN_SIDE_AM), "AM starts");
-    std::vector<float> iq(2 * (size_t)rate);
-    add_tone(iq, rate, carrier + 1013.0, 0.01);
+    std::vector<float> iq = am_station(rate, carrier, 1013.0, 0.5);
+    iq.resize(2 * (size_t)rate);
     std::vector<uint8_t> ulaw(listen_audio_capacity(&a, iq.size() / 2));
     expect(listen_audio_process(&a, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size()) == 12000, "a second is 12,000 samples");
     const float before = listen_audio_level_db(&a);
     expect(listen_audio_retune(&a, carrier + 200) && a.side == LISTEN_SIDE_AM, "AM's carrier moves");
     expect(std::fabs(listen_audio_level_db(&a) - before) < 0.01f, "and the level carries over");
+    expect(!listen_audio_locked(&a), "the loop starts again");
+    static listen_audio_t u;
+    expect(listen_audio_init(&u, rate, true, carrier, LISTEN_SIDE_UPPER) && !listen_audio_locked(&u), "a sideband is never locked");
 }
 
 static void test_ulaw()
