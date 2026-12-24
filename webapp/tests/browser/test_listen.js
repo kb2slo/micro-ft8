@@ -8,7 +8,7 @@
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
 // activator spotted is a chip, a frequency typed is gone to and the star keeps it, and Ham goes back
 // to its band; and Stop gives the
-// radio back.
+// radio back; and Start cannot be pressed before the page has the station's settings.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -293,5 +293,28 @@ run(async (st) => {
   await A.click('#stop');
   check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));
   check('and the station has the radio back', await until(async () => (await st.station()).listen === '0', 5000));
+
+  // A page whose settings are slow to come: Start cannot be pressed until they are in, since there is nothing
+  // to ask for before, and then it starts.
+  let settingsIn, slow = false;
+  const gate = new Promise((go) => { settingsIn = go; });
+  const C = await st.browser('C', { route: async (ctx) => {
+    await outside(ctx);
+    await ctx.route('**/api/config', async (r) => { if (slow) await gate; await r.continue(); });
+  } });
+  const askedC = [];
+  C.on('request', (r) => { if (new URL(r.url()).pathname === '/api/listen' && r.method() === 'POST') askedC.push(r.postData()); });
+  await C.evaluate(() => showView('tools'));
+  slow = true;
+  await C.click('#toolsListenLink');
+  await C.waitForSelector('#start');
+  check('before the settings are in, Start cannot be pressed', await C.isDisabled('#start'));
+  settingsIn();
+  check('and once they are it can', await until(() => C.isEnabled('#start'), 5000));
+  await C.click('#start');
+  check('and it asks the station for the band', await until(() => askedC.some((b) => /^on \d+ \d+ \d+ \d+ 0 usb$/.test(b)), 5000), askedC);
+  check('whose waterfall arrives', await until(async () => (await C.evaluate(() => window.listenDebug())).rows > 0, WAIT));
+  await C.click('#stop');
+  check('and Stop gives the radio back again', await until(async () => (await st.station()).listen === '0', 5000));
   check('no page raised an error', st.errors.length === 0, st.errors);
 });
