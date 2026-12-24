@@ -810,6 +810,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
     int64_t next_lna_check = last_rx + kListenLnaCheckUs;
     int lna_checks = 0;
     uint32_t window_status0 = 0, window_clipped = 0, second_status0 = 0, second_clipped = 0;
+    uint32_t long_status0 = 0, long_clipped = 0;
     bool lost = false;
     while (true) {
         const int64_t now = esp_timer_get_time();
@@ -841,6 +842,7 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
                         hl2_lna_register(lna_db, &lna);
                         listen_task_set_lna_db(lna_db);
                         window_status0 = window_clipped = second_status0 = second_clipped = 0;
+                        long_status0 = long_clipped = 0;
                         lna_checks = 0;
                         next_lna_check = now + kListenLnaCheckUs;
                     }
@@ -886,29 +888,49 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
                 if (tel.adc_clipped) {
                     ++clipped;
                     ++window_clipped;
-                    listen_task_note_clipped(last_rx);
                 }
             }
         }
         if (last_rx >= next_lna_check) {
-            // Four looks a second (hl2_listen_gain_step()): each at its own quarter, every fourth at the second.
+            // Four looks a second (hl2_listen_gain_step()): each at its own quarter, every fourth at the second
+            // too, every sixteenth at the four seconds.
+            if (hl2_listen_overloading(window_clipped, window_status0)) {
+                listen_task_note_clipped(last_rx);
+            }
             second_status0 += window_status0;
             second_clipped += window_clipped;
-            const bool whole = ++lna_checks % 4 == 0;
-            const int to = whole ? hl2_listen_gain_step(lna_db, second_clipped, second_status0, true)
-                                 : hl2_listen_gain_step(lna_db, window_clipped, window_status0, false);
+            long_status0 += window_status0;
+            long_clipped += window_clipped;
+            ++lna_checks;
+            int to = hl2_listen_gain_step(lna_db, window_clipped, window_status0, Hl2GainWindow::Quarter);
+            uint32_t of = window_status0, were = window_clipped;
+            if (to == lna_db && lna_checks % 4 == 0) {
+                to = hl2_listen_gain_step(lna_db, second_clipped, second_status0, Hl2GainWindow::Second);
+                of = second_status0;
+                were = second_clipped;
+            }
+            if (to == lna_db && lna_checks % kHl2ListenGainQuartersPerLong == 0) {
+                to = hl2_listen_gain_step(lna_db, long_clipped, long_status0, Hl2GainWindow::Long);
+                of = long_status0;
+                were = long_clipped;
+            }
             if (to != lna_db) {
-                ESP_LOGI(TAG, "listen: ADC clipped in %lu of %lu status words: LNA %+d dB",
-                         (unsigned long)(whole ? second_clipped : window_clipped),
-                         (unsigned long)(whole ? second_status0 : window_status0), to);
+                ESP_LOGI(TAG, "listen: ADC clipped in %lu of %lu status words: LNA %+d dB", (unsigned long)were,
+                         (unsigned long)of, to);
                 lna_db = to;
                 hl2_lna_register(lna_db, &lna);
                 listen_task_set_lna_db(lna_db);
-                second_status0 = second_clipped = 0;  // what clipped at the old gain says nothing of the new
+                // What clipped at the old gain says nothing of the new.
+                second_status0 = second_clipped = long_status0 = long_clipped = 0;
                 lna_checks = 0;
-            } else if (whole) {
-                second_status0 = second_clipped = 0;
-                hl2_listen_gain_keep(&s_listen_gain, filters, lna_db, last_rx);
+            } else {
+                if (lna_checks % 4 == 0) {
+                    second_status0 = second_clipped = 0;
+                    hl2_listen_gain_keep(&s_listen_gain, filters, lna_db, last_rx);
+                }
+                if (lna_checks % kHl2ListenGainQuartersPerLong == 0) {
+                    long_status0 = long_clipped = 0;
+                }
             }
             window_status0 = window_clipped = 0;
             next_lna_check = last_rx + kListenLnaCheckUs;

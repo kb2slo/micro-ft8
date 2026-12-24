@@ -325,15 +325,22 @@ void hl2_listen_gain_keep(Hl2ListenGain* g, uint8_t filters, int db, int64_t now
     slot->at_us = now_us;
 }
 
-int hl2_listen_gain_step(int db, uint32_t clipped, uint32_t words, bool whole)
+int hl2_listen_gain_step(int db, uint32_t clipped, uint32_t words, Hl2GainWindow window)
 {
     int less = 0;
     if (clipped * 4 > words) {
         less = 6;
-    } else if (whole && clipped * 100 > words) {
+    } else if (window == Hl2GainWindow::Second && clipped * 100 > words) {
+        less = 3;
+    } else if (window == Hl2GainWindow::Long && clipped >= 4 && static_cast<uint64_t>(clipped) * 1000 > words) {
         less = 3;
     }
     return db - less < kHl2ListenGainFloorDb ? kHl2ListenGainFloorDb : db - less;
+}
+
+bool hl2_listen_overloading(uint32_t clipped, uint32_t words)
+{
+    return clipped * 100 > words;
 }
 
 size_t hl2_encode_control_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,

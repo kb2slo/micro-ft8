@@ -593,18 +593,26 @@ static void test_listen_gain()
                hl2_listen_gain_start(&g, 0x41, 40 * minute) == -1,
            "a ninth takes the place of the one last used longest ago, and no other");
 
-    expect(hl2_listen_gain_step(20, 0, 100, false) == 20 && hl2_listen_gain_step(20, 0, 400, true) == 20,
+    using W = Hl2GainWindow;
+    expect(hl2_listen_gain_step(20, 0, 100, W::Quarter) == 20 && hl2_listen_gain_step(20, 0, 400, W::Second) == 20 &&
+               hl2_listen_gain_step(20, 0, 1600, W::Long) == 20,
            "nothing clipped: no step");
-    expect(hl2_listen_gain_step(20, 25, 100, false) == 20 && hl2_listen_gain_step(20, 26, 100, false) == 14,
+    expect(hl2_listen_gain_step(20, 25, 100, W::Quarter) == 20 && hl2_listen_gain_step(20, 26, 100, W::Quarter) == 14,
            "a quarter second with more than a quarter of it clipped: 6 dB less, at once");
-    expect(hl2_listen_gain_step(20, 4, 400, true) == 20 && hl2_listen_gain_step(20, 5, 400, true) == 17,
+    expect(hl2_listen_gain_step(20, 4, 400, W::Second) == 20 && hl2_listen_gain_step(20, 5, 400, W::Second) == 17,
            "a second with more than 1% clipped: 3 dB less");
-    expect(hl2_listen_gain_step(20, 5, 100, false) == 20, "which a quarter second alone does not decide");
-    expect(hl2_listen_gain_step(20, 200, 400, true) == 14, "a second that clipped heavily is 6 dB too");
-    expect(hl2_listen_gain_step(-9, 300, 400, false) == -12 && hl2_listen_gain_step(-12, 300, 400, true) == -12,
+    expect(hl2_listen_gain_step(20, 5, 100, W::Quarter) == 20, "which a quarter second alone does not decide");
+    expect(hl2_listen_gain_step(20, 200, 400, W::Second) == 14, "a second that clipped heavily is 6 dB too");
+    expect(hl2_listen_gain_step(20, 5, 4000, W::Second) == 20 && hl2_listen_gain_step(20, 5, 4000, W::Long) == 17,
+           "an ADC that clips now and then, under a second's 1%: 3 dB less after four seconds of it");
+    expect(hl2_listen_gain_step(20, 4, 4000, W::Long) == 20 && hl2_listen_gain_step(20, 3, 400, W::Long) == 20,
+           "but not for 0.1% or less, nor for fewer than four words however few there were");
+    expect(hl2_listen_gain_step(-9, 300, 400, W::Quarter) == -12 && hl2_listen_gain_step(-12, 300, 400, W::Second) == -12,
            "never under -12 dB");
-    expect(hl2_listen_gain_step(20, 0, 0, false) == 20 && hl2_listen_gain_step(20, 0, 0, true) == 20,
+    expect(hl2_listen_gain_step(20, 0, 0, W::Quarter) == 20 && hl2_listen_gain_step(20, 0, 0, W::Long) == 20,
            "no status words: no step");
+    expect(!hl2_listen_overloading(1, 100) && hl2_listen_overloading(2, 100) && !hl2_listen_overloading(0, 0),
+           "the page is told of overload for a quarter second with more than 1% clipped, not for a stray word");
 }
 
 int main()

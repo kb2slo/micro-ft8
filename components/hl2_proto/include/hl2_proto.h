@@ -123,11 +123,20 @@ struct Hl2ListenGain {
 int hl2_listen_gain_start(const Hl2ListenGain* g, uint8_t filters, int64_t now_us);
 // Keeps db as this filter byte's gain, as of now.
 void hl2_listen_gain_keep(Hl2ListenGain* g, uint8_t filters, int db, int64_t now_us);
-// The gain after a window in which `clipped` of `words` status words had the ADC clipped. A quarter-second
-// window (whole false): 6 dB less when more than a quarter of them did, which is an ADC clipping all the time
-// and not worth a second's wait. A whole second (whole true): 3 dB less when more than 1% did, the rule FT8's
-// stream has. Never under the floor.
-int hl2_listen_gain_step(int db, uint32_t clipped, uint32_t words, bool whole);
+// How long a window of status words was, which is what its share of clipped ones is held against.
+enum class Hl2GainWindow : uint8_t {
+    Quarter,  // 0.25 s: more than a quarter clipped is an ADC clipping all the time, and 6 dB less at once
+    Second,   // 1 s: more than 1% clipped is 3 dB less, the rule FT8's stream has
+    Long,     // 4 s: more than 0.1% clipped, and four words at least, is 3 dB less: an ADC that clips now and
+              // then for as long as it is listened to, which a second's 1% never catches
+};
+constexpr int kHl2ListenGainQuartersPerLong = 16;
+
+// The gain after a window in which `clipped` of `words` status words had the ADC clipped. Never under the floor.
+int hl2_listen_gain_step(int db, uint32_t clipped, uint32_t words, Hl2GainWindow window);
+// Whether a quarter-second window is the receiver overloading, to be said on the page: more than 1% of it
+// clipped. A stray clipped word is not: it is the Long window's to act on, and nothing a listener need read.
+bool hl2_listen_overloading(uint32_t clipped, uint32_t words);
 
 // A 1032-byte EP2 packet carrying two register writes, MOX clear and zero transmit samples. Returns its length, or
 // 0 if cap is too small or either register is not one of the receive registers above or the relays' read
