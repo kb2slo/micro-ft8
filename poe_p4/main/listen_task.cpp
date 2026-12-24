@@ -32,6 +32,10 @@ static std::atomic<uint32_t> s_lost{0};
 static std::atomic<int64_t> s_clipped_us{0};  // when the ADC last clipped in the stream
 static TaskHandle_t s_task = nullptr;
 
+// The wire's sides are the DSP's, passed through as they come.
+static_assert(PORTA_LISTEN_SIDE_UPPER == LISTEN_SIDE_UPPER && PORTA_LISTEN_SIDE_LOWER == LISTEN_SIDE_LOWER &&
+              PORTA_LISTEN_SIDE_AM == LISTEN_SIDE_AM);
+
 constexpr int kListenRowBins = 1024;
 constexpr uint32_t kListenRowsPerSecond = 5;
 constexpr int64_t kLogEveryUs = 15 * 1000 * 1000;
@@ -99,7 +103,7 @@ void listen_task_want(const porta_listen_t* want)
 {
     const porta_listen_t& w = s_want;  // the main loop is its one writer
     if (w.rate != want->rate || w.center_hz != want->center_hz || w.view_lo_hz != want->view_lo_hz ||
-        w.view_hi_hz != want->view_hi_hz || w.carrier_hz != want->carrier_hz || w.lower != want->lower) {
+        w.view_hi_hz != want->view_hi_hz || w.carrier_hz != want->carrier_hz || w.side != want->side) {
         portENTER_CRITICAL(&s_lock);
         s_want = *want;
         s_seq.fetch_add(1);
@@ -224,7 +228,7 @@ static void listen_task(void* /*arg*/)
             if (s_seq.load() != seq) {
                 porta_listen_t now{};
                 seq = listen_task_wanted(&now);
-                audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.lower != want.lower ||
+                audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.side != want.side ||
                               now.center_hz != want.center_hz;
                 const bool view_moved = now.center_hz != want.center_hz || now.view_lo_hz != want.view_lo_hz ||
                                         now.view_hi_hz != want.view_hi_hz;
@@ -238,14 +242,20 @@ static void listen_task(void* /*arg*/)
             }
             if (audio_stale) {
                 audio_stale = false;
-                // The same sideband somewhere else is a dial being turned: the audio's level carries over.
+                // The same side somewhere else is a dial being turned: the audio's level carries over.
                 const int32_t carrier = listen_offset_hz(want.carrier_hz, want.center_hz);
-                if (audio && want.carrier_hz != 0 && channel.lower == (want.lower != 0)) {
+                if (audio && want.carrier_hz != 0 && channel.side == want.side) {
                     audio = listen_audio_retune(&channel, carrier) ||
-                            listen_audio_init(&channel, rate_hz, source->negate_q, carrier, want.lower != 0);
+                            listen_audio_init(&channel, rate_hz, source->negate_q, carrier, want.side);
                 } else {
+                    if (audio_held > 0) {
+                        // Another side is another rate: what is held of the last goes before the status says so.
+                        porta_emit_listen_audio(audio_sent, audio_out, audio_held);
+                        audio_sent += static_cast<uint32_t>(audio_held);
+                        audio_held = 0;
+                    }
                     audio = want.carrier_hz != 0 &&
-                            listen_audio_init(&channel, rate_hz, source->negate_q, carrier, want.lower != 0);
+                            listen_audio_init(&channel, rate_hz, source->negate_q, carrier, want.side);
                 }
                 next_status = 0;
             }

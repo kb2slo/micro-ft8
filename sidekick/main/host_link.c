@@ -1375,7 +1375,7 @@ static esp_err_t get_listen_data(httpd_req_t *req)
     return httpd_resp_send(req, b->buf, (ssize_t)n);
 }
 
-// POST /api/listen  body: "off", or "on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>"
+// POST /api/listen  body: "off", or "on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb|am>"
 //
 // What Listen is to hear, whole, each time: the page sends it again every few seconds, and the main board
 // gives the radio back to FT8 when it stops (PORTA_LISTEN_HOLD_MS). carrier 0 is a waterfall and no audio.
@@ -1392,7 +1392,7 @@ static esp_err_t post_listen(httpd_req_t *req)
         unsigned long rate = 0, center = 0, lo = 0, hi = 0, carrier = 0;
         char side[4] = {0};
         if (sscanf(body, "on %lu %lu %lu %lu %lu %3s", &rate, &center, &lo, &hi, &carrier, side) == 6 &&
-            (strcmp(side, "usb") == 0 || strcmp(side, "lsb") == 0)) {
+            (strcmp(side, "usb") == 0 || strcmp(side, "lsb") == 0 || strcmp(side, "am") == 0)) {
             for (uint8_t r = PORTA_LISTEN_RATE_48K; r <= PORTA_LISTEN_RATE_384K; ++r) {
                 if (porta_listen_rate_hz(r) == rate) {
                     want.rate = r;
@@ -1403,7 +1403,7 @@ static esp_err_t post_listen(httpd_req_t *req)
             want.view_lo_hz = (uint32_t)lo;
             want.view_hi_hz = (uint32_t)hi;
             want.carrier_hz = (uint32_t)carrier;
-            want.lower = side[0] == 'l';
+            want.side = side[0] == 'l' ? PORTA_LISTEN_SIDE_LOWER : side[0] == 'a' ? PORTA_LISTEN_SIDE_AM : PORTA_LISTEN_SIDE_UPPER;
             on = true;
         }
     }
@@ -1411,7 +1411,7 @@ static esp_err_t post_listen(httpd_req_t *req)
     const size_t n = ok ? porta_proto_encode_listen(on, &want, frame, sizeof(frame)) : 0;
     if (n == 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "want off, or on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb>");
+                            "want off, or on <rate_hz> <center_hz> <view_lo_hz> <view_hi_hz> <carrier_hz> <usb|lsb|am>");
         return ESP_FAIL;
     }
     reply_reset();

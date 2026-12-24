@@ -2,13 +2,16 @@
 // things:
 //
 //   * a waterfall row: the power across a span of the stream, a byte a bin, and
-//   * one channel of audio: a single sideband of a carrier anywhere in the stream, at 6 kHz, levelled and
-//     companded to a byte a sample.
+//   * one channel of audio: a single sideband of a carrier anywhere in the stream, levelled and companded to a
+//     byte a sample.
 //
-// The audio is components/iq_frontend's channel, the one FT8 is decoded from: 150 to 2,850 Hz of the chosen
-// sideband. Upper sideband is that front end as it is; lower is the same front end on the stream mirrored about
-// its centre. CW is a sideband with the carrier put a pitch away from the signal, and its narrow filter is the
-// listener's (the page's), so nothing here knows a mode.
+// A sideband's audio is components/iq_frontend's channel, the one FT8 is decoded from: 150 to 2,850 Hz of the
+// chosen sideband, at 6 kHz. Upper sideband is that front end as it is; lower is the same front end on the
+// stream mirrored about its centre. CW is a sideband with the carrier put a pitch away from the signal, and its
+// narrow filter is the listener's (the page's).
+//
+// AM is a channel of its own, since a broadcast is wider than speech on a sideband: 100 to 4,500 Hz of the
+// upper sideband of the carrier, at 12 kHz (the wide channel, below).
 //
 // State lives in the caller's structs: no statics, no heap. Any block size may be passed in.
 
@@ -66,24 +69,84 @@ void listen_spectrum_release(listen_spectrum_t* spectrum);
 
 // ---- The audio --------------------------------------------------------------------------------------------------
 
-#define LISTEN_AUDIO_RATE_HZ 6000
+#define LISTEN_AUDIO_RATE_HZ 6000  // a sideband's
+#define LISTEN_AM_RATE_HZ 12000    // AM's
+
+// What is heard of the carrier. The numbers are the wire's (porta_proto.h, porta_listen_t's side).
+typedef enum {
+    LISTEN_SIDE_UPPER = 0,
+    LISTEN_SIDE_LOWER = 1,
+    LISTEN_SIDE_AM = 2,
+} listen_side_t;
+#define LISTEN_SIDES 3
+
+// The audio's rate for a side: LISTEN_AM_RATE_HZ for AM, LISTEN_AUDIO_RATE_HZ for a sideband.
+uint32_t listen_audio_rate_hz(uint8_t side);
+
+// The wide channel, AM's: the stream mixed down from the carrier and halved to 12 kHz, both sidebands of it out
+// to 5 kHz, then the upper one alone, 100 to 4,500 Hz, and a high-pass that takes the carrier itself out.
+//
+// 4,500 Hz and not more: on shortwave the next station's carrier is 5 kHz away, and would be a whistle.
+// 100 Hz and not less: the filter that keeps the other sideband out is as long as its low edge is sharp, and at
+// 100 Hz it is 219 taps at 12 kHz. Designed for 60 dB, well under the byte's own noise.
+#define LISTEN_WIDE_STAGES_MAX 5          // 384 kHz to 12 kHz
+#define LISTEN_WIDE_HALFBAND_TAPS_MAX 47
+#define LISTEN_WIDE_CHANNEL_TAPS_MAX 219
+#define LISTEN_WIDE_SHIFT_PERIOD 120      // 2,300 Hz at 12 kHz is 23/120 of a turn a sample
+#define LISTEN_WIDE_LOW_HZ 100
+#define LISTEN_WIDE_HIGH_HZ 4500
 
 typedef struct {
-    iq_frontend_t frontend;
+    int taps;      // 4k + 3
+    float center;  // the middle tap
+    float side[(LISTEN_WIDE_HALFBAND_TAPS_MAX + 1) / 4];  // taps at offsets 1, 3, ... from the middle
+    iq_frontend_complex_t line[2 * LISTEN_WIDE_HALFBAND_TAPS_MAX];  // each sample written twice
+    int pos;
+    int skip;      // 1: the next input completes a pair and yields an output
+} listen_halfband_t;
+
+typedef struct {
+    uint32_t rate_hz;
+    bool negate_q;
+    int stages;
+    // The mixer: a 32-bit phase, read exactly every 256 samples and rotated in float between (as iq_frontend's).
+    uint32_t nco_step;
+    uint64_t count;
+    iq_frontend_complex_t nco;
+    iq_frontend_complex_t nco_rotate;
+    listen_halfband_t halfband[LISTEN_WIDE_STAGES_MAX];
+    // The sideband's filter at 12 kHz: symmetric, about the middle of the audio's band.
+    int channel_taps;
+    float channel[(LISTEN_WIDE_CHANNEL_TAPS_MAX + 1) / 2];  // the middle tap, then each side's
+    iq_frontend_complex_t channel_line[2 * LISTEN_WIDE_CHANNEL_TAPS_MAX];
+    int channel_pos;
+    int shift_index;
+    float shift_cos[LISTEN_WIDE_SHIFT_PERIOD];
+    float shift_sin[LISTEN_WIDE_SHIFT_PERIOD];
+    // The high-pass after it: one second-order section.
+    float hp_b0, hp_a1, hp_a2;
+    float hp_z1, hp_z2;
+} listen_wide_t;
+
+typedef struct {
+    iq_frontend_t frontend;  // a sideband's channel
+    listen_wide_t wide;      // AM's
     float envelope;  // the audio's recent peak, before the gain
     float decay;     // the envelope's fall a sample
     float gain;      // the gain applied to the last sample
+    float rise;      // the gain's climb a sample toward its target
     bool negate_q;   // the stream's, as given to listen_audio_init()
-    bool lower;      // the sideband
+    uint8_t side;    // listen_side_t
+    uint32_t rate_hz;    // the stream's
     int32_t carrier_hz;  // from the stream's centre
 } listen_audio_t;
 
-// One sideband of a carrier carrier_hz from the stream's centre (negative: below it): the upper, or with `lower`
-// the lower. False where the stream cannot hold it (the rate, or a carrier whose sideband passes half the rate).
-// Calls libm.
-bool listen_audio_init(listen_audio_t* audio, uint32_t rate_hz, bool negate_q, int32_t carrier_hz, bool lower);
+// The audio of a carrier carrier_hz from the stream's centre (negative: below it): its upper sideband, its
+// lower, or as AM. False where the stream cannot hold it (the rate, or a carrier whose audio passes half the
+// rate). Calls libm.
+bool listen_audio_init(listen_audio_t* audio, uint32_t rate_hz, bool negate_q, int32_t carrier_hz, uint8_t side);
 
-// Moves the carrier of an audio already running, as a dial being turned does, keeping its sideband and its
+// Moves the carrier of an audio already running, as a dial being turned does, keeping its side and its
 // level: the gain does not start again, so a turn is heard as the pitch moving and not as a thump. False,
 // and the audio is as it was, where the stream cannot hold the new carrier. Calls libm.
 bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
@@ -91,8 +154,8 @@ bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
 // Samples listen_audio_process() may write for this many frames.
 size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);
 
-// Takes interleaved I/Q frames and writes the audio they complete, a mu-law byte (G.711) a sample at
-// LISTEN_AUDIO_RATE_HZ. Returns the number written, or -1 where cap is under listen_audio_capacity().
+// Takes interleaved I/Q frames and writes the audio they complete, a mu-law byte (G.711) a sample at its side's
+// rate (listen_audio_rate_hz()). Returns the number written, or -1 where cap is under listen_audio_capacity().
 //
 // Levelled first: the gain follows the audio's own peak, down at once and back up over seconds, so speech and
 // the band's noise both fill the byte. What it was before the gain is listen_audio_level_db().

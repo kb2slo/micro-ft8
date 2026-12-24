@@ -32,6 +32,9 @@ const define = (text, name) => {
 };
 check(L.STATUS_LEN === define(proto, 'PORTA_LISTEN_STATUS_LEN'), 'STATUS_LEN equals PORTA_LISTEN_STATUS_LEN');
 check(L.AUDIO_RATE === define(dsp, 'LISTEN_AUDIO_RATE_HZ'), 'AUDIO_RATE equals LISTEN_AUDIO_RATE_HZ');
+check(L.AM_RATE === define(dsp, 'LISTEN_AM_RATE_HZ'), 'AM_RATE equals LISTEN_AM_RATE_HZ');
+check(L.AM_LOW === define(dsp, 'LISTEN_WIDE_LOW_HZ') && L.AM_HIGH === define(dsp, 'LISTEN_WIDE_HIGH_HZ'), 'AM\'s band is the wide channel\'s');
+check(/PORTA_LISTEN_SIDE_UPPER = 0,\s+PORTA_LISTEN_SIDE_LOWER = 1,\s+PORTA_LISTEN_SIDE_AM = 2,/.test(proto), 'the sides are numbered as the page reads them');
 check(L.STEPS_PER_DB === define(dsp, 'LISTEN_ROW_STEPS_PER_DB'), 'STEPS_PER_DB equals LISTEN_ROW_STEPS_PER_DB');
 
 // ---- What a QMX tunes to (docs/architecture/radio.md): its bands' ranges, and inside them only the amateur
@@ -80,7 +83,7 @@ same([L.groupOf(20), L.groupOf('bc49'), L.groupOf('cb'), L.groupOf('time')], ['h
 same(L.sections('bc49'), [{ key: 'am', name: 'Broadcast', lo: 5900, hi: 6200 }], 'a broadcast band is one stretch');
 same(L.sections('cb'), [{ key: 'am', name: 'CB', lo: 26960, hi: 27410 }], 'and so is CB');
 // Places: each a stretch of its own, 24 kHz about one frequency, that says what to tune.
-same(L.sections('time')[2], { key: 'p2', name: 'WWV 5', lo: 4988, hi: 5012, tune: { hz: 5000000, mode: 'usb' } }, 'a place is a narrow view and a tune');
+same(L.sections('time')[2], { key: 'p2', name: 'WWV 5', lo: 4988, hi: 5012, tune: { hz: 5000000, mode: 'am' } }, 'a place is a narrow view and a tune, a time signal as AM');
 same(L.sections('nets').filter((s) => s.tune.mode !== 'usb').map((s) => s.name + ' ' + s.tune.mode).slice(0, 3),
      ['W1AW code 3,581.5 cw', 'W1AW code 7,047.5 cw', 'Hurricane net 7,268 lsb'], 'the beacons and code practice are CW, and a 40 m net the lower sideband');
 check(L.sections('nets').find((s) => s.name === 'W1AW code 3,581.5').tune.hz === 3581500, 'a place on a half kilohertz is tuned to it');
@@ -158,13 +161,13 @@ same([14285000, 6000000, 27185000, 8992000, 810000].map(L.bandFor), [20, 'bc49',
 // CB: channels 10 kHz apart from 26,965, named by number.
 same([L.channelName(27185000), L.channelName(26965000), L.channelName(27405000), L.channelName(27235000), L.channelName(27195000), L.channelName(6000000)],
      ['Ch 19', 'Ch 1', 'Ch 40', 'Ch 24', '', ''], 'a CB channel\'s number, and none between channels or elsewhere');
-same(L.tapTune(27187000, []), { hz: 27185000, mode: 'usb' }, 'a tap on CB lands on the channel, as AM heard by its upper sideband');
+same(L.tapTune(27187000, []), { hz: 27185000, mode: 'am' }, 'a tap on CB lands on the channel, as AM');
 same(L.tapTune(27384000, [{ lo: 27382200, hi: 27384800, db: 20, kind: 'voice', tune: { hz: 27385000, mode: 'lsb' } }]), { hz: 27385000, mode: 'lsb' }, 'but on a sideband voice found there, that voice');
-same(L.tapTune(1012000, []), { hz: 1010000, mode: 'usb' }, 'medium wave is 10 kHz channels');
+same(L.tapTune(1012000, []), { hz: 1010000, mode: 'am' }, 'medium wave is 10 kHz channels');
 same([L.tuneSteps('usb', 1010000), L.tuneSteps('usb', 27185000)], [[100, 10000], [100, 10000]], 'and steps by them, as CB does');
 same([L.edgesOf('bc41'), L.edgesOf(20), L.edgesOf('nope')], [[7300, 7450], [14000, 14350], null], 'a band\'s edges, ham or broadcast');
-check(L.modeAt(6000000) === 'usb' && L.modeAt(7350000) === 'usb' && L.modeAt(7250000) === 'lsb', 'a broadcast station is heard as its upper sideband; 40 m phone stays lower');
-same(L.tapTune(6012300, []), { hz: 6010000, mode: 'usb' }, 'a tap in a broadcast band lands on the 5 kHz channel');
+check(L.modeAt(6000000) === 'am' && L.modeAt(7350000) === 'am' && L.modeAt(1010000) === 'am' && L.modeAt(7250000) === 'lsb', 'a broadcast station is AM; 40 m phone stays the lower sideband');
+same(L.tapTune(6012300, []), { hz: 6010000, mode: 'am' }, 'a tap in a broadcast band lands on the 5 kHz channel');
 same([L.tuneSteps('usb', 6010000), L.tuneSteps('usb', 14200000), L.tuneSteps('cw')], [[100, 5000], [100, 1000], [20, 200]], 'and its step is a channel');
 check(L.modeAt(14200000) === 'usb', 'phone on 20 m is the upper sideband');
 check(L.modeAt(7200000) === 'lsb', 'phone on 40 m is the lower sideband');
@@ -209,6 +212,8 @@ same(L.requestBody(start, { hz: 14030000, mode: 'cw' }).split(' ').slice(5), [St
      'CW is the upper sideband from a pitch below the signal');
 same(L.heardBand({ hz: 14200000, mode: 'usb' }), { lo: 14200150, hi: 14202850 }, 'the upper sideband is heard above its carrier');
 same(L.heardBand({ hz: 7200000, mode: 'lsb' }), { lo: 7197150, hi: 7199850 }, 'the lower below');
+same(L.requestBody(start, { hz: 14200000, mode: 'am' }).split(' ').slice(5), ['14200000', 'am'], 'an AM tune');
+same(L.heardBand({ hz: 6000000, mode: 'am' }), { lo: 6000100, hi: 6004500 }, 'AM is heard above its carrier, and wider');
 same(L.fmtKhz(14200000), '14,200.0', 'a frequency in kHz');
 same(L.fmtKhz(7074150), '7,074.2', 'rounded to 100 Hz');
 same(L.fmtKhz(14199960), '14,200.0', 'a round-up carries');
@@ -252,7 +257,7 @@ check(!got.lost, 'the first read is not a loss, though the ring says the place w
 same(L.readerQuery(rd), 'since=1000&rows=1007', 'the next read is from where the reply ended, in each ring');
 const st = got.status;
 check(st && st.gen === 7 && st.rate === 384000 && st.center === 14250000 && st.viewLo === 14150000 && st.viewHi === 14350000 &&
-      st.carrier === 14200000 && !st.lower && st.bins === 500 && st.floorDb === -103 && st.levelDb === -20 && st.lnaDb === 14 &&
+      st.carrier === 14200000 && st.side === 'usb' && st.audioRate === 6000 && st.bins === 500 && st.floorDb === -103 && st.levelDb === -20 && st.lnaDb === 14 &&
       !st.overload && st.audio && st.lost === 3, 'the status, field by field: ' + JSON.stringify(st));
 check(got.rows.length === 1 && got.rows[0].bytes.length === 500 && got.rows[0].bytes[0] === 60 && got.rows[0].bytes[249] === 61 &&
       got.rows[0].bytes[499] === 62 && got.rows[0].viewLo === 14150000, 'a row in three parts is one row, with its view');
@@ -337,7 +342,7 @@ check(L.findSignals(holdOf(1000, 0, []), 14150000, 14350000, 0).length === 0, 'a
 {
   const bc = holdOf(1000, 64, [[475, 525, 20], [500, 501, 40], [750, 751, 15], [220, 280, 30], [250, 251, 45], [610, 611, 30]]);
   const am = L.findSignals(bc, 5900000, 6100000, 0);
-  same(am.map((x) => x.kind + ' ' + x.tune.hz + ' ' + x.tune.mode), ['am 5950000 usb', 'am 6000000 usb', 'am 6050000 usb'],
+  same(am.map((x) => x.kind + ' ' + x.tune.hz + ' ' + x.tune.mode), ['am 5950000 am', 'am 6000000 am', 'am 6050000 am'],
        'stations on their 5 kHz channels, strongest first, as upper sideband; splatter and an off-channel carrier are not');
   const tr = L.newTracks();
   L.trackSignals(tr, am, 1000);
@@ -348,7 +353,7 @@ check(L.findSignals(holdOf(1000, 0, []), 14150000, 14350000, 0).length === 0, 'a
 {
   const cb = holdOf(1000, 64, [[410, 440, 20], [425, 426, 40], [812, 825, 25]]);
   const got = L.findSignals(cb, 27100000, 27300000, 0).map((x) => x.kind + ' ' + x.tune.hz + ' ' + x.tune.mode).sort();
-  same(got, ['am 27185000 usb', 'voice 27265000 lsb'], 'CB: AM by its channel, sideband by its voice');
+  same(got, ['am 27185000 am', 'voice 27265000 lsb'], 'CB: AM by its channel, sideband by its voice');
 }
 // One row's spike of noise is not CW; the same bin up in three rows is.
 h = L.newHold(1000, 15);
@@ -591,6 +596,27 @@ function play(p, hz, seconds, burst, outRate) {
   check(loud > 0.3 && loud < 0.75, 'CW: levelled to a steady loudness (' + loud.toFixed(2) + ')');
 }
 
+// AM: the status names the side, the audio after it is at 12 kHz, and the player follows.
+{
+  const amStatus = status(9, 500, 5900000, 6100000, 2);
+  amStatus[19] = 2;
+  const r = L.newReader();
+  let g = L.readReply(r, reply(100, 0, [audio(0, fill(10, 0xFF)), amStatus, audio(10, fill(20, 0xFF))]));
+  check(g.status.side === 'am' && g.status.audioRate === 12000, 'a status of AM');
+  same(g.audio.map((x) => x.rate), [6000, 12000], 'audio before it is at a sideband\'s rate and audio after it at AM\'s');
+  const p = L.newPlayer(48000), out = [], block = new Float32Array(2048);
+  L.playerPush(p, tone(800, 3000, 0.5), 0);
+  const tone12 = (hz, n, from) => { const o = new Uint8Array(n); for (let i = 0; i < n; i++) o[i] = ulawOf(0.5 * Math.sin(2 * Math.PI * hz * (i + from) / 12000)); return o; };
+  for (let pushed = 0; pushed < 36000; pushed += 2400) {
+    L.playerPush(p, tone12(4000, 2400, pushed), 0, 12000);
+    for (let k = 0; k < 9600 / 2048 + (pushed % 4800 ? 1 : 0); k++) { L.playerPull(p, block); for (let i = 0; i < 2048; i++) out.push(block[i]); }
+  }
+  check(p.rate === 12000 && Math.abs(L.playerQueuedMs(p) - 450) < 400, 'the player takes the new rate, its queue as long in time (' + L.playerQueuedMs(p) + ' ms)');
+  const a4 = strength(out, 48000, 4000, 96000, 100800);
+  check(Math.abs(a4 - 0.5) < 0.04, 'and a 4 kHz tone, past what a sideband carries, comes out at its level (' + a4.toFixed(3) + ')');
+  check(strength(out, 48000, 800, 96000, 100800) < 0.005, 'with nothing left of what was queued at the old rate');
+}
+
 // The tape: the last seconds heard, as a WAV file.
 {
   const t = L.newTape(2);
@@ -615,6 +641,12 @@ function play(p, hz, seconds, burst, outRate) {
   L.tapeClear(t);
   check(t.count === 0, 'and a retune empties it');
   check(L.tapeName(14285000, 'usb', Date.UTC(2026, 11, 23, 3, 15, 7)) === 'listen-14285.0kHz-usb-20261223-031507Z.wav', 'the file is named for where, how and when');
+  // AM's audio is at 12 kHz: the tape starts over at the new rate and its file says so.
+  L.tapePush(t, tone(800, 600, 0.3), 0);
+  L.tapePush(t, tone(800, 12000, 0.3), 0, L.AM_RATE);
+  check(t.count === 12000 && L.tapeSeconds(t) === 1, 'audio at another rate starts the tape over');
+  L.tapePush(t, tone(800, 24000, 0.3), 0, L.AM_RATE);
+  check(L.tapeSeconds(t) === 2 && new DataView(L.tapeWav(t).buffer).getUint32(24, true) === 12000, 'it holds its length at 12 kHz, and the file is at 12 kHz');
   check(L.tapeName(7030400, 'cw', Date.UTC(2026, 0, 2, 13, 4, 5)) === 'listen-7030.4kHz-cw-20260102-130405Z.wav', 'to a tenth of a kHz');
 }
 
@@ -662,7 +694,7 @@ function play(p, hz, seconds, burst, outRate) {
   check(k.length === 2 && L.keptFind(k, 14285000) === -1, 'the star again lets it go, tuned a little off or not');
   check(JSON.stringify(L.keptParse(JSON.stringify(k))) === JSON.stringify(k), 'what the browser kept reads back');
   check(L.keptParse('not json').length === 0 && L.keptParse('{"hz":1}').length === 0 && L.keptParse(null).length === 0, 'nonsense reads as none');
-  check(L.keptParse('[{"hz":7100000,"mode":"am"},{"hz":50,"mode":"usb"},{"hz":7100000.5,"mode":"usb"},null,{"hz":7100000,"mode":"lsb","x":1}]').length === 1,
+  check(L.keptParse('[{"hz":7100000,"mode":"fm"},{"hz":50,"mode":"usb"},{"hz":7100000.5,"mode":"usb"},null,{"hz":7100000,"mode":"lsb","x":1}]').length === 1,
     'and an entry that is no frequency or mode is dropped');
   let many = [];
   for (let i = 0; i < L.KEPT_MOST + 3; i++) many = L.keptToggle(many, { hz: 7000000 + i * 1000, mode: 'lsb' });

@@ -130,6 +130,17 @@ run(async (st) => {
   check('the sound did not start again for it', (await dbg()).playing, await dbg());
   await A.click('#stepDown');
   check('the step button goes a kilohertz down', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 usb', 5000), asked.slice(-2));
+
+  // AM: a side of its own, whose audio is wider and at 12 kHz. The page learns the rate from the station's status.
+  await A.click('#modes button[data-mode=am]');
+  check('AM asks for the carrier as AM', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 am', 5000), asked.slice(-2));
+  check('the station says it is AM, and the player takes its 12 kHz',
+    await until(async () => { const d = await dbg(); return d.status && d.status.side === 'am' && d.audioRate === 12000; }, WAIT), await dbg());
+  check('and it plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
+  await A.click('#modes button[data-mode=usb]');
+  check('USB asks for the sideband again', await until(() => asked[asked.length - 1] === 'on 384000 14250000 14150000 14350000 14199500 usb', 5000), asked.slice(-2));
+  check('and the player is back at 6 kHz, playing',
+    await until(async () => { const d = await dbg(); return d.status && d.status.side === 'usb' && d.audioRate === 6000 && d.playing; }, WAIT), await dbg());
   // The list holds still: the row tapped is the row that was there.
   const rowWas = await row.elementHandle();
   await A.waitForTimeout(2500);
@@ -221,7 +232,7 @@ run(async (st) => {
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   check('Utility opens on the time signals', await until(async () => (await pressed('#bands button')).join() === 'Time signals', 5000), await pressed('#bands button'));
   await A.locator('#sections button', { hasText: 'WWV 10' }).click();
-  check('WWV 10 asks for 24 kHz about 10 MHz, and its audio', await until(() => asked.some((b) => b === 'on 48000 10000000 9988000 10012000 10000000 usb'), 5000), asked.slice(-3));
+  check('WWV 10 asks for 24 kHz about 10 MHz, and its audio, as AM', await until(() => asked.some((b) => b === 'on 48000 10000000 9988000 10012000 10000000 am'), 5000), asked.slice(-3));
   check('and shows it tuned', await until(async () => (await A.textContent('#freq')).replace(/\s+/g, ' ').trim() === '10,000.00 kHz', 5000), await A.textContent('#freq'));
   // Parks: the activators spotted, each a chip that goes to it.
   await A.locator('#groups button', { hasText: 'Parks' }).click();
