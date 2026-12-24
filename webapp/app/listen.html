@@ -24,8 +24,10 @@
 :root[data-theme="light"]{ color-scheme:light; }
 :root[data-theme="dark"]{ color-scheme:dark; --accent:#7aa2f7; --danger:#f87171; --warn:#fbbf24; --grid:rgba(160,160,160,.3); }
 [hidden]{display:none!important}
-body{font-family:system-ui;background:Canvas;color:CanvasText;margin:0;padding:0 16px calc(24px + env(safe-area-inset-bottom));padding-top:env(safe-area-inset-top)}
-#top{display:flex;align-items:baseline;gap:.8rem;padding:.5rem 0 .1rem}
+body{font-family:system-ui;background:Canvas;color:CanvasText;margin:0;padding:0 16px calc(24px + env(safe-area-inset-bottom))}
+/* Sticky, with the page's colour and the status bar's inset inside it: as ordinary content iOS blurs whatever
+   scrolls under the status bar of a Home Screen app, and a bar stuck there reads sharp (webapp.md, Home Screen). */
+#top{display:flex;align-items:baseline;gap:.8rem;position:sticky;top:0;z-index:6;background:Canvas;margin:0 -16px;padding:calc(.5rem + env(safe-area-inset-top)) 16px .4rem}
 #back{color:var(--accent);text-decoration:none;font-size:.9rem;white-space:nowrap}
 h1{font-size:1.1rem;margin:0}
 .note{font-size:.78rem;color:GrayText;margin:.25rem 0}
