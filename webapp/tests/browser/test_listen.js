@@ -230,6 +230,14 @@ run(async (st) => {
     !(await until(async () => (await dbg()).signals.some((s) => s.tune.hz > 6500000), 3000)), await tunes());
   check('as one stretch, Broadcast', (await pressed('#sections button')).join() === 'Broadcast · 5,900–6,200', await pressed('#sections button'));
 
+  // A band wider than the receiver is several stretches, so all of it can be opened: the US AM band is four.
+  await A.locator('#bands button', { hasText: 'US AM broadcast' }).click();
+  check('the US AM band is four stretches, opened on its first',
+    await until(async () => (await A.locator('#sections button').allTextContents()).join('|') === 'Broadcast \u00b7 530\u2013830|Broadcast \u00b7 820\u20131,120|Broadcast \u00b7 1,110\u20131,410|Broadcast \u00b7 1,400\u20131,700' &&
+      (await pressed('#sections button')).join() === 'Broadcast \u00b7 530\u2013830', 5000), await A.locator('#sections button').allTextContents());
+  await A.locator('#sections button', { hasText: '1,110' }).click();
+  check('and the third asks for 1,110 to 1,410, where 1,300 kHz is', await until(() => asked.some((b) => /^on 384000 1260000 1110000 1410000 0 usb$/.test(b)), 5000), asked.slice(-3));
+
   // A place is one frequency: its chip goes there and asks for its audio at once.
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   check('Utility opens on the time signals', await until(async () => (await pressed('#bands button')).join() === 'Time signals', 5000), await pressed('#bands button'));
@@ -277,7 +285,8 @@ run(async (st) => {
 
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   await A.locator('#bands button', { hasText: 'CB 11 m' }).click();
-  check('CB asks for its forty channels', await until(() => asked.some((b) => /^on 384000 \d+ 26960000 27313280 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('CB asks for the first of its two stretches', await until(() => asked.some((b) => /^on 384000 27075000 26960000 27190000 0 usb$/.test(b)), 5000), asked.slice(-3));
+  check('and offers the second, to channel 40', (await A.locator('#sections button').allTextContents()).join('|') === 'CB \u00b7 26,960\u201327,190|CB \u00b7 27,180\u201327,410', await A.locator('#sections button').allTextContents());
   await A.locator('#groups button', { hasText: 'Ham' }).click();
   check('Ham goes back to the band it was on', await until(async () => (await pressed('#bands button')).join() === '20 m', 5000), await pressed('#bands button'));
 
