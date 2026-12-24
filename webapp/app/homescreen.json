@@ -1,0 +1,8 @@
+{
+  "name": "micro-FT8",
+  "short_name": "micro-FT8",
+  "start_url": "app.html",
+  "scope": "./",
+  "display": "standalone",
+  "icons": [{ "src": "icon-180.png", "sizes": "180x180", "type": "image/png" }]
+}
