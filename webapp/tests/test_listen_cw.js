@@ -142,6 +142,9 @@ same(heard('5NN TU 73 = KB2SLO/P ?', { wpm: 22, hz: 600 }).text, '5NN TU 73 = KB
 // ---- Noise. 0.1 against a tone of 0.3 is 3.5 dB of signal over noise in the audio's 3 kHz.
 same(heard(TEXT, { wpm: 20, hz: 600, noise: 0.05 }).text, TEXT, 'read in a little noise');
 same(heard(TEXT, { wpm: 20, hz: 600, noise: 0.1 }).text, TEXT, 'and in more');
+// A weak one: 0.4 against a tone of 0.3 is the tone 12 dB over the noise in 50 Hz, 8.5 dB under it in the
+// audio's 3 kHz, read whole through the lane as long as its dot.
+for (const wpm of [13, 20]) same(heard(TEXT, { wpm: wpm, hz: 600, noise: 0.4 }).text, TEXT, 'read 12 dB over the noise in 50 Hz, at ' + wpm + ' words a minute');
 // Levelled, the noise before the first letter is as loud as the signal, and may leave a mark in front of it.
 check(heard(TEXT, { wpm: 22, hz: 650, noise: 0.03, levelled: true }).text.endsWith('Q CQ DE KB2SLO KB2SLO K'), 'read through the station\'s levelling, which brings the noise up between words: ' + heard(TEXT, { wpm: 22, hz: 650, noise: 0.03, levelled: true }).text);
 check(heard(TEXT, { wpm: 22, hz: 600, noise: 0.03, fade: 3 }).text.endsWith('Q CQ DE KB2SLO KB2SLO K'), 'and through a fade of 10 dB every 3 s: ' + heard(TEXT, { wpm: 22, hz: 600, noise: 0.03, fade: 3 }).text);
@@ -151,7 +154,7 @@ const noise = new Float32Array(RATE * 120);
 same(read(onAir(noise, { noise: 0.1 })).text, '', 'two minutes of noise read as nothing');
 same(read(onAir(noise, { noise: 0.1, levelled: true })).text, '', 'levelled too');
 same(read(onAir(noise, { noise: 0.1 })).state.signal, false, 'and the decoder says there is no signal');
-same(heard(TEXT, { wpm: 20, hz: 600, noise: 0.4 }).text, '', 'a signal too far under the noise is left unread, not guessed at');
+same(heard(TEXT, { wpm: 20, hz: 600, noise: 1.2 }).text, '', 'a signal too far under the noise is left unread, not guessed at');
 
 // ---- Another station answers, faster
 {
