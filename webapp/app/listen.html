@@ -119,7 +119,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <div id=tuned hidden>
   <span id=freq></span>
   <span class=seg id=modes>
-    <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button>
+    <button type=button data-mode=lsb>LSB</button><button type=button data-mode=usb>USB</button><button type=button data-mode=cw>CW</button><button type=button data-mode=am>AM</button>
   </span>
   <button type=button id=keep aria-pressed=false aria-label="Keep this frequency">&#9734;</button>
 </div>
@@ -704,8 +704,8 @@ function took(got) {
   }
   for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
   for (i = 0; i < got.audio.length; i++) {
-    if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap);
-    if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap);
+    if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
+    if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
   }
 }
 
@@ -1181,7 +1181,7 @@ try { var keptVol = localStorage.getItem(VOL_KEY); if (keptVol !== null) elVol.v
 // Seen by the browser tests: what is asked for, drawn and queued, without reading pixels.
 window.listenDebug = function () {
   return { running: running, view: view, tune: tune, signals: signals, status: lastStatus,
-           rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null,
+           rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null, audioRate: player ? player.rate : null,
            playing: !!(player && player.playing) };
 };
 

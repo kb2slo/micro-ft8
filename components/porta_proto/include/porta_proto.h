@@ -174,7 +174,9 @@ extern "C" {
 // stretch of band and one sideband of a carrier in it, and the LISTEN message, the waterfall rows and audio that
 // come back. A v34 main board NAKs the action as unknown, and a v34 sidekick drops the message. Both ends are
 // flashed together.
-#define PORTA_PROTO_VERSION 35u
+// v36 (2026-12-23): LISTEN's last byte, which named a sideband, names a side: the upper, the lower, or AM, whose
+// audio is wider and at 12 kHz. A v35 main board refuses AM as malformed. Both ends are flashed together.
+#define PORTA_PROTO_VERSION 36u
 
 #define PORTA_PROTO_MAX_PAYLOAD 255u
 #define PORTA_PROTO_MAX_FRAME (1u + 1u + 1u + PORTA_PROTO_MAX_PAYLOAD + 1u)  // 259
@@ -708,17 +710,25 @@ typedef enum {
 } porta_listen_rate_t;
 uint32_t porta_listen_rate_hz(uint8_t rate);  // 0 for a number that is not a rate
 
+// What of the carrier is heard, and so the audio's rate: a sideband's is 6 kHz and AM's 12 kHz (listen_dsp.h,
+// whose listen_side_t these numbers are).
+typedef enum {
+    PORTA_LISTEN_SIDE_UPPER = 0,
+    PORTA_LISTEN_SIDE_LOWER = 1,
+    PORTA_LISTEN_SIDE_AM = 2,
+} porta_listen_side_t;
+
 typedef struct {
     uint8_t rate;         // porta_listen_rate_t
     uint32_t center_hz;   // where the receiver sits: the middle of what is heard
     uint32_t view_lo_hz;  // the waterfall's edges, anywhere: what the stream does not hold comes back empty
     uint32_t view_hi_hz;
     uint32_t carrier_hz;  // the carrier of the audio; 0 for a waterfall and no audio
-    uint8_t lower;        // 1: the lower sideband of it; 0: the upper
+    uint8_t side;         // porta_listen_side_t: what of the carrier is heard
 } porta_listen_t;
 
 // on false is stop, verb and a 0 alone. On: verb, 1, rate, then center, view_lo, view_hi and carrier as u32
-// little-endian, then lower.
+// little-endian, then side.
 size_t porta_proto_encode_listen(bool on, const porta_listen_t *want, uint8_t *out, size_t out_cap);
 bool porta_proto_parse_listen(const porta_frame_t *f, bool *on_out, porta_listen_t *want_out);
 
@@ -726,7 +736,7 @@ bool porta_proto_parse_listen(const porta_frame_t *f, bool *on_out, porta_listen
 typedef enum {
     PORTA_LISTEN_STATUS = 1,  // what the rows and the audio that follow are of: sent at each change and each second
     PORTA_LISTEN_ROW = 2,     // part of one waterfall row
-    PORTA_LISTEN_AUDIO = 3,   // mu-law audio at 6 kHz
+    PORTA_LISTEN_AUDIO = 3,   // mu-law audio, at the rate of the side the STATUS before it names
 } porta_listen_kind_t;
 
 #define PORTA_LISTEN_FLAG_OVERLOAD 0x01u  // the ADC clipped in the last second
@@ -754,7 +764,7 @@ size_t porta_proto_encode_listen_row(uint8_t gen, uint16_t row, uint16_t offset,
                                      uint8_t *out, size_t out_cap);
 
 // AUDIO: kind, the count of samples sent before these u32 (so a lost frame is a gap of known length), then
-// the samples.
+// the samples. One message is of one side: what is held of the last is sent before a STATUS names another.
 #define PORTA_LISTEN_AUDIO_HEADER 5u
 #define PORTA_LISTEN_AUDIO_BYTES_MAX (PORTA_PROTO_MAX_PAYLOAD - PORTA_LISTEN_AUDIO_HEADER)
 size_t porta_proto_encode_listen_audio(uint32_t first_sample, const uint8_t *ulaw, size_t n, uint8_t *out,

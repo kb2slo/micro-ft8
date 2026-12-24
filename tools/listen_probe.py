@@ -37,9 +37,9 @@ ULAW = [ulaw_decode(b) for b in range(256)]
 
 
 def parse_status(p: bytes) -> dict:
-    gen, rate, center, lo, hi, carrier, lower, bins, floor, level, lna, flags, lost = struct.unpack("<xBBIIIIBHhbbBH", p)
+    gen, rate, center, lo, hi, carrier, side, bins, floor, level, lna, flags, lost = struct.unpack("<xBBIIIIBHhbbBH", p)
     return {"gen": gen, "rate": [48000, 96000, 192000, 384000][rate & 3], "center": center, "view": (lo, hi),
-            "carrier": carrier, "lower": lower, "bins": bins, "floor_db": floor, "level_db": level, "lna_db": lna,
+            "carrier": carrier, "side": ["usb", "lsb", "am"][side] if side < 3 else side, "bins": bins, "floor_db": floor, "level_db": level, "lna_db": lna,
             "overload": bool(flags & 1), "audio": bool(flags & 2), "lost": lost}
 
 
@@ -51,9 +51,10 @@ def main() -> int:
     ap.add_argument("--view", type=int, nargs=2, metavar=("LO", "HI"), help="the waterfall's edges, Hz (default: the whole stream)")
     ap.add_argument("--carrier", type=int, default=0, help="the audio's carrier, Hz; 0 for none")
     ap.add_argument("--lsb", action="store_true")
+    ap.add_argument("--am", action="store_true", help="AM: wider audio, at 12 kHz")
     ap.add_argument("--seconds", type=float, default=15.0)
     ap.add_argument("--poll-ms", type=int, default=200)
-    ap.add_argument("--wav", help="write the audio here (6 kHz, 16-bit)")
+    ap.add_argument("--wav", help="write the audio here (16-bit, at 6 kHz, or 12 kHz with --am)")
     ap.add_argument("--rows", help="write the waterfall here: each row its bytes, 1024 a row")
     ap.add_argument("--poll-timeout", type=float, default=0.8,
                     help="give a read up after this many seconds and ask again, as the page does (default 0.8)")
@@ -63,7 +64,8 @@ def main() -> int:
 
     base = sidekick.resolve_base(args.host)
     lo, hi = args.view if args.view else (args.center - args.rate // 2, args.center + args.rate // 2)
-    body = f"on {args.rate} {args.center} {lo} {hi} {args.carrier} {'lsb' if args.lsb else 'usb'}".encode()
+    body = f"on {args.rate} {args.center} {lo} {hi} {args.carrier} {'am' if args.am else 'lsb' if args.lsb else 'usb'}".encode()
+    audio_rate = 12000 if args.am else 6000
 
     def post(text: bytes) -> bytes:
         def once(token: str) -> bytes:
@@ -147,7 +149,7 @@ def main() -> int:
                     first, = struct.unpack_from("<I", p, 1)
                     if audio_next is not None and first != audio_next:
                         gaps += 1
-                        if first > audio_next and first - audio_next < 60000:
+                        if first > audio_next and first - audio_next < 10 * audio_rate:
                             audio.extend([0] * (first - audio_next))
                             missing += first - audio_next
                     if first_audio_at is None:
@@ -170,7 +172,7 @@ def main() -> int:
         w = sorted(waits)
         print(f"poll time: median {w[len(w) // 2] * 1000:.0f} ms, 95% {w[int(len(w) * 0.95)] * 1000:.0f} ms, 99% {w[int(len(w) * 0.99)] * 1000:.0f} ms; "
               f"over 0.5 s: {sum(1 for x in w if x > 0.5)}, over 1 s: {sum(1 for x in w if x > 1.0)}; "
-              f"audio missing {sum(t[5] for t in trace) / 6000:.2f} s in all; "
+              f"audio missing {sum(t[5] for t in trace) / audio_rate:.2f} s in all; "
               f"{gave_up} read(s) given up after {args.poll_timeout} s, longest with no reply {longest_quiet:.1f} s")
     if args.trace:
         Path(args.trace).write_text("".join(f"{t:.3f} {ms:.0f} {n} {fell} {got} {missing}\n" for t, ms, n, fell, got, missing in trace))
@@ -182,7 +184,7 @@ def main() -> int:
         with wave.open(args.wav, "wb") as w:
             w.setnchannels(1)
             w.setsampwidth(2)
-            w.setframerate(6000)
+            w.setframerate(audio_rate)
             w.writeframes(struct.pack(f"<{len(audio)}h", *audio))
         print("wrote", args.wav)
     if args.rows and done_rows:

@@ -774,7 +774,7 @@ uint32_t porta_listen_rate_hz(uint8_t rate)
     }
 }
 
-#define LISTEN_WANT_LEN 18u  // rate, four u32, lower
+#define LISTEN_WANT_LEN 18u  // rate, four u32, side
 
 static void put_listen(uint8_t *p, const porta_listen_t *w)
 {
@@ -783,7 +783,7 @@ static void put_listen(uint8_t *p, const porta_listen_t *w)
     put_u32(&p[5], w->view_lo_hz);
     put_u32(&p[9], w->view_hi_hz);
     put_u32(&p[13], w->carrier_hz);
-    p[17] = w->lower ? 1u : 0u;
+    p[17] = w->side;
 }
 
 static bool get_listen(const uint8_t *p, porta_listen_t *w)
@@ -793,8 +793,8 @@ static bool get_listen(const uint8_t *p, porta_listen_t *w)
     w->view_lo_hz = get_u32(&p[5]);
     w->view_hi_hz = get_u32(&p[9]);
     w->carrier_hz = get_u32(&p[13]);
-    w->lower = p[17];
-    return porta_listen_rate_hz(w->rate) != 0 && w->view_hi_hz > w->view_lo_hz && w->lower <= 1;
+    w->side = p[17];
+    return porta_listen_rate_hz(w->rate) != 0 && w->view_hi_hz > w->view_lo_hz && w->side <= PORTA_LISTEN_SIDE_AM;
 }
 
 size_t porta_proto_encode_listen(bool on, const porta_listen_t *want, uint8_t *out, size_t out_cap)

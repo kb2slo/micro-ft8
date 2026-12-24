@@ -134,7 +134,7 @@ void run()
                 if (on && g_seq != seq) {
                     const porta_listen_t now = g_want;
                     seq = g_seq;
-                    audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.lower != want.lower ||
+                    audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.side != want.side ||
                                   now.center_hz != want.center_hz;
                     if (now.center_hz != want.center_hz || now.view_lo_hz != want.view_lo_hz ||
                         now.view_hi_hz != want.view_hi_hz) {
@@ -178,10 +178,17 @@ void run()
             if (audio_stale) {
                 audio_stale = false;
                 const int32_t carrier = static_cast<int32_t>(want.carrier_hz) - static_cast<int32_t>(want.center_hz);
-                if (audio && want.carrier_hz != 0 && audio_dsp.lower == (want.lower != 0)) {
-                    audio = listen_audio_retune(&audio_dsp, carrier) || listen_audio_init(&audio_dsp, rate, false, carrier, want.lower != 0);
+                if (audio && want.carrier_hz != 0 && audio_dsp.side == want.side) {
+                    audio = listen_audio_retune(&audio_dsp, carrier) || listen_audio_init(&audio_dsp, rate, false, carrier, want.side);
                 } else {
-                    audio = want.carrier_hz != 0 && listen_audio_init(&audio_dsp, rate, false, carrier, want.lower != 0);
+                    if (audio_held > 0) {
+                        // Another side is another rate: what is held of the last goes before the status says so.
+                        uint8_t frame[PORTA_PROTO_MAX_FRAME];
+                        push_frame(frame, porta_proto_encode_listen_audio(audio_sent, audio_out, audio_held, frame, sizeof frame));
+                        audio_sent += static_cast<uint32_t>(audio_held);
+                        audio_held = 0;
+                    }
+                    audio = want.carrier_hz != 0 && listen_audio_init(&audio_dsp, rate, false, carrier, want.side);
                 }
                 next_status = clock::now();
             }
@@ -288,7 +295,7 @@ std::string sim_listen_post(const std::string& body, bool radio_is_hl2)
         unsigned long rate = 0, center = 0, lo = 0, hi = 0, carrier = 0;
         char side[4] = {0};
         if (sscanf(body.c_str(), "on %lu %lu %lu %lu %lu %3s", &rate, &center, &lo, &hi, &carrier, side) == 6 &&
-            (std::strcmp(side, "usb") == 0 || std::strcmp(side, "lsb") == 0)) {
+            (std::strcmp(side, "usb") == 0 || std::strcmp(side, "lsb") == 0 || std::strcmp(side, "am") == 0)) {
             for (uint8_t r = PORTA_LISTEN_RATE_48K; r <= PORTA_LISTEN_RATE_384K; ++r) {
                 if (porta_listen_rate_hz(r) == rate) {
                     want.rate = r;
@@ -299,7 +306,7 @@ std::string sim_listen_post(const std::string& body, bool radio_is_hl2)
             want.view_lo_hz = static_cast<uint32_t>(lo);
             want.view_hi_hz = static_cast<uint32_t>(hi);
             want.carrier_hz = static_cast<uint32_t>(carrier);
-            want.lower = std::strcmp(side, "lsb") == 0 ? 1 : 0;
+            want.side = side[0] == 'l' ? PORTA_LISTEN_SIDE_LOWER : side[0] == 'a' ? PORTA_LISTEN_SIDE_AM : PORTA_LISTEN_SIDE_UPPER;
             on = true;
         }
     }
