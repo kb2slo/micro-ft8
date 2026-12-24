@@ -126,7 +126,9 @@ for (const key of L.groupBands('bc').map((x) => x.key).concat(['cb'])) {
 // Places: each a stretch of its own, 24 kHz about one frequency, that says what to tune.
 same(L.sections('time')[2], { key: 'p2', name: 'WWV 5', lo: 4988, hi: 5012, tune: { hz: 5000000, mode: 'am' } }, 'a place is a narrow view and a tune, a time signal as AM');
 same(L.sections('nets').filter((s) => s.tune.mode !== 'usb').map((s) => s.name + ' ' + s.tune.mode).slice(0, 3),
-     ['W1AW code 3,581.5 cw', 'W1AW code 7,047.5 cw', 'Hurricane net 7,268 lsb'], 'the beacons and code practice are CW, and a 40 m net the lower sideband');
+     ['W1AW code 3,581.5 cw', 'SSTV 3,845 lsb', 'W1AW code 7,047.5 cw'], 'code practice is CW, and what is on 80 m the lower sideband');
+same(L.sections('nets').filter((s) => /^SSTV /.test(s.name)).map((s) => s.tune.hz / 1000 + ' ' + s.tune.mode),
+     ['3845 lsb', '7171 lsb', '14230 usb', '21340 usb', '28680 usb'], 'slow-scan\'s five frequencies are places, each on its band\'s sideband');
 check(L.sections('nets').find((s) => s.name === 'W1AW code 3,581.5').tune.hz === 3581500, 'a place on a half kilohertz is tuned to it');
 ['time', 'air', 'mil', 'sea', 'nets'].forEach((k) => {
   const v = L.sections(k).map((s) => L.planSection(s.lo * 1000, s.hi * 1000, 384000));

@@ -256,7 +256,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
 * **Places** (`PLACES`), the rest of Utility: single frequencies by kind, **Time signals** (WWV, CHU),
   **Aviation** (the New York and Shannon weather broadcasts, the Atlantic and Caribbean air routes),
   **Military** (the US Air Force's HF network, and the Buzzer), **Marine** and **Beacons & nets** (the NCDXF
-  beacons, W1AW's code practice, the maritime and hurricane nets). A place's chip opens 24 kHz about it at
+  beacons, W1AW's code practice, the maritime and hurricane nets, and where slow-scan pictures are sent on
+  80, 40, 20, 15 and 10 m, each on its band's sideband). A place's chip opens 24 kHz about it at
   48 kHz, the finest waterfall, and tunes it at once, the time signals as AM. Outside the ham bands a voice is taken as the upper
   sideband whatever the frequency (`modeAt()`), as aircraft, ships and the military use. The list is from
   published frequency lists and memory, not from a schedule: what is on a place at a given hour is the
