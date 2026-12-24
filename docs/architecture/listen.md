@@ -388,7 +388,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   says it (`S7`, `S9+20`), a bar on an S meter's scale, and dBm at the antenna. All of it is the page's, from
   what the station already sends (`bandPowerDb()`, `meterDbm()`, `sMeter()`, `meterStep()`).
   * **What is measured** is the power in the stretch the audio is heard from (`heardBand()`: a sideband's
-    2.7 kHz, CW's 300 Hz, AM's 9 kHz), summed from each waterfall row, five a second. So band noise reads
+    2.7 kHz, CW's 300 Hz, AM's 9 kHz), summed from each waterfall row, five a second. Zoomed in past a
+    stretch's edges, it is what is in view. So band noise reads
     higher in a wider mode, as on any receiver. A row byte is the strongest of the transform's bins it covers
     and the window spreads everything over 1.5 bins, so the sum is corrected by how many bins a byte holds
     (`rowSumGain()`): exact at one bin a byte, and within 2 dB at eight, where a tone and noise want
@@ -399,6 +400,12 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     signal), plus the radio's full scale at no gain: +16 dBm on an HL2 ([hl2.md](hl2.md), **Facts**), which
     is other operators' measurement and not this bench's. Unproven against a signal generator
     (TEST_PLAN **Unverified**). A QMX has no figure and shows no meter.
+    One thing on this bench agrees with it: a quiet frequency in a sideband's width read −75 dBm on 160 m,
+    −81 on 80 m, −92 on 20 m, −97 on 15 m and −107 on 10 m (mid-morning, an end-fed wire, 2026-12-24), where
+    ITU-R P.372's man-made noise for a residential place gives −75, −84, −99, −104 and −107: within 7 dB on
+    every band, which a full scale of 0 or +3 dBm, two clients' figures, would put 13 to 16 dB under it. An
+    antenna and a neighbourhood are not a signal generator, so this is a check that the figure is not far
+    off, and no more.
   * **S units** are IARU Region 1's below 30 MHz: S9 is −73 dBm and a unit 6 dB, so S1 is −121; over S9 it
     reads decibels. The scale gives S0 to S9 six tenths of the bar and S9 to S9+60 the rest.
   * **The needle** rises at once and falls 12 dB a second, so a voice reads its peaks and not the gaps

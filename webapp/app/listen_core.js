@@ -1076,21 +1076,26 @@ var ListenCore = (function () {
   }
 
   // The power, dBFS, in lo..hi Hz of a row of a view viewLo..viewHi of a stream at `rate`, whose byte 0 is
-  // floorDb. null where the row does not hold all of the stretch, or holds nothing in it. `top` is
+  // floorDb. Of a stretch partly out of view, it is what is in view: a broadcast's carrier, with the page
+  // zoomed in past its sidebands. null where the row holds none of the stretch, or nothing in it. `top` is
   // set where a byte was full, so the truth is at least this.
   function bandPowerDb(bytes, viewLo, viewHi, lo, hi, rate, floorDb) {
     var perByte = (viewHi - viewLo) / bytes.length;
-    var a = Math.floor((lo - viewLo) / perByte), b = Math.ceil((hi - viewLo) / perByte) - 1;
-    if (!rate || a < 0 || b >= bytes.length || b < a) return null;
+    lo = Math.max(lo, viewLo);
+    hi = Math.min(hi, viewHi);
+    var a = Math.floor((lo - viewLo) / perByte), b = Math.min(bytes.length, Math.ceil((hi - viewLo) / perByte)) - 1;
+    if (!rate || hi <= lo || b < a) return null;
     var sum = 0, top = false;
     for (var i = a; i <= b; i++) {
       if (!bytes[i]) continue;   // under the row's floor, or past the stream's edge: nothing to add
       if (bytes[i] >= ROW_TOP) top = true;
       sum += Math.pow(10, bytes[i] / STEPS_PER_DB / 10);
     }
-    // The bytes cover a little more than lo..hi, to whole bytes: the sum is scaled to the stretch asked for.
     if (!sum) return null;
-    sum *= (hi - lo) / ((b - a + 1) * perByte);
+    // The bytes cover a little more than lo..hi, to whole bytes. Noise in the extra is not the stretch's, and
+    // a tone's byte is all the stretch's: the sum is scaled half way, by the square root of the share, which
+    // matters only for CW's 300 Hz on a wide view, where a byte is as wide.
+    sum *= Math.sqrt((hi - lo) / ((b - a + 1) * perByte));
     return { db: floorDb + 10 * Math.log10(sum * rowSumGain(perByte / (rate / FFT_SIZE))), top: top };
   }
 
