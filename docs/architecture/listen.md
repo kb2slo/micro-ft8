@@ -309,6 +309,11 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     most of that the de-emphasis.
   * **Why in the page:** it is a listener's taste, it costs the station nothing, and it changes with a
     reload. The station's audio is the same for every page.
+* **What is heard is marked on the waterfall** (`draw()`), in a colour neither the waterfall nor the axis
+  uses (`MARK_COLOUR`): a pointer on the axis at the frequency, which is found at any zoom; a bar across the
+  top of the stretch heard (`heardBand()`) with an edge down each side, never under 7 pixels apart; and a
+  tick under the bar at the carrier, or for CW at the signal. Nothing is drawn over the signal itself
+  (maintainer, 2026-12-24: the white line and faint wash before it were hard to find and sat on the signal).
 * **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
   a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
   would overlap another already written is left out.

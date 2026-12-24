@@ -3,7 +3,7 @@
 // always the same (host_mock/sim_listen.cpp): Tools offers it; on a QMX Start asks for a 48 kHz stream, on a Hermes-Lite 2 for one as wide as the stretch; Start
 // asks the station for the band's phone stretch and a waterfall arrives; the voices in it are found and
 // offered with their sideband, and a steady carrier is not; a tap on one, in the list or on the waterfall,
-// asks for that signal's audio, which arrives and plays; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
+// asks for that signal's audio, which arrives and plays, and is marked on the waterfall; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
 // unanswered is asked again, and so is the request that keeps the station listening; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
 // activator spotted is a chip, a frequency typed is gone to and the star keeps it, and Ham goes back
@@ -124,6 +124,18 @@ run(async (st) => {
   check('and plays', await until(async () => (await dbg()).playing, WAIT), await dbg());
   const meterText = () => A.evaluate(() => document.getElementById('meter').hidden ? '' : document.getElementById('meterS').textContent + ' ' + document.getElementById('meterDbm').textContent);
   check('the signal meter reads the voice in S units and dBm', await until(async () => /^S\d(\+\d+)? -\d+ dBm$/.test(await meterText()), WAIT), await meterText());
+
+  // What is heard is marked on the waterfall: a pointer on the axis at its frequency, and an edge each side of
+  // the stretch heard, in the mark's own colour.
+  const marked = () => A.evaluate(() => {
+    const c = document.getElementById('wf'), dpr = window.devicePixelRatio || 1, g = c.getContext('2d');
+    const hb = ListenCore.heardBand(tune), px = (hz) => (hz - view.viewLo) * c.clientWidth / (view.viewHi - view.viewLo);
+    const is = (x, y) => { const p = g.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data; return p[0] === 0x22 && p[1] === 0xd3 && p[2] === 0xee; };
+    const edge = (x) => is(x - 1, c.clientHeight - 20) || is(x, c.clientHeight - 20);
+    return { pointer: is(px(tune.hz), AXIS_PX - 8), lo: edge(px(hb.lo)), hi: edge(px(hb.hi)), between: is((px(hb.lo) + px(hb.hi)) / 2, c.clientHeight - 20) };
+  });
+  check('what is heard is marked on the waterfall: a pointer on the axis, an edge each side, and nothing over the signal',
+    await until(async () => { const m = await marked(); return m.pointer && m.lo && m.hi && !m.between; }, 5000), await marked());
 
   // The dial: a swipe brings a signal in, a little at a time, and what is heard follows it.
   const dial = await A.locator('#dial').boundingBox();
