@@ -116,16 +116,16 @@ static void test_spectrum(uint32_t rate)
 }
 
 // Four seconds of a tone tone_hz from the stream's centre through the audio of a carrier, as decoded samples.
-static std::vector<float> hear(uint32_t rate, int32_t carrier_hz, bool lower, double tone_hz, double amplitude,
-                               float* level_db = nullptr, double also_hz = 0.0)
+static std::vector<float> hear(uint32_t rate, int32_t carrier_hz, uint8_t side, double tone_hz, double amplitude,
+                               float* level_db = nullptr, double also_hz = 0.0, double also_amplitude = 0.0)
 {
     static listen_audio_t a;
-    expect(listen_audio_init(&a, rate, true, carrier_hz, lower), "the audio starts");
+    expect(listen_audio_init(&a, rate, true, carrier_hz, side), "the audio starts");
     // Four seconds: the level follows a peak and falls slowly, and a tone's sudden start rings the filters.
     std::vector<float> iq(2 * (size_t)rate * 4);
     add_tone(iq, rate, tone_hz, amplitude);
     if (also_hz != 0.0) {
-        add_tone(iq, rate, also_hz, amplitude);
+        add_tone(iq, rate, also_hz, also_amplitude != 0.0 ? also_amplitude : amplitude);
     }
     std::vector<float> out;
     uint8_t ulaw[256];
@@ -150,7 +150,7 @@ static void test_audio(uint32_t rate)
     const int32_t carrier = (int32_t)rate / 5, low = -(int32_t)(rate * 7 / 24);
     // Upper sideband: a signal above the carrier is audio at its distance from it.
     float level = 0;
-    std::vector<float> usb = hear(rate, carrier, false, carrier + 1013.0, 0.01, &level);
+    std::vector<float> usb = hear(rate, carrier, LISTEN_SIDE_UPPER, carrier + 1013.0, 0.01, &level);
     expect(usb.size() > 23900 && usb.size() <= 24000, "four seconds of stream are four of audio at 6 kHz");
     const double want = 0.5 * 0.5;  // the gain's target peak, as the power of a sine of that peak
     // Tones a little off 1 kHz and 700 Hz: the level is the largest sample, and a tone at a sixth of the audio
@@ -158,28 +158,28 @@ static void test_audio(uint32_t rate)
     expect(std::fabs(10 * std::log10(tone_power(usb, 1013.0, fs) / want)) < 1.0, "USB: 1,013 Hz above the carrier is 1,013 Hz of audio, levelled to half scale");
     expect(std::fabs(level - -40.0f) < 0.5f, "and its level before the gain is the signal's, -40 dBFS");
     // The same signal a thousand times weaker fills the byte the same.
-    std::vector<float> quiet = hear(rate, carrier, false, carrier + 1013.0, 0.00001, &level);
+    std::vector<float> quiet = hear(rate, carrier, LISTEN_SIDE_UPPER, carrier + 1013.0, 0.00001, &level);
     expect(std::fabs(10 * std::log10(tone_power(quiet, 1013.0, fs) / want)) < 1.0, "a -100 dBFS signal is levelled too");
     expect(std::fabs(level - -100.0f) < 0.5f, "and reads -100 dBFS");
     // A second signal as strong, 1.7 kHz below the carrier, is the other sideband. The front end's own rejection
     // is host_test_hl2_frontend's, 104 dB; through the byte, whose noise is 38 dB under the signal, 50 dB shows.
-    std::vector<float> both = hear(rate, carrier, false, carrier + 1013.0, 0.01, nullptr, carrier - 1700.0);
+    std::vector<float> both = hear(rate, carrier, LISTEN_SIDE_UPPER, carrier + 1013.0, 0.01, nullptr, carrier - 1700.0);
     expect(tone_power(both, 1700.0, fs) < tone_power(both, 1013.0, fs) * 1.0e-5, "USB rejects the lower sideband");
     // Lower sideband: the mirror.
-    std::vector<float> lsb = hear(rate, carrier, true, carrier - 707.0, 0.01, &level);
+    std::vector<float> lsb = hear(rate, carrier, LISTEN_SIDE_LOWER, carrier - 707.0, 0.01, &level);
     expect(std::fabs(10 * std::log10(tone_power(lsb, 707.0, fs) / want)) < 1.0, "LSB: 707 Hz below the carrier is 707 Hz of audio");
     expect(std::fabs(level - -40.0f) < 0.5f, "at the signal's level");
-    both = hear(rate, carrier, true, carrier - 707.0, 0.01, nullptr, carrier + 1900.0);
+    both = hear(rate, carrier, LISTEN_SIDE_LOWER, carrier - 707.0, 0.01, nullptr, carrier + 1900.0);
     expect(tone_power(both, 1900.0, fs) < tone_power(both, 707.0, fs) * 1.0e-5, "LSB rejects the upper sideband");
     // A carrier below the centre, and its sidebands.
-    hear(rate, low, false, low + 2011.0, 0.01, &level);
+    hear(rate, low, LISTEN_SIDE_UPPER, low + 2011.0, 0.01, &level);
     expect(std::fabs(level - -40.0f) < 0.5f, "USB below the centre");
-    hear(rate, low, true, low - 2011.0, 0.01, &level);
+    hear(rate, low, LISTEN_SIDE_LOWER, low - 2011.0, 0.01, &level);
     expect(std::fabs(level - -40.0f) < 0.5f, "LSB below the centre");
     // A dial turned: the carrier moves 200 Hz under a running signal, and the level does not start again.
     {
         static listen_audio_t d;
-        expect(listen_audio_init(&d, rate, true, carrier, false), "a sideband to turn");
+        expect(listen_audio_init(&d, rate, true, carrier, LISTEN_SIDE_UPPER), "a sideband to turn");
         std::vector<float> iq(2 * (size_t)rate);  // a second
         add_tone(iq, rate, carrier + 1013.0, 0.01);
         std::vector<uint8_t> ulaw(listen_audio_capacity(&d, iq.size() / 2));
@@ -257,8 +257,51 @@ static void test_audio(uint32_t rate)
     }
     // A carrier whose sideband the stream does not hold is refused.
     static listen_audio_t a;
-    expect(!listen_audio_init(&a, rate, true, (int32_t)rate / 2 - 500, false), "a sideband past the edge is refused");
-    expect(!listen_audio_init(&a, 44100, true, 0, false), "and a rate the front end has no ratio for");
+    expect(!listen_audio_init(&a, rate, true, (int32_t)rate / 2 - 500, LISTEN_SIDE_UPPER), "a sideband past the edge is refused");
+    expect(!listen_audio_init(&a, 44100, true, 0, LISTEN_SIDE_UPPER), "and a rate the front end has no ratio for");
+}
+
+// AM: a carrier and its two sidebands, as a station sends them, through the wide channel.
+static void test_am(uint32_t rate)
+{
+    const double fs = LISTEN_AM_RATE_HZ;
+    expect(listen_audio_rate_hz(LISTEN_SIDE_AM) == 12000 && listen_audio_rate_hz(LISTEN_SIDE_UPPER) == 6000 &&
+               listen_audio_rate_hz(LISTEN_SIDE_LOWER) == 6000,
+           "AM's audio is at 12 kHz, a sideband's at 6");
+    const int32_t carrier = (int32_t)rate / 8;
+    const double want = 0.5 * 0.5;
+    float level = 0;
+    // A tone in the upper sideband is that tone of audio, across the band: flat from 100 Hz to 4.5 kHz.
+    for (double tone : {113.0, 1013.0, 3013.0, 4413.0}) {
+        std::vector<float> am = hear(rate, carrier, LISTEN_SIDE_AM, carrier + tone, 0.01, &level);
+        expect(am.size() > 47900 && am.size() <= 48000, "four seconds of stream are four of audio at 12 kHz");
+        expect(std::fabs(10 * std::log10(tone_power(am, tone, fs) / want)) < 1.0, "AM: a tone above the carrier is that tone of audio, levelled");
+        expect(std::fabs(level - -40.0f) < 0.5f, "and its level before the gain is the signal's");
+    }
+    // What a sideband's channel cuts off at 2.85 kHz is heard here, and what is past 4.5 kHz is not: the next
+    // station's carrier on shortwave, 5 kHz up, beside a tone as strong.
+    std::vector<float> both = hear(rate, carrier, LISTEN_SIDE_AM, carrier + 1013.0, 0.01, nullptr, carrier + 5000.0);
+    expect(tone_power(both, 5000.0, fs) < tone_power(both, 1013.0, fs) * 1.0e-4, "a carrier 5 kHz up is not a whistle");
+    // The other sideband is kept out,
+    both = hear(rate, carrier, LISTEN_SIDE_AM, carrier + 1013.0, 0.01, nullptr, carrier - 1700.0);
+    expect(tone_power(both, 1700.0, fs) < tone_power(both, 1013.0, fs) * 1.0e-4, "AM is heard from the upper sideband alone");
+    // and so is the carrier itself, ten times the sideband and 3 Hz off the dial: it neither sets the level nor
+    // is sent as a rumble.
+    both = hear(rate, carrier, LISTEN_SIDE_AM, carrier + 1013.0, 0.01, &level, carrier + 3.0, 0.1);
+    expect(std::fabs(10 * std::log10(tone_power(both, 1013.0, fs) / want)) < 1.0, "a strong carrier does not take the level");
+    expect(std::fabs(level - -40.0f) < 1.0f, "which stays the sideband's");
+    // A carrier whose channel the stream does not hold is refused, and a dial turned keeps the level.
+    static listen_audio_t a;
+    expect(!listen_audio_init(&a, rate, true, (int32_t)rate / 2 - 4000, LISTEN_SIDE_AM), "AM past the edge is refused");
+    expect(!listen_audio_init(&a, rate, true, carrier, 3), "and a side that is not one");
+    expect(listen_audio_init(&a, rate, true, carrier, LISTEN_SIDE_AM), "AM starts");
+    std::vector<float> iq(2 * (size_t)rate);
+    add_tone(iq, rate, carrier + 1013.0, 0.01);
+    std::vector<uint8_t> ulaw(listen_audio_capacity(&a, iq.size() / 2));
+    expect(listen_audio_process(&a, iq.data(), iq.size() / 2, ulaw.data(), ulaw.size()) == 12000, "a second is 12,000 samples");
+    const float before = listen_audio_level_db(&a);
+    expect(listen_audio_retune(&a, carrier + 200) && a.side == LISTEN_SIDE_AM, "AM's carrier moves");
+    expect(std::fabs(listen_audio_level_db(&a) - before) < 0.01f, "and the level carries over");
 }
 
 static void test_ulaw()
@@ -284,6 +327,7 @@ int main()
     for (uint32_t rate : {48000u, 192000u, 384000u}) {
         test_spectrum(rate);
         test_audio(rate);
+        test_am(rate);
     }
     test_ulaw();
     if (g_fails) {
