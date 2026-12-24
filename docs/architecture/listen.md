@@ -141,9 +141,11 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   bands, and under a band its stretches. A group remembers the band it was on; a group not yet visited opens by
   the hour on the browser's clock, the band nearest 6 MHz from 18:00 to 06:00 and nearest 12 MHz by day
   (`groupOpens()`, `sectionOpens()`): rough, and right more often than a fixed choice.
-* **Channelled bands** (`CHANNELLED`): medium wave (10 kHz channels, as in the Americas), the shortwave
+* **Channelled bands** (`CHANNELLED`): **US AM broadcast**, medium wave from 530 to 1,700 kHz (10 kHz channels, as in the Americas), the shortwave
   broadcast bands from 90 m to 11 m (5 kHz; 41 m starts at 7,300, where 40 m ends here), and under Utility
-  **CB 11 m**, forty channels 10 kHz apart from 26,965. Their stations are AM, and there is no AM detector: one
+  **CB 11 m**, forty channels 10 kHz apart from 26,965. One wider than the widest stream is as few equal
+  stretches as each fit one, each sharing a channel with the next (`channelStretches()`): the US AM band is
+  four of 300 kHz, 19 m three, 31, 25, 16, 13 and 11 m and CB two, so every channel is in a stretch a tap opens. Their stations are AM, and there is no AM detector: one
   is heard as its upper sideband from its carrier, which is the same programme, and exact because the dial
   sits on the channel. So a tap there lands on the nearest channel, the step buttons move a channel, and
   stations are found by channel and not by shape (`findSignals()`, kind `am`): a channel is listed when its

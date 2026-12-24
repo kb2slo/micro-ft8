@@ -74,11 +74,23 @@ same(L.sections(60).map((s) => s.key), ['phone'], '60 m is all channels');
 same(L.sections(999), [], 'no such band, no stretches');
 // Shortwave broadcast, beside the ham bands.
 same(L.groups().map((g) => g.key), ['ham', 'bc', 'util', 'ota'], 'the groups of bands');
-same(L.groupBands('bc').map((b) => b.name), ['Medium wave', '90 m', '60 m', '49 m', '41 m', '31 m', '25 m', '22 m', '19 m', '16 m', '13 m', '11 m'], 'the broadcast bands offered');
+same(L.groupBands('bc').map((b) => b.name), ['US AM broadcast', '90 m', '60 m', '49 m', '41 m', '31 m', '25 m', '22 m', '19 m', '16 m', '13 m', '11 m'], 'the broadcast bands offered');
 same(L.groupBands('util').map((b) => b.name), ['CB 11 m', 'Time signals', 'Aviation', 'Military', 'Marine', 'Beacons & nets'], 'and the rest of HF');
 same([L.groupOf(20), L.groupOf('bc49'), L.groupOf('cb'), L.groupOf('time')], ['ham', 'bc', 'util', 'util'], 'each band\'s group');
 same(L.sections('bc49'), [{ key: 'am', name: 'Broadcast', lo: 5900, hi: 6200 }], 'a broadcast band is one stretch');
-same(L.sections('cb'), [{ key: 'am', name: 'CB', lo: 26960, hi: 27410 }], 'and so is CB');
+same(L.sections('mw'), [{ key: 'am0', name: 'Broadcast', lo: 530, hi: 830 }, { key: 'am1', name: 'Broadcast', lo: 820, hi: 1120 },
+  { key: 'am2', name: 'Broadcast', lo: 1110, hi: 1410 }, { key: 'am3', name: 'Broadcast', lo: 1400, hi: 1700 }],
+  'the US AM band, three times a stream wide, is four stretches that share a channel with the next');
+same(L.sections('cb'), [{ key: 'am0', name: 'CB', lo: 26960, hi: 27190 }, { key: 'am1', name: 'CB', lo: 27180, hi: 27410 }], 'CB is two');
+same(L.sections('bc19').map((x) => [x.lo, x.hi]), [[15100, 15345], [15340, 15585], [15580, 15830]], '19 m is three, on its 5 kHz channels');
+for (const key of L.groupBands('bc').map((x) => x.key).concat(['cb'])) {
+  const st = L.sections(key), e = L.edgesOf(key), flat = 384000 * L.USABLE;
+  check(st[0].lo === e[0] && st[st.length - 1].hi === e[1] && st.every((x) => (x.hi - x.lo) * 1000 <= flat) &&
+    st.every((x, i) => i === 0 || (x.lo < st[i - 1].hi && x.lo > st[i - 1].lo)),
+    key + '\'s stretches cover it edge to edge, each within a stream, each overlapping the last');
+  const plan = st.map((x) => L.planSection(x.lo * 1000, x.hi * 1000, 384000));
+  check(plan.every((v, i) => v.viewLo === st[i].lo * 1000 && v.viewHi === st[i].hi * 1000), 'and each opens whole (' + key + ')');
+}
 // Places: each a stretch of its own, 24 kHz about one frequency, that says what to tune.
 same(L.sections('time')[2], { key: 'p2', name: 'WWV 5', lo: 4988, hi: 5012, tune: { hz: 5000000, mode: 'usb' } }, 'a place is a narrow view and a tune');
 same(L.sections('nets').filter((s) => s.tune.mode !== 'usb').map((s) => s.name + ' ' + s.tune.mode).slice(0, 3),
