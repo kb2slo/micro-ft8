@@ -85,6 +85,12 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #sstvPic{display:block;width:100%;max-width:480px;background:#000;border-radius:8px}
 #sstvRow{display:flex;align-items:center;gap:.6rem;margin-top:.25rem}
 #sstvNote{font-size:.72rem;color:GrayText;flex:1}
+/* The pictures before it, newest first: a tap shows one above. */
+#sstvKept{display:flex;gap:.3rem;margin-top:.35rem;overflow-x:auto}
+#sstvKept[hidden]{display:none}
+#sstvKept button{flex:none;padding:0;border:2px solid transparent;border-radius:6px;background:none;line-height:0}
+#sstvKept button[aria-pressed=true]{border-color:var(--accent)}
+#sstvKept canvas{width:80px;border-radius:4px;background:#000}
 #dialWrap{display:flex;align-items:stretch;gap:.35rem;margin:.3rem 0}
 #dialWrap button{border-radius:.5rem;padding:.35rem .4rem}
 #dial{flex:1;min-width:0;height:58px;border:1px solid GrayText;border-radius:.5rem;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
@@ -157,7 +163,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=stepUp></button>
 </div>
 <div id=cw hidden><div id=cwText aria-live=off><bdi id=cwRead></bdi></div><div id=cwNote></div></div>
-<div id=sstv hidden><canvas id=sstvPic width=320 height=256 role=img aria-label="Slow-scan picture"></canvas><div id=sstvRow><span id=sstvNote></span><button type=button id=sstvSave>Save picture</button></div></div>
+<div id=sstv hidden><canvas id=sstvPic width=320 height=256 role=img aria-label="Slow-scan picture"></canvas><div id=sstvRow><span id=sstvNote></span><button type=button id=sstvSave>Save picture</button></div><div id=sstvKept hidden></div></div>
 <div id=wfWrap><canvas id=wf></canvas></div>
 <div id=zoomRow>
   <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
@@ -960,10 +966,14 @@ $('save').onclick = function () {
 
 // The SSTV decoder (listen_sstv.js): on a sideband, the audio as it arrives is watched for the header a
 // slow-scan picture starts with, or the lines of one already going, and the picture is drawn above the
-// waterfall as its lines come. Nothing is switched on: neither is something a voice makes. The picture stays, with where and when it was heard,
-// until the next begins, so it can be saved after it is seen.
-var elSstv = $('sstv'), elSstvPic = $('sstvPic'), elSstvNote = $('sstvNote');
-var sstvDecoder = null, sstvSamples = new Float32Array(0), sstvShown = null;   // sstvShown: { pic, hz, at }
+// waterfall as its lines come. Nothing is switched on: neither is something a voice makes. A picture stays,
+// with where and when it was heard, so it can be saved after it is seen.
+var elSstv = $('sstv'), elSstvPic = $('sstvPic'), elSstvNote = $('sstvNote'), elSstvKept = $('sstvKept');
+// The pictures heard, newest first, each { pic, hz, at, thumb }: the last SSTV_KEPT that came to SSTV_WORTH_LINES,
+// in a strip under the one shown, until the page is closed. sstvView is the one shown: the newest, unless an
+// older one was tapped, which then stays while newer ones arrive beside it.
+var SSTV_KEPT = 6, SSTV_WORTH_LINES = 8;
+var sstvDecoder = null, sstvSamples = new Float32Array(0), sstvPics = [], sstvView = null;
 // Another signal, or Listen stopped: a picture half drawn is the last one's, and ends there.
 function sstvStart() {
   if (sstvDecoder && ListenSstv.end(sstvDecoder)) renderSstv();
@@ -976,23 +986,52 @@ function sstvHear(a) {
   for (var i = 0; i < a.ulaw.length; i++) sstvSamples[i] = L.ULAW[a.ulaw[i]];
   if (!ListenSstv.push(sstvDecoder, sstvSamples.subarray(0, a.ulaw.length), a.gap)) return;
   var pic = ListenSstv.picture(sstvDecoder);
-  if (!sstvShown || sstvShown.pic !== pic) sstvShown = { pic: pic, hz: tune.hz, at: Date.now() };
+  if (!sstvPics.length || sstvPics[0].pic !== pic) sstvBegun(pic);
   renderSstv();
 }
-function renderSstv() {
-  var s = sstvShown;
-  elSstv.hidden = !s;
-  if (!s) return;
-  var p = s.pic;
-  elSstvPic.getContext('2d').putImageData(new ImageData(p.rgba, p.width, p.height), 0, 0);
+// A picture has begun: it goes first in the strip, over those before it that came to something.
+function sstvBegun(pic) {
+  var following = !sstvView || sstvView === sstvPics[0], e = { pic: pic, hz: tune.hz, at: Date.now(), thumb: null };
+  sstvPics = sstvPics.filter(function (x) { return x.pic.lines >= SSTV_WORTH_LINES; }).slice(0, SSTV_KEPT - 1);
+  sstvPics.unshift(e);
+  if (following || sstvPics.indexOf(sstvView) < 0) sstvView = e;
+  elSstvKept.textContent = '';
+  sstvPics.forEach(function (x) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    x.thumb = document.createElement('canvas');
+    x.thumb.width = x.pic.width;
+    x.thumb.height = x.pic.height;
+    b.appendChild(x.thumb);
+    b.onclick = function () { sstvView = x; renderSstv(); };
+    elSstvKept.appendChild(b);
+    sstvDraw(x.thumb, x.pic);
+  });
+}
+function sstvDraw(canvas, p) { canvas.getContext('2d').putImageData(new ImageData(p.rgba, p.width, p.height), 0, 0); }
+function sstvNote(e) {
+  var p = e.pic, where = (e.hz / 1000).toFixed(1) + ' kHz, ' + new Date(e.at).toISOString().slice(11, 16) + ' UTC';
   // One joined part way has no line numbers of its own: it says so, and how many lines it has.
-  elSstvNote.textContent = 'SSTV \u00b7 ' + p.name + ' \u00b7 ' + (p.joined ? 'joined part way \u00b7 ' : '') +
+  return 'SSTV \u00b7 ' + p.name + ' \u00b7 ' + (p.joined ? 'joined part way \u00b7 ' : '') +
     (!p.done ? (p.joined ? p.lines + ' lines' : 'line ' + p.lines + ' of ' + p.height)
-      : (p.joined ? p.lines + ' lines \u00b7 ' : p.lost ? 'lost at line ' + p.lines + ' \u00b7 ' : '') +
-        (s.hz / 1000).toFixed(1) + ' kHz, ' + new Date(s.at).toISOString().slice(11, 16) + ' UTC');
+      : (p.joined ? p.lines + ' lines \u00b7 ' : p.lost ? 'lost at line ' + p.lines + ' \u00b7 ' : '') + where);
+}
+function renderSstv() {
+  var e = sstvView;
+  elSstv.hidden = !e;
+  if (!e) return;
+  sstvDraw(elSstvPic, e.pic);
+  if (sstvPics[0].thumb) sstvDraw(sstvPics[0].thumb, sstvPics[0].pic);   // the one still being drawn
+  elSstvNote.textContent = sstvNote(e);
+  elSstvKept.hidden = sstvPics.length < 2;
+  sstvPics.forEach(function (x, i) {
+    var b = elSstvKept.children[i];
+    b.setAttribute('aria-pressed', x === e ? 'true' : 'false');
+    b.setAttribute('aria-label', sstvNote(x));
+  });
 }
 $('sstvSave').onclick = function () {
-  var s = sstvShown;
+  var s = sstvView;
   if (!s) return;
   elSstvPic.toBlob(function (blob) {
     var a = document.createElement('a');
