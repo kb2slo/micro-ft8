@@ -151,9 +151,18 @@ var ListenSstv = (function () {
     return { end: e, code: code, off: off, err: err };
   }
 
+  // A picture cut short: its sender gone, another begun over it, or the listener gone elsewhere. What was drawn
+  // after the last two pulses found in a row was drawn from noise, and is taken back.
+  function cut(p) {
+    p.done = p.lost = true;
+    p.rgba.fill(0, p.good * WIDTH * 4);
+    p.lines = p.good;
+  }
+
   // h: a header ({ end, code, off }), or a picture joined at a line's pulse ({ at, code, off }).
   function begin(d, h) {
     var m = MODES[h.code], r = d.rate / 1000, joined = h.at !== undefined;
+    if (d.pic && !d.pic.done) cut(d.pic);
     d.pic = {
       code: h.code, name: m.name, width: WIDTH, height: LINES, rgba: new Uint8ClampedArray(WIDTH * LINES * 4),
       lines: 0, done: false, lost: false, joined: joined,
@@ -254,14 +263,12 @@ var ListenSstv = (function () {
     for (i = 0; i < WIDTH; i++) p.rgba[o + i * 4 + 3] = 255;
     p.lines++;
     p.s = S + p.T;
-    if (p.lines >= LINES) p.done = true;
-    else if (p.miss * m.line > LOST_S * 1000) p.done = p.lost = true;
-    // Lost, or one joined part way that ran on past its sender's end to the full height: what was drawn since
-    // the last pulses found was drawn from noise, and is taken back.
-    if (p.done && (p.lost || p.joined)) {
-      p.rgba.fill(0, p.good * WIDTH * 4);
-      p.lines = p.good;
-    }
+    // Lost; or one joined part way that ran on past its sender's end to the full height, and is whole only if
+    // its last lines were found.
+    if (p.lines >= LINES) {
+      p.done = true;
+      if (p.joined && p.good < p.lines) cut(p);
+    } else if (p.miss * m.line > LOST_S * 1000) cut(p);
     return true;
   }
 
@@ -298,7 +305,7 @@ var ListenSstv = (function () {
   // The picture is over, whole or not: the frequency changed, or the audio stopped. True if there was one going.
   function end(d) {
     var going = !!d.pic && !d.pic.done;
-    if (going) d.pic.done = d.pic.lost = true;
+    if (going) cut(d.pic);
     d.found = null;
     return going;
   }

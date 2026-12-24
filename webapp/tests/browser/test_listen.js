@@ -6,7 +6,7 @@
 // asks for that signal's audio, which arrives and plays, and is marked on the waterfall; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
 // unanswered is asked again, and so is the request that keeps the station listening; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
-// activator spotted is a chip, a frequency typed is gone to and the star keeps it, a slow-scan picture heard is drawn and saved, and Ham goes back
+// activator spotted is a chip, a frequency typed is gone to and the star keeps it, a slow-scan picture heard is drawn and saved and the ones before it kept, and Ham goes back
 // to its band; and Stop gives the
 // radio back; and Start cannot be pressed before the page has the station's settings.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
@@ -347,6 +347,27 @@ run(async (st) => {
   const png = require('fs').readFileSync(await picture.path());
   check('Save picture downloads it as a PNG named for where it was heard',
     /^listen-21340\.0kHz-sstv-\d{8}-\d{6}Z\.png$/.test(picture.suggestedFilename()) && png.toString('latin1', 1, 4) === 'PNG', picture.suggestedFilename());
+  // The pictures before it are kept in a strip, newest first, and a tap on one shows it, through the next one's arrival.
+  check('a second picture heard, the one before is kept beside it', await until(async () => (await A.locator('#sstvKept button').count()) >= 2 && !(await A.isHidden('#sstvKept')), 40000), await A.locator('#sstvKept button').count());
+  check('the newest is the one shown', (await A.locator('#sstvKept button').first().getAttribute('aria-pressed')) === 'true');
+  // Picked and tapped in one step: the next picture's arrival moves every one along.
+  const older = await A.evaluate(() => { const b = document.querySelectorAll('#sstvKept button')[1]; b.click(); return b.getAttribute('aria-label'); });
+  check('a tap on the older one shows it, done and saying where it was heard',
+    await until(async () => (await A.textContent('#sstvNote')).startsWith(older) && / 21340\.0 kHz, \d\d:\d\d UTC$/.test(older), 5000), [older, await A.textContent('#sstvNote')]);
+  const count = await A.locator('#sstvKept button').count();
+  check('and it stays shown when the next picture begins, the note saying another is arriving',
+    await until(async () => (await A.locator('#sstvKept button').count()) > count, 30000) &&
+    await until(async () => (await A.textContent('#sstvNote')) === older + ' \u00b7 another is arriving: tap the first below', 15000) &&
+    (await A.locator('#sstvKept button[aria-pressed=true]').getAttribute('aria-label')) === older, await A.textContent('#sstvNote'));
+  // The one arriving goes on being drawn in its own small picture while the older one is looked at.
+  const arriving = () => A.evaluate(() => {
+    const b = document.querySelector('#sstvKept button.live'), m = b && /line (\d+) of 256$/.exec(b.getAttribute('aria-label'));
+    return m ? +m[1] : -1;
+  });
+  check('and the one arriving is still drawn, its lines counting up', await until(async () => (await arriving()) >= 1, 20000) &&
+    await (async () => { const from = await arriving(); return from >= 1 && await until(async () => { const now = await arriving(); return now > from || (now >= 1 && now < from); }, 15000); })(), await arriving());
+  await A.locator('#sstvKept button').first().click();
+
   // Tuned away, the picture stays to be looked at, and is the last one's: it is no longer being drawn.
   await A.click('#freq');
   await A.fill('#gotoInput', '14,230');

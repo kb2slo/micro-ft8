@@ -512,8 +512,12 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   the audio as it arrives is watched for the header a slow-scan picture starts with, or the lines of one
   already going, and the picture is drawn
   above the waterfall as its lines come, 320 by 256, with **Save picture** (a PNG named for the frequency and
-  the time). Nothing switches it on: neither is something a voice makes. The picture stays, with where
-  and when it was heard, until the next begins. In the page for the CW decoder's reasons, and read from what
+  the time). Nothing switches it on: neither is something a voice makes. A picture stays, with where
+  and when it was heard, and the last six that came to eight lines are kept in a strip under the one shown,
+  newest first, until the page is closed: a tap shows one, and it stays shown while newer ones arrive beside
+  it (`sstvBegun()`), the one arriving drawn on in its own small picture, its edge dashed, and the note
+  saying that another is arriving. Every program read for this keeps what it received (MMSSTV and QSSTV save each picture,
+  OpenWebRX+ has a browser of them). In the page for the CW decoder's reasons, and read from what
   arrives, not from what is played. Written from the modes' published timings, not from another decoder.
   * **The modes:** Scottie 1 and 2 and Martin 1 and 2 (`MODES`, by the header's code), nearly all of what is
     sent on HF. A header for any other starts nothing; Robot and PD modes are not built.
@@ -542,8 +546,9 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     (the four lines are 227, 278, 428 and 446 ms), the picture is drawn from the fourth, from its top, and
     how far the pulses are from 1,200 Hz is how far off the dial the sender is. Black in a picture sent low
     of the dial looks like a pulse and comes a line apart too: it is told by the true pulses 300 Hz below it.
-    The page says "joined part way" and counts its lines. **A picture ended as lost, or one joined that ran
-    to the full height, gives back what it drew after the last two pulses found in a row:** that was noise.
+    The page says "joined part way" and counts its lines. **A picture cut short** (lost, begun over by the
+    next, tuned away from, or one joined that ran to the full height) **gives back what it drew after the
+    last two pulses found in a row** (`cut()`): that was noise.
   * **Samples the station says went missing are counted in** (the audio's `gap`, **The wire**), drawn
     black, so the lines after are on time: the eighth of a second a weak WiFi link loses now and then (bench,
     2026-12-24: 750 samples once in five minutes, where two reads together went 2.8 s unanswered and the
