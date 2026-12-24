@@ -51,6 +51,16 @@ var ListenSstv = (function () {
   // FOUND_WORTH misses off the count, since noise passes for one pulse now and then and seldom for two running.
   // What was drawn after the last two found in a row is then taken back: it was drawn from noise.
   var SEARCH_MS = 4, SYNC_SLACK_HZ = 80, SYNC_SPREAD_HZ = 200, PULL = 0.5, RATE_PULL = 0.03, RATE_MOST = 0.005, LOST_S = 15, FOUND_WORTH = 4;
+  // A line whose pulse is not where it was looked for may have moved: samples lost that nobody counted (a
+  // recording off the air, 2026-12-24: a picture's pulses gone from one line to the next with its tone still
+  // there, the picture given up and then joined again as another), or a sender's own stumble. So the whole
+  // line each side is then looked through for a pulse (`wide()`), by the joining's test against this picture's
+  // own frequency, and one found a line after the last, within JOIN_TOL_MS, is where the lines now are.
+  // And a picture is still being sent while its tone is there, pulses found or not: a tone's frequency moves
+  // little from one sample to the next (under ALIVE_HZ for more than half of a picture's samples, 40 to 110 Hz
+  // in the middle off the air) and noise's a great deal (170 to 220 Hz). Such a line counts as found for
+  // LOST_S, and is kept when the picture is cut.
+  var ALIVE_HZ = 130;
   // A picture already going when it is tuned in has no header to name it, and is known by its lines: their
   // pulses come a line apart, and the four modes' lines are four lengths. A pulse is a stretch of its family's
   // length (JOIN) whose frequency is within OFF_MOST_HZ of 1,200, steady as a line's pulse is, and JOIN_DIP_HZ
@@ -166,7 +176,8 @@ var ListenSstv = (function () {
     d.pic = {
       code: h.code, name: m.name, width: WIDTH, height: LINES, rgba: new Uint8ClampedArray(WIDTH * LINES * 4),
       lines: 0, done: false, lost: false, joined: joined,
-      m: m, off: h.off, s: joined ? h.at : h.end + m.first * r, T: m.line * r, locked: joined, miss: 0, good: 0, row: 0
+      m: m, off: h.off, s: joined ? h.at : h.end + m.first * r, T: m.line * r, locked: joined, miss: 0, good: 0, row: 0,
+      maybe: -1
     };
     d.runs = [null, null];
     d.pulses = [[], []];
@@ -228,12 +239,35 @@ var ListenSstv = (function () {
     return false;
   }
 
+  // A pulse of the picture's, looked for through half a line each side of where one was expected: where the
+  // lowest that passes starts, or -1.
+  function wide(d, p) {
+    var r = d.rate / 1000, n = Math.round(p.m.sync * r), guard = Math.round(JOIN_GUARD_MS * r), flank = Math.round(JOIN_FLANK_MS * r);
+    var half = Math.round(p.T / 2), lo = Math.max(Math.round(p.s) - half, d.base + guard + flank), hi = Math.min(Math.round(p.s) + half, d.base + d.n - n - guard - flank);
+    var x, m, i, dev, best = Infinity, where = -1;
+    for (x = lo; x < hi; x++) {
+      m = mean(d, x, x + n);
+      if (m >= best || Math.abs(m - SYNC_HZ - p.off) > SYNC_SLACK_HZ) continue;
+      if (mean(d, x - guard - flank, x - guard) < m + JOIN_DIP_HZ || mean(d, x + n + guard, x + n + guard + flank) < m + JOIN_DIP_HZ) continue;
+      for (i = x - d.base, dev = 0; i < x - d.base + n; i++) dev += Math.abs(d.f[i] - m);
+      if (dev / n < SYNC_SPREAD_HZ) { best = m; where = x; }
+    }
+    return where;
+  }
+  // Whether a tone is there through the line starting at sample a: its frequency moving little, sample to sample.
+  function alive(d, a, n) {
+    var i = Math.max(1, Math.round(a) - d.base), end = Math.min(d.n, i + n), still = 0, all = end - i;
+    for (; i < end; i++) if (Math.abs(d.f[i] - d.f[i - 1]) < ALIVE_HZ) still++;
+    return all > 0 && still * 2 > all;
+  }
+
   // The picture's next line, once all of it has been heard. False while it has not.
   function line(d) {
     var p = d.pic, m = p.m, r = d.rate / 1000, W = Math.round(SEARCH_MS * r), n = Math.round(m.sync * r);
     var last = Math.max(m.at[0], m.at[1], m.at[2]) + m.scan, lo = Math.round(p.s) - W, x, sum, best = Infinity, where = lo;
     var S = p.s, px = m.scan * r / WIDTH, c, i, a, v, o = p.lines * WIDTH * 4, nominal = m.line * r;
-    if (d.base + d.n < Math.ceil(p.s + Math.max(last * r, W + n)) + 2) return false;
+    var far, there;
+    if (d.base + d.n < Math.ceil(p.s + Math.max(last * r, nominal * 0.55 + 2 * n)) + 2) return false;
     if (lo >= d.base) {
       sum = mean(d, lo, lo + n) * n;
       for (x = lo; x <= lo + 2 * W; x++) {
@@ -249,9 +283,19 @@ var ListenSstv = (function () {
         S = p.s + PULL * (where - p.s);
         p.T = Math.max(nominal * (1 - RATE_MOST), Math.min(nominal * (1 + RATE_MOST), p.T + RATE_PULL * (where - p.s)));
       }
-      // Two in a row count: noise passes for one now and then, more often the higher the sender is of the dial.
-      if (++p.row >= 2) { p.good = p.lines + 1; p.miss = Math.max(0, p.miss - FOUND_WORTH); }
-    } else { p.miss++; p.row = 0; }
+      p.row++;
+      p.maybe = -1;
+    } else {
+      p.row = 0;
+      far = wide(d, p);
+      if (far >= 0 && p.maybe >= 0 && Math.abs(far - p.maybe - p.T) <= JOIN_TOL_MS * r) { S = far; p.row = 2; far = -1; }
+      p.maybe = far;
+    }
+    // Two pulses in a row count, since noise passes for one now and then, more often the higher the sender is
+    // of the dial; and so does a tone through the line.
+    there = alive(d, S, Math.round(nominal * 0.9));
+    if (p.row >= 2 || there) { p.good = p.lines + 1; p.miss = Math.max(0, p.miss - (p.row >= 2 ? FOUND_WORTH : 1)); }
+    else p.miss++;
     for (c = 0; c < 3; c++) {
       a = S + m.at[c] * r;
       for (i = 0; i < WIDTH; i++) {
@@ -294,7 +338,7 @@ var ListenSstv = (function () {
   function room(d, more) {
     var p = d.pic, keep = d.base + d.n - (d.leader + 12 * d.bit), drop;
     if (d.n + more <= d.f.length) return;
-    if (p && !p.done) keep = Math.min(keep, Math.floor(p.s + Math.min(p.m.at[1], 0) * d.rate / 1000) - Math.round(SEARCH_MS * d.rate / 1000) - 2);
+    if (p && !p.done) keep = Math.min(keep, Math.floor(p.s - p.T) - 2);   // a line back: a Scottie line's first colours, and wide()
     drop = Math.max(0, Math.min(d.n, keep - d.base));
     d.f.copyWithin(0, drop, d.n);
     d.base += drop;

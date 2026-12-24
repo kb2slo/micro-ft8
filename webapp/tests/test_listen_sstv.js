@@ -137,6 +137,23 @@ for (const [code, name] of [[60, 'Scottie 1'], [56, 'Scottie 2'], [44, 'Martin 1
   }
 }
 
+// Samples lost that nobody counted, 700 of them a third of the way down, and 300 put in further on: the lines
+// move with them, are found again within a few, and the picture goes on to its end as the one picture.
+for (const [code, name, lineS] of [[60, 'Scottie 1', 0.42822], [40, 'Martin 2', 0.226798]]) {
+  const whole = enc.encode(code, pixel, { lead: 0.5, tail: 1 });
+  const cutAt = Math.round((1.41 + 80.4 * lineS) * RATE), addAt = Math.round((1.41 + 160.6 * lineS) * RATE);
+  const audio = new Float32Array(whole.length - 700 + 300);
+  audio.set(whole.subarray(0, cutAt));
+  audio.set(whole.subarray(cutAt + 700, addAt), cutAt);
+  audio.set(whole.subarray(addAt - 300, addAt), addAt - 700);   // 300 samples heard twice
+  audio.set(whole.subarray(addAt), addAt - 400);
+  const r = read(noisy(audio, 0.02));
+  check(r.pic && !r.pic.joined && r.pic.name === name && r.pic.lines === 256 && !r.pic.lost, name + ' slipped: still the one picture, to its end (' + (r.pic && r.pic.lines) + ' lines' + (r.pic && r.pic.joined ? ', joined' : '') + ')');
+  if (!r.pic) continue;
+  check(Math.abs(edge(r.pic, 70) - 40) <= 1 && Math.abs(edge(r.pic, 90) - 40) <= 2 && Math.abs(edge(r.pic, 150) - 40) <= 2 && Math.abs(edge(r.pic, 172) - 40) <= 2 && Math.abs(edge(r.pic, 250) - 40) <= 2,
+    name + ' slipped: in place before, within ten lines after each slip, and at the end (' + [70, 90, 150, 172, 250].map((y) => edge(r.pic, y)).join(', ') + ')');
+}
+
 // A fade to nothing for eight seconds in the middle: the lines after it are in place, kept by the lines before.
 {
   const audio = enc.encode(60, pixel, { lead: 0.5, tail: 1 });
