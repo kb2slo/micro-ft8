@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// listen_sstv.js (docs/architecture/listen.md, The page): a picture sent here (sstv_encode.js) in each mode,
+// off the dial, by a clock that is not ours, in noise and with samples missing, read back as that picture;
+// and noise and a voice's tones, read as none.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const enc = require('./sstv_encode.js');
+
+const ctx = {};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'listen_sstv.js'), 'utf8'), ctx);
+const S = vm.runInContext('ListenSstv', ctx);
+
+let failed = false;
+function check(ok, msg) {
+  if (!ok) { console.error('FAIL: ' + msg); failed = true; }
+}
+
+const RATE = 6000;
+let seed = 11;
+const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+
+// Eight bars of colour across, their brightness falling down the picture, and a grey ramp in the top 16 lines:
+// flat stretches whose middles say whether a colour is right, and edges that say whether a line is in place.
+const BARS = [[255, 255, 255], [255, 255, 0], [0, 255, 255], [0, 255, 0], [255, 0, 255], [255, 0, 0], [0, 0, 255], [40, 40, 40]];
+function pixel(x, y) {
+  if (y < 16) { const g = Math.round(x * 255 / 319); return [g, g, g]; }
+  const k = 1 - 0.6 * y / 255;
+  return BARS[Math.floor(x / 40)].map((v) => Math.round(v * k));
+}
+
+// The audio in pieces as a page gets it, with `holes` ({ at, n } in samples) taken out and told as gaps.
+function read(audio, holes) {
+  const d = S.newDecoder(RATE);
+  let i = 0, gap = 0, changes = 0;
+  holes = (holes || []).slice();
+  while (i < audio.length) {
+    let n = Math.min(audio.length - i, 400 + Math.floor(rnd() * 3000));
+    if (holes.length && holes[0].at < i + n) {
+      if (holes[0].at > i) n = holes[0].at - i;
+      else { gap = holes[0].n; i += gap; holes.shift(); continue; }
+    }
+    if (S.push(d, audio.subarray(i, i + n), gap)) changes++;
+    gap = 0;
+    i += n;
+  }
+  return { d, pic: S.picture(d), changes };
+}
+
+// How far the picture read is from the one sent: the mean difference, 0 to 255, over the middles of the bars
+// (a bar's edge is blurred by the channel, and is not what is being asked), and the worst line's.
+function off(pic, lines, skip) {
+  let sum = 0, n = 0, worst = 0;
+  for (let y = 16; y < lines; y++) {
+    if (skip && skip(y)) continue;
+    let ls = 0, ln = 0;
+    for (let x = 0; x < 320; x++) {
+      if (x % 40 < 10 || x % 40 >= 30) continue;
+      const want = pixel(x, y);
+      for (let c = 0; c < 3; c++) { ls += Math.abs(pic.rgba[(y * 320 + x) * 4 + c] - want[c]); ln++; }
+    }
+    sum += ls; n += ln;
+    worst = Math.max(worst, ls / ln);
+  }
+  return { mean: sum / n, worst };
+}
+// Where the first edge is about line y (white to yellow, the blue falling at x = 40), in pixels, over nine
+// lines so that noise in one does not move it: a slant moves it.
+function edge(pic, y) {
+  for (let x = 20; x < 60; x++) {
+    let sum = 0;
+    for (let k = y - 4; k <= y + 4; k++) sum += pic.rgba[(k * 320 + x) * 4 + 2];
+    if (sum / 9 < 0.5 * pixel(0, y)[2]) return x;
+  }
+  return -1;
+}
+
+const noisy = (a, sigma) => { const o = new Float32Array(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] + sigma * gauss(); return o; };
+
+// Each mode, clean and on the dial: named, whole, and the picture sent.
+for (const [code, name] of [[60, 'Scottie 1'], [56, 'Scottie 2'], [44, 'Martin 1'], [40, 'Martin 2']]) {
+  const r = read(enc.encode(code, pixel, { lead: 0.7, tail: 1 }));
+  check(r.pic && r.pic.name === name, name + ': the header names it (got ' + (r.pic && r.pic.name) + ')');
+  if (!r.pic) continue;
+  check(r.pic.done && !r.pic.lost && r.pic.lines === 256, name + ': all 256 lines, then done (' + r.pic.lines + ')');
+  const e = off(r.pic, 256);
+  check(e.mean < 6 && e.worst < 14, name + ': the picture sent (mean ' + e.mean.toFixed(1) + ', worst line ' + e.worst.toFixed(1) + ')');
+  check(Math.abs(edge(r.pic, 20) - 40) <= 1 && Math.abs(edge(r.pic, 250) - 40) <= 1, name + ': edges in place top and bottom (' + edge(r.pic, 20) + ', ' + edge(r.pic, 250) + ')');
+  let ramp = 0;
+  for (let x = 20; x < 300; x += 20) ramp = Math.max(ramp, Math.abs(r.pic.rgba[(8 * 320 + x) * 4 + 1] - pixel(x, 8)[1]));
+  check(ramp < 12, name + ': the grey ramp is a ramp (worst ' + ramp + ')');
+  check(r.changes > 50, name + ': drawn as it arrives, not at the end (' + r.changes + ' changes)');
+}
+
+// A sender 120 Hz off the dial (a tap on the waterfall is no nearer) whose clock is a fifth of a percent
+// from ours, in noise: the colours are still right and the picture does not slant.
+{
+  const r = read(noisy(enc.encode(60, pixel, { lead: 0.5, tail: 1, off: 120, clock: 1.002 }), 0.05));
+  check(r.pic && r.pic.name === 'Scottie 1' && r.pic.lines === 256, 'off the dial and off the clock: read whole');
+  if (r.pic) {
+    const e = off(r.pic, 256);
+    check(e.mean < 12, 'off the dial: the colours are right (mean ' + e.mean.toFixed(1) + ')');
+    check(Math.abs(edge(r.pic, 250) - 40) <= 2, 'off the clock: no slant (the edge at 40 is at ' + edge(r.pic, 250) + ' at the bottom; unfollowed it would be 80 or more pixels along)');
+  }
+  const low = read(enc.encode(44, pixel, { lead: 0.5, tail: 1, off: -150, clock: 0.9985 }));
+  check(low.pic && low.pic.lines === 256 && off(low.pic, 256).mean < 8 && Math.abs(edge(low.pic, 250) - 40) <= 2,
+    'the other way, Martin 1: ' + (low.pic && off(low.pic, 256).mean.toFixed(1) + ', edge ' + edge(low.pic, 250)));
+}
+
+// Weak: 5 dB over the noise in 3 kHz. Rough, but the picture and in place.
+{
+  const r = read(noisy(enc.encode(40, pixel, { lead: 0.5, tail: 1 }), 0.2));
+  check(r.pic && r.pic.lines === 256 && !r.pic.lost, 'weak: read to the end');
+  if (r.pic) {
+    const e = off(r.pic, 256);
+    check(e.mean < 40, 'weak: still the picture (mean ' + e.mean.toFixed(1) + ')');
+    check(Math.abs(edge(r.pic, 250) - 40) <= 3, 'weak: still in place (' + edge(r.pic, 250) + ')');
+  }
+}
+
+// Samples missing, as the station's link loses them: 750 at once, and 250 twice. The lines they fell in are
+// spoiled and every other line is where it belongs.
+{
+  const audio = enc.encode(60, pixel, { lead: 0.5, tail: 1 });
+  const holes = [{ at: 20 * RATE, n: 750 }, { at: 50 * RATE, n: 250 }, { at: 80 * RATE + 77, n: 250 }];
+  const r = read(audio, holes);
+  check(r.pic && r.pic.lines === 256 && !r.pic.lost, 'with holes: read to the end');
+  if (r.pic) {
+    const lineS = 0.42822, first = 0.5 + 0.91;
+    const hit = (y) => holes.some((h) => Math.abs(first + (y + 0.5) * lineS - (h.at + h.n / 2) / RATE) < lineS + h.n / RATE);
+    const e = off(r.pic, 256, hit);
+    check(e.mean < 6 && e.worst < 20, 'with holes: the lines not hit are right (mean ' + e.mean.toFixed(1) + ', worst ' + e.worst.toFixed(1) + ')');
+    check(Math.abs(edge(r.pic, 60) - 40) <= 1 && Math.abs(edge(r.pic, 250) - 40) <= 1, 'with holes: no shear after them (' + edge(r.pic, 60) + ', ' + edge(r.pic, 250) + ')');
+  }
+}
+
+// A fade to nothing for eight seconds in the middle: the lines after it are in place, kept by the lines before.
+{
+  const audio = enc.encode(60, pixel, { lead: 0.5, tail: 1 });
+  for (let i = 40 * RATE; i < 48 * RATE; i++) audio[i] = 0;
+  const r = read(noisy(audio, 0.02));
+  check(r.pic && r.pic.lines === 256 && !r.pic.lost, 'a fade: read to the end');
+  if (r.pic) check(Math.abs(edge(r.pic, 150) - 40) <= 1 && Math.abs(edge(r.pic, 250) - 40) <= 1, 'a fade: in place after it (' + edge(r.pic, 150) + ', ' + edge(r.pic, 250) + ')');
+}
+
+// The sender stops a quarter of the way down: the picture ends, marked as lost, and is not drawn on in noise.
+{
+  const r = read(noisy(enc.encode(40, pixel, { lead: 0.5, tail: 40, lines: 64 }), 0.02));
+  check(r.pic && r.pic.done && r.pic.lost, 'the sender stops: the picture ends as lost');
+  if (r.pic) check(r.pic.lines >= 64 && r.pic.lines < 64 + 80, 'and not long after (' + r.pic.lines + ' lines)');
+}
+
+// A second picture begins before the first is done: it replaces it.
+{
+  const a = enc.encode(40, pixel, { lead: 0.5, lines: 30 }), b = enc.encode(56, pixel, { lead: 1, tail: 1, lines: 20 });
+  const both = new Float32Array(a.length + b.length);
+  both.set(a); both.set(b, a.length);
+  const r = read(both);
+  check(r.pic && r.pic.name === 'Scottie 2' && r.pic.lines >= 20, 'a second header starts a second picture (' + (r.pic && r.pic.name) + ')');
+}
+
+// What is not a picture: noise, a voice's tones coming and going, a steady 1,900 Hz carrier, a header whose
+// parity is wrong, and one for a mode not read.
+{
+  const n = 60 * RATE, noise = new Float32Array(n), voice = new Float32Array(n), carrier = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = i / RATE, syl = Math.sin(2 * Math.PI * 3.1 * t);
+    noise[i] = 0.3 * gauss();
+    let v = 0;
+    for (let k = 0; k < 12; k++) v += Math.sin(2 * Math.PI * (300 + 200 * k) * t + k) / (1 + 0.15 * k);
+    voice[i] = 0.1 * v * (syl > -0.3 ? 0.35 + 0.5 * (syl + 0.3) : 0) + 0.02 * gauss();
+    carrier[i] = 0.5 * Math.sin(2 * Math.PI * 1900 * t) + 0.02 * gauss();
+  }
+  check(!read(noise).pic, 'noise is no picture');
+  check(!read(voice).pic, 'a voice is no picture');
+  check(!read(carrier).pic, 'a carrier at the leader\'s frequency is no picture');
+  const good = enc.encode(40, pixel, { lead: 0.5, tail: 1, lines: 4 });
+  // The parity bit is the ninth 30 ms after the leaders: sent the other way.
+  const bad = good.slice(), from = Math.round((0.5 + 0.61 + 0.03 * 8) * RATE), to = from + 0.03 * RATE;
+  let ph = 0;
+  for (let i = from; i < to; i++) { ph += 2 * Math.PI * 1100 / RATE; bad[i] = 0.5 * Math.sin(ph); }
+  check(!!read(good).pic, 'that header, as sent, is read');
+  check(!read(bad).pic, 'and with its parity wrong is not');
+  enc.MODES[8] = { kind: 'm', scan: 73.216 };   // Robot 36's code: not read
+  check(!read(enc.encode(8, pixel, { lead: 0.5, tail: 1, lines: 4 })).pic, 'a mode not read starts no picture');
+}
+
+if (failed) process.exit(1);
+console.log('test_listen_sstv: all passed');

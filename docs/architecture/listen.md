@@ -507,6 +507,47 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     could hear (20 m, 14,041 kHz) gave nothing from either. It is a help to the ear, not a replacement for
     it, and a recording whose text is known, such as W1AW's code practice, is what would measure it on the
     air.
+* **The SSTV decoder** (`listen_sstv.js`, under node in `webapp/tests/test_listen_sstv.js`): on a sideband,
+  the audio as it arrives is watched for the header a slow-scan picture starts with, and the picture is drawn
+  above the waterfall as its lines come, 320 by 256, with **Save picture** (a PNG named for the frequency and
+  the time). Nothing switches it on: a header is not something a voice makes. The picture stays, with where
+  and when it was heard, until the next begins. In the page for the CW decoder's reasons, and read from what
+  arrives, not from what is played. Written from the modes' published timings, not from another decoder.
+  * **The modes:** Scottie 1 and 2 and Martin 1 and 2 (`MODES`, by the header's code), nearly all of what is
+    sent on HF. A header for any other starts nothing. **A picture already going when it is tuned in is not
+    read,** since it is the header that names the mode: that, Robot and PD modes are not built.
+  * **The frequency.** A picture is one tone whose frequency is the brightness, 1,500 Hz black to 2,300 Hz
+    white. The audio is turned down by 1,700 Hz and kept to 900 Hz each side (`hear()`), and the turn of
+    that from one sample to the next is the frequency, a value a sample at 6 kHz. A pixel is 1.4 to 2.7
+    samples, so a picture is soft across, about as a 2.5 kHz channel carries it. The 8-bit audio and the
+    station's levelling cost nothing: the picture is in the frequency.
+  * **The header** (`header()`): 300 ms of 1,900 Hz, then a start bit of 1,200 Hz, seven bits of the mode's
+    code lowest first (1,100 Hz a one, 1,300 a zero), a parity bit that makes the ones even, and a stop bit,
+    30 ms each. It is looked for every 2.5 ms, and counts when the leader is steady, every bit is within 80 Hz
+    of a value it can have, the parity is right and the code is a mode read. **How far the leader is from
+    1,900 Hz is how far off the dial the sender is,** up to 200 Hz, and the picture is read against that: a
+    tap on the waterfall is seldom nearer, and untaken it would tint the whole picture.
+  * **Each line keeps time by its own pulse** (`line()`): 1,200 Hz for 4.9 ms (Martin) or 9 ms (Scottie),
+    looked for 4 ms each side of where the lines before put it. Each one found moves the time half way and
+    the line's length a little, which follows a sender's clock up to half a percent from ours: drawn to our
+    clock alone such a picture slants. A line whose pulse is not found is drawn where the lines before put
+    it, so a fade costs its own lines and not the shape of the rest. 15 s of lines with none found ends the
+    picture as lost, and so does tuning away.
+  * **Samples the station says went missing are counted in** (the audio's `gap`, **The wire**), drawn
+    black, so the lines after are on time: the eighth of a second a weak WiFi link loses now and then (bench,
+    2026-12-24: 750 samples once in five minutes, where two reads together went 2.8 s unanswered and the
+    sidekick's ring holds 2.6) spoils part of one line and shears nothing. More than 5 s missing ends the
+    picture.
+  * **Measured, in the test only** (2026-12-24): each mode read whole from the test's own sender
+    (`webapp/tests/sstv_encode.js`, written apart from the decoder); 120 and 150 Hz off the dial with the
+    clock a fifth of a percent out, colours right and no slant; in noise with the tone 5 dB over it in 3 kHz,
+    rough and in place, with no header found at 3 dB; with 750 and 250 samples missing, and through
+    a fade of 8 s. Noise, a voice's tones, a carrier on 1,900 Hz, a header with its parity wrong and one for
+    Robot 36 start nothing.
+  * **Off the air, one picture** (bench, 2026-12-24, an HL2 on 20 m): fifteen minutes of 14,230 kHz kept by
+    `tools/listen_probe.py --wav` and given to this file under node held one header, a Scottie 2 picture 18 Hz
+    off the dial from a clock 0.005% off ours: all 256 lines, upright, its colours right and its lettering
+    read. Not yet through the page from a station on the air, and not the other three modes.
 * **Starting** passes over what the rings still hold, the last run's, before asking. **Leaving** sends
   `off`; a page that cannot is covered by the hold.
 
@@ -599,7 +640,8 @@ counts of pauses were not.
 ## The simulator
 
 `host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
-carrier on 20 m, a steady carrier, a voice and CW on 40 m) run through the real `listen_dsp`, the real
+carrier on 20 m, a steady carrier, a voice and CW on 40 m, and on 15 m a slow-scan picture's header and
+first lines every ten seconds) run through the real `listen_dsp`, the real
 message codec and the sidekick's own rings. `tools/serve_webapp_local.py --sim` therefore runs Listen with no
 radio, as an HL2 or, at 48 kHz alone, as a QMX. `webapp/tests/test_sim_listen.js` starts and stops it through
 both routes, and `webapp/tests/browser/test_listen.js` holds the page to it. As a QMX the simulator has a QMX
