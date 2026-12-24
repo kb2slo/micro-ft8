@@ -515,7 +515,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   the time). Nothing switches it on: neither is something a voice makes. A picture stays, with where
   and when it was heard, and the last six that came to eight lines are kept in a strip under the one shown,
   newest first, until the page is closed: a tap shows one, and it stays shown while newer ones arrive beside
-  it (`sstvBegun()`). Every program read for this keeps what it received (MMSSTV and QSSTV save each picture,
+  it (`sstvBegun()`), the one arriving drawn on in its own small picture, its edge dashed, and the note
+  saying that another is arriving. Every program read for this keeps what it received (MMSSTV and QSSTV save each picture,
   OpenWebRX+ has a browser of them). In the page for the CW decoder's reasons, and read from what
   arrives, not from what is played. Written from the modes' published timings, not from another decoder.
   * **The modes:** Scottie 1 and 2 and Martin 1 and 2 (`MODES`, by the header's code), nearly all of what is

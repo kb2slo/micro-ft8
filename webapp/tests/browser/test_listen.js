@@ -353,11 +353,19 @@ run(async (st) => {
   // Picked and tapped in one step: the next picture's arrival moves every one along.
   const older = await A.evaluate(() => { const b = document.querySelectorAll('#sstvKept button')[1]; b.click(); return b.getAttribute('aria-label'); });
   check('a tap on the older one shows it, done and saying where it was heard',
-    await until(async () => (await A.textContent('#sstvNote')) === older && / 21340\.0 kHz, \d\d:\d\d UTC$/.test(older), 5000), [older, await A.textContent('#sstvNote')]);
+    await until(async () => (await A.textContent('#sstvNote')).startsWith(older) && / 21340\.0 kHz, \d\d:\d\d UTC$/.test(older), 5000), [older, await A.textContent('#sstvNote')]);
   const count = await A.locator('#sstvKept button').count();
-  check('and it stays shown when the next picture begins',
+  check('and it stays shown when the next picture begins, the note saying another is arriving',
     await until(async () => (await A.locator('#sstvKept button').count()) > count, 30000) &&
-    (await A.textContent('#sstvNote')) === older && (await A.locator('#sstvKept button[aria-pressed=true]').getAttribute('aria-label')) === older, await A.textContent('#sstvNote'));
+    await until(async () => (await A.textContent('#sstvNote')) === older + ' \u00b7 another is arriving: tap the first below', 15000) &&
+    (await A.locator('#sstvKept button[aria-pressed=true]').getAttribute('aria-label')) === older, await A.textContent('#sstvNote'));
+  // The one arriving goes on being drawn in its own small picture while the older one is looked at.
+  const arriving = () => A.evaluate(() => {
+    const b = document.querySelector('#sstvKept button.live'), m = b && /line (\d+) of 256$/.exec(b.getAttribute('aria-label'));
+    return m ? +m[1] : -1;
+  });
+  check('and the one arriving is still drawn, its lines counting up', await until(async () => (await arriving()) >= 1, 20000) &&
+    await (async () => { const from = await arriving(); return from >= 1 && await until(async () => { const now = await arriving(); return now > from || (now >= 1 && now < from); }, 15000); })(), await arriving());
   await A.locator('#sstvKept button').first().click();
 
   // Tuned away, the picture stays to be looked at, and is the last one's: it is no longer being drawn.

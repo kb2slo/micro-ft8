@@ -90,6 +90,8 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #sstvKept[hidden]{display:none}
 #sstvKept button{flex:none;padding:0;border:2px solid transparent;border-radius:6px;background:none;line-height:0}
 #sstvKept button[aria-pressed=true]{border-color:var(--accent)}
+#sstvKept button.live{border-style:dashed}
+#sstvKept button.live:not([aria-pressed=true]){border-color:GrayText}
 #sstvKept canvas{width:80px;border-radius:4px;background:#000}
 #dialWrap{display:flex;align-items:stretch;gap:.35rem;margin:.3rem 0}
 #dialWrap button{border-radius:.5rem;padding:.35rem .4rem}
@@ -1022,10 +1024,14 @@ function renderSstv() {
   if (!e) return;
   sstvDraw(elSstvPic, e.pic);
   if (sstvPics[0].thumb) sstvDraw(sstvPics[0].thumb, sstvPics[0].pic);   // the one still being drawn
-  elSstvNote.textContent = sstvNote(e);
+  // An older one shown while another is being drawn says so: the big picture is then not the one arriving,
+  // which goes on in its own small one, marked by a dashed edge (maintainer, 2026-12-24: it looked stopped).
+  var live = !sstvPics[0].pic.done;
+  elSstvNote.textContent = sstvNote(e) + (live && e !== sstvPics[0] ? ' \u00b7 another is arriving: tap the first below' : '');
   elSstvKept.hidden = sstvPics.length < 2;
   sstvPics.forEach(function (x, i) {
     var b = elSstvKept.children[i];
+    b.className = i === 0 && live ? 'live' : '';
     b.setAttribute('aria-pressed', x === e ? 'true' : 'false');
     b.setAttribute('aria-label', sstvNote(x));
   });
