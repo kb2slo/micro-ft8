@@ -296,6 +296,46 @@ bool hl2_lna_register(int gain_db, Hl2Register* out)
     return true;
 }
 
+int hl2_listen_gain_start(const Hl2ListenGain* g, uint8_t filters, int64_t now_us)
+{
+    for (const auto& k : g->kept) {
+        if (k.set && k.filters == filters && now_us - k.at_us <= kHl2ListenGainKeptUs) {
+            return k.db;
+        }
+    }
+    return kHl2ListenGainStartDb;
+}
+
+void hl2_listen_gain_keep(Hl2ListenGain* g, uint8_t filters, int db, int64_t now_us)
+{
+    auto* slot = &g->kept[0];
+    for (auto& k : g->kept) {
+        if (k.set && k.filters == filters) {
+            slot = &k;
+            break;
+        }
+        // Else the first unused one, or the one kept longest ago.
+        if (slot->set && (!k.set || k.at_us < slot->at_us)) {
+            slot = &k;
+        }
+    }
+    slot->filters = filters;
+    slot->db = static_cast<int8_t>(db);
+    slot->set = true;
+    slot->at_us = now_us;
+}
+
+int hl2_listen_gain_step(int db, uint32_t clipped, uint32_t words, bool whole)
+{
+    int less = 0;
+    if (clipped * 4 > words) {
+        less = 6;
+    } else if (whole && clipped * 100 > words) {
+        less = 3;
+    }
+    return db - less < kHl2ListenGainFloorDb ? kHl2ListenGainFloorDb : db - less;
+}
+
 size_t hl2_encode_control_packet(uint32_t sequence, const Hl2Register& first, const Hl2Register& second,
                                  uint8_t* out, size_t cap)
 {

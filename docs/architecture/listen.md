@@ -29,7 +29,7 @@ transport by the station's radio and refuses any other radio ("Listen needs a He
 **An HL2** (`poe_p4/main/hl2_transport.cpp`). `listen_stream()` runs in place of `stream()` while Listen is wanted. It asks the HL2 for one receiver at
 the rate wanted, sets the N2ADR filters for the centre, and builds its packets with
 `hl2_encode_control_packet()` alone, which cannot set MOX: nothing in the Listen path can key the radio. The
-receiver's gain starts at +20 dB and steps down while the ADC clips. The centre retunes live as what is asked for moves; a new rate ends the stream and starts another. Samples go through the transport's ring to the task.
+receiver's gain starts at +20 dB and steps down while the ADC clips, never back up within a stream: 3 dB when more than 1% of a second's status words clipped, 6 dB at once when more than a quarter of a quarter-second's did. What a filter byte settled at is kept for a quarter of an hour after its last use (`hl2_listen_gain_start()`), so going back to a band, medium wave above all, starts where it left it and not with seconds of a clipping ADC; a retune that changes the filters within a stream takes the new band's gain, kept or from +20 dB. The centre retunes live as what is asked for moves; a new rate ends the stream and starts another. Samples go through the transport's ring to the task.
 
 **A QMX** (`poe_p4/main/qmx_transport.cpp`). Its I/Q is the 48 kHz stream FT8
 already reads over USB, so Listen has one rate, 48 kHz, and a view about 44 kHz wide; the main board refuses any other. The QMX's oscillator sits 12 kHz below its dial

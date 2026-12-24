@@ -65,6 +65,7 @@ constexpr int kLnaStartDb = 20;
 constexpr int kLnaFloorDb = -12;
 constexpr int kLnaStepDb = 3;
 constexpr int64_t kLnaCheckUs = 1000 * 1000;
+constexpr int64_t kListenLnaCheckUs = 250 * 1000;  // Listen looks four times a second (hl2_listen_gain_step())
 // While keyed, and this long after, RF may still be up: the HL2 plays what it was sent for its buffer's latency,
 // ramps, and holds PTT for the hang (hl2_tx.h: 40 ms and 12 ms), and a relay takes a few more to let go. The
 // receiver hears our own transmitter, at its least gain while the HL2 is keyed (hl2_tx.h, kHl2TxReceiveGainDb),
@@ -84,6 +85,7 @@ enum class Hl2State : int { Off, NoLink, Silent, Busy, Found, Streaming, Lost, L
 static std::atomic<int> s_state{static_cast<int>(Hl2State::Off)};
 static std::atomic<uint16_t> s_temperature_code{0};  // the stream's last temperature reading; 0 with none
 static std::atomic<int64_t> s_overload_until_us{0};  // the ADC clipped with the LNA at its floor until then
+static Hl2ListenGain s_listen_gain{};  // Listen's gain under each filter byte; the transport task's alone
 
 // Ethernet could not start: a half-started EMAC is not installed twice, so the HL2 stays off until the P4
 // restarts. Set by the HL2 task, which starts Ethernet, and read by the main loop.
@@ -764,9 +766,10 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
     const uint8_t rate = want.rate;
     const uint32_t rate_hz = porta_listen_rate_hz(rate);
     Hl2Register config{}, nco{}, lna{};
-    int lna_db = kLnaStartDb;
+    uint8_t filters = hl2_n2adr_receive_filters(want.center_hz);
+    int lna_db = hl2_listen_gain_start(&s_listen_gain, filters, esp_timer_get_time());
     if (rate_hz == 0 || !hl2_nco_register(0, want.center_hz, &nco) ||
-        !hl2_config_register(static_cast<Hl2RxRate>(rate), 1, &config, hl2_n2adr_receive_filters(want.center_hz)) ||
+        !hl2_config_register(static_cast<Hl2RxRate>(rate), 1, &config, filters) ||
         !hl2_lna_register(lna_db, &lna)) {
         ESP_LOGE(TAG, "listen: %lu Hz at rate %u is not something the HL2 does; Listen is off",
                  (unsigned long)want.center_hz, (unsigned)rate);
@@ -804,8 +807,9 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
     set_state(Hl2State::Listening);
     int64_t last_rx = esp_timer_get_time();
     int64_t next_status = last_rx + kStatusEveryUs;
-    int64_t next_lna_check = last_rx + kLnaCheckUs;
-    uint32_t window_status0 = 0, window_clipped = 0;
+    int64_t next_lna_check = last_rx + kListenLnaCheckUs;
+    int lna_checks = 0;
+    uint32_t window_status0 = 0, window_clipped = 0, second_status0 = 0, second_clipped = 0;
     bool lost = false;
     while (true) {
         const int64_t now = esp_timer_get_time();
@@ -827,9 +831,21 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
                 Hl2Register to{};
                 if (hl2_nco_register(0, moved.center_hz, &to)) {
                     nco = to;
-                    hl2_config_register(static_cast<Hl2RxRate>(rate), 1, &config, hl2_n2adr_receive_filters(moved.center_hz));
-                    ESP_LOGI(TAG, "listen: NCO %lu Hz, N2ADR filters 0x%02x", (unsigned long)nco.value,
-                             (unsigned)((config.value >> 17) & 0x7F));
+                    const uint8_t now_filters = hl2_n2adr_receive_filters(moved.center_hz);
+                    hl2_config_register(static_cast<Hl2RxRate>(rate), 1, &config, now_filters);
+                    if (now_filters != filters) {
+                        // Other filters let other signals reach the ADC: this band's own gain, kept or found again.
+                        hl2_listen_gain_keep(&s_listen_gain, filters, lna_db, now);
+                        filters = now_filters;
+                        lna_db = hl2_listen_gain_start(&s_listen_gain, filters, now);
+                        hl2_lna_register(lna_db, &lna);
+                        listen_task_set_lna_db(lna_db);
+                        window_status0 = window_clipped = second_status0 = second_clipped = 0;
+                        lna_checks = 0;
+                        next_lna_check = now + kListenLnaCheckUs;
+                    }
+                    ESP_LOGI(TAG, "listen: NCO %lu Hz, N2ADR filters 0x%02x, LNA %+d dB", (unsigned long)nco.value,
+                             (unsigned)filters, lna_db);
                 }
             }
             want = moved;
@@ -875,21 +891,33 @@ static void listen_stream(int sock, const sockaddr_in& hl2)
             }
         }
         if (last_rx >= next_lna_check) {
-            // As FT8's stream does: more than 1% of a second's address-0 words clipped is 3 dB less gain.
-            if (window_clipped * 100 > window_status0 && lna_db > kLnaFloorDb) {
-                lna_db = lna_db - kLnaStepDb < kLnaFloorDb ? kLnaFloorDb : lna_db - kLnaStepDb;
+            // Four looks a second (hl2_listen_gain_step()): each at its own quarter, every fourth at the second.
+            second_status0 += window_status0;
+            second_clipped += window_clipped;
+            const bool whole = ++lna_checks % 4 == 0;
+            const int to = whole ? hl2_listen_gain_step(lna_db, second_clipped, second_status0, true)
+                                 : hl2_listen_gain_step(lna_db, window_clipped, window_status0, false);
+            if (to != lna_db) {
+                ESP_LOGI(TAG, "listen: ADC clipped in %lu of %lu status words: LNA %+d dB",
+                         (unsigned long)(whole ? second_clipped : window_clipped),
+                         (unsigned long)(whole ? second_status0 : window_status0), to);
+                lna_db = to;
                 hl2_lna_register(lna_db, &lna);
                 listen_task_set_lna_db(lna_db);
-                ESP_LOGI(TAG, "listen: ADC clipped in %lu of %lu status words: LNA %+d dB", (unsigned long)window_clipped,
-                         (unsigned long)window_status0, lna_db);
+                second_status0 = second_clipped = 0;  // what clipped at the old gain says nothing of the new
+                lna_checks = 0;
+            } else if (whole) {
+                second_status0 = second_clipped = 0;
+                hl2_listen_gain_keep(&s_listen_gain, filters, lna_db, last_rx);
             }
             window_status0 = window_clipped = 0;
-            next_lna_check = last_rx + kLnaCheckUs;
+            next_lna_check = last_rx + kListenLnaCheckUs;
         }
         if (packets % up_per_down == 0) {
             send_receive_packet();
         }
     }
+    hl2_listen_gain_keep(&s_listen_gain, filters, lna_db, esp_timer_get_time());
     listen_task_stream_ended();
     uint8_t stop[HL2_START_STOP_LEN];
     hl2_encode_stop(stop, sizeof stop);

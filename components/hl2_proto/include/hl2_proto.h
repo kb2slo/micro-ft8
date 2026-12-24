@@ -101,6 +101,34 @@ bool hl2_nco_register(int receiver, uint32_t hz, Hl2Register* out);
 // Register 0x0a in direct mode, bit 6: gain -12..+48 dB (ad9866.v:133). False outside that range.
 bool hl2_lna_register(int gain_db, Hl2Register* out);
 
+// Listen's gain (docs/architecture/listen.md, The stream): most where nothing clips, found by stepping down
+// from +20 dB, and never back up within a stream. What a filter byte settled at is kept for a quarter of an hour
+// after its last use, so going back to a band starts where it left it and not with seconds of a clipping ADC;
+// after that the band may have changed (medium wave by day and by night differ by 10 dB), and it is found again.
+constexpr int kHl2ListenGainStartDb = 20;
+constexpr int kHl2ListenGainFloorDb = -12;
+constexpr int64_t kHl2ListenGainKeptUs = 15LL * 60 * 1000 * 1000;
+constexpr int kHl2ListenGainBands = 8;  // more than the filter bytes hl2_n2adr_receive_filters() gives
+
+struct Hl2ListenGain {
+    struct {
+        uint8_t filters;
+        int8_t db;
+        bool set;
+        int64_t at_us;
+    } kept[kHl2ListenGainBands];
+};
+
+// The gain to start at under this filter byte: what hl2_listen_gain_keep() last kept for it, if that is recent.
+int hl2_listen_gain_start(const Hl2ListenGain* g, uint8_t filters, int64_t now_us);
+// Keeps db as this filter byte's gain, as of now.
+void hl2_listen_gain_keep(Hl2ListenGain* g, uint8_t filters, int db, int64_t now_us);
+// The gain after a window in which `clipped` of `words` status words had the ADC clipped. A quarter-second
+// window (whole false): 6 dB less when more than a quarter of them did, which is an ADC clipping all the time
+// and not worth a second's wait. A whole second (whole true): 3 dB less when more than 1% did, the rule FT8's
+// stream has. Never under the floor.
+int hl2_listen_gain_step(int db, uint32_t clipped, uint32_t words, bool whole);
+
 // A 1032-byte EP2 packet carrying two register writes, MOX clear and zero transmit samples. Returns its length, or
 // 0 if cap is too small or either register is not one of the receive registers above or the relays' read
 // (hl2_n2adr_readback_register()), or is register 0x00 with a

@@ -568,6 +568,45 @@ static void test_n2adr_readback()
     expect(telemetry.seen == 0, "and an answer is not read as telemetry");
 }
 
+// Listen's gain: kept for each filter byte, for a quarter of an hour, and stepped by how much of a window clipped.
+static void test_listen_gain()
+{
+    Hl2ListenGain g{};
+    const int64_t minute = 60LL * 1000 * 1000;
+    expect(hl2_listen_gain_start(&g, 0x01, 0) == 20, "nothing kept: it starts at +20 dB");
+    hl2_listen_gain_keep(&g, 0x01, 8, 1 * minute);
+    expect(hl2_listen_gain_start(&g, 0x01, 2 * minute) == 8, "medium wave again two minutes on: where it settled");
+    expect(hl2_listen_gain_start(&g, 0x44, 2 * minute) == 20, "another filter byte has its own, and none yet");
+    expect(hl2_listen_gain_start(&g, 0x01, 16 * minute) == 8 && hl2_listen_gain_start(&g, 0x01, 16 * minute + 1) == 20,
+           "a quarter of an hour after its last use it is found again from the top");
+    hl2_listen_gain_keep(&g, 0x01, 11, 20 * minute);
+    expect(hl2_listen_gain_start(&g, 0x01, 21 * minute) == 11, "kept again, it is the newer one");
+    // More filter bytes than places: the one kept longest ago goes.
+    for (int i = 0; i < kHl2ListenGainBands; ++i) {
+        hl2_listen_gain_keep(&g, static_cast<uint8_t>(0x40 + i), -i, (30 + i) * minute);
+    }
+    expect(hl2_listen_gain_start(&g, 0x01, 38 * minute) == 20, "the oldest gave its place up");
+    expect(hl2_listen_gain_start(&g, 0x47, 38 * minute) == -7 && hl2_listen_gain_start(&g, 0x40, 38 * minute) == 0,
+           "and the rest are each their own");
+    hl2_listen_gain_keep(&g, 0x02, 5, 40 * minute);
+    expect(hl2_listen_gain_start(&g, 0x02, 40 * minute) == 5 && hl2_listen_gain_start(&g, 0x40, 40 * minute) == 20 &&
+               hl2_listen_gain_start(&g, 0x41, 40 * minute) == -1,
+           "a ninth takes the place of the one last used longest ago, and no other");
+
+    expect(hl2_listen_gain_step(20, 0, 100, false) == 20 && hl2_listen_gain_step(20, 0, 400, true) == 20,
+           "nothing clipped: no step");
+    expect(hl2_listen_gain_step(20, 25, 100, false) == 20 && hl2_listen_gain_step(20, 26, 100, false) == 14,
+           "a quarter second with more than a quarter of it clipped: 6 dB less, at once");
+    expect(hl2_listen_gain_step(20, 4, 400, true) == 20 && hl2_listen_gain_step(20, 5, 400, true) == 17,
+           "a second with more than 1% clipped: 3 dB less");
+    expect(hl2_listen_gain_step(20, 5, 100, false) == 20, "which a quarter second alone does not decide");
+    expect(hl2_listen_gain_step(20, 200, 400, true) == 14, "a second that clipped heavily is 6 dB too");
+    expect(hl2_listen_gain_step(-9, 300, 400, false) == -12 && hl2_listen_gain_step(-12, 300, 400, true) == -12,
+           "never under -12 dB");
+    expect(hl2_listen_gain_step(20, 0, 0, false) == 20 && hl2_listen_gain_step(20, 0, 0, true) == 20,
+           "no status words: no step");
+}
+
 int main()
 {
     test_discovery();
@@ -577,6 +616,7 @@ int main()
     test_tx_telemetry();
     test_rx_packet();
     test_n2adr_readback();
+    test_listen_gain();
     test_sequence();
     test_link_local();
     if (g_fails) {
