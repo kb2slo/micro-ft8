@@ -114,7 +114,7 @@ void run()
         listen_spectrum_init(&spectrum, rate, false, kRowsPerSecond);
         std::vector<Tone> tones;
         double tones_center = 0;
-        bool audio = false, audio_stale = true;
+        bool audio = false, audio_stale = true, center_moved = false;
         uint16_t row_number = 0;
         uint32_t audio_sent = 0, noise = 0x1234567u + gen;
         uint8_t audio_out[PORTA_LISTEN_AUDIO_BYTES_MAX];
@@ -136,6 +136,7 @@ void run()
                     seq = g_seq;
                     audio_stale = audio_stale || now.carrier_hz != want.carrier_hz || now.lower != want.lower ||
                                   now.center_hz != want.center_hz;
+                    center_moved = center_moved || now.center_hz != want.center_hz;
                     if (now.center_hz != want.center_hz || now.view_lo_hz != want.view_lo_hz ||
                         now.view_hi_hz != want.view_hi_hz) {
                         ++gen;
@@ -180,9 +181,13 @@ void run()
                 const int32_t carrier = static_cast<int32_t>(want.carrier_hz) - static_cast<int32_t>(want.center_hz);
                 if (audio && want.carrier_hz != 0 && audio_dsp.lower == (want.lower != 0)) {
                     audio = listen_audio_retune(&audio_dsp, carrier) || listen_audio_init(&audio_dsp, rate, false, carrier, want.lower != 0);
+                    if (audio && center_moved) {
+                        listen_audio_settle(&audio_dsp);  // as the firmware's task does
+                    }
                 } else {
                     audio = want.carrier_hz != 0 && listen_audio_init(&audio_dsp, rate, false, carrier, want.lower != 0);
                 }
+                center_moved = false;
                 next_status = clock::now();
             }
             if (clock::now() >= next_status) {

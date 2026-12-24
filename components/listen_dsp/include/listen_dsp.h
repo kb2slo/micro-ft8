@@ -92,6 +92,10 @@ bool listen_audio_init(listen_audio_t* audio, uint32_t rate_hz, bool negate_q, i
 // Calls libm.
 bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
 
+// Has the audio find its level as a start does. For what listen_audio_retune() cannot see: the stream's own
+// centre moved, so the same carrier_hz is another signal, and the radio's samples jumped on the way there.
+void listen_audio_settle(listen_audio_t* audio);
+
 // Samples listen_audio_process() may write for this many frames.
 size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);
 

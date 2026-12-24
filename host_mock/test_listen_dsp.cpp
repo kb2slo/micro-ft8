@@ -239,6 +239,21 @@ static void test_audio(uint32_t rate)
         }
         expect(std::fabs(10 * std::log10(tone_power(heard, 1013.0, fs) / want)) < 1.0, "which is at half scale 0.3 s in");
         expect(std::fabs(listen_audio_level_db(&d) - -100.0f) < 0.5f, "its level its own, -100 dBFS");
+        // The stream's centre moved under it: the carrier is where it was in the stream and the signal is
+        // another, 40 dB stronger and then 40 dB weaker again. Told so, the audio finds each one's level.
+        for (double amplitude : {0.001, 0.00001}) {
+            std::vector<float> moved(2 * (size_t)rate);
+            add_tone(moved, rate, low + 1013.0, amplitude);
+            expect(listen_audio_retune(&d, low), "the same carrier in a stream that moved");
+            listen_audio_settle(&d);
+            const int k = listen_audio_process(&d, moved.data(), moved.size() / 2, ulaw.data(), ulaw.size());
+            std::vector<float> then;
+            for (int i = (int)(0.3 * fs); i < k; ++i) {
+                then.push_back(listen_ulaw_decode(ulaw[i]) / 32768.0f);
+            }
+            expect(std::fabs(10 * std::log10(tone_power(then, 1013.0, fs) / want)) < 1.0, "is at half scale 0.3 s in");
+            expect(std::fabs(listen_audio_level_db(&d) - 20.0 * std::log10(amplitude)) < 0.5f, "and reads its own level");
+        }
     }
     // A carrier whose sideband the stream does not hold is refused.
     static listen_audio_t a;

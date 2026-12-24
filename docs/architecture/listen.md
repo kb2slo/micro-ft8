@@ -69,7 +69,11 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
   tenth is passed over and the peak of the second is the level begun with. Taken from the first samples
   instead, the level was whatever the radio gave while coming to the band, read 40 dB over a shortwave
   station on an HL2 (2026-12-23), and the gain came back up at the envelope's fall, the audio rising from
-  silence over nine seconds; carried from a strong signal to a weak one it did the same.
+  silence over nine seconds; carried from a strong signal to a weak one it did the same. The task asks for
+  the same (`listen_audio_settle()`) whenever the stream's centre moved, since the carrier's place in the
+  stream then says nothing of whether it is the same signal: a frequency typed, or a place tapped, moves the
+  centre with the carrier and leaves the offset as it was (from 5,935 to 6,180 kHz the audio sat 20 dB down
+  for three and a half seconds, an HL2, 2026-12-24).
 
 ## The wire (Port A v35, `components/porta_proto`)
 

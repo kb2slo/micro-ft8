@@ -209,6 +209,13 @@ bool listen_audio_retune(listen_audio_t* a, int32_t carrier_hz)
     return ok;
 }
 
+void listen_audio_settle(listen_audio_t* a)
+{
+    a->envelope = 0.0f;
+    a->gain = 0.0f;
+    a->settle = LEVEL_SETTLE;
+}
+
 size_t listen_audio_capacity(const listen_audio_t* a, size_t frames)
 {
     return iq_frontend_output_capacity(&a->frontend, frames);
