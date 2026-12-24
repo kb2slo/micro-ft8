@@ -238,7 +238,7 @@ static void listen_task(void* /*arg*/)
             }
             if (audio_stale) {
                 audio_stale = false;
-                // The same sideband somewhere else is a dial being turned: the audio's level carries over.
+                // The same sideband somewhere else: near, a dial being turned, and the audio's level carries over.
                 const int32_t carrier = listen_offset_hz(want.carrier_hz, want.center_hz);
                 if (audio && want.carrier_hz != 0 && channel.lower == (want.lower != 0)) {
                     audio = listen_audio_retune(&channel, carrier) ||

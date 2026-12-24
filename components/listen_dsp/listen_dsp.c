@@ -155,6 +155,13 @@ void listen_spectrum_release(listen_spectrum_t* s)
 #define LEVEL_TARGET 0.5f       // the peak the gain aims the audio at, against the byte's full scale
 #define LEVEL_FLOOR 1.0e-7f     // -140 dBFS: no gain past this, so a dead stream stays silent
 #define LEVEL_RISE 0.002f       // the gain's climb a sample toward its target: about 80 ms to settle
+// A start is silent while the level is found: what comes first is not the signal (the radio still moving to the
+// band, the filters filling), and a level taken from it would hold the audio down for seconds, at the
+// envelope's fall. So this long is passed over, and the peak of this long after it is the level begun with.
+#define LEVEL_PASS_S 0.1f
+#define LEVEL_FIND_S 0.1f
+#define LEVEL_FIND (uint32_t)(LEVEL_FIND_S * LISTEN_AUDIO_RATE_HZ)
+#define LEVEL_SETTLE (uint32_t)((LEVEL_PASS_S + LEVEL_FIND_S) * LISTEN_AUDIO_RATE_HZ)
 
 bool listen_audio_init(listen_audio_t* a, uint32_t rate_hz, bool negate_q, int32_t carrier_hz, bool lower)
 {
@@ -171,6 +178,7 @@ bool listen_audio_init(listen_audio_t* a, uint32_t rate_hz, bool negate_q, int32
     a->envelope = 0.0f;
     a->decay = expf(-1.0f / (LEVEL_DECAY_S * LISTEN_AUDIO_RATE_HZ));
     a->gain = 0.0f;
+    a->settle = LEVEL_SETTLE;
     a->negate_q = negate_q;
     a->lower = lower;
     a->carrier_hz = carrier_hz;
@@ -180,8 +188,9 @@ bool listen_audio_init(listen_audio_t* a, uint32_t rate_hz, bool negate_q, int32
 bool listen_audio_retune(listen_audio_t* a, int32_t carrier_hz)
 {
     // The front end is designed again where it now sits: its filters start empty, a few milliseconds of
-    // nothing, and the level carries over. In place, since a copy of it is more than a task's stack.
+    // nothing. In place, since a copy of it is more than a task's stack.
     const float envelope = a->envelope, gain = a->gain;
+    const uint32_t settle = a->settle;
     const uint32_t rate_hz = a->frontend.config.input_rate_hz;
     const int32_t was_hz = a->carrier_hz;
     const bool negate_q = a->negate_q, lower = a->lower;
@@ -189,8 +198,14 @@ bool listen_audio_retune(listen_audio_t* a, int32_t carrier_hz)
     if (!ok) {
         listen_audio_init(a, rate_hz, negate_q, was_hz, lower);
     }
-    a->envelope = envelope;
-    a->gain = gain;
+    // Within the audio's own width the signal heard is still in it, and its level carries over. Further is
+    // another signal, whose level has nothing to do with this one's: it is found afresh.
+    const int32_t moved_hz = carrier_hz > was_hz ? carrier_hz - was_hz : was_hz - carrier_hz;
+    if (!ok || moved_hz <= LISTEN_AUDIO_TURN_HZ) {
+        a->envelope = envelope;
+        a->gain = gain;
+        a->settle = settle;
+    }
     return ok;
 }
 
@@ -216,6 +231,12 @@ int listen_audio_process(listen_audio_t* a, const float* iq, size_t frames, uint
         for (int i = 0; i < got; ++i) {
             const float x = pcm[i];
             const float mag = fabsf(x);
+            if (a->settle != 0) {
+                a->settle--;
+                a->envelope = a->settle < LEVEL_FIND && mag > a->envelope ? mag : a->envelope;
+                ulaw[written++] = listen_ulaw_encode(0);
+                continue;
+            }
             a->envelope = mag > a->envelope ? mag : a->envelope * a->decay;
             const float want = LEVEL_TARGET / (a->envelope > LEVEL_FLOOR ? a->envelope : LEVEL_FLOOR);
             // Down at once, so a loud start is not clipped; up slowly, so the change is not heard as a click.

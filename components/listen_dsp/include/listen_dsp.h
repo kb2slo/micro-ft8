@@ -67,12 +67,14 @@ void listen_spectrum_release(listen_spectrum_t* spectrum);
 // ---- The audio --------------------------------------------------------------------------------------------------
 
 #define LISTEN_AUDIO_RATE_HZ 6000
+#define LISTEN_AUDIO_TURN_HZ 3000  // a carrier moved no further than this is the dial turned on the same signal
 
 typedef struct {
     iq_frontend_t frontend;
     float envelope;  // the audio's recent peak, before the gain
     float decay;     // the envelope's fall a sample
     float gain;      // the gain applied to the last sample
+    uint32_t settle; // samples still silent, while the level is found
     bool negate_q;   // the stream's, as given to listen_audio_init()
     bool lower;      // the sideband
     int32_t carrier_hz;  // from the stream's centre
@@ -83,9 +85,11 @@ typedef struct {
 // Calls libm.
 bool listen_audio_init(listen_audio_t* audio, uint32_t rate_hz, bool negate_q, int32_t carrier_hz, bool lower);
 
-// Moves the carrier of an audio already running, as a dial being turned does, keeping its sideband and its
-// level: the gain does not start again, so a turn is heard as the pitch moving and not as a thump. False,
-// and the audio is as it was, where the stream cannot hold the new carrier. Calls libm.
+// Moves the carrier of an audio already running, keeping its sideband. Moved no further than
+// LISTEN_AUDIO_TURN_HZ, as a dial being turned does, it keeps its level too: the gain does not start again, so
+// a turn is heard as the pitch moving and not as a thump. Moved further it is on another signal, and finds its
+// level as a start does. False, and the audio is as it was, where the stream cannot hold the new carrier.
+// Calls libm.
 bool listen_audio_retune(listen_audio_t* audio, int32_t carrier_hz);
 
 // Samples listen_audio_process() may write for this many frames.
@@ -95,7 +99,8 @@ size_t listen_audio_capacity(const listen_audio_t* audio, size_t frames);
 // LISTEN_AUDIO_RATE_HZ. Returns the number written, or -1 where cap is under listen_audio_capacity().
 //
 // Levelled first: the gain follows the audio's own peak, down at once and back up over seconds, so speech and
-// the band's noise both fill the byte. What it was before the gain is listen_audio_level_db().
+// the band's noise both fill the byte. What it was before the gain is listen_audio_level_db(). The first fifth
+// of a second after a start is silence, while the level is found from the signal and not from the start.
 int listen_audio_process(listen_audio_t* audio, const float* iq, size_t frames, uint8_t* ulaw, size_t cap);
 
 // The audio's recent peak before the gain, in dB against full scale; -200 with none yet.

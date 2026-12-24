@@ -63,8 +63,13 @@ Pure C, host-tested (`host_mock/test_listen_dsp.cpp`).
 * **Audio.** One `iq_frontend` channel: 150 to 2,850 Hz of one sideband of the carrier asked for, at 6 kHz.
   The lower sideband is the same channel on the mirrored stream. A gain that follows the peak (down at once,
   up over 1.5 s) fills the byte, then G.711 µ-law: 6,000 bytes a second. CW has no path of its own: it is heard as the upper sideband of a carrier asked for 600 Hz below the signal. A carrier moved
-  under a running sideband (`listen_audio_retune()`) designs the channel again in place and keeps the level:
-  a few milliseconds of empty filter, no jump in gain.
+  under a running sideband (`listen_audio_retune()`) designs the channel again in place and, moved no more
+  than 3 kHz, keeps the level: a few milliseconds of empty filter, no jump in gain. A start, and a carrier
+  moved further (another signal), is a fifth of a second of silence while the level is found: the first
+  tenth is passed over and the peak of the second is the level begun with. Taken from the first samples
+  instead, the level was whatever the radio gave while coming to the band, read 40 dB over a shortwave
+  station on an HL2 (2026-12-23), and the gain came back up at the envelope's fall, the audio rising from
+  silence over nine seconds; carried from a strong signal to a weak one it did the same.
 
 ## The wire (Port A v35, `components/porta_proto`)
 
