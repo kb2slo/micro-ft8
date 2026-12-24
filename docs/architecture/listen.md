@@ -426,9 +426,15 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   It is the page's, like noise reduction: it costs the station nothing and is one listener's wish. It reads
   what arrives, which is heard about half a second later, the player's queue. Written from how Morse is sent,
   not from another decoder.
-  * **The tone** is looked for from 350 to 900 Hz every 25 Hz (a Goertzel filter each, over 40 ms, averaged
-    over a second), so a signal tapped a little off is still read; the decoder moves to another pitch only
-    when it holds twice the power.
+  * **The tone** is looked for across what the listener hears, 300 to 2,200 Hz every 25 Hz (a Goertzel
+    filter each, over 40 ms, averaged over a second): a strong station well off the pitch is heard through
+    the skirts of the page's CW filter, and what is heard is read (the maintainer, 2026-12-24, on a station
+    825 Hz from a tap on 20 m). A tone counts when it stands four times over the middle of all the
+    frequencies and over what is 100 Hz each side of it. One within 350 to 900 Hz, about the pitch, is read
+    before a stronger one further off, and held for ten seconds after it last stood for a second, so a
+    station pausing for an answer is not left for another's; with none standing anywhere the decoder stays
+    near the pitch. It moves to another frequency only when that holds twice the power, or to come back
+    near the pitch.
   * **The key** is the audio mixed down from the pitch and averaged over 24 ms: down while that is over 0.45
     of the signal's size (its average while down, and no more than its recent peak) and up under 0.32, a move
     taken once it has lasted 6 ms or a quarter of a dot. It must also be four times the noise, and twice what

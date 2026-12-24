@@ -102,6 +102,32 @@ for (const hz of [430, 712, 850]) {
   check(Math.abs(r.state.pitch - hz) <= 13, 'and found there: ' + r.state.pitch);
 }
 
+// ---- A station well off the pitch, heard through the skirts of the page's filter, is read too
+for (const hz of [1425, 2100]) {
+  const r = heard(TEXT, { wpm: 13, hz: hz, noise: 0.03 });
+  same(r.text, TEXT, 'a tone at ' + hz + ' Hz is read');
+  check(Math.abs(r.state.pitch - hz) <= 13, 'and found there: ' + r.state.pitch);
+}
+// but not in place of the one tuned in: a weaker station on the pitch is the one read, through its pauses,
+{
+  const tuned = keyed('CQ CQ DE KB2SLO K CQ CQ DE KB2SLO K CQ CQ DE KB2SLO K', { wpm: 20, hz: 600, amp: 0.1, wordGap: 8 });
+  const other = keyed('W1AW W1AW W1AW W1AW W1AW W1AW W1AW W1AW', { wpm: 15, hz: 1425, amp: 0.4 });
+  const both = new Float32Array(Math.max(tuned.length, other.length));
+  for (let i = 0; i < both.length; i++) both[i] = (tuned[i] || 0) + (other[i] || 0);
+  const r = read(onAir(both, { noise: 0.01 }));
+  check(tuned.length > other.length && r.text === 'CQ CQ DE KB2SLO K CQ CQ DE KB2SLO K CQ CQ DE KB2SLO K', 'the station on the pitch is read, not a stronger one further off: ' + r.text);
+}
+// and the decoder comes back to the pitch when a station starts there.
+{
+  const other = keyed('W1AW W1AW', { wpm: 15, hz: 1425 }), tuned = keyed(TEXT, { wpm: 20, hz: 600, amp: 0.1 });
+  const both = new Float32Array(other.length + tuned.length);
+  both.set(other);
+  both.set(tuned, other.length);
+  for (let i = other.length; i < both.length; i++) both[i] += 0.3 * Math.sin(2 * Math.PI * 1425 * i / RATE) * (Math.floor(i / 900) % 2);
+  const r = read(onAir(both, { noise: 0.01 }));
+  check(r.text.indexOf('W1AW W1AW') === 0 && r.text.indexOf('KB2SLO KB2SLO K') > 0, 'a station on the pitch takes over from one further off: ' + r.text);
+}
+
 // ---- A hand's sending
 same(heard(TEXT, { wpm: 25, hz: 600, jitter: 0.2 }).text, TEXT, 'lengths a fifth off are read');
 same(heard(TEXT, { wpm: 18, hz: 600, weight: 1.3, letterGap: 1.5, wordGap: 1.5 }).text, TEXT, 'and long dashes and wide spacing');

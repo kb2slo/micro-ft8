@@ -21,8 +21,18 @@ var ListenCw = (function () {
   };
   var UNKNOWN = '\u25a1';   // a letter's worth of marks that is no letter
 
-  // The tone is looked for between these, around the pitch the page tunes a CW signal to, every PITCH_STEP_HZ.
-  var PITCH_LOW_HZ = 350, PITCH_HIGH_HZ = 900, PITCH_STEP_HZ = 25;
+  // The tone is looked for across the audio the page plays, every PITCH_STEP_HZ: a listener hears a strong
+  // signal well off the pitch through the skirts of the page's CW filter, and what is heard is to be read (a
+  // tap 825 Hz from a station on 20 m, heard and not read, 2026-12-24). The top stops short of the audio's
+  // edge so that the noise each side of a tone (SIDE_HZ) is still inside it. Between PITCH_NEAR_LOW_HZ and
+  // PITCH_NEAR_HIGH_HZ is where a tuned signal is, about the pitch the page tunes CW to: a tone there that
+  // stands PITCH_STAND times over the middle of all the frequencies is the one read, however strong another
+  // is further off, since it is the one the filter passes.
+  var PITCH_LOW_HZ = 300, PITCH_HIGH_HZ = 2200, PITCH_STEP_HZ = 25;
+  var PITCH_NEAR_LOW_HZ = 350, PITCH_NEAR_HIGH_HZ = 900, PITCH_STAND = 4;
+  var PITCH_APART_HZ = 100;
+  var PITCH_HELD_BLOCKS = 25;
+  var PITCH_HOLD_BLOCKS = 250;   // and for this long after it last did: ten seconds
   var PITCH_BLOCK_S = 0.04;      // each look at the pitch is of this much audio,
   var PITCH_SMOOTH = 0.05;       // averaged over a second or so,
   var PITCH_MOVE = 2;            // and the decoder moves to another pitch only when it holds this much more power
@@ -53,10 +63,11 @@ var ListenCw = (function () {
     var unit = Math.max(1, Math.round(ENVELOPE_S * rate)), cap = unit * ENVELOPE_MOST;
     var d = {
       rate: rate, freqs: freqs,
+      near: freqs.map(function (hz) { return hz >= PITCH_NEAR_LOW_HZ && hz <= PITCH_NEAR_HIGH_HZ; }),
       // the pitch: a Goertzel filter a frequency, run over a block
       coeff: freqs.map(function (hz) { return 2 * Math.cos(2 * Math.PI * hz / rate); }),
       s1: new Float64Array(freqs.length), s2: new Float64Array(freqs.length), power: new Float64Array(freqs.length),
-      block: Math.round(PITCH_BLOCK_S * rate), blockAt: 0, pitch: -1,
+      block: Math.round(PITCH_BLOCK_S * rate), blockAt: 0, pitch: -1, nearAgo: 1e9, nearFor: 0,
       // the envelope: the audio mixed down from the pitch and averaged over `win` samples
       unit: unit, units: ENVELOPE_FIRST, win: unit * ENVELOPE_FIRST, cap: cap, line: new Float64Array(6 * cap), linePos: 0, sum: new Float64Array(6), phases: new Float64Array(3), steps: new Float64Array(3),
       sides: new Float64Array(2),
@@ -318,7 +329,26 @@ var ListenCw = (function () {
           if (d.power[k] > d.power[best]) best = k;
         }
         d.blockAt = 0;
-        if (best !== d.pitch && d.power[best] > PITCH_MOVE * d.power[d.pitch]) setPitch(d, best);
+        // A tone stands out when it is PITCH_STAND times over the middle of all the frequencies and over
+        // what is PITCH_APART_HZ each side of it: a tone is narrow, and neither a swell in the noise (the
+        // audio's own edge stood 8 times over the middle on 20 m) nor what a strong tone spills is.
+        var middle = Array.prototype.slice.call(d.power).sort(function (p1, p2) { return p1 - p2; })[nf >> 1];
+        var apart = Math.round(PITCH_APART_HZ / PITCH_STEP_HZ), near = -1, nearStands = -1, far = -1;
+        for (k = 0; k < nf; k++) {
+          var beside = Math.max(k >= apart ? d.power[k - apart] : 0, k + apart < nf ? d.power[k + apart] : 0, middle);
+          var clear = d.power[k] > PITCH_STAND * beside;
+          if (d.near[k] && (near < 0 || d.power[k] > d.power[near])) near = k;
+          if (d.near[k] && clear && (nearStands < 0 || d.power[k] > d.power[nearStands])) nearStands = k;
+          if (clear && (far < 0 || d.power[k] > d.power[far])) far = k;
+        }
+        // One near the pitch is taken before a stronger one further off, and held through its pauses: a
+        // station listening for an answer is not left for another's. With none standing anywhere, the
+        // strongest near the pitch: noise is no reason to go further.
+        var stands = nearStands >= 0;
+        d.nearFor = stands ? d.nearFor + 1 : 0;
+        d.nearAgo = d.nearFor >= PITCH_HELD_BLOCKS ? 0 : d.nearAgo + 1;   // held only once it has stood a second: noise stands for a moment
+        best = stands ? nearStands : d.nearAgo < PITCH_HOLD_BLOCKS || far < 0 ? near : far;
+        if (best !== d.pitch && (d.power[best] > PITCH_MOVE * d.power[d.pitch] || (stands && !d.near[d.pitch]))) setPitch(d, best);
       }
       // The envelope at the pitch, and each side of it: the audio mixed down from each and averaged.
       var at = d.linePos * 6, old = ((d.linePos - d.win + d.cap) % d.cap) * 6;
