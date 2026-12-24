@@ -204,9 +204,13 @@ var dirty = true;
 // The sound: made on Start, which is a tap, as browsers require.
 var audioCtx = null, gainNode = null, scriptNode = null, player = null;
 
-function setStatus(text, kind) {
+// stream: the line is about the stream itself (nothing arriving, an overload), which the next status from the
+// station takes down. Any other line stays until something is done about it.
+var statusOfStream = false;
+function setStatus(text, kind, stream) {
   elStatus.textContent = text || '';
   elStatus.className = kind || '';
+  statusOfStream = !!stream;
 }
 
 // ---------------------------------------------------------------- bands and stretches
@@ -683,7 +687,7 @@ async function poll(id) {
     if (giveUp.signal.aborted) misses++;
     wait = giveUp.signal.aborted ? 0 : 600;
   }
-  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn');
+  if (Date.now() - statusAt > 6000) setStatus('Nothing from the station for a while…', 'warn', true);
   pollTimer = setTimeout(function () { poll(id); }, wait);
 }
 
@@ -693,8 +697,8 @@ function took(got) {
     lastStatus = got.status;
     statusAt = Date.now();
     renderDiag();
-    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn');
-    else if (elStatus.className === 'warn') setStatus('');
+    if (lastStatus.overload) setStatus('A signal is overloading the receiver: its gain is coming down.', 'warn', true);
+    else if (statusOfStream) setStatus('');
   }
   for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
   for (i = 0; i < got.audio.length; i++) {

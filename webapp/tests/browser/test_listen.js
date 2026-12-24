@@ -249,6 +249,8 @@ run(async (st) => {
   await A.press('#gotoInput', 'Enter');
   check('what is not a frequency is said to be none, and nothing is asked', await until(async () => /Not a frequency/.test(await A.textContent('#status')), 5000) &&
     asked[asked.length - 1].endsWith(' 8992000 usb'), await A.textContent('#status'));
+  // The station's status comes each second, and took the line down with it.
+  check('and it is still said three statuses later', !(await until(async () => !/Not a frequency/.test(await A.textContent('#status')), 3500)), await A.textContent('#status'));
   await A.fill('#gotoInput', '14,230');
   await A.press('#gotoInput', 'Enter');
   check('14,230 typed goes to 20 m, and its chips say so', await until(async () => (await dbg()).tune.hz === 14230000, 5000) &&
