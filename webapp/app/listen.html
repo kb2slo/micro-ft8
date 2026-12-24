@@ -79,6 +79,12 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #cwText{font-family:ui-monospace,monospace;font-size:1.05rem;white-space:pre;overflow:hidden;direction:rtl;text-align:left;min-height:1.4em}
 #cwText bdi{direction:ltr;unicode-bidi:isolate}
 #cwNote{font-size:.72rem;color:GrayText}
+/* A slow-scan picture (listen_sstv.js), drawn as its lines arrive: 320 by 256, shown no wider than half as big again. */
+#sstv{margin:.2rem 0 .4rem}
+#sstv[hidden]{display:none}
+#sstvPic{display:block;width:100%;max-width:480px;background:#000;border-radius:8px}
+#sstvRow{display:flex;align-items:center;gap:.6rem;margin-top:.25rem}
+#sstvNote{font-size:.72rem;color:GrayText;flex:1}
 #dialWrap{display:flex;align-items:stretch;gap:.35rem;margin:.3rem 0}
 #dialWrap button{border-radius:.5rem;padding:.35rem .4rem}
 #dial{flex:1;min-width:0;height:58px;border:1px solid GrayText;border-radius:.5rem;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
@@ -151,6 +157,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=stepUp></button>
 </div>
 <div id=cw hidden><div id=cwText aria-live=off><bdi id=cwRead></bdi></div><div id=cwNote></div></div>
+<div id=sstv hidden><canvas id=sstvPic width=320 height=256 role=img aria-label="Slow-scan picture"></canvas><div id=sstvRow><span id=sstvNote></span><button type=button id=sstvSave>Save picture</button></div></div>
 <div id=wfWrap><canvas id=wf></canvas></div>
 <div id=zoomRow>
   <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
@@ -174,6 +181,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <script src=helpers.js></script>
 <script src=listen_clean.js></script>
 <script src=listen_cw.js></script>
+<script src=listen_sstv.js></script>
 <script src=listen_core.js></script>
 <script>
 'use strict';
@@ -485,7 +493,7 @@ function setTune(t, quiet) {
   }
   if (!t || !was || t.mode !== was.mode || t.hz !== was.hz) meter = null;   // another signal: the needle starts from it
   // Another signal, or no longer CW: what was read was the last one's.
-  if (!t || !was || t.mode !== was.mode || Math.abs(t.hz - was.hz) > CW_SAME_HZ) cwStart();
+  if (!t || !was || t.mode !== was.mode || Math.abs(t.hz - was.hz) > CW_SAME_HZ) { cwStart(); sstvStart(); }
   showPlaying();
   renderTune();
   renderMeter();
@@ -729,6 +737,7 @@ async function start() {
   meter = null;
   statusAt = Date.now();
   cwStart();
+  sstvStart();
   elStart.hidden = true;
   elStop.hidden = false;
   renderOutside();
@@ -746,6 +755,7 @@ function stopLocally(why) {
   meter = null;
   renderMeter();
   cwStart();
+  sstvStart();
   runId++;
   clearTimeout(sendTimer);
   clearTimeout(pollTimer);
@@ -812,6 +822,7 @@ function took(got) {
   for (i = 0; i < got.audio.length; i++) {
     if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
     cwHear(got.audio[i]);
+    sstvHear(got.audio[i]);
     if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
   }
 }
@@ -945,6 +956,51 @@ $('save').onclick = function () {
   a.remove();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
   setStatus('Saved the last ' + secs + ' s as ' + a.download + '.');
+};
+
+// The SSTV decoder (listen_sstv.js): on a sideband, the audio as it arrives is watched for the header a
+// slow-scan picture starts with, and the picture is drawn above the waterfall as its lines come. Nothing is
+// switched on: a header is not something a voice makes. The picture stays, with where and when it was heard,
+// until the next begins, so it can be saved after it is seen.
+var elSstv = $('sstv'), elSstvPic = $('sstvPic'), elSstvNote = $('sstvNote');
+var sstvDecoder = null, sstvSamples = new Float32Array(0), sstvShown = null;   // sstvShown: { pic, hz, at }
+// Another signal, or Listen stopped: a picture half drawn is the last one's, and ends there.
+function sstvStart() {
+  if (sstvDecoder && ListenSstv.end(sstvDecoder)) renderSstv();
+  sstvDecoder = null;
+}
+function sstvHear(a) {
+  if (!tune || (tune.mode !== 'usb' && tune.mode !== 'lsb') || a.rate !== L.AUDIO_RATE) return;
+  if (!sstvDecoder) sstvDecoder = ListenSstv.newDecoder(L.AUDIO_RATE);
+  if (sstvSamples.length < a.ulaw.length) sstvSamples = new Float32Array(a.ulaw.length);
+  for (var i = 0; i < a.ulaw.length; i++) sstvSamples[i] = L.ULAW[a.ulaw[i]];
+  if (!ListenSstv.push(sstvDecoder, sstvSamples.subarray(0, a.ulaw.length), a.gap)) return;
+  var pic = ListenSstv.picture(sstvDecoder);
+  if (!sstvShown || sstvShown.pic !== pic) sstvShown = { pic: pic, hz: tune.hz, at: Date.now() };
+  renderSstv();
+}
+function renderSstv() {
+  var s = sstvShown;
+  elSstv.hidden = !s;
+  if (!s) return;
+  var p = s.pic;
+  elSstvPic.getContext('2d').putImageData(new ImageData(p.rgba, p.width, p.height), 0, 0);
+  elSstvNote.textContent = 'SSTV \u00b7 ' + p.name + ' \u00b7 ' + (!p.done ? 'line ' + p.lines + ' of ' + p.height
+    : (p.lost ? 'lost at line ' + p.lines + ' \u00b7 ' : '') + (s.hz / 1000).toFixed(1) + ' kHz, ' + new Date(s.at).toISOString().slice(11, 16) + ' UTC');
+}
+$('sstvSave').onclick = function () {
+  var s = sstvShown;
+  if (!s) return;
+  elSstvPic.toBlob(function (blob) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = L.tapeName(s.hz, 'sstv', s.at).replace(/\.wav$/, '.png');
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+    setStatus('Saved the picture as ' + a.download + '.');
+  }, 'image/png');
 };
 
 var SCAN_DWELL_MS = 6000, scanning = false, scanTimer = 0;

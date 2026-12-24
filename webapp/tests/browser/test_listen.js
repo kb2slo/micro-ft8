@@ -6,7 +6,7 @@
 // asks for that signal's audio, which arrives and plays, and is marked on the waterfall; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
 // unanswered is asked again, and so is the request that keeps the station listening; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
-// activator spotted is a chip, a frequency typed is gone to and the star keeps it, and Ham goes back
+// activator spotted is a chip, a frequency typed is gone to and the star keeps it, a slow-scan picture heard is drawn and saved, and Ham goes back
 // to its band; and Stop gives the
 // radio back; and Start cannot be pressed before the page has the station's settings.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
@@ -326,6 +326,33 @@ run(async (st) => {
   check('a tap on the kept chip goes back there', await until(() => asked.slice(keptFrom).some((b) => / 8992000 usb$/.test(b)), 5000), asked.slice(-3));
   await A.click('#keep');
   check('and the star again lets it go', await until(async () => (await A.locator('#kept').isHidden()) && (await A.getAttribute('#keep', 'aria-pressed')) === 'false', 5000));
+
+  // A slow-scan picture: on a sideband nothing is switched on, and a header heard starts one. The simulator
+  // sends a Martin 2 header and 32 lines of colour bars every ten seconds on 21,340.
+  check('no picture shows before one is heard', await A.isHidden('#sstv'));
+  await A.click('#freq');
+  await A.fill('#gotoInput', '21340');
+  await A.press('#gotoInput', 'Enter');
+  check('on 21,340 a picture begins, named from its header', await until(async () => /^SSTV \u00b7 Martin 2 \u00b7 line \d+ of 256$/.test(await A.textContent('#sstvNote')), 40000), await A.textContent('#sstvNote'));
+  // Its lines as they are drawn: the note's count and the canvas read together, since the next header starts it again.
+  const bars = () => A.evaluate(() => {
+    const m = /line (\d+) of/.exec(document.getElementById('sstvNote').textContent), c = document.getElementById('sstvPic');
+    if (!m || +m[1] < 8) return null;
+    const at = (x) => [].slice.call(c.getContext('2d').getImageData(x, 4, 1, 1).data, 0, 3).map((v) => (v > 170 ? 1 : v < 85 ? 0 : '?')).join('');
+    return [at(20), at(60), at(100), at(140), at(180), at(220), at(260), at(300)].join(' ');
+  });
+  check('and its lines are the bars sent: white, yellow, cyan, green, magenta, red, blue, black',
+    await until(async () => (await bars()) === '111 110 011 010 101 100 001 000', 40000), await bars());
+  const [picture] = await Promise.all([A.waitForEvent('download'), A.click('#sstvSave')]);
+  const png = require('fs').readFileSync(await picture.path());
+  check('Save picture downloads it as a PNG named for where it was heard',
+    /^listen-21340\.0kHz-sstv-\d{8}-\d{6}Z\.png$/.test(picture.suggestedFilename()) && png.toString('latin1', 1, 4) === 'PNG', picture.suggestedFilename());
+  // Tuned away, the picture stays to be looked at, and is the last one's: it is no longer being drawn.
+  await A.click('#freq');
+  await A.fill('#gotoInput', '14,230');
+  await A.press('#gotoInput', 'Enter');
+  check('tuned away, the picture stays and says where it was lost or heard',
+    await until(async () => /^SSTV \u00b7 Martin 2 \u00b7 .*21,?340\.0 kHz, \d\d:\d\d UTC$/.test(await A.textContent('#sstvNote')), 10000) && !(await A.isHidden('#sstv')), await A.textContent('#sstvNote'));
 
   await A.locator('#groups button', { hasText: 'Utility' }).click();
   await A.locator('#bands button', { hasText: 'CB 11 m' }).click();

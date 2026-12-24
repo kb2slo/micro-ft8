@@ -5,6 +5,8 @@
 //   14,250.0 USB  a weaker voice          7,030.0      CW
 //   14,030.0      CW, sending
 //   14,300.0      a steady carrier, which is no signal to suggest
+//   21,340.0 USB  a slow-scan picture: every ten seconds a Martin 2 header and the first 32 lines of eight
+//                 bars of colour (white, yellow, cyan, green, magenta, red, blue, black), then silence
 // A "voice" is tones 200 Hz apart from 300 to 2,500 Hz off its carrier, their loudness rising and falling
 // a few times a second as syllables do: nothing like speech to the ear, but as wide, and on one side.
 #include "sim_listen.h"
@@ -34,13 +36,50 @@ constexpr size_t kReplyBytes = 4096;   // host_link.c, one sender's buffer
 
 struct Signal {
     double hz;     // its carrier, or the signal itself for CW and a carrier
-    char kind;     // 'u' upper sideband voice, 'l' lower, 'c' CW, 's' steady carrier
+    char kind;     // 'u' upper sideband voice, 'l' lower, 'c' CW, 's' steady carrier, 'p' a slow-scan picture
     float amp;     // of each tone
 };
 const Signal kBand[] = {
     {14200000.0, 'u', 2.0e-4f}, {14250000.0, 'u', 4.0e-5f}, {14030000.0, 'c', 1.0e-4f}, {14300000.0, 's', 1.0e-4f},
-    {7200000.0, 'l', 1.5e-4f},  {7030000.0, 'c', 1.0e-4f},
+    {7200000.0, 'l', 1.5e-4f},  {7030000.0, 'c', 1.0e-4f},  {21340000.0, 'p', 2.0e-4f},
 };
+
+// The picture's tone, in Hz above its carrier, t seconds into the stream; 0 while nothing is sent. Martin 2
+// as its published timings give it: a header (1,900 Hz, a break, 1,900 Hz, then a start bit, the code 40
+// lowest bit first with 1,100 Hz a one and 1,300 a zero, an even parity bit and a stop bit, 30 ms each), then
+// each line a 4.862 ms pulse of 1,200 Hz and green, blue and red scans of 73.216 ms, 1,500 Hz black to 2,300
+// white, with 0.572 ms of 1,500 between.
+double picture_hz(double t)
+{
+    const double at = std::fmod(t, 10.0);
+    if (at < 0.61) {
+        return at >= 0.30 && at < 0.31 ? 1200.0 : 1900.0;
+    }
+    if (at < 0.91) {
+        static const double kBits[] = {1200, 1300, 1300, 1300, 1100, 1300, 1100, 1300, 1300, 1200};
+        return kBits[std::min(9, static_cast<int>((at - 0.61) / 0.03))];
+    }
+    const double ms = (at - 0.91) * 1000.0, line_ms = 4.862 + 4 * 0.572 + 3 * 73.216;
+    if (ms >= 32 * line_ms) {
+        return 0.0;
+    }
+    const double in_line = std::fmod(ms, line_ms);
+    if (in_line < 4.862) {
+        return 1200.0;
+    }
+    if (in_line < 5.434) {
+        return 1500.0;
+    }
+    const int colour = std::min(2, static_cast<int>((in_line - 5.434) / 73.788));  // green, blue, red
+    const double in_scan = in_line - 5.434 - colour * 73.788;
+    if (in_scan >= 73.216) {
+        return 1500.0;
+    }
+    // Each bar's red, green and blue, a bit each.
+    static const int kBars[] = {7, 6, 3, 2, 5, 4, 1, 0};
+    const int bar = kBars[std::min(7, static_cast<int>(in_scan / 73.216 * 8))];
+    return (bar >> (colour == 0 ? 1 : colour == 1 ? 0 : 2)) & 1 ? 2300.0 : 1500.0;
+}
 constexpr float kNoise = 6.0e-5f;
 
 std::mutex g_mu;                 // everything below
@@ -59,6 +98,7 @@ struct Tone {
     float now = 0.0f;  // its loudness at this sample
     int voice;   // which signal's envelope it follows, or -1 for steady
     bool keyed;  // CW: follows the keying
+    bool picture = false;  // its frequency is the picture's: `step` is its carrier, turned further each sample
 };
 
 void push_frame(const uint8_t* frame, size_t n)
@@ -171,6 +211,7 @@ void run()
                         t.amp = s.amp * (first == 0 ? 1.0f / (1.0f + 0.15f * static_cast<float>(k)) : 1.0f);
                         t.voice = first == 0 ? voice : -1;
                         t.keyed = s.kind == 'c';
+                        t.picture = s.kind == 'p';
                         tones.push_back(t);
                     }
                     ++voice;
@@ -242,10 +283,16 @@ void run()
                 }
                 const float ramp = t.amp / (0.005f * static_cast<float>(rate));
                 for (size_t i = 0; i < block; ++i) {
+                    std::complex<float> step = t.step;
+                    if (t.picture) {
+                        const double hz = picture_hz(static_cast<double>(produced + i) / rate);
+                        target = hz > 0.0 ? t.amp : 0.0f;
+                        step *= std::polar(1.0f, static_cast<float>(2.0 * M_PI * hz / rate));
+                    }
                     t.now += std::max(-ramp, std::min(ramp, target - t.now));
                     iq[2 * i] += t.now * t.at.real();
                     iq[2 * i + 1] += t.now * t.at.imag();
-                    t.at *= t.step;
+                    t.at *= step;
                 }
                 t.at /= std::abs(t.at);
             }
