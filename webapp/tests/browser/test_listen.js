@@ -46,6 +46,10 @@ run(async (st) => {
     await A.fill('#gotoInput', text);
     await A.press('#gotoInput', 'Enter');
   };
+  // Started with nothing tuned, the page says how to hear something, until something is tuned.
+  check('with nothing tuned the page says how to hear something', await until(async () => /^Tap a signal/.test(await statusText()), 5000), await statusText());
+  await typeFreq('14.2');
+  check('and a frequency typed takes that line away', await until(async () => (await statusText()) === '', 5000), await statusText());
   // Utility is in reach: some of its places are inside a ham band (the beacons, the nets).
   check('a QMX kept to the ham bands shows Broadcast as out of reach', (await texts('#groups button')).join() === 'Ham,Broadcast*,Utility,Parks', await texts('#groups button'));
   check('nothing about the radio\'s setting shows until it is asked for', !(await shown('outside')) && !(await shown('outsideBack')));

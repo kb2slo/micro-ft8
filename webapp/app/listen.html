@@ -1032,6 +1032,7 @@ function goTo(hz, how) {
   renderSignals();
   renderBands();
   viewChanged(true);
+  if (running && elStatus.className === '') setStatus('');
   if (!running) setStatus('Press Start listening to hear it.');
 }
 var elGoto = $('gotoForm'), elGotoInput = $('gotoInput');
