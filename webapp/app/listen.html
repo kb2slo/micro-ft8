@@ -194,6 +194,7 @@ var KEEP_ALIVE_MS = 3000;   // the main board lets go after PORTA_LISTEN_HOLD_MS
 var WF_ROWS = 300;          // the waterfall kept: a minute at five rows a second
 var HOLD_ROWS = 15;         // three seconds of rows find a signal
 var AXIS_PX = 26;
+var MARK_COLOUR = '#22d3ee', MARK_MIN_PX = 7;   // what is heard, on the waterfall (draw())
 var REFUSALS = {
   'a QSO is queued': 'A QSO is in progress or queued. Finish or clear it on Operate first.',
   'a CQ is queued': 'A CQ is queued. Stop it on Operate first.',
@@ -1004,15 +1005,6 @@ function draw() {
     g.drawImage(wf, 0, 0, wf.width, rows, x(wfView.lo), AXIS_PX, x(wfView.hi) - x(wfView.lo), rows * 2);
   }
 
-  // What is heard: its stretch lit, its carrier (or, for CW, the signal) a line.
-  if (tune) {
-    var hb = L.heardBand(tune);
-    g.fillStyle = 'rgba(255,255,255,.12)';
-    g.fillRect(x(hb.lo), AXIS_PX, Math.max(2, x(hb.hi) - x(hb.lo)), h - AXIS_PX);
-    g.fillStyle = '#fff';
-    g.fillRect(Math.round(x(tune.hz)) - 1, AXIS_PX - 6, 2, h - AXIS_PX + 6);
-  }
-
   // The axis: kilohertz, with the band's phone stretch marked along its foot.
   g.fillStyle = '#111';
   g.fillRect(0, 0, w, AXIS_PX);
@@ -1068,6 +1060,33 @@ function draw() {
     g.fillStyle = '#e5e7eb';
     g.fillText(lab.text, lx, AXIS_PX + 4);
   });
+  // What is heard, drawn last so nothing hides it, in a colour the waterfall and the axis do not use: a
+  // pointer on the axis at its frequency, found at any zoom; a bar across the top of the stretch heard with
+  // an edge down each side, never narrower than MARK_MIN_PX; and a tick under the bar at the carrier (for CW,
+  // the signal). Nothing is drawn over the signal itself.
+  if (tune) {
+    var hb = L.heardBand(tune), x0 = x(hb.lo), x1 = x(hb.hi), tx = Math.round(x(tune.hz));
+    if (x1 - x0 < MARK_MIN_PX) {
+      x0 = (x0 + x1 - MARK_MIN_PX) / 2;
+      x1 = x0 + MARK_MIN_PX;
+    }
+    x0 = Math.round(x0);
+    x1 = Math.round(x1);
+    g.fillStyle = 'rgba(0,0,0,.6)';   // a dark line outside each edge, so it shows on a bright signal too
+    g.fillRect(x0 - 2, AXIS_PX, 1, h - AXIS_PX);
+    g.fillRect(x1 + 1, AXIS_PX, 1, h - AXIS_PX);
+    g.fillStyle = MARK_COLOUR;
+    g.fillRect(x0 - 1, AXIS_PX, 1, h - AXIS_PX);
+    g.fillRect(x1, AXIS_PX, 1, h - AXIS_PX);
+    g.fillRect(x0 - 1, AXIS_PX, x1 - x0 + 2, 3);
+    g.fillRect(tx - 1, AXIS_PX, 2, 10);
+    g.beginPath();
+    g.moveTo(tx - 8, AXIS_PX - 13); g.lineTo(tx + 8, AXIS_PX - 13); g.lineTo(tx, AXIS_PX);
+    g.fill();
+    g.strokeStyle = '#000';
+    g.lineWidth = 1;
+    g.stroke();
+  }
   drawDial(dpr);
 }
 
