@@ -141,7 +141,8 @@ var ListenCore = (function () {
                 27315, 27325, 27335, 27345, 27355, 27365, 27375, 27385, 27395, 27405];
 
   // Single frequencies worth a visit, in kHz, by kind: a tap goes there and plays. All upper sideband by rule or
-  // by being AM, but the beacons and W1AW's practice, which are CW. From published lists (listen.md, Where to
+  // by being AM, but the beacons and W1AW's practice, which are CW, and what is on 80 and 40 m, the lower. The
+  // slow-scan frequencies are North America's (HAM_SPOTS has the same five). From published lists (listen.md, Where to
   // listen), as heard from North America; what is on any of them at a given hour is the ionosphere's to say.
   var P = function (name, khz, mode) { return { name: name, khz: khz, mode: mode || 'usb' }; };
   var PLACES = [
@@ -159,11 +160,12 @@ var ListenCore = (function () {
     { key: 'sea', name: 'Marine', places: [P('Calling 4,125', 4125), P('Coast Guard weather 4,426', 4426), P('Calling 6,215', 6215),
         P('Coast Guard weather 6,501', 6501), P('Calling 8,291', 8291), P('Coast Guard weather 8,764', 8764),
         P('Calling 12,290', 12290), P('Coast Guard weather 13,089', 13089)] },
-    { key: 'nets', name: 'Beacons & nets', places: [P('W1AW code 3,581.5', 3581.5, 'cw'), P('W1AW code 7,047.5', 7047.5, 'cw'),
+    { key: 'nets', name: 'Beacons & nets', places: [P('W1AW code 3,581.5', 3581.5, 'cw'), P('SSTV 3,845', 3845, 'lsb'),
+        P('W1AW code 7,047.5', 7047.5, 'cw'), P('SSTV 7,171', 7171, 'lsb'),
         P('Hurricane net 7,268', 7268, 'lsb'), P('W1AW code 14,047.5', 14047.5, 'cw'), P('Beacons 14,100', 14100, 'cw'),
         P('SSTV 14,230', 14230), P('Maritime net 14,300', 14300), P('Hurricane net 14,325', 14325), P('Beacons 18,110', 18110, 'cw'),
-        P('Beacons 21,150', 21150, 'cw'), P('Beacons 24,930', 24930, 'cw'), P('Beacons 28,200', 28200, 'cw'),
-        P('10 m AM 29,000', 29000)] }
+        P('Beacons 21,150', 21150, 'cw'), P('SSTV 21,340', 21340), P('Beacons 24,930', 24930, 'cw'), P('Beacons 28,200', 28200, 'cw'),
+        P('SSTV 28,680', 28680), P('10 m AM 29,000', 29000)] }
   ];
   var PLACE_HALF_KHZ = 12;  // a place's view: 24 kHz, the slowest stream, the finest waterfall
 
