@@ -74,6 +74,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 .sechd{font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:GrayText;margin:.9rem 0 .1rem}
 #listHead{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
 #keep{font:inherit;font-size:1.1rem;line-height:1;padding:.3rem .6rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:36px}
+#nr[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb, var(--accent) 16%, transparent);font-weight:700}
 #keep[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 #kept::before{content:"Kept";flex:none;align-self:center;font-size:.75rem;color:GrayText;text-transform:uppercase;letter-spacing:.04em}
 #scan,#save{font:inherit;font-size:.85rem;padding:.3rem .8rem;border:1px solid GrayText;border-radius:999px;background:transparent;color:CanvasText;min-height:34px}
@@ -137,7 +138,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=gotoOpen>kHz&hellip;</button>
   <span class=note id=spanNote></span>
 </div>
-<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=save>Save last 30 s</button></div>
+<div id=volRow><label for=vol>Volume</label><input id=vol type=range min=0 max=100 value=70><button type=button id=nr aria-pressed=false>Noise reduction</button><button type=button id=save>Save last 30 s</button></div>
 <p class=note>Tap a signal to hear it, then swipe the dial to bring it in. Drag the waterfall to move along the band; pinch, or + and &minus;, to zoom.</p>
 
 <div id=listHead><span class=sechd>In use</span><button type=button id=scan aria-pressed=false>Scan</button></div>
@@ -149,6 +150,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <script src=/pairing.js></script>
 <script src=bands.js></script>
 <script src=helpers.js></script>
+<script src=listen_clean.js></script>
 <script src=listen_core.js></script>
 <script>
 'use strict';
@@ -162,6 +164,7 @@ var THEME_KEY = 'microft8_theme_v1';
 
 var L = ListenCore;
 var VOL_KEY = 'microft8_listen_vol_v1';
+var NR_KEY = 'microft8_listen_nr_v1';
 var KEPT_KEY = 'microft8_listen_kept_v1', kept = [];
 try { kept = L.keptParse(localStorage.getItem(KEPT_KEY)); } catch (e) { /* none kept */ }
 var POST_GIVE_UP_MS = 2500, QUIET_STOP_MS = 90000;
@@ -828,13 +831,13 @@ $('keep').onclick = function () {
 };
 
 // Save: the last half minute of this frequency, as a sound file. Kept as it goes, so the button works after
-// the thing worth keeping was heard.
+// the thing worth keeping was heard. The file is as it is heard now: with noise reduction if that is on.
 var tape = L.newTape();
 $('save').onclick = function () {
   var secs = Math.round(L.tapeSeconds(tape));
   if (!tune || secs < 1) { setStatus('Nothing to save yet: listen to a signal first.'); return; }
   var a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([L.tapeWav(tape)], { type: 'audio/wav' }));
+  a.href = URL.createObjectURL(new Blob([L.tapeWav(tape, { nr: nrOn })], { type: 'audio/wav' }));
   a.download = L.tapeName(tune.hz, tune.mode, Date.now());
   document.body.appendChild(a);
   a.click();
@@ -1159,7 +1162,7 @@ function startAudio() {
     if (!audioCtx) {
       var Ctx = window.AudioContext || window.webkitAudioContext;
       audioCtx = new Ctx({ latencyHint: 'playback' });
-      player = L.newPlayer(audioCtx.sampleRate);
+      player = L.newPlayer(audioCtx.sampleRate, { nr: nrOn });
       L.playerMode(player, !!tune && tune.mode === 'cw');
       gainNode = audioCtx.createGain();
       scriptNode = audioCtx.createScriptProcessor(2048, 0, 1);
@@ -1181,13 +1184,24 @@ function setVolume() {
   try { localStorage.setItem(VOL_KEY, elVol.value); } catch (e) { /* not kept */ }
 }
 elVol.oninput = setVolume;
+
+// Noise reduction (listen_clean.js): the listener's choice, kept with the browser like the volume.
+var nrOn = false;
+try { nrOn = localStorage.getItem(NR_KEY) === '1'; } catch (e) { /* off */ }
+$('nr').setAttribute('aria-pressed', String(nrOn));
+$('nr').onclick = function () {
+  nrOn = !nrOn;
+  $('nr').setAttribute('aria-pressed', String(nrOn));
+  if (player) L.playerNr(player, nrOn);
+  try { localStorage.setItem(NR_KEY, nrOn ? '1' : '0'); } catch (e) { /* kept until the page closes */ }
+};
 try { var keptVol = localStorage.getItem(VOL_KEY); if (keptVol !== null) elVol.value = keptVol; } catch (e) { /* the default stands */ }
 
 // Seen by the browser tests: what is asked for, drawn and queued, without reading pixels.
 window.listenDebug = function () {
   return { running: running, view: view, tune: tune, signals: signals, status: lastStatus,
            rows: hold ? hold.rows.length : 0, queuedMs: player ? L.playerQueuedMs(player) : null, audioRate: player ? player.rate : null,
-           playing: !!(player && player.playing) };
+           playing: !!(player && player.playing), nr: nrOn };
 };
 
 // ---------------------------------------------------------------- start

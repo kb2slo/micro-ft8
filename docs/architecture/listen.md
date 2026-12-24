@@ -251,8 +251,32 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   last half minute of the audio as it arrives (`newTape()`), so the button works after the thing
   worth keeping was heard. A retune empties it, so a file is one frequency, and it is named for it:
   `listen-14285.0kHz-usb-20261223-031507Z.wav`, 16-bit mono at the audio's rate, 6 kHz or AM's 12 (`tapeWav()`;
-  360 KB at most), the time UTC. It is the
-  audio as the station sent it: CW is saved 2.7 kHz wide, before the page's CW filter.
+  720 KB at most), the time UTC. The tape is the audio as the station sent it, and the file is that put
+  through what the listener has on now (`tapeWav()`'s `nr`, and AM's de-emphasis): it is what was heard,
+  but for CW, saved 2.7 kHz wide, before the page's CW filter.
+* **What the page does to the sound** (`listen_clean.js`, under node in `webapp/tests/test_listen_clean.js`),
+  on each sample as it comes from the station and before all else in the player:
+  * **AM's treble comes back down.** A US AM station lifts its treble by NRSC-1's modified 75 µs curve
+    (up from 2,122 Hz, levelling from 8,700 Hz) and a receiver is to undo it; played flat, a station is thin
+    and its hiss sits where the ear is keenest. One pole and one zero at 12 kHz, fitted to the curve within
+    half a dB to 4.5 kHz (`newDeemphasis()`): 6.5 dB down at 4.5 kHz. Every AM signal gets it, a shortwave
+    broadcaster too, which has no such standard: there it is a treble cut that costs a little brightness and
+    takes as much hiss.
+  * **Noise reduction, the listener's choice** (the **Noise reduction** button beside the volume, kept in
+    this browser's `localStorage`; off until asked for), in every mode. The audio in pieces of 21 ms, four
+    to a sample, each to its spectrum, each bin turned down by how little of it is signal and never by more
+    than 12 dB (a Wiener gain, its signal-to-noise estimate carried from piece to piece by the
+    decision-directed rule, which keeps what is left from chirping). A bin's noise is the least its power,
+    smoothed over 50 ms, has been in the last 1.6 s: speech and music leave every bin for a moment in that
+    long, hiss does not, and a steady whistle is learnt as noise with it. It errs low where a station's
+    noise comes up as it fades, and then turns the hiss down less, not the programme more. What comes out
+    is one piece later than what went in. A retune starts it over. Measured on clean speech and on music
+    with hiss mixed in at 12 dB (2026-12-23): what is not the programme 5 dB less under it, and 12 dB less
+    in its pauses; at 30 dB, where nothing needed doing, it costs 2 dB of that 30. On this station's own
+    recordings of medium wave at night the quietest passages came down 6 to 13 dB and the loudest 1 to 3,
+    most of that the de-emphasis.
+  * **Why in the page:** it is a listener's taste, it costs the station nothing, and it changes with a
+    reload. The station's audio is the same for every page.
 * **Names on the waterfall** (`labelsIn()`): over its top edge, the call of an activator spotted there, then
   a place's name ("WWV", "Maritime net"), then, with 150 kHz or less in view, CB's channel numbers. One that
   would overlap another already written is left out.

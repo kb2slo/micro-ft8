@@ -11,6 +11,7 @@ const app = path.join(__dirname, '..', 'app');
 const root = path.join(__dirname, '..', '..');
 const ctx = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(app, 'bands.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(app, 'listen_clean.js'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(path.join(app, 'listen_core.js'), 'utf8'), ctx);
 const L = vm.runInContext('ListenCore', ctx);
 
@@ -691,7 +692,8 @@ function play(p, hz, seconds, burst, outRate) {
   }
   check(p.rate === 12000 && Math.abs(L.playerQueuedMs(p) - 450) < 400, 'the player takes the new rate, its queue as long in time (' + L.playerQueuedMs(p) + ' ms)');
   const a4 = strength(out, 48000, 4000, 96000, 100800);
-  check(Math.abs(a4 - 0.5) < 0.04, 'and a 4 kHz tone, past what a sideband carries, comes out at its level (' + a4.toFixed(3) + ')');
+  const want4 = 0.5 * vm.runInContext('ListenClean', ctx).deemphasisCurve(4000);
+  check(Math.abs(a4 - want4) < 0.03, 'and a 4 kHz tone, past what a sideband carries, comes out as AM\'s de-emphasis leaves it (' + a4.toFixed(3) + ', want ' + want4.toFixed(3) + ')');
   check(strength(out, 48000, 800, 96000, 100800) < 0.005, 'with nothing left of what was queued at the old rate');
 }
 
@@ -777,6 +779,45 @@ function play(p, hz, seconds, burst, outRate) {
   let many = [];
   for (let i = 0; i < L.KEPT_MOST + 3; i++) many = L.keptToggle(many, { hz: 7000000 + i * 1000, mode: 'lsb' });
   check(many.length === L.KEPT_MOST && many[0].hz === 7003000, 'past the most kept, the oldest goes');
+}
+
+// ---- Noise reduction and de-emphasis (listen_clean.js) in the player and in the saved file
+{
+  const rate = 12000, seconds = 6;
+  let seed = 5;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
+  const hiss = new Uint8Array(seconds * rate);
+  for (let i = 0; i < hiss.length; i++) hiss[i] = ulawOf(0.2 * rnd());
+  const heard = (nr) => {
+    const p = L.newPlayer(48000, { nr }), out = [], block = new Float32Array(2048);
+    for (let at = 0; at < hiss.length; at += 2400) {
+      L.playerPush(p, hiss.subarray(at, at + 2400), 0, rate);
+      for (let k = 0; k < 5; k++) { L.playerPull(p, block); for (let i = 0; i < 2048; i++) out.push(block[i]); }
+    }
+    let s = 0;
+    for (let i = out.length - 48000; i < out.length; i++) s += out[i] * out[i];
+    return { p, db: 10 * Math.log10(s / 48000) };
+  };
+  const off = heard(false), on = heard(true);
+  check(off.db - on.db > 8, 'hiss through the player with noise reduction on is ' + (off.db - on.db).toFixed(1) + ' dB quieter than with it off');
+  L.playerNr(on.p, false);
+  check(!on.p.nr && !on.p.clean.dn && on.p.clean.de, 'turned off, the player cleans no more, and AM keeps its de-emphasis');
+  L.playerNr(on.p, true);
+  L.playerFlush(on.p);
+  check(on.p.nr && on.p.clean.dn && on.p.clean.dn.frames === 0, 'a retune keeps the choice and forgets the noise it had learnt');
+  const sideband = L.newPlayer(48000, { nr: true });
+  check(sideband.clean.dn && !sideband.clean.de && sideband.clean.dn.n === 128, 'a sideband has noise reduction too, and no de-emphasis');
+
+  const t = L.newTape();
+  L.tapePush(t, hiss.subarray(0, 4 * rate), 0, rate);
+  const level = (wav) => { let s = 0; const n = (wav.length - 44) / 2, v = new DataView(wav.buffer); for (let i = n - rate; i < n; i++) { const x = v.getInt16(44 + 2 * i, true) / 32768; s += x * x; } return 10 * Math.log10(s / rate); };
+  const plain = level(L.tapeWav(t)), cleaned = level(L.tapeWav(t, { nr: true }));
+  check(plain - cleaned > 8, 'the saved file is as it is heard: ' + (plain - cleaned).toFixed(1) + ' dB less hiss with noise reduction on');
+  const t4 = L.newTape(), tone4 = new Uint8Array(rate);
+  for (let i = 0; i < rate; i++) tone4[i] = ulawOf(0.5 * Math.sin(2 * Math.PI * 4000 * i / rate));
+  L.tapePush(t4, tone4, 0, rate);
+  const want = 20 * Math.log10(0.5 / Math.SQRT2 * vm.runInContext('ListenClean', ctx).deemphasisCurve(4000));
+  check(Math.abs(level(L.tapeWav(t4)) - want) < 0.5, 'and an AM file has AM\'s de-emphasis: 4 kHz at ' + level(L.tapeWav(t4)).toFixed(1) + ' dB, want ' + want.toFixed(1));
 }
 
 if (failed) process.exit(1);
