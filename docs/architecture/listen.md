@@ -401,8 +401,11 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     the pitch, is not a mark. Once the speed is known the average is a third of a dot, 8 to 32 ms: slow
     sending is read through a narrower filter.
   * **The speed** is the dot's length that most of the last 24 marks fit, as a dot or as a dash three times
-    it (`dotOf()`); a few false marks do not move it, and marks all of one length say nothing. A mark under
-    two dots is a dot; a gap of two dots ends a letter and one of five a word. When the last eight marks
+    it (`dotOf()`); a few false marks do not move it, and marks all of one length say nothing. A mark is a dot
+    when it is shorter than the middle, as ratios go, of this sender's dots and dashes, so a hand whose
+    dashes are short of three dots is still read (a `73` came out `74` when the line was at two dots); a
+    gap of two dots ends a letter, and a word is ended by one of five dots or, for a hand that spaces its
+    letters wide, 1.7 times its own letters' gaps (`wordGap()`), which otherwise came out a letter a word. When the last eight marks
     alone give a length a quarter off, another station has answered and the older marks are let go.
   * **Nothing is read that is not sending** (`fits()`): text is given only while four fifths of the marks
     kept are a dot or a dash within 1.3 times, with two of each, and the signal five times the noise; until
@@ -412,8 +415,9 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     2026-12-24).
   * **On the air** (20 m, an HL2, 2026-12-24, three stations of a minute each): `CQ W1AW/0 MN`, `KE2DC BK TU
     W1AW/0 MN`, `73 MERRY XMAI ES HNY SM3DMP DE W1AW/8 MI TU`, `5NN GA TU W1AW/4GA`, read as sent but for a
-    letter here and there; a weaker station answering through them came out in pieces, and a `73` once as
-    `74`. It is a help to the ear, not a replacement for it.
+    letter here and there, and from a conversation on 30 m `BAD FOR SURE TU` and `U G OT THAT PADDLE
+    MASTERED`; a weaker station answering through them came out in pieces. It is a help to the
+    ear, not a replacement for it.
 * **Starting** passes over what the rings still hold, the last run's, before asking. **Leaving** sends
   `off`; a page that cannot is covered by the hold.
 

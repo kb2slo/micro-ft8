@@ -64,8 +64,10 @@ var ListenCw = (function () {
       peak: 0, level: 0, floor: 0, burst: 0, looks: 0, down: false, run: 0,
       heldFor: 0,      // looks since the key last moved
       marks: [],       // the last marks' lengths, in looks
+      gaps: [],        // and the last gaps' between letters and words
       keyed: false,    // those marks are dots and dashes (fits())
       dot: 0,          // a dot's length, in looks; 0 until two lengths of mark have been seen
+      split: 0,        // a mark shorter than this is a dot: midway, as ratios go, between this sender's dots and dashes
       waiting: [],     // marks and gaps not yet read, while the dot's length is not known: [down, looks]
       letter: '',      // the marks of the letter being sent
       spaced: true,    // nothing has been read since the last space
@@ -104,10 +106,12 @@ var ListenCw = (function () {
   // The dot's length from the marks kept: the length u for which the most of them are near u or near 3u, a
   // dash being three dots. Each mark's own length, and a third of it, is tried. A mark far from both counts
   // only so much against a length, so a few false marks out of noise do not move it. 0 unless both dots and
-  // dashes are among them: marks all of one length say nothing of which they are.
+  // dashes are among them: marks all of one length say nothing of which they are. `out.split` is set to the
+  // length that parts this sender's dots from their dashes: the mean of the two, as ratios go, so a hand
+  // whose dashes are short of three dots, or long, is still parted in the middle.
   var DOT_FAR = Math.log(1.5);
-  function dotOf(marks) {
-    var best = 0, least = Infinity, i, j;
+  function dotOf(marks, out) {
+    var best = 0, split = 0, least = Infinity, i, j;
     for (i = 0; i < 2 * marks.length; i++) {
       var u = i < marks.length ? marks[i] : marks[i - marks.length] / 3, cost = 0, dots = 0, dashes = 0, sumDot = 0, sumDash = 0;
       for (j = 0; j < marks.length; j++) {
@@ -123,8 +127,10 @@ var ListenCw = (function () {
       if (dots && dashes && cost < least) {
         least = cost;
         best = (sumDot / dots + sumDash / dashes / 3) / 2;
+        split = Math.sqrt((sumDot / dots) * (sumDash / dashes));
       }
     }
+    if (out) out.split = best ? split : 0;
     return best;
   }
 
@@ -151,11 +157,15 @@ var ListenCw = (function () {
       // Another station answering is at another speed: when the last few marks alone give a dot's length a
       // quarter off the one in use, the older marks are another sender's and are let go.
       var hop = d.hop / d.rate, late = d.marks.length > MARKS_LATE ? dotOf(d.marks.slice(-MARKS_LATE)) : 0;
-      if (late && d.dot && (late > 1.25 * d.dot || late < d.dot / 1.25)) d.marks = d.marks.slice(-MARKS_LATE);
-      var dot = dotOf(d.marks);
+      if (late && d.dot && (late > 1.25 * d.dot || late < d.dot / 1.25)) {
+        d.marks = d.marks.slice(-MARKS_LATE);
+        d.gaps = [];
+      }
+      var found = {}, dot = dotOf(d.marks, found);
       d.keyed = fits(d.marks, dot);
       if (dot && dot * hop >= DOT_LEAST_S && dot * hop <= DOT_MOST_S) {
         d.dot = dot;
+        d.split = found.split;
         d.units = Math.max(1, Math.min(ENVELOPE_MOST, Math.floor(dot * hop / (3 * ENVELOPE_S))));
       }
     }
@@ -194,10 +204,22 @@ var ListenCw = (function () {
     return ' ';
   }
 
+  // The gap that parts two words: five dots as Morse is timed, a letter's gap being three and a word's
+  // seven. A hand that spaces its letters wide is read by its own spacing: of the gaps longer than a mark's,
+  // the shorter are between letters (the lower quartile, since an exchange of short words is half word gaps),
+  // and a word's is one well over those.
+  var GAPS_KEPT = 16, GAP_MOST = 20, WORD_OVER = 1.7;
+  function wordGap(d) {
+    var least = 5 * d.dot;
+    if (d.gaps.length < GAPS_KEPT / 2) return least;
+    var s = d.gaps.slice().sort(function (a, b) { return a - b; });
+    return Math.max(least, WORD_OVER * s[s.length >> 2]);
+  }
+
   // One ended mark or gap, with the dot's length known.
   function read(d, down, looks) {
     if (down) {
-      d.letter += looks < 2 * d.dot ? '.' : '-';
+      d.letter += looks < d.split ? '.' : '-';
       if (d.letter.length > 8) d.letter = d.letter.slice(-8);
       d.gapRead = 0;
       return '';
@@ -205,7 +227,11 @@ var ListenCw = (function () {
     // A gap that ended: what silence() has not already given of it.
     var out = '';
     if (looks >= 2 * d.dot && d.gapRead < 1) out += letterOf(d);
-    if (looks >= 5 * d.dot && d.gapRead < 2) out += space(d);
+    if (looks >= wordGap(d) && d.gapRead < 2) out += space(d);
+    if (looks >= 2 * d.dot && looks < GAP_MOST * d.dot) {
+      d.gaps.push(looks);
+      if (d.gaps.length > GAPS_KEPT) d.gaps.shift();
+    }
     d.gapRead = 0;
     return out;
   }
@@ -219,7 +245,7 @@ var ListenCw = (function () {
       out += letterOf(d);
       d.gapRead = 1;
     }
-    if (d.gapRead < 2 && looks >= 5 * d.dot) {
+    if (d.gapRead < 2 && looks >= wordGap(d)) {
       out += space(d);
       d.gapRead = 2;
     }

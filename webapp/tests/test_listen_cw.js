@@ -105,12 +105,19 @@ for (const hz of [430, 712, 850]) {
 // ---- A hand's sending
 same(heard(TEXT, { wpm: 25, hz: 600, jitter: 0.2 }).text, TEXT, 'lengths a fifth off are read');
 same(heard(TEXT, { wpm: 18, hz: 600, weight: 1.3, letterGap: 1.5, wordGap: 1.5 }).text, TEXT, 'and long dashes and wide spacing');
+same(heard('TU 73 ES HNY DE KB2SLO', { wpm: 15, hz: 600, weight: 0.75, jitter: 0.08 }).text, 'TU 73 ES HNY DE KB2SLO', 'dashes short of three dots are still dashes: a 3 is not read as a 4');
+{
+  const long = 'THE BAND HAS BEEN BAD FOR SURE BUT U GOT THAT PADDLE MASTERED NOW';
+  same(heard(long, { wpm: 20, hz: 600, letterGap: 1.8, wordGap: 1.8, jitter: 0.1 }).text.slice(-40), long.slice(-40), 'letters spaced nearly twice as wide are not read as words, once a few have been heard');
+  same(heard(long, { wpm: 20, hz: 600, jitter: 0.1 }).text, long, 'and letters spaced as they should be are words as sent');
+}
 same(heard('5NN TU 73 = KB2SLO/P ?', { wpm: 22, hz: 600 }).text, '5NN TU 73 = KB2SLO/P ?', 'figures and punctuation');
 
 // ---- Noise. 0.1 against a tone of 0.3 is 3.5 dB of signal over noise in the audio's 3 kHz.
 same(heard(TEXT, { wpm: 20, hz: 600, noise: 0.05 }).text, TEXT, 'read in a little noise');
 same(heard(TEXT, { wpm: 20, hz: 600, noise: 0.1 }).text, TEXT, 'and in more');
-same(heard(TEXT, { wpm: 22, hz: 650, noise: 0.03, levelled: true }).text, TEXT, 'read through the station\'s levelling, which brings the noise up between words');
+// Levelled, the noise before the first letter is as loud as the signal, and may leave a mark in front of it.
+check(heard(TEXT, { wpm: 22, hz: 650, noise: 0.03, levelled: true }).text.endsWith('Q CQ DE KB2SLO KB2SLO K'), 'read through the station\'s levelling, which brings the noise up between words: ' + heard(TEXT, { wpm: 22, hz: 650, noise: 0.03, levelled: true }).text);
 check(heard(TEXT, { wpm: 22, hz: 600, noise: 0.03, fade: 3 }).text.endsWith('Q CQ DE KB2SLO KB2SLO K'), 'and through a fade of 10 dB every 3 s: ' + heard(TEXT, { wpm: 22, hz: 600, noise: 0.03, fade: 3 }).text);
 
 // ---- Nothing is made of noise
