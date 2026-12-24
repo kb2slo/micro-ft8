@@ -241,6 +241,10 @@ run(async (st) => {
   await A.locator('#signals button', { hasText: 'CW' }).first().click();
   check('and asked for as a sideband from a pitch below it',
     await until(() => asked.some((b) => { const m = / (\d+) usb$/.exec(b); return m && Math.abs(+m[1] - (7030000 - 600)) < 150; }), 5000), asked.slice(-3));
+  check('the CW decoder reads what it sends, CQ over and over',
+    await until(async () => /CQ CQ/.test(await A.textContent('#cwRead')), 30000), await A.textContent('#cwRead'));
+  check('and says its speed, 20 words a minute',
+    await until(async () => /^CW decoder \u00b7 (19|20|21) wpm$/.test(await A.textContent('#cwNote')), 20000), await A.textContent('#cwNote'));
 
   // Outside the ham bands: a broadcast band's chip asks for that band.
   await A.locator('#groups button', { hasText: 'Broadcast' }).click();

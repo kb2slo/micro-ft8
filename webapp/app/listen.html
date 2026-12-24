@@ -73,6 +73,12 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #zoomRow{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
 #dialWrap button,#zoomRow button{font-family:ui-monospace,monospace;min-width:3.2rem}
 /* The dial: the way a signal is brought in. Swiped, so the page must not scroll or select under the finger. */
+/* What the CW decoder reads (listen_cw.js): the last of it, newest at the right, and the sender's speed. */
+#cw{margin:.2rem 0 .4rem;border:1px solid var(--grid);border-radius:8px;padding:.35rem .6rem}
+#cw[hidden]{display:none}
+#cwText{font-family:ui-monospace,monospace;font-size:1.05rem;white-space:pre;overflow:hidden;direction:rtl;text-align:left;min-height:1.4em}
+#cwText bdi{direction:ltr;unicode-bidi:isolate}
+#cwNote{font-size:.72rem;color:GrayText}
 #dialWrap{display:flex;align-items:stretch;gap:.35rem;margin:.3rem 0}
 #dialWrap button{border-radius:.5rem;padding:.35rem .4rem}
 #dial{flex:1;min-width:0;height:58px;border:1px solid GrayText;border-radius:.5rem;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
@@ -144,6 +150,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <canvas id=dial role=slider tabindex=0 aria-label="Fine tune: swipe left or right"></canvas>
   <button type=button id=stepUp></button>
 </div>
+<div id=cw hidden><div id=cwText aria-live=off><bdi id=cwRead></bdi></div><div id=cwNote></div></div>
 <div id=wfWrap><canvas id=wf></canvas></div>
 <div id=zoomRow>
   <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
@@ -165,6 +172,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 <script src=bands.js></script>
 <script src=helpers.js></script>
 <script src=listen_clean.js></script>
+<script src=listen_cw.js></script>
 <script src=listen_core.js></script>
 <script>
 'use strict';
@@ -474,6 +482,8 @@ function setTune(t, quiet) {
     L.tapeClear(tape);
   }
   if (!t || !was || t.mode !== was.mode || t.hz !== was.hz) meter = null;   // another signal: the needle starts from it
+  // Another signal, or no longer CW: what was read was the last one's.
+  if (!t || !was || t.mode !== was.mode || Math.abs(t.hz - was.hz) > CW_SAME_HZ) cwStart();
   renderTune();
   renderMeter();
   dirty = true;
@@ -511,6 +521,35 @@ function renderMeter() {
   elMeterDbm.textContent = Math.round(meter.dbm) + ' dBm';
   elMeterScale.setAttribute('aria-valuenow', Math.round(m.at * 100));
   elMeterScale.setAttribute('aria-valuetext', m.text + ', ' + Math.round(meter.dbm) + ' dBm');
+}
+
+// The CW decoder (listen_cw.js): in CW, the audio as it arrives is read as Morse, and the last of what it
+// made out shows over the waterfall with the sender's speed. It reads what arrives, which is heard about
+// half a second later, the player's queue.
+var CW_SAME_HZ = 300, CW_SHOWN = 240;   // a retune within this is the same signal; the letters kept on the line
+var elCw = $('cw'), elCwRead = $('cwRead'), elCwNote = $('cwNote');
+var cwDecoder = null, cwText = '', cwSamples = new Float32Array(0);
+function cwStart() {
+  cwDecoder = null;
+  cwText = '';
+  renderCw();
+}
+function cwHear(a) {
+  if (!tune || tune.mode !== 'cw' || a.rate !== L.AUDIO_RATE) return;
+  if (!cwDecoder || a.gap > L.AUDIO_RATE) cwDecoder = ListenCw.newDecoder(L.AUDIO_RATE);
+  if (cwSamples.length < a.ulaw.length) cwSamples = new Float32Array(a.ulaw.length);
+  for (var i = 0; i < a.ulaw.length; i++) cwSamples[i] = L.ULAW[a.ulaw[i]];
+  var more = ListenCw.push(cwDecoder, cwSamples.subarray(0, a.ulaw.length));
+  if (more) cwText = (cwText + more).replace(/ {2,}/g, ' ').slice(-CW_SHOWN);
+  renderCw();
+}
+function renderCw() {
+  elCw.hidden = !running || !tune || tune.mode !== 'cw';
+  if (elCw.hidden) return;
+  var s = cwDecoder ? ListenCw.state(cwDecoder) : null;
+  if (elCwRead.textContent !== cwText) elCwRead.textContent = cwText;
+  var note = !s || !s.signal ? 'CW decoder \u00b7 no signal to read' : 'CW decoder \u00b7 ' + (s.wpm ? s.wpm + ' wpm' : 'finding the speed');
+  if (elCwNote.textContent !== note) elCwNote.textContent = note;
 }
 
 function renderTune() {
@@ -686,6 +725,7 @@ async function start() {
   lastStatus = null;
   meter = null;
   statusAt = Date.now();
+  cwStart();
   elStart.hidden = true;
   elStop.hidden = false;
   renderOutside();
@@ -700,6 +740,7 @@ function stopLocally(why) {
   running = false;
   meter = null;
   renderMeter();
+  cwStart();
   runId++;
   clearTimeout(sendTimer);
   clearTimeout(pollTimer);
@@ -765,6 +806,7 @@ function took(got) {
   for (i = 0; i < got.rows.length; i++) addRow(got.rows[i]);
   for (i = 0; i < got.audio.length; i++) {
     if (player) L.playerPush(player, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
+    cwHear(got.audio[i]);
     if (tune) L.tapePush(tape, got.audio[i].ulaw, got.audio[i].gap, got.audio[i].rate);
   }
 }
