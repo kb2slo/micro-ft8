@@ -14,7 +14,7 @@ var ListenCore = (function () {
   var RATES = [48000, 96000, 192000, 384000];
   var KIND_STATUS = 1, KIND_ROW = 2, KIND_AUDIO = 3;
   var STATUS_LEN = 29, ROW_HEADER = 6, AUDIO_HEADER = 5;
-  var FLAG_OVERLOAD = 1, FLAG_AUDIO = 2;
+  var FLAG_OVERLOAD = 1, FLAG_AUDIO = 2, FLAG_LOCKED = 4;
   var REPLY_HEADER = 9, REPLY_LOST = 1, REPLY_ROWS_LOST = 2;
   var STEPS_PER_DB = 2;
   // The audio is one sideband's 150 to 2,850 Hz (iq_frontend.h's channel at 6 kHz).
@@ -565,7 +565,7 @@ var ListenCore = (function () {
       case 'cw':
         return { lo: tune.hz - CW_WIDTH / 2, hi: tune.hz + CW_WIDTH / 2 };
       case 'am':
-        return { lo: tune.hz + AM_LOW, hi: tune.hz + AM_HIGH };
+        return { lo: tune.hz - AM_HIGH, hi: tune.hz + AM_HIGH };
       default:
         return { lo: tune.hz + AUDIO_LOW, hi: tune.hz + AUDIO_HIGH };
     }
@@ -615,7 +615,7 @@ var ListenCore = (function () {
     return {
       gen: p[1], rate: RATES[p[2]] || 0, center: u32(p, 3), viewLo: u32(p, 7), viewHi: u32(p, 11),
       carrier: u32(p, 15), side: SIDES[p[19]] || 'usb', audioRate: p[19] === 2 ? AM_RATE : AUDIO_RATE, bins: u16(p, 20), floorDb: floor > 32767 ? floor - 65536 : floor,
-      levelDb: i8(p[24]), lnaDb: i8(p[25]), overload: (p[26] & FLAG_OVERLOAD) !== 0, audio: (p[26] & FLAG_AUDIO) !== 0,
+      levelDb: i8(p[24]), lnaDb: i8(p[25]), overload: (p[26] & FLAG_OVERLOAD) !== 0, audio: (p[26] & FLAG_AUDIO) !== 0, locked: (p[26] & FLAG_LOCKED) !== 0,
       lost: u16(p, 27)
     };
   }
