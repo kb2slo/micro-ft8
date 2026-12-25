@@ -76,6 +76,13 @@ var ListenSstv = (function () {
   // of an eighth of a second is part of one line, not a shear); more than GAP_MOST_S, or an unknown number,
   // ends the picture.
   var GAP_MOST_S = 5;
+  // A weak signal's picture is speckled: where noise outweighs the tone for a sample the frequency read is
+  // anywhere, a dot of any colour, and a fade's worth of them is a streak. Both are taken out where they stand
+  // out, and nothing else is touched, so a strong picture keeps its detail: a sample CLICK_HZ or more from the
+  // middle one of it and its two neighbours is read as that middle one (`steady()`), and a pixel's colour
+  // SPECK or more from the middle one of it and those above and below is drawn as that middle one (`mend()`).
+  // (40 m, 2026-12-25 UTC, a Martin 2 picture at S6: flat colour came out flat and its callsign could be read.)
+  var CLICK_HZ = 150, SPECK = 48;
   var HELD_S = 4, BLOCK_S = 0.5;   // frequencies kept, and how many are worked on at a time
 
   function lowpass(n, cut) {
@@ -126,12 +133,38 @@ var ListenSstv = (function () {
     for (i = a - d.base; i < b - d.base; i++) s += d.f[i];
     return s / (b - a);
   }
+  // Sample k's frequency, or the middle one of it and its neighbours' when it is far from that: a click.
+  function steady(d, k) {
+    var b = d.f[k], a, c, m;
+    if (k < 1 || k + 1 >= d.n) return b;
+    a = d.f[k - 1];
+    c = d.f[k + 1];
+    m = Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+    return Math.abs(b - m) >= CLICK_HZ ? m : b;
+  }
   // The frequency at a moment between samples.
   function at(d, x) {
-    var i = Math.floor(x), k = i - d.base;
+    var i = Math.floor(x), k = i - d.base, a;
     if (k < 0) return d.f[0];
     if (k + 1 >= d.n) return d.f[d.n - 1];
-    return d.f[k] + (d.f[k + 1] - d.f[k]) * (x - i);
+    a = steady(d, k);
+    return a + (steady(d, k + 1) - a) * (x - i);
+  }
+  // Line y as it is shown: as it was read, but for a colour far from the middle one of it and the lines' above
+  // and below, which is drawn as that. The first and last lines drawn are shown as read.
+  function mend(p, y) {
+    var w = WIDTH * 4, o = y * w, i, a, b, c, m;
+    if (y < 0 || y >= p.lines) return;
+    for (i = 0; i < w; i++) {
+      b = p.read[o + i];
+      if (i % 4 !== 3 && y > 0 && y + 1 < p.lines) {
+        a = p.read[o - w + i];
+        c = p.read[o + w + i];
+        m = Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+        if (Math.abs(b - m) >= SPECK) b = m;
+      }
+      p.rgba[o + i] = b;
+    }
   }
 
   // A header ending at sample e, or null: its code, how far off the dial it is, and how badly it fits.
@@ -166,7 +199,9 @@ var ListenSstv = (function () {
   function cut(p) {
     p.done = p.lost = true;
     p.rgba.fill(0, p.good * WIDTH * 4);
+    p.read.fill(0, p.good * WIDTH * 4);
     p.lines = p.good;
+    mend(p, p.lines - 1);   // the last line kept has nothing below it now
   }
 
   // h: a header ({ end, code, off }), or a picture joined at a line's pulse ({ at, code, off }).
@@ -175,6 +210,7 @@ var ListenSstv = (function () {
     if (d.pic && !d.pic.done) cut(d.pic);
     d.pic = {
       code: h.code, name: m.name, width: WIDTH, height: LINES, rgba: new Uint8ClampedArray(WIDTH * LINES * 4),
+      read: new Uint8ClampedArray(WIDTH * LINES * 4),   // the lines as read; rgba is them mended
       lines: 0, done: false, lost: false, joined: joined,
       m: m, off: h.off, s: joined ? h.at : h.end + m.first * r, T: m.line * r, locked: joined, miss: 0, good: 0, row: 0,
       maybe: -1
@@ -301,11 +337,13 @@ var ListenSstv = (function () {
       for (i = 0; i < WIDTH; i++) {
         // A pixel is a little under two to three samples: the frequency a quarter and three quarters through it.
         v = (at(d, a + (i + 0.25) * px) + at(d, a + (i + 0.75) * px)) / 2;
-        p.rgba[o + i * 4 + c] = (v - p.off - BLACK_HZ) * 255 / (WHITE_HZ - BLACK_HZ);
+        p.read[o + i * 4 + c] = (v - p.off - BLACK_HZ) * 255 / (WHITE_HZ - BLACK_HZ);
       }
     }
-    for (i = 0; i < WIDTH; i++) p.rgba[o + i * 4 + 3] = 255;
+    for (i = 0; i < WIDTH; i++) p.read[o + i * 4 + 3] = 255;
     p.lines++;
+    mend(p, p.lines - 1);
+    mend(p, p.lines - 2);   // the line above now has one below it
     p.s = S + p.T;
     // Lost; or one joined part way that ran on past its sender's end to the full height, and is whole only if
     // its last lines were found.

@@ -550,6 +550,14 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     frequency moves little from one sample to the next (under 130 Hz for most of a line; 40 to 110 Hz in the
     middle off the air) and noise's a great deal (170 to 220 Hz). 15 s of lines with neither two pulses
     running nor a tone ends the picture as lost, and so does tuning away.
+  * **Speckle is taken out where it stands out, and nothing else is touched.** A weak signal's picture is
+    dots of any colour, where noise outweighed the tone for a sample, and streaks of them through a fade.
+    A sample 150 Hz or more from the middle one of it and its two neighbours is read as that middle one
+    (`steady()`), and a pixel's colour 48 or more (of 255) from the middle one of it and those above and
+    below is shown as that (`mend()`; the picture keeps its lines as read beside the lines as shown). A
+    strong picture is left as it was read; a line one pixel tall in strong contrast is the one thing lost.
+    On 40 m (2026-12-25 UTC, a Martin 2 picture at S6) flat colour came out flat and
+    the callsign could be read, where before it could not.
   * **A picture already going when it is tuned in is joined** (`seek()`, `pulse()`), since most are: a tap
     on a signal comes after its header, and so does every program that reads these (QSSTV finds the mode
     without the header by default; OpenWebRX+ does not, and says it loses such pictures). With no picture
@@ -573,7 +581,8 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     a fade of 8 s. Noise, a voice's tones, a carrier on 1,900 Hz, a header with its parity wrong and one for
     Robot 36 start nothing. Joined sixty lines in, each mode is known and drawn from four lines on to the
     picture's end and no further, and so 140 Hz off the dial with the clock out; Morse on 1,200 Hz and a
-    teleprinter start nothing. With 700 samples gone uncounted and 300 heard twice, a picture is still the
+    teleprinter start nothing. In noise what is shown is nearer the picture sent than what was read, and
+    lines two pixels wide and two tall in a clean picture are shown as read. With 700 samples gone uncounted and 300 heard twice, a picture is still the
     one picture to its end, in place again within ten lines of each.
   * **Off the air, one picture** (bench, 2026-12-24, an HL2 on 20 m): fifteen minutes of 14,230 kHz kept by
     `tools/listen_probe.py --wav` and given to this file under node held one header, a Scottie 2 picture 18 Hz
