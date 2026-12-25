@@ -712,18 +712,14 @@ function decodeShownSlots(slots, ctx) {
 }
 // The HTML of a run of the list (decodeListOrder()'s entries), each entry after a divider but the first unless
 // `leadingDivider` (a run of the history, under the live list).
-// The list's entries a column each (webapp.md, A column per band): a slot in its band's, and what we sent in the
-// band it went out on (its dial, `fq`), each column in the list's order. An entry of neither band, or a sent line
-// with no dial, is the first column's. Pure.
-function decodeColumns(entries, bands) {
-  var bandOf = function (entry) {
-    var name = entry.slot ? slotBandName(entry.slot) : '';
-    if (entry.sent && entry.sent.fq) { var b = bandForKhz(entry.sent.fq / 1000); name = b ? b.name : ''; }
-    return bands.indexOf(name) >= 0 ? name : bands[0];
-  };
-  return bands.map(function (name) {
-    return { band: name, entries: entries.filter(function (e) { return bandOf(e) === name; }) };
+// The list's entries a column each (webapp.md, Operate's panes): each in its channel's column (paneOfEntry(),
+// op_clock.js), each column in the list's order; `band` names the column's bands, for its element. Pure.
+function decodeColumns(entries, cols) {
+  var out = cols.map(function (p) {
+    return { band: p.groups.map(function (g) { return g.band.name; }).join(' '), entries: [] };
   });
+  entries.forEach(function (e) { out[paneOfEntry(e, cols)].entries.push(e); });
+  return out;
 }
 function decodeEntriesHtml(entries, ctx, leadingDivider) {
   var nowMs = ctx.nowMs, actRefs = ctx.actRefs, qcalls = ctx.qcalls, myCall = ctx.myCall, bothModes = ctx.bothModes;
@@ -815,7 +811,7 @@ function renderDecodesNow() {
   var ordered = decodeListOrder(shown.slots, sents);
   var cols = decodeColsNow();
   rows.innerHTML = !cols ? decodeEntriesHtml(ordered, ctx, false)
-    : decodeColumns(ordered, cols.map(function (g) { return g.band.name; })).map(function (col) {
+    : decodeColumns(ordered, cols).map(function (col) {
       return '<div class=dcol data-band="' + esc(col.band) + '">' + decodeEntriesHtml(col.entries, ctx, false) + '</div>';
     }).join('');
   // The history is drawn once, but again when the view it was drawn under changes (a filter, the sort, a setting).

@@ -138,6 +138,7 @@ function showView(name) {
     b.classList.toggle('on', b.getAttribute('data-view') === name);
   });
   setTrackTransform(trackPercentFor(viewIndex));
+  paneChrome();   // Operate's map pane has the map while Operate shows, the Map tab otherwise (op_clock.js)
   if (name === 'log') LogUi.logShown();
   if (name === 'log') QrzUi.qrzRun(false, false);
   if (name === 'tools') ToolsUi.toolsShown();
@@ -158,6 +159,10 @@ function openMap(opts) {
   CallInfo.hide();
   showView('map');
 }
+// Whether the map is on the screen: its tab, or Operate with a map pane open (op_clock.js, Operate's panes).
+function mapOnScreen() {
+  return currentView === 'map' || (currentView === 'operate' && !document.getElementById('opMapPane').hidden);
+}
 function mapShown() {
   if (window.MapUi) {
     var opts = mapOpenWith;
@@ -174,7 +179,7 @@ function mapShown() {
   s.onload = function () {
     mapLoading = false;
     window.MapUi.init();
-    if (currentView === 'map') mapShown();
+    if (mapOnScreen()) mapShown();
   };
   // Tapping the tab again tries again.
   s.onerror = function () {

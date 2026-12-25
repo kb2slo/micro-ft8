@@ -1220,7 +1220,7 @@ function uniqueGridCount(locs) {
 // behind another tab draws nothing, and shown() redraws when the tab comes back.
 function renderLogMap() {
   var canvas = document.getElementById('mapCanvas');
-  if (!logMapGeo || currentView !== 'map') return;
+  if (!logMapGeo || !mapOnScreen()) return;
   var cssW = canvas.clientWidth, cssH = canvas.clientHeight;
   if (!cssW || !cssH) return;
   var dpr = window.devicePixelRatio || 1;
@@ -1741,7 +1741,7 @@ function centreOn(lat, lon) {
 
 // PSKReporter's listener is the page's one (tools_ui.js starts it): it listens for the map while the tab shows
 // with the layer on, and tells the map when a spot arrives.
-function pskWanted() { return currentView === 'map' && layerState.psk; }
+function pskWanted() { return mapOnScreen() && layerState.psk; }
 function pskChanged() {
   if (!pskWanted()) return;
   renderLogMap();

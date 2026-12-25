@@ -272,7 +272,7 @@ var OLDER_PAGES_MAX = 40;                   // two minutes of full slots are 32 
 function decodeViewKey(ctx) {
   var cols = decodeColsNow();
   return JSON.stringify([ctx.viewNow, showBearing, showQueueMarks, showWorkedMarks, showHeardMarks, showSent,
-                         cols ? cols.map(function (g) { return g.band.name; }) : null]);
+                         cols ? cols.map(function (p) { return p.keys; }) : null]);
 }
 // Puts a run of the history into #opDecodeOlder: all of it (`where` null), or added at its top ('afterbegin') or its
 // end ('beforeend'). With a column per band (decodeColsNow()), each entry goes to its band's column, as the live
@@ -286,7 +286,7 @@ function olderPut(entries, ctx, where) {
     if (where) el.insertAdjacentHTML(where, html); else el.innerHTML = html;
     return;
   }
-  var parts = decodeColumns(entries, cols.map(function (g) { return g.band.name; }));
+  var parts = decodeColumns(entries, cols);
   if (!where) {
     el.innerHTML = !entries.length ? '' : parts.map(function (col) {
       return '<div class=dcol data-band="' + esc(col.band) + '">' + decodeEntriesHtml(col.entries, ctx, true) + '</div>';

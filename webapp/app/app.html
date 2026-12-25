@@ -301,6 +301,39 @@ body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2
   body.dcols .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
   body.dcols .dcol:first-child{border-left:0}
 }
+/* ---- Operate's panes (webapp.md, Operate's panes; op_clock.js): the plus at the right edge where one more fits,
+   its menu, a column's two buttons over its bars, and the map beside the decodes (body.pmap): the columns keep the
+   page's width each, at the left, and the map has the rest. ---- */
+#paneAdd{position:fixed;left:calc(50% + var(--panes-w,26rem)/2 + .25rem);bottom:calc(var(--dock-h,0px) + 4.5rem);width:2.75rem;z-index:3;border:1.5px dashed var(--accent);border-radius:.6rem;background:transparent;color:var(--accent);font-size:1.5rem;font-weight:700;padding:0}
+body.dcols{--panes-w:calc(var(--dcols,2)*28rem)}
+body:not(.on-operate) #paneAdd,body:not(.on-operate) #panePop{display:none}
+#paneAdd[hidden],#panePop[hidden],#opMapPane[hidden]{display:none}
+#panePop{position:absolute;right:.5rem;top:calc(var(--optop-h,0px) + .6rem);z-index:7;width:17rem;max-width:calc(100% - 1rem);max-height:calc(100% - var(--optop-h,0px) - var(--dock-h,0px) - 1.2rem);overflow-y:auto;box-sizing:border-box;background:Canvas;color:CanvasText;border:1px solid color-mix(in srgb, GrayText 35%, transparent);border-radius:.75rem;box-shadow:0 .4rem 1.4rem rgba(0,0,0,.25);padding:.5rem;display:flex;flex-direction:column;gap:.3rem}
+#panePop p{margin:0;padding:.15rem .5rem}
+#panePop .panehd{font-weight:700;font-size:.9rem}
+#panePop .panesub{font-size:.72rem;color:GrayText}
+#panePop button{min-height:2.75rem;border-radius:.5rem;border:1px solid color-mix(in srgb, GrayText 35%, transparent);background:transparent;color:inherit;text-align:left;padding:.3rem .7rem;font-size:.95rem}
+#panePop button span{display:block;font-size:.72rem;color:GrayText}
+#panePop button.primary{background:var(--accent);border-color:var(--accent);color:Canvas;font-weight:700;text-align:center}
+#panePop .panecancel{text-align:center}
+#panePop .panebtns{display:flex;gap:.4rem}
+#panePop .panebtns button{flex:1}
+#panePop .panechan{display:flex;align-items:center;gap:.7rem;min-height:2.75rem;padding:0 .5rem;font-size:.95rem;text-transform:none;letter-spacing:normal;color:inherit;margin:0}
+#panePop .panechan input{width:1.25rem;height:1.25rem;margin:0;flex:none}
+.colgroup{display:grid;row-gap:.3rem;min-width:0;align-content:start}
+.colctl{display:flex;justify-content:flex-end;gap:.4rem;padding:0 1rem}
+.colctl button{min-height:1.75rem;padding:.1rem .7rem;font-size:.72rem;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
+#opMapPane{position:absolute;right:0;top:var(--optop-h,0px);bottom:var(--dock-h,0px);left:calc(var(--dcols,1)*27rem);z-index:1;overflow:hidden;border-left:1px solid color-mix(in srgb, GrayText 30%, transparent);background:Canvas}
+body:not(.on-operate) #opMapPane{display:none}
+#paneMapBar{display:flex;gap:.4rem;padding:.3rem .75rem;border-bottom:1px solid color-mix(in srgb, GrayText 25%, transparent)}
+#paneMapClose{margin-left:auto;min-height:1.75rem;padding:.1rem .7rem;font-size:.72rem;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
+#paneMapBox{position:absolute;left:0;right:0;bottom:0;top:2.45rem;overflow:hidden}
+body.pmap.on-operate .wrap{max-width:none}
+body.pmap.on-operate #view-operate>*{max-width:calc(var(--dcols,1)*27rem - 1rem);margin-left:0;margin-right:0}
+body.pmap.on-operate #opDock .dockinner{max-width:calc(var(--dcols,1)*27rem);margin-left:0}
+/* Beside a map the plus is a small button in the map's strip, next to the columns. */
+#paneAddMap{min-height:1.75rem;min-width:2.2rem;padding:0 .7rem;font-size:1.05rem;font-weight:700;line-height:1;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
+#paneAddMap[hidden]{display:none}
 /* Slot bars off in Rows, and nothing for them to say that the ring does not (slotBarsShown(), op_clock.js): the room is the decodes'. Operate's top
    keeps the activation line when there is one. */
 body.nobars #opSlotRow,body.nobars #opColHeads{display:none}
@@ -946,6 +979,11 @@ function bootDone() {
 <header id=appHead><h1 class=wordmark aria-label=micro-FT8><span class=wm-m>micro-</span><span class=wm-f>FT8</span></h1></header>
 <div class=wrap>
 <div id=viewport>
+<!-- Operate's panes (webapp.md, Operate's panes): the plus where one more fits, its menu, and the map's place
+     beside the decodes. Outside #viewTrack, as #opTop is. -->
+<button id=paneAdd type=button aria-label="Add a column or a map" hidden>+</button>
+<div id=panePop role=dialog aria-label="Operate's panes" hidden></div>
+<div id=opMapPane hidden><div id=paneMapBar><button id=paneAddMap type=button aria-label="Add a column">+</button><button id=paneMapClose type=button>Close map</button></div><div id=paneMapBox></div></div>
 <!-- The pinned top, on every tab (webapp.md, Operate's pinned regions): on Operate the slot bar with
      the parity of the slot now, on every other tab a ring, and at an activation each reference against its target. Outside
      #viewTrack for the reason #opDock is: the track slides with a transform. -->

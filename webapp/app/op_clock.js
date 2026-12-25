@@ -413,14 +413,73 @@ function renderCountdown() {
   renderColHeads(bars, now, live, onAir, readout, cue);
 }
 
-// A column of decodes per band (webapp.md, A column per band): the bands, in band order, when two to
-// DECODE_COLS_MOST are listened to and the screen fits a column for each (`fit`, how many it fits); else null,
-// and the list is one column. Pure.
+// Operate's panes (webapp.md, Operate's panes): side by side, columns of decodes, each holding the channels it is
+// given, and at most one map, at the right. `fit` is how many of the page's columns the screen fits; `custom` is the
+// operator's own arrangement, [{ kind: 'decodes', keys } | { kind: 'map' }] with a channel's key from chanKey(), or
+// null before they have made one. With none it is automatic: a column per band when two to PANES_MOST bands are
+// listened to and all fit, else one column. With one, each column holds the channels listened to among its keys, a
+// channel in no column is the first's (nothing heard is ever in no column), a column left with none is gone, and
+// panes the screen does not fit are let go from the right, their channels the first's. Returns { panes, multi,
+// map, canAdd }: each decodes pane { kind, channels, keys, groups (its channels by band, as channelGroups()) };
+// `multi` when the list is drawn in columns; `canAdd` when the screen fits one more. Pure.
 var DECODE_COL_REM = 26;   // one of the page's columns; app.html's @media says twice it
-var DECODE_COLS_MOST = 4;
-function decodeCols(cfg, fit) {
-  var groups = channelGroups(cfg);
-  return groups.length >= 2 && groups.length <= Math.min(fit, DECODE_COLS_MOST) ? groups : null;
+var PANES_MOST = 4;
+function chanKey(c) { return c.mode + '@' + c.dial_hz; }
+function paneGroups(cfg, channels) {
+  return BANDS.filter(function (b) { return channels.some(function (c) { return c.band === b; }); }).map(function (b) {
+    return { band: b, rxOnly: bandRxOnly(cfg, b.i), channels: channels.filter(function (c) { return c.band === b; }).sort(channelOrder) };
+  });
+}
+function paneLayout(cfg, fit, custom) {
+  var list = listenedChannels(cfg), auto = channelGroups(cfg), most = Math.max(1, Math.min(fit, PANES_MOST));
+  var panes = [], taken = {};
+  if (!custom || !custom.length || custom[0].kind !== 'decodes') {
+    if (auto.length >= 2 && auto.length <= most) auto.forEach(function (g) { panes.push({ kind: 'decodes', channels: g.channels.slice() }); });
+    else panes.push({ kind: 'decodes', channels: list.slice() });
+  } else {
+    custom.forEach(function (p, i) {
+      if (panes.length >= most) return;
+      if (p.kind === 'map') { if (!panes.some(function (q) { return q.kind === 'map'; })) panes.push({ kind: 'map' }); return; }
+      var mine = list.filter(function (c) { return p.keys.indexOf(chanKey(c)) >= 0 && !taken[chanKey(c)]; });
+      if (!i || mine.length) { mine.forEach(function (c) { taken[chanKey(c)] = 1; }); panes.push({ kind: 'decodes', channels: mine }); }
+    });
+    panes[0].channels = panes[0].channels.concat(list.filter(function (c) { return !taken[chanKey(c)]; }));
+  }
+  var decodes = panes.filter(function (p) { return p.kind === 'decodes'; });
+  decodes.forEach(function (p) { p.keys = p.channels.map(chanKey); p.groups = paneGroups(cfg, p.channels); });
+  return { panes: panes, decodes: decodes, map: panes.length > decodes.length, multi: panes.length > 1,
+           canAdd: panes.length < most && (list.length > 0) };
+}
+// The arrangement as the operator would have made it by hand: what a change to it starts from.
+function paneCustomOf(layout) {
+  return layout.panes.map(function (p) { return p.kind === 'map' ? { kind: 'map' } : { kind: 'decodes', keys: p.keys.slice() }; });
+}
+// That arrangement with decodes pane `idx` (among the decodes panes; -1 a new one, at the right but for the map)
+// given `keys`, which every other column gives up. A column but the first given none is closed.
+function paneSetKeys(custom, idx, keys) {
+  var out = custom.map(function (p) {
+    return p.kind === 'map' ? p : { kind: 'decodes', keys: p.keys.filter(function (k) { return keys.indexOf(k) < 0; }) };
+  });
+  var cols = out.filter(function (p) { return p.kind === 'decodes'; });
+  if (idx >= 0 && cols[idx]) cols[idx].keys = keys.slice();
+  else if (keys.length) {
+    var at = out.findIndex(function (p) { return p.kind === 'map'; });
+    out.splice(at < 0 ? out.length : at, 0, { kind: 'decodes', keys: keys.slice() });
+  }
+  return out.filter(function (p, i) { return p.kind === 'map' || !i || p.keys.length; });
+}
+// The column an entry of the list goes in, among the decodes panes: a slot in its channel's (its mode and dial),
+// what we sent in the column holding the dial it went out on (`fq`); failing that the first column with its band,
+// and failing that the first. Pure.
+function paneOfEntry(entry, decodes) {
+  var mode = '', hz = 0, band = '';
+  if (entry.slot) { mode = entry.slot.lenMs === 7500 ? 'FT4' : entry.slot.lenMs === 15000 ? 'FT8' : ''; hz = Math.round(parseFloat(entry.slot.freqKhz) * 1000) || 0; band = slotBandName(entry.slot); }
+  else if (entry.sent && entry.sent.fq) { mode = entry.sent.md || ''; hz = entry.sent.fq; var b = bandForKhz(hz / 1000); band = b ? b.name : ''; }
+  var i, hit = function (test) { for (i = 0; i < decodes.length; i++) if (decodes[i].channels.some(test)) return i; return -1; };
+  var at = hz ? hit(function (c) { return c.dial_hz === hz && (!mode || c.mode === mode); }) : -1;
+  if (at < 0 && hz) at = hit(function (c) { return c.dial_hz === hz; });
+  if (at < 0 && band) at = hit(function (c) { return c.band && c.band.name === band; });
+  return at < 0 ? 0 : at;
 }
 // Whether the slot bars show: always with Rows' switch on (`pref`); with it off, for a receive cue, whose text the
 // ring has no room for, and for a transmission, a sweep or a slot one muted (`busy`) only where the ring is not there
@@ -484,10 +543,20 @@ function bandHeads(cfg) {
   var groups = channelGroups(cfg);
   return groups.length > 1 ? groups : null;
 }
-function decodeColsNow() {
-  var fit = DECODE_COLS_MOST;
+// This browser's arrangement, kept only while the page is open (maintainer, 2026-12-25: bands change, and setting
+// the big view up is part of sitting down): null until the operator makes one.
+var paneCustom = null;
+var paneLastClosed = [];   // the channels of the column closed last: a column added next starts with them ticked
+function paneFitNow() {
+  var fit = PANES_MOST;
   while (fit > 1 && !window.matchMedia('(min-width: ' + fit * DECODE_COL_REM + 'rem)').matches) fit--;
-  return decodeCols(lastCfg, fit);
+  return fit;
+}
+function paneNow() { return paneLayout(lastCfg, paneFitNow(), paneCustom); }
+// The decodes panes when the list is drawn in columns, else null and it is one column.
+function decodeColsNow() {
+  var l = paneNow();
+  return l.multi ? l.decodes : null;
 }
 
 // Each column's own slot bars, a bar per channel of its band: `bars` is slotBarsModel()'s, whose timing, parity and
@@ -519,31 +588,44 @@ function colBarsModel(groups, list, bars, txDial, byCh, now, live, readoutText, 
   });
 }
 
-// Draws each band's bars into #opColHeads, built again only when the bands, their channels or the columns change:
-// a row per channel, its band's over its column when each band has a column (body.dcols, --dcols of them), else every
-// band's stacked (body.heads).
+// Draws the slot bars into #opColHeads, built again only when the bands, their channels or the panes change: a row
+// per channel. With the list in columns (body.dcols, --dcols of them) each column's channels are over it, under
+// its two buttons; else every band's stacked, once more than one band is listened to (body.heads).
 var colHeadsKey = '';
+function colHeadHtml(g) {
+  // A row a channel, each with its band's name: a bar the full width draws its strip at twice a shared row's.
+  return '<div class=colhead data-band="' + esc(g.band.name) + '">' + g.channels.map(function () {
+    return '<div class=colrow><b>' + esc(g.band.name) + '</b>' + (g.rxOnly ? '<span class=colrx>RX only</span>' : '') +
+      '<span class=slotpar></span><div class="slotbar colbar"><div class=slotfill></div>' +
+      '<canvas class=slotact aria-hidden=true></canvas><span class=slottext></span></div></div>';
+  }).join('') + '</div>';
+}
 function renderColHeads(bars, now, live, onAir, readout, cue) {
   var el = document.getElementById('opColHeads');
-  var groups = bandHeads(lastCfg) || [], cols = !!decodeColsNow();
-  document.body.classList.toggle('heads', groups.length > 0);
+  var layout = paneNow(), cols = layout.multi;
+  var groups = cols ? [].concat.apply([], layout.decodes.map(function (p) { return p.groups; })) : bandHeads(lastCfg) || [];
+  document.body.classList.toggle('heads', cols || groups.length > 0);
   document.body.classList.toggle('dcols', cols);
-  if (cols) document.body.style.setProperty('--dcols', groups.length);
-  var key = (cols ? 'c|' : 's|') + groups.map(function (g) {
-    return g.band.name + (g.rxOnly ? 'r' : '') + ':' + g.channels.map(function (c) { return c.mode + c.dial_hz; }).join(',');
-  }).join('|');
+  document.body.classList.toggle('pmap', layout.map);
+  if (cols) document.body.style.setProperty('--dcols', layout.decodes.length);
+  var key = (cols ? 'c' : 's') + (layout.map ? 'm' : '') + (layout.canAdd ? '+|' : '|') +
+    (cols ? layout.decodes : [{ groups: groups }]).map(function (p) {
+      return p.groups.map(function (g) {
+        return g.band.name + (g.rxOnly ? 'r' : '') + ':' + g.channels.map(function (c) { return c.mode + c.dial_hz; }).join(',');
+      }).join('|');
+    }).join('/');
   if (key !== colHeadsKey) {
     colHeadsKey = key;
-    el.hidden = !groups.length;
-    el.innerHTML = groups.map(function (g) {
-      // A row a channel, each with its band's name: a bar the full width draws its strip at twice a shared row's.
-      return '<div class=colhead data-band="' + esc(g.band.name) + '">' + g.channels.map(function () {
-        return '<div class=colrow><b>' + esc(g.band.name) + '</b>' + (g.rxOnly ? '<span class=colrx>RX only</span>' : '') +
-          '<span class=slotpar></span><div class="slotbar colbar"><div class=slotfill></div>' +
-          '<canvas class=slotact aria-hidden=true></canvas><span class=slottext></span></div></div>';
-      }).join('') + '</div>';
+    el.hidden = !cols && !groups.length;
+    el.innerHTML = !cols ? groups.map(colHeadHtml).join('') : layout.decodes.map(function (p, i) {
+      // One column beside a map holds every channel: nothing to choose.
+      return '<div class=colgroup>' + (layout.decodes.length < 2 ? '' :
+        '<div class=colctl><button type=button data-pane-chan=' + i + '>Channels</button>' +
+        (i ? '<button type=button data-pane-close=' + i + '>Close</button>' : '') + '</div>') +
+        p.groups.map(colHeadHtml).join('') + '</div>';
     }).join('');
     measureColHeads();
+    paneChrome(layout);
     renderDecodes(true);  // the list is one column or several, and its slots' headers sit under the heads
   }
   if (!groups.length) return;
@@ -569,7 +651,81 @@ function renderColHeads(bars, now, live, onAir, readout, cue) {
   });
 }
 
+// ---- Operate's panes: the plus, its menu, a column's channels, and the map beside the decodes ----
+// The plus shows where one more pane fits; the map's own markup (#view-map's) sits in #opMapPane while a map pane
+// is open and Operate shows, and back in its tab otherwise: there is one map, wherever it is.
+function paneChrome(layout) {
+  layout = layout || paneNow();
+  var add = document.getElementById('paneAdd');
+  add.hidden = !layout.canAdd || layout.map;
+  document.getElementById('paneAddMap').hidden = !layout.canAdd;
+  // Beside the columns, outside the page's width: placed by the window, since the views' track clips what is past it.
+  if (!add.hidden) add.style.top = Math.round(document.getElementById('viewport').getBoundingClientRect().top + 8) + 'px';
+  if (!layout.canAdd && !layout.decodes[1] && !layout.map) panePopHide();   // the screen narrowed under an open menu
+  if (!paneMapPlace() && layout.map) mapRedraw();   // its room changes with the columns beside it
+}
+function paneMapPlace(view) {
+  var pane = document.getElementById('opMapPane'), box = document.getElementById('paneMapBox'), tab = document.getElementById('view-map');
+  var want = (view || currentView) === 'operate' && paneNow().map, from = want ? tab : box, to = want ? box : tab;
+  if (pane.hidden === !want && !from.firstElementChild) return;   // already where it belongs
+  pane.hidden = !want;
+  while (from.firstElementChild) to.appendChild(from.firstElementChild);
+  if (want) mapShown(); else mapRedraw();
+  return true;
+}
+function paneApply(custom) {
+  paneCustom = custom;
+  colHeadsKey = '';
+  renderCountdown();
+}
+function panePopHide() { document.getElementById('panePop').hidden = true; }
+function panePopShow(html) {
+  var pop = document.getElementById('panePop');
+  pop.innerHTML = html;
+  pop.hidden = false;
+}
+function paneAddTap() {
+  var layout = paneNow();
+  panePopShow('<p class=panehd>Add beside the decodes</p>' +
+    '<button type=button data-pane-new=decodes><b>Decodes</b><span>a column of the channels you choose</span></button>' +
+    (layout.map ? '' : '<button type=button data-pane-new=map><b>Map</b><span>fills the room that is left</span></button>') +
+    '<button type=button class=panecancel data-pane-cancel>Cancel</button>');
+}
+// The channels of decodes pane `idx`, or of a new one (-1): every channel listened to, ticked where it is this one's.
+function panePick(idx) {
+  var layout = paneNow(), mine = idx >= 0 ? layout.decodes[idx].keys : paneLastClosed;
+  panePopShow('<p class=panehd>' + (idx >= 0 ? 'This column\u2019s channels' : 'The new column\u2019s channels') + '</p>' +
+    '<p class=panesub>A channel is in one column. One in no other column is in the first.</p>' +
+    listenedChannels(lastCfg).map(function (c) {
+      return '<label class=panechan><input type=checkbox value="' + esc(chanKey(c)) + '"' + (mine.indexOf(chanKey(c)) >= 0 ? ' checked' : '') + '>' +
+        '<span>' + esc((c.band ? c.band.name + ' ' : '') + c.mode + ' \u00b7 ' + (c.khz / 1000).toFixed(3)) + '</span></label>';
+    }).join('') +
+    '<div class=panebtns><button type=button class=panecancel data-pane-cancel>Cancel</button>' +
+    '<button type=button class=primary data-pane-done=' + idx + '>Done</button></div>');
+}
+function paneClick(ev) {
+  var t = ev.target.closest('button');
+  if (!t) return;
+  var d = t.dataset, layout = paneNow(), custom = paneCustomOf(layout);
+  if (t.id === 'paneAdd' || t.id === 'paneAddMap') paneAddTap();
+  else if ('paneCancel' in d) panePopHide();
+  else if (d.paneNew === 'map') { panePopHide(); paneApply(custom.concat([{ kind: 'map' }])); }
+  else if (d.paneNew === 'decodes') panePick(-1);
+  else if ('paneChan' in d) panePick(+d.paneChan);
+  else if ('paneDone' in d) {
+    var keys = [].map.call(document.querySelectorAll('#panePop input:checked'), function (i) { return i.value; });
+    panePopHide();
+    paneApply(paneSetKeys(custom, +d.paneDone, keys));
+  } else if ('paneClose' in d) {
+    paneLastClosed = layout.decodes[+d.paneClose].keys.slice();
+    paneApply(paneSetKeys(custom, +d.paneClose, []));
+  } else if (t.id === 'paneMapClose') paneApply(custom.filter(function (p) { return p.kind !== 'map'; }));
+  else return;
+  ev.stopPropagation();
+}
+
 // What ran as app.html's script loaded, run from there at the same place.
 function opClockInit() {
   setInterval(renderCountdown, 250);
+  document.addEventListener('click', paneClick, true);   // before the bars' own tap, which scrolls the list
 }
