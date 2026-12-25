@@ -132,6 +132,7 @@ function setTrackTransform(percent) {
 function showView(name) {
   currentView = name;
   document.body.classList.toggle('on-operate', name === 'operate');
+  document.body.classList.toggle('on-map', name === 'map');   // the map takes the screen's width (app.html)
   viewIndex = VIEWS.indexOf(name);
   document.querySelectorAll('#tabbar button').forEach(function (b) {
     b.classList.toggle('on', b.getAttribute('data-view') === name);

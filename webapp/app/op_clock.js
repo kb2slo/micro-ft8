@@ -413,12 +413,14 @@ function renderCountdown() {
   renderColHeads(bars, now, live, onAir, readout, cue);
 }
 
-// A column of decodes per band (webapp.md, A column per band): the bands, in band order, when the screen is two
-// columns wide and two bands are listened to; else null, and the list is one column. Pure.
-var DECODE_COLS_MIN_WIDTH = '52rem';  // two of the page's 26rem columns; app.html's @media says the same
-function decodeCols(cfg, wide) {
+// A column of decodes per band (webapp.md, A column per band): the bands, in band order, when two to
+// DECODE_COLS_MOST are listened to and the screen fits a column for each (`fit`, how many it fits); else null,
+// and the list is one column. Pure.
+var DECODE_COL_REM = 26;   // one of the page's columns; app.html's @media says twice it
+var DECODE_COLS_MOST = 4;
+function decodeCols(cfg, fit) {
   var groups = channelGroups(cfg);
-  return wide && groups.length === 2 ? groups : null;
+  return groups.length >= 2 && groups.length <= Math.min(fit, DECODE_COLS_MOST) ? groups : null;
 }
 // Whether the slot bars show: always with Rows' switch on (`pref`); with it off, for a receive cue, whose text the
 // ring has no room for, and for a transmission, a sweep or a slot one muted (`busy`) only where the ring is not there
@@ -483,7 +485,9 @@ function bandHeads(cfg) {
   return groups.length > 1 ? groups : null;
 }
 function decodeColsNow() {
-  return decodeCols(lastCfg, window.matchMedia('(min-width: ' + DECODE_COLS_MIN_WIDTH + ')').matches);
+  var fit = DECODE_COLS_MOST;
+  while (fit > 1 && !window.matchMedia('(min-width: ' + fit * DECODE_COL_REM + 'rem)').matches) fit--;
+  return decodeCols(lastCfg, fit);
 }
 
 // Each column's own slot bars, a bar per channel of its band: `bars` is slotBarsModel()'s, whose timing, parity and
@@ -516,14 +520,15 @@ function colBarsModel(groups, list, bars, txDial, byCh, now, live, readoutText, 
 }
 
 // Draws each band's bars into #opColHeads, built again only when the bands, their channels or the columns change:
-// a row per channel, its band's over its column when the bands are two on a wide screen (body.cols2), else every
+// a row per channel, its band's over its column when each band has a column (body.dcols, --dcols of them), else every
 // band's stacked (body.heads).
 var colHeadsKey = '';
 function renderColHeads(bars, now, live, onAir, readout, cue) {
   var el = document.getElementById('opColHeads');
   var groups = bandHeads(lastCfg) || [], cols = !!decodeColsNow();
   document.body.classList.toggle('heads', groups.length > 0);
-  document.body.classList.toggle('cols2', cols);
+  document.body.classList.toggle('dcols', cols);
+  if (cols) document.body.style.setProperty('--dcols', groups.length);
   var key = (cols ? 'c|' : 's|') + groups.map(function (g) {
     return g.band.name + (g.rxOnly ? 'r' : '') + ':' + g.channels.map(function (c) { return c.mode + c.dial_hz; }).join(',');
   }).join('|');
@@ -539,7 +544,7 @@ function renderColHeads(bars, now, live, onAir, readout, cue) {
       }).join('') + '</div>';
     }).join('');
     measureColHeads();
-    renderDecodes(true);  // the list is one column or two, and its slots' headers sit under the heads
+    renderDecodes(true);  // the list is one column or several, and its slots' headers sit under the heads
   }
   if (!groups.length) return;
   var tune = yn(lastCfg.tune) === 'yes' || (txHud && txHud.x === 'TUNE');

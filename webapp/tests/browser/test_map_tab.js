@@ -3,7 +3,7 @@
 // tab bar's five tabs fit; the map's code and basemap are not fetched until the tab is first opened, and then
 // once; the map opens from the tab bar and Operate comes back with its decodes as they were, the page
 // never loaded again; Show on map opens the tab with the PSKReporter layer on; a grid link, on a decode row and
-// on the callsign card, opens it framed on that square; zoomed all the way out it shows the whole world across; and map.html is gone. PSKReporter's feed is stood in
+// on the callsign card, opens it framed on that square; zoomed all the way out it shows the whole world across; on a wide screen the map takes the screen's width and the other tabs keep the page's column; and map.html is gone. PSKReporter's feed is stood in
 // for, as in test_tools.js: the page's socket goes nowhere.
 'use strict';
 const { run, check, until } = require('./harness');
@@ -199,6 +199,20 @@ run(async (st) => {
   check('centred on where the phone is', await until(() => A.evaluate(() => {
     const v = MapUi.view(); return Math.abs(v.lat - 40.7) < 1 && Math.abs(v.lon + 74.0) < 1;
   }), 5000), await A.evaluate(() => window.MapUi && MapUi.view()));
+
+  // ---- on a wide screen the map takes its width, and the other tabs keep the page's column ----
+  await A.setViewportSize({ width: 1300, height: 800 });
+  await A.evaluate(() => showView('map'));
+  const mapW = () => A.evaluate(() => { const c = document.getElementById('mapCanvas'); return [c.getBoundingClientRect().width, c.width / (window.devicePixelRatio || 1)]; });
+  check('1300 px wide: the map is as wide as the screen but its edges, and drawn at that width',
+    await until(async () => { const [w, drawn] = await mapW(); return w >= 1260 && Math.abs(drawn - w) < 2; }, 5000), await mapW());
+  check('its toolbar with it', await A.evaluate(() => document.getElementById('mapToolbar').getBoundingClientRect().width >= 1260));
+  await A.evaluate(() => showView('log'));
+  check('QSOs keeps the page\'s one column, centred', await until(() => A.evaluate(() => {
+    const r = document.getElementById('view-log').getBoundingClientRect();
+    return r.width <= 26 * 16 && Math.abs((r.left + r.right) / 2 - window.innerWidth / 2) < 2;
+  }), 5000));
+  await A.setViewportSize({ width: 320, height: 640 });
 
   // ---- no page of its own ----
   check('map.html is gone', (await fetch(st.origin + '/app/map.html')).status === 404);
