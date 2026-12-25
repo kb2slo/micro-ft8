@@ -230,6 +230,26 @@ for (const [code, name, lineS, opts, sigma] of [[60, 'Scottie 1', 0.42822, {}, 0
   check(Math.abs(edge(r.pic, 20) - 40) <= 2 && Math.abs(edge(r.pic, r.pic.lines - 10) - 40) <= 2, what + ': edges in place (' + edge(r.pic, 20) + ', ' + edge(r.pic, r.pic.lines - 10) + ')');
 }
 
+// A joined picture's tuning: four pulses in noise say it roughly, and the pulses after bring it nearer.
+{
+  let first = 0, last = 0, n = 0;
+  for (const sent of [-60, 0, 60, 90]) {
+    const audio = noisy(enc.encode(44, pixel, { lead: 0.5, tail: 20, off: sent }), 0.2);
+    const cut = Math.round((0.5 + 0.91 + 60.3 * 0.446446) * RATE);
+    const d = S.newDecoder(RATE);
+    let at0 = null;
+    for (let i = cut; i < audio.length; i += 4096) {
+      S.push(d, audio.subarray(i, Math.min(audio.length, i + 4096)), 0);
+      if (at0 === null && d.pic && d.pic.joined) at0 = d.pic.off;
+    }
+    if (at0 === null || !d.pic) continue;
+    first += Math.abs(at0 - sent); last += Math.abs(d.pic.off - sent); n++;
+  }
+  check(n === 4, 'joined in noise, four tunings: each joined (' + n + ')');
+  check(n > 0 && last / n < 25 && last < 0.8 * first, 'joined in noise: how far off the dial is nearer by the end (' +
+    (first / n).toFixed(0) + ' Hz out at the join, ' + (last / n).toFixed(0) + ' at the end)');
+}
+
 // What is not a picture: noise, a voice's tones coming and going, a steady 1,900 Hz carrier, a header whose
 // parity is wrong, and one for a mode not read.
 {
