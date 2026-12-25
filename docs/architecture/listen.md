@@ -573,6 +573,24 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     The page says "joined part way" and counts its lines. **A picture cut short** (lost, begun over by the
     next, tuned away from, or one joined that ran to the full height) **gives back what it drew after the
     last two pulses found in a row** (`cut()`): that was noise.
+  * **A weak picture is joined, and held, by its lines laid over each other** (`fold()`, `refold()`,
+    `foldOne()`). At S6 in noise few pulses pass that test alone and four running seldom do: on 40 m
+    (2026-12-25 UTC) two pictures were joined 57 lines in, and started 15 s into another the decoder joined
+    nothing for its last 43 s. So every second with no picture going, the last 3.3 s of frequencies are cut
+    into each mode's lines and the middle value taken down each column: noise is as often above as below, and
+    the pulse stands where it is. It is one if the lowest stretch a pulse long is near 1,200 Hz (up to 150 Hz
+    above the 200 Hz allowed, since noise pulls a weak tone's reading up), 150 Hz under both flanks, 80 Hz
+    under everything else in the line, and each half of the lines alone puts it in the same place; the
+    picture is drawn from the first of those lines. **A picture going is held the same way:** when a line's
+    pulse is not found alone, every fourth line the lines before are laid over each other, and the pulse
+    where it should be, in all of them and in the later half alone, counts those lines as the picture's and
+    says where they are. **What is found only so is not shown until eight of its lines have had their pulse
+    found alone,** the second running or later: a signal under the noise altogether passes the laying-over
+    and draws snow. Off the air the weakest pictures that could be made out had 14 such lines or more and
+    snow 6 or fewer. A picture joined by four pulses needs two such lines: a keyed tone near 1,200 Hz gave
+    four pulses a Martin 1 line apart once, and 14 lines of snow were kept. **What it costs:** a weak picture
+    appears some seconds late, whole to there, and the page's processor time for the decoder with nothing to
+    draw goes up by half (10.2 s to 15.4 s for 15 minutes of noise under node on a workstation).
   * **Samples the station says went missing are counted in** (the audio's `gap`, **The wire**), drawn
     black, so the lines after are on time: the eighth of a second a weak WiFi link loses now and then (bench,
     2026-12-24: 750 samples once in five minutes, where two reads together went 2.8 s unanswered and the
@@ -710,6 +728,25 @@ a workstation on the station's network.
   fell inside a picture, so what a gap does to one on the air was not shown.
 * **A weak picture is still speckled.** With the speckle taken out, the callsign in a corner and large flat
   shapes read; lettering a few lines tall at S6 does not.
+
+**The morning after** (12:28 to 14:18 UTC, the same tools and build): 60 minutes on 7,171 kHz, 10 on
+3,845 and 39 on 14,230 as 20 m opened. Twelve Martin 2 pictures on 40 m at S6 to S7, none in pieces, two of
+them begun 57 lines in; one false picture, the 14 lines from a keyed tone; and on 20 m three weak ones, a
+Scottie 2 in two pieces (14 lines and 138) and another caught for 11 lines. That is what the laying-over
+above was written for, and the kept replies of both soaks are what it was judged on (`replay.js`):
+
+| The same audio | As it was | With lines laid over each other |
+| --- | --- | --- |
+| Noise, voice and bands with no picture, 144 minutes | no picture | no picture |
+| The keyed tone | 14 lines of snow | nothing |
+| The 20 m Scottie 2 in two pieces | 14 and 138 lines | one picture, 246 lines |
+| The other two on 20 m | 11 and 58 lines | 203 and 166 |
+| The two begun 57 lines in | 199 and 199 | 256 and 256 |
+| The shortest three on 40 m | 75, 136 and 169 | 250, 256 and 230 |
+| A picture not found at all | nothing | 255 lines |
+
+A picture joined in its first lines runs to the full 256, the last few after its end: this sender's are
+black there. No picture in either soak got shorter.
 
 ## The simulator
 
