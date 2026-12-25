@@ -296,7 +296,7 @@ body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2
    centred. */
 @media (min-width:52rem){
   body.dcols .wrap,body.dcols.standalone #appHead,body.dcols #opDock .dockinner{max-width:calc(var(--dcols,2)*28rem)}
-  body.dcols #viewTrack>section:not(#view-operate)>*{max-width:26rem;margin-left:auto;margin-right:auto}
+  body.dcols #viewTrack>section:not(#view-operate):not(#view-map)>*{max-width:26rem;margin-left:auto;margin-right:auto}
   body.dcols #opDecodeRows,body.dcols #opDecodeOlder,body.dcols #opColHeads{display:grid;grid-template-columns:repeat(var(--dcols,2),minmax(0,1fr));column-gap:1rem;align-items:start}
   body.dcols .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
   body.dcols .dcol:first-child{border-left:0}
@@ -904,6 +904,9 @@ a.navrow{text-decoration:none}
    popup float over the canvas, placed against the panel (absolute, since the track's transform would carry a
    fixed element). */
 #viewTrack>#view-map{position:relative;overflow:hidden}
+/* The map takes the screen's width, whatever it is (webapp.md, The map): a map is no column of text, and on a wide
+   screen the page's 26rem strip showed a sliver of it. body.on-map is set in showView(), page.js. */
+body.on-map .wrap{max-width:none}
 /* flex-wrap, not overflow-x:auto: a toolbar that scrolls sideways hides controls with no hint they exist.
    Wrapping keeps every control in reach at any width; a second row covers a little more of the map. */
 #mapToolbar{position:absolute;left:0;right:0;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.5rem .6rem;background:Canvas;border-bottom:1px solid color-mix(in srgb, GrayText 30%, transparent)}
