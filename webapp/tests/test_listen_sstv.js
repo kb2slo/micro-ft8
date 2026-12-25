@@ -121,6 +121,25 @@ for (const [code, name] of [[60, 'Scottie 1'], [56, 'Scottie 2'], [44, 'Martin 1
   }
 }
 
+// Speckle: in that noise, what is shown is nearer the picture sent than what was read, by a tenth or more;
+// and a clean picture's fine detail, lines two pixels wide and two lines tall, is shown as it was read.
+{
+  const r = read(noisy(enc.encode(60, pixel, { lead: 0.5, tail: 1 }), 0.2));
+  check(!!r.pic && r.pic.lines === 256, 'speckled: read to the end');
+  if (r.pic) {
+    const shown = off(r.pic, 256).mean, asRead = off({ rgba: r.pic.read }, 256).mean;
+    check(shown < 0.9 * asRead, 'speckled: shown nearer the picture than read (' + shown.toFixed(1) + ' against ' + asRead.toFixed(1) + ')');
+  }
+  const fine = (x, y) => (y < 16 ? pixel(x, y) : (x % 16 < 2) !== (y % 12 < 2) ? [235, 235, 235] : [20, 60, 120]);
+  const f = read(enc.encode(60, fine, { lead: 0.5, tail: 1 }));
+  check(!!f.pic && f.pic.lines === 256, 'fine detail: read to the end');
+  if (f.pic) {
+    let changed = 0;
+    for (let i = 0; i < f.pic.rgba.length; i++) if (f.pic.rgba[i] !== f.pic.read[i]) changed++;
+    check(changed < f.pic.rgba.length * 0.002, 'fine detail: shown as read (' + changed + ' of ' + f.pic.rgba.length + ' values changed)');
+  }
+}
+
 // Samples missing, as the station's link loses them: 750 at once, and 250 twice. The lines they fell in are
 // spoiled and every other line is where it belongs.
 {
