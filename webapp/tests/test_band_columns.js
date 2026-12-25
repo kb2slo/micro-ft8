@@ -20,19 +20,27 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const TWO = { channels: 'FT8@14074 FT4@14080 FT8@7074 FT4@7047.5' };  // the station's order: the radio's band first
 
-// Two columns only for two bands on a wide screen, in band order whatever the list's.
-const names = (cfg, wide) => { const c = ctx.decodeCols(cfg, wide); return c && plain(c).map((g) => g.band.name); };
-assert.deepStrictEqual(names(TWO, true), ['40m', '20m'], 'two bands, wide: a column each, in band order');
-assert.strictEqual(names(TWO, false), null, 'a narrow screen: one column');
-assert.strictEqual(names({ channels: 'FT8@14074 FT4@14080' }, true), null, 'one band: one column, however wide');
-assert.strictEqual(names({ channels: 'FT8@14074 FT8@7074 FT8@21074' }, true), null, 'three bands: one column');
+// A column per band for two to four bands on a screen that fits them all, in band order whatever the list's.
+const names = (cfg, fit) => { const c = ctx.decodeCols(cfg, fit); return c && plain(c).map((g) => g.band.name); };
+const THREE = { channels: 'FT8@14074 FT8@7074 FT8@21074' }, FOUR = { channels: 'FT8@14074 FT8@7074 FT8@21074 FT8@28074' };
+const FIVE = { channels: 'FT8@14074 FT8@7074 FT8@21074 FT8@28074 FT8@10136' };
+assert.deepStrictEqual(names(TWO, 2), ['40m', '20m'], 'two bands, room for two: a column each, in band order');
+assert.deepStrictEqual(names(TWO, 4), ['40m', '20m'], 'two bands, room for four: still a column each');
+assert.strictEqual(names(TWO, 1), null, 'a narrow screen: one column');
+assert.strictEqual(names({ channels: 'FT8@14074 FT4@14080' }, 4), null, 'one band: one column, however wide');
+assert.deepStrictEqual(names(THREE, 3), ['40m', '20m', '15m'], 'three bands, room for three: a column each');
+assert.strictEqual(names(THREE, 2), null, 'three bands, room for two: one column, not some bands sharing');
+assert.deepStrictEqual(names(FOUR, 4), ['40m', '20m', '15m', '10m'], 'four bands, room for four: a column each');
+assert.strictEqual(names(FOUR, 3), null, 'four bands, room for three: one column');
+assert.strictEqual(names(FIVE, 4), null, 'five bands: one column, however wide');
+assert.strictEqual(ctx.DECODE_COLS_MOST, 4);
 // A row of bars per band whenever more than one is listened to, whatever the width.
 const heads = (cfg) => { const g = ctx.bandHeads(cfg); return g && plain(g).map((x) => x.band.name); };
 assert.deepStrictEqual(heads(TWO), ['40m', '20m'], 'two bands: a row of bars each');
 assert.deepStrictEqual(heads({ channels: 'FT8@14074 FT8@7074 FT8@21074' }), ['40m', '20m', '15m'], 'three bands: three rows');
 assert.strictEqual(heads({ channels: 'FT8@14074 FT4@14080' }), null, "one band: the top row's bars alone");
-assert.strictEqual(ctx.DECODE_COLS_MIN_WIDTH, '52rem');
-assert(/@media \(min-width:52rem\)\{\s*body\.cols2/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8')),
+assert.strictEqual(ctx.DECODE_COL_REM, 26);
+assert(/@media \(min-width:52rem\)\{\s*body\.dcols/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8')),
   "the styles' breakpoint is the script's");
 
 // A slot goes to its band's column, what we sent to the band it went out on; the list's order is kept.
@@ -72,7 +80,7 @@ const act = (ch, md, si, level) => ({ d: 8, ch, md, si, bm: 160, b: 5, lo: 200, 
   assert.strictEqual(all.decodes[SI], 1);
 
   // The columns' bars.
-  const groups = ctx.decodeCols(TWO, true), list = ctx.listenedChannels(TWO);
+  const groups = ctx.decodeCols(TWO, 2), list = ctx.listenedChannels(TWO);
   const bars = (onAir, txMode) => ctx.slotBarsModel(TWO, null, onAir, now, {}, txMode);
   const texts = (m) => plain(m).map((c) => c.band + ': ' + c.bars.map((b) => b.text + (b.onAir ? '!' : '') + (b.muted ? '~' : '')).join(' | '));
   let m = ctx.colBarsModel(groups, list, bars(false), 0, st.byCh, now, true, '', '');
@@ -84,7 +92,7 @@ const act = (ch, md, si, level) => ({ d: 8, ch, md, si, bm: 160, b: 5, lo: 200, 
   assert.deepStrictEqual(texts(m), ['40m: FT8 RX muted~ | FT4 RX muted~', '20m: FT8 5.0 W · SWR 1.2! | FT4 RX muted~']);
   assert(plain(m).every((c) => c.bars.every((b) => b.strip.length === 0)), 'no strip while one transmits');
   // Tune and a sweep name no dial: the first channel of a band that transmits, and one bar only.
-  m = ctx.colBarsModel(ctx.decodeCols(Object.assign({ rx_only_bands: '40' }, TWO), true), list, bars(true, undefined), 0, st.byCh, now, true, 'SWR sweep running', '');
+  m = ctx.colBarsModel(ctx.decodeCols(Object.assign({ rx_only_bands: '40' }, TWO), 2), list, bars(true, undefined), 0, st.byCh, now, true, 'SWR sweep running', '');
   assert.deepStrictEqual(texts(m), ['40m: FT8 RX muted~ | FT4 RX muted~', '20m: FT8 SWR sweep running! | FT4 RX muted~']);
   assert.strictEqual(plain(m)[0].rxOnly, true);
   // A receive cue is the first bar's; not live, no counts.

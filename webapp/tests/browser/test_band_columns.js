@@ -4,7 +4,8 @@
 // column per band, in band order, each slot under its own band, and each column's own slot bars, a row per channel,
 // its bar the full width with its band's name, its parity and its count, in place of the top slot row; every other tab has the ring's row there. A CQ called
 // on 40 m turns 40 m's FT8 bar red, mutes every other, and its Sending line is in 40 m's column. The phone shows one
-// column under the same bars, a row a channel, stacked; with one band both show the top row and no rows of bars, its
+// column under the same bars, a row a channel, stacked; three bands are three columns on a screen wide enough
+// for them and one on a narrower one; with one band both show the top row and no rows of bars, its
 // FT4 bar under its FT8 one. Rows' Slot bars switch, turned off on the phone, hides its bars and no other browser's,
 // across a reload, until a transmission brings them back. node webapp/tests/test_band_columns.js holds the model.
 'use strict';
@@ -155,6 +156,25 @@ run(async (st) => {
     ![...document.querySelectorAll('#opDecodeRows .dcol[data-band="20m"] .senttxt')].some((t) => /^CQ /.test(t.textContent))), 50000),
     await W.evaluate(() => [...document.querySelectorAll('#opDecodeRows .dcol')].map((c) => c.dataset.band + ':' +
       [...c.querySelectorAll('.senttxt')].map((t) => t.textContent).join(',')) + ' ' + JSON.stringify(sentTx.slice(-2))));
+
+  // Three bands: a column each on a screen three of the page's columns wide (1248 px), one column on one that fits
+  // two. Four are the model's (test_band_columns.js): the station has three receivers, and refuses a fourth band.
+  const sideBySide = (n) => W.evaluate((n) => {
+    const r = [...document.querySelectorAll('#opDecodeRows .dcol')].map((c) => c.getBoundingClientRect());
+    const h = [...document.querySelectorAll('#opColHeads .colhead')].map((c) => c.getBoundingClientRect());
+    return r.length === n && h.length === n && r.every((c, i) => c.width > 300 && c.right <= window.innerWidth &&
+      Math.abs(c.left - h[i].left) < 2 && (!i || (r[i - 1].right <= c.left + 1 && Math.abs(c.top - r[0].top) < 2)));
+  }, n);
+  await st.put('channels=FT8@14074 FT8@7074 FT8@21074\n');
+  await W.evaluate(() => ConfigUi.loadConfig());
+  check('three bands, room for two: one column under the stacked bars', await until(async () =>
+    (await cols(W)).length === 0 && (await heads(W)).length === 3, 8000), [await cols(W), await heads(W)]);
+  await W.setViewportSize({ width: 1300, height: 800 });
+  check('three bands, room for three: a column per band, in band order', await until(async () =>
+    (await cols(W)).map((c) => c.split(':')[0]).join(' ') === '40m 20m 15m', 8000), await cols(W));
+  check('side by side, each under its own band\'s bars, inside the screen', await until(() => sideBySide(3), 5000));
+  await W.setViewportSize({ width: 1100, height: 800 });
+  check('and one column again on the narrower screen', await until(async () => (await cols(W)).length === 0, 8000), await cols(W));
 
   // One band: one column and the top row again.
   await st.put('channels=FT8@14074 FT4@14080\n');

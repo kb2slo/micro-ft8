@@ -283,7 +283,7 @@ body:not(.on-operate) #opActLine{margin:0;padding:.25rem 1rem .35rem}
 .slotbar.muted{background:repeating-linear-gradient(135deg,#3a3a4a 0 6px,#26263a 6px 12px)}
 .slotbar.muted .slotfill{width:0!important;transition:none}
 
-/* ---- more than one band listened to (webapp.md, A row of bars per band; body.heads and body.cols2 are set in
+/* ---- more than one band listened to (webapp.md, A row of bars per band; body.heads and body.dcols are set in
    op_clock.js): each channel has its own row, a slot bar the full width, its band's name before it, pinned over
    the list, stacked, in place of the top row's bars. ---- */
 body.heads #opColHeads{display:grid;grid-template-columns:1fr;row-gap:.3rem;position:sticky;top:var(--dvbar-h,2.45rem);z-index:2;background:Canvas;padding:.3rem 0 .35rem;cursor:pointer}
@@ -291,14 +291,15 @@ body.heads #opColHeads[hidden]{display:none}
 body.heads.on-operate #opTop{display:none}
 body.heads.on-operate{--optop-h:0px}
 body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2rem))}
-/* Two bands on a screen two of the page's columns wide (DECODE_COLS_MIN_WIDTH): a column of decodes per band, its
-   band's bars over it. The other tabs keep the one-column width, centred. */
+/* Two to four bands on a screen with one of the page's columns for each (DECODE_COL_REM, and --dcols, how many, set
+   with body.dcols): a column of decodes per band, its band's bars over it. The other tabs keep the one-column width,
+   centred. */
 @media (min-width:52rem){
-  body.cols2 .wrap,body.cols2.standalone #appHead,body.cols2 #opDock .dockinner{max-width:56rem}
-  body.cols2 #viewTrack>section:not(#view-operate)>*{max-width:26rem;margin-left:auto;margin-right:auto}
-  body.cols2 #opDecodeRows,body.cols2 #opDecodeOlder,body.cols2 #opColHeads{display:grid;grid-template-columns:1fr 1fr;column-gap:1rem;align-items:start}
-  body.cols2 .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
-  body.cols2 .dcol:first-child{border-left:0}
+  body.dcols .wrap,body.dcols.standalone #appHead,body.dcols #opDock .dockinner{max-width:calc(var(--dcols,2)*28rem)}
+  body.dcols #viewTrack>section:not(#view-operate)>*{max-width:26rem;margin-left:auto;margin-right:auto}
+  body.dcols #opDecodeRows,body.dcols #opDecodeOlder,body.dcols #opColHeads{display:grid;grid-template-columns:repeat(var(--dcols,2),minmax(0,1fr));column-gap:1rem;align-items:start}
+  body.dcols .dcol{min-width:0;border-left:1px solid color-mix(in srgb, GrayText 25%, transparent)}
+  body.dcols .dcol:first-child{border-left:0}
 }
 /* Slot bars off in Rows, and nothing for them to say that the ring does not (slotBarsShown(), op_clock.js): the room is the decodes'. Operate's top
    keeps the activation line when there is one. */
