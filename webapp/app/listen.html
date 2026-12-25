@@ -86,8 +86,9 @@ button#stop{border-color:var(--danger);background:var(--danger)}
 #sstvRow{display:flex;align-items:center;gap:.6rem;margin-top:.25rem}
 #sstvNote{font-size:.72rem;color:GrayText;flex:1}
 /* The pictures before it, newest first: a tap shows one above. */
-#sstvKept{display:flex;gap:.3rem;margin-top:.35rem;overflow-x:auto}
-#sstvKept[hidden]{display:none}
+#sstvKeptRow{display:flex;align-items:center;gap:.6rem;margin-top:.35rem}
+#sstvKeptRow[hidden],#sstvPic[hidden],#sstvRow[hidden]{display:none}
+#sstvKept{display:flex;gap:.3rem;overflow-x:auto;flex:1}
 #sstvKept button{flex:none;padding:0;border:2px solid transparent;border-radius:6px;background:none;line-height:0}
 #sstvKept button[aria-pressed=true]{border-color:var(--accent)}
 #sstvKept button.live{border-style:dashed}
@@ -165,7 +166,7 @@ button#stop{border-color:var(--danger);background:var(--danger)}
   <button type=button id=stepUp></button>
 </div>
 <div id=cw hidden><div id=cwText aria-live=off><bdi id=cwRead></bdi></div><div id=cwNote></div></div>
-<div id=sstv hidden><canvas id=sstvPic width=320 height=256 role=img aria-label="Slow-scan picture"></canvas><div id=sstvRow><span id=sstvNote></span><button type=button id=sstvSave>Save picture</button></div><div id=sstvKept hidden></div></div>
+<div id=sstv hidden><canvas id=sstvPic width=320 height=256 role=img aria-label="Slow-scan picture"></canvas><div id=sstvRow><span id=sstvNote></span><button type=button id=sstvSave>Save picture</button></div><div id=sstvKeptRow hidden><div id=sstvKept></div><button type=button id=sstvClear>Clear</button></div></div>
 <div id=wfWrap><canvas id=wf></canvas></div>
 <div id=zoomRow>
   <button type=button id=zoomOut aria-label="Zoom out">&minus;</button>
@@ -972,10 +973,64 @@ $('save').onclick = function () {
 // with where and when it was heard, so it can be saved after it is seen.
 var elSstv = $('sstv'), elSstvPic = $('sstvPic'), elSstvNote = $('sstvNote'), elSstvKept = $('sstvKept');
 // The pictures heard, newest first, each { pic, hz, at, thumb }: the last SSTV_KEPT that came to SSTV_WORTH_LINES,
-// in a strip under the one shown, until the page is closed. sstvView is the one shown: the newest, unless an
-// older one was tapped, which then stays while newer ones arrive beside it.
+// in a strip under the one shown. sstvView is the one shown: the newest, unless an older one was tapped, which
+// then stays while newer ones arrive beside it. They are kept with the browser (sstvStore, below), so they are
+// there when the page is opened again: then as the strip alone, none shown until one is tapped or one arrives.
 var SSTV_KEPT = 6, SSTV_WORTH_LINES = 8;
 var sstvDecoder = null, sstvSamples = new Float32Array(0), sstvPics = [], sstvView = null;
+// Kept with the browser: a picture is a third of a megabyte as it is drawn, more than the settings' store
+// should be asked to hold six of, so they go in a database of their own, by when they were heard. A browser
+// that has none, or refuses (a private window), keeps them until the page closes, as before.
+var SSTV_DB = 'microft8_listen_sstv_v1', sstvDb = null;
+function sstvStore(mode) { return sstvDb.transaction('pics', mode).objectStore('pics'); }
+function sstvRebuild() {
+  elSstvKept.textContent = '';
+  sstvPics.forEach(function (x) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    x.thumb = document.createElement('canvas');
+    x.thumb.width = x.pic.width;
+    x.thumb.height = x.pic.height;
+    b.appendChild(x.thumb);
+    b.onclick = function () { sstvView = x; renderSstv(); };
+    elSstvKept.appendChild(b);
+    sstvDraw(x.thumb, x.pic);
+  });
+}
+try {
+  var sstvOpen = indexedDB.open(SSTV_DB, 1);
+  sstvOpen.onupgradeneeded = function () { sstvOpen.result.createObjectStore('pics', { keyPath: 'at' }); };
+  sstvOpen.onsuccess = function () {
+    sstvDb = sstvOpen.result;
+    sstvStore('readonly').getAll().onsuccess = function (ev) {
+      // Those kept, behind any heard since the page opened.
+      var had = ev.target.result.sort(function (a, b) { return b.at - a.at; }).map(function (r) {
+        return { pic: r.pic, hz: r.hz, at: r.at, thumb: null, kept: true };
+      });
+      sstvPics = sstvPics.concat(had).slice(0, SSTV_KEPT);
+      sstvRebuild();
+      renderSstv();
+    };
+  };
+} catch (e) { /* kept until the page closes */ }
+// What is finished and not yet kept is kept, and what the strip no longer holds is let go.
+var sstvMoved = false;   // the strip has changed since the store was last matched to it
+function sstvKeep() {
+  var worth = function (x) { return !x.kept && x.pic.done && x.pic.lines >= SSTV_WORTH_LINES; };
+  if (!sstvDb || !(sstvMoved || sstvPics.some(worth))) return;
+  sstvMoved = false;
+  try {
+    var store = sstvStore('readwrite'), held = {};
+    sstvPics.forEach(function (x) {
+      held[x.at] = true;
+      if (!worth(x)) return;
+      x.kept = true;
+      var p = x.pic;
+      store.put({ at: x.at, hz: x.hz, pic: { name: p.name, width: p.width, height: p.height, rgba: p.rgba, lines: p.lines, done: true, lost: p.lost, joined: p.joined } });
+    });
+    store.getAllKeys().onsuccess = function (ev) { ev.target.result.forEach(function (k) { if (!held[k]) store.delete(k); }); };
+  } catch (e) { /* kept until the page closes */ }
+}
 // Another signal, or Listen stopped: a picture half drawn is the last one's, and ends there.
 function sstvStart() {
   if (sstvDecoder && ListenSstv.end(sstvDecoder)) renderSstv();
@@ -997,18 +1052,8 @@ function sstvBegun(pic) {
   sstvPics = sstvPics.filter(function (x) { return x.pic.lines >= SSTV_WORTH_LINES; }).slice(0, SSTV_KEPT - 1);
   sstvPics.unshift(e);
   if (following || sstvPics.indexOf(sstvView) < 0) sstvView = e;
-  elSstvKept.textContent = '';
-  sstvPics.forEach(function (x) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    x.thumb = document.createElement('canvas');
-    x.thumb.width = x.pic.width;
-    x.thumb.height = x.pic.height;
-    b.appendChild(x.thumb);
-    b.onclick = function () { sstvView = x; renderSstv(); };
-    elSstvKept.appendChild(b);
-    sstvDraw(x.thumb, x.pic);
-  });
+  sstvMoved = true;
+  sstvRebuild();
 }
 function sstvDraw(canvas, p) { canvas.getContext('2d').putImageData(new ImageData(p.rgba, p.width, p.height), 0, 0); }
 function sstvNote(e) {
@@ -1020,15 +1065,17 @@ function sstvNote(e) {
 }
 function renderSstv() {
   var e = sstvView;
-  elSstv.hidden = !e;
-  if (!e) return;
-  sstvDraw(elSstvPic, e.pic);
+  elSstv.hidden = !sstvPics.length;
+  elSstvPic.hidden = $('sstvRow').hidden = !e;
+  if (!sstvPics.length) return;
+  sstvKeep();
+  if (e) sstvDraw(elSstvPic, e.pic);
   if (sstvPics[0].thumb) sstvDraw(sstvPics[0].thumb, sstvPics[0].pic);   // the one still being drawn
   // An older one shown while another is being drawn says so: the big picture is then not the one arriving,
   // which goes on in its own small one, marked by a dashed edge (maintainer, 2026-12-24: it looked stopped).
   var live = !sstvPics[0].pic.done;
-  elSstvNote.textContent = sstvNote(e) + (live && e !== sstvPics[0] ? ' \u00b7 another is arriving: tap the first below' : '');
-  elSstvKept.hidden = sstvPics.length < 2;
+  if (e) elSstvNote.textContent = sstvNote(e) + (live && e !== sstvPics[0] ? ' \u00b7 another is arriving: tap the first below' : '');
+  $('sstvKeptRow').hidden = e && sstvPics.length < 2 && live;   // one picture, still arriving: nothing yet to keep or clear
   sstvPics.forEach(function (x, i) {
     var b = elSstvKept.children[i];
     b.className = i === 0 && live ? 'live' : '';
@@ -1036,6 +1083,16 @@ function renderSstv() {
     b.setAttribute('aria-label', sstvNote(x));
   });
 }
+// Clear: every picture kept, here and with the browser. One still arriving starts the strip again.
+$('sstvClear').onclick = function () {
+  sstvPics = sstvPics.filter(function (x) { return !x.pic.done; });
+  if (sstvPics.indexOf(sstvView) < 0) sstvView = sstvPics[0] || null;
+  sstvRebuild();
+  renderSstv();
+  var said = function () { setStatus('Cleared the pictures.'); };
+  if (!sstvDb) { said(); return; }
+  try { sstvStore('readwrite').clear().transaction.oncomplete = said; } catch (e) { said(); }
+};
 $('sstvSave').onclick = function () {
   var s = sstvView;
   if (!s) return;

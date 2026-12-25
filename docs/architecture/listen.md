@@ -514,7 +514,10 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
   above the waterfall as its lines come, 320 by 256, with **Save picture** (a PNG named for the frequency and
   the time). Nothing switches it on: neither is something a voice makes. A picture stays, with where
   and when it was heard, and the last six that came to eight lines are kept in a strip under the one shown,
-  newest first, until the page is closed: a tap shows one, and it stays shown while newer ones arrive beside
+  newest first. **They are kept with the browser** (`sstvKeep()`, an IndexedDB database of their own,
+  `microft8_listen_sstv_v1`: a picture is a third of a megabyte as drawn, too much for the settings' store),
+  so a page opened again has them, as the strip alone until one is tapped or one arrives, and **Clear** lets
+  them all go. A browser with no such store (a private window) keeps them until the page closes. A tap shows one, and it stays shown while newer ones arrive beside
   it (`sstvBegun()`), the one arriving drawn on in its own small picture, its edge dashed, and the note
   saying that another is arriving. Every program read for this keeps what it received (MMSSTV and QSSTV save each picture,
   OpenWebRX+ has a browser of them). In the page for the CW decoder's reasons, and read from what

@@ -6,7 +6,7 @@
 // asks for that signal's audio, which arrives and plays, and is marked on the waterfall; a swipe on the dial tunes it as it goes; Scan steps through the signals and a tap stays; Save downloads what was just heard; a read left
 // unanswered is asked again, and so is the request that keeps the station listening; another browser's Tools says Listen has the radio;
 // 40 m's voice is the lower sideband and its CW is CW; a broadcast band's chip asks for it, a place's for its frequency and audio, an
-// activator spotted is a chip, a frequency typed is gone to and the star keeps it, a slow-scan picture heard is drawn and saved and the ones before it kept, and Ham goes back
+// activator spotted is a chip, a frequency typed is gone to and the star keeps it, a slow-scan picture heard is drawn and saved and the ones before it kept, through a reload until cleared, and Ham goes back
 // to its band; and Stop gives the
 // radio back; and Start cannot be pressed before the page has the station's settings.
 // node webapp/tests/test_listen_core.js holds the logic; this holds the wiring, from the page to the station.
@@ -385,6 +385,26 @@ run(async (st) => {
   await A.click('#stop');
   check('Stop tells the station', await until(() => asked[asked.length - 1] === 'off', 5000), asked.slice(-2));
   check('and the station has the radio back', await until(async () => (await st.station()).listen === '0', 5000));
+
+  // The pictures are kept with the browser: opened again, the page has them as the strip alone, one shown at a tap,
+  // and Clear lets them all go, there too.
+  // Those of eight lines or more: a shorter one is not kept.
+  const labels = () => A.evaluate(() => [...document.querySelectorAll('#sstvKept button')].map((b) => b.getAttribute('aria-label')));
+  const keptBefore = (await labels()).filter((t) => !/(at line|\u00b7) [0-7]( lines)? \u00b7/.test(t));
+  await A.reload();
+  await A.waitForSelector('#start');
+  check('opened again, the page has the pictures it had, as the strip alone', keptBefore.length >= 2 &&
+    await until(async () => (await labels()).join('|') === keptBefore.join('|'), 10000) &&
+    (await A.isHidden('#sstvPic')) && !(await A.isHidden('#sstvKept')), [keptBefore, await labels()]);
+  await A.locator('#sstvKept button').nth(1).click();
+  check('a tap shows one, as it was', await until(async () => (await A.textContent('#sstvNote')) === keptBefore[1] && !(await A.isHidden('#sstvPic')), 5000) &&
+    await A.evaluate(() => { const d = document.getElementById('sstvPic').getContext('2d').getImageData(20, 4, 1, 1).data; return d[3] === 255; }), await A.textContent('#sstvNote'));
+  await A.click('#sstvClear');
+  check('Clear takes them all away, and says so once the browser has let them go', await until(() => A.isHidden('#sstv'), 5000) &&
+    await until(async () => (await A.textContent('#status')) === 'Cleared the pictures.', 5000), await A.textContent('#status'));
+  await A.reload();
+  await A.waitForSelector('#start');
+  check('and they are gone when the page is opened again', !(await until(async () => !(await A.isHidden('#sstv')), 3000)));
 
   // A page whose settings are slow to come: Start cannot be pressed until they are in, since there is nothing
   // to ask for before, and then it starts.
