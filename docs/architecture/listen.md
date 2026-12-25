@@ -564,7 +564,11 @@ row, under the **Experimental** heading, turns amber while Listen has the radio;
     going, the audio is looked through for line pulses: a stretch of a pulse's length within 200 Hz of
     1,200 Hz, steady, and 200 Hz under what is each side of it. Four of them a mode's line apart are that mode
     (the four lines are 227, 278, 428 and 446 ms), the picture is drawn from the fourth, from its top, and
-    how far the pulses are from 1,200 Hz is how far off the dial the sender is. Black in a picture sent low
+    how far the pulses are from 1,200 Hz is how far off the dial the sender is, a rough word from four
+    pulses in noise (89 Hz for a station a header put 21 Hz the other way, 40 m, 2026-12-25 UTC), so each
+    pulse found after moves it a tenth of the way to what that pulse's middle says (`OFF_PULL`; 34 Hz by
+    that picture's end: noise pulls a weak tone's frequency toward the middle of the audio, and the pulses
+    with it). Black in a picture sent low
     of the dial looks like a pulse and comes a line apart too: it is told by the true pulses 300 Hz below it.
     The page says "joined part way" and counts its lines. **A picture cut short** (lost, begun over by the
     next, tuned away from, or one joined that ran to the full height) **gives back what it drew after the

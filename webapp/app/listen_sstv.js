@@ -60,7 +60,7 @@ var ListenSstv = (function () {
   // little from one sample to the next (under ALIVE_HZ for more than half of a picture's samples, 40 to 110 Hz
   // in the middle off the air) and noise's a great deal (170 to 220 Hz). Such a line counts as found for
   // LOST_S, and is kept when the picture is cut.
-  var ALIVE_HZ = 130;
+  var ALIVE_HZ = 130, OFF_PULL = 0.1;
   // A picture already going when it is tuned in has no header to name it, and is known by its lines: their
   // pulses come a line apart, and the four modes' lines are four lengths. A pulse is a stretch of its family's
   // length (JOIN) whose frequency is within OFF_MOST_HZ of 1,200, steady as a line's pulse is, and JOIN_DIP_HZ
@@ -321,6 +321,10 @@ var ListenSstv = (function () {
       }
       p.row++;
       p.maybe = -1;
+      // A picture joined has only four pulses' word for how far off the dial it is, and their edges, which
+      // are not all pulse, read high. Each pulse found after moves it OFF_PULL of the way to what the pulse's
+      // middle half says; a header's leader is sixty times as long, and is left as it was.
+      if (p.joined && p.row >= 2) p.off += OFF_PULL * (mean(d, where + (n >> 2), where + n - (n >> 2)) - SYNC_HZ - p.off);
     } else {
       p.row = 0;
       far = wide(d, p);
