@@ -15,6 +15,7 @@ const sb = { lastCfg: {} };
 vm.createContext(sb);
 const decodesSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'op_decodes.js'), 'utf8');
 vm.runInContext(decodesSrc, sb);  // op_decodes.js, loaded whole
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8'), sb);  // extractSenderCall()
 
 const now = Date.UTC(2026, 9, 25, 14, 2, 36);
 const slot = (endMs, lenMs) => Object.assign([], { ts: endMs, lenMs: lenMs || 15000 });
@@ -30,7 +31,15 @@ assert(!tap(cq, old), 'not past two slot lengths');
 assert(tap(rr73, fresh), 'a closing RR73 is replyable');
 assert(tap({ id: 14, x: 'W9ABC G4ABC 73', cq: false }, fresh), 'and a 73');
 assert(!tap({ id: 0, x: 'CQ POTA K4XYZ EM85', cq: true }, fresh), 'a decode read from the heard ring has no ID to reply to');
-assert(!tap(report, fresh), 'a report, even to us, is not a reply target');
+assert(!tap(report, fresh), 'a report to us from a station in the queue is not a reply target: the station answers it');
+// A message to us from a station the queue holds no entry for can be picked up, whatever it says.
+const unanswered = (d, s, st) => sb.decodeRowReplyable(d, s, now, st, true);
+assert(unanswered(report, fresh), 'a report to us from a station not in the queue is one');
+assert(!unanswered(report, old), 'within the same two slots');
+assert(!unanswered({ id: 15, x: 'W9ABC VE3ABC R-09', cq: false }, fresh), 'never a report to someone else');
+assert(!unanswered(report, fresh, { phase: 'queued' }), 'and not once its reply is queued');
+assert(sb.toMeUnanswered(report, ['K1ABC']) && !sb.toMeUnanswered(report, ['K1ABC', 'VE3ABC']), 'unanswered is: to us, and its sender not queued');
+assert(!sb.toMeUnanswered(cq, []), 'a CQ is not a message to us');
 assert(tap(cq, slot(now - 14000, 7500)) === true && !tap(cq, slot(now - 16000, 7500)), 'FT4 halves the window');
 
 assert(!tap(cq, fresh, { phase: 'sending' }), 'not while its reply is sending');

@@ -275,7 +275,8 @@ function decodeColorClass(d) {
 // green-codes -- reuse it rather than re-deriving "is this a CQ" a second
 // way), or a closing 73/RR73 (the other party signing -- worth logging a
 // reply to even though the exchange itself is done). Everything in between
-// (signal reports, RRR) has no useful reply target, so the row is not a tap target.
+// (signal reports, RRR) has no useful reply target, so the row is not a tap target,
+// but for a message to us that the queue holds no entry for (decodeRowReplyable()).
 // Reply is offered by the clock, not by position in the list (operator
 // decisions 2026-09-28): only on a slot that ended less than two slot lengths
 // ago, which is the current and the previous slot (30 s on FT8, 15 s on FT4).
@@ -615,10 +616,21 @@ function renderDecodeControls() {
 // Whether a tap on a decode row replies: a replyable message (isReplyableDecode()) on a slot still
 // open for a reply (slotReplyOpen()), and not already sending or queued from that row. A refused
 // reply can be tried again.
-function decodeRowReplyable(d, slot, nowMs, st) {
+//
+// A message to us from a station not in the queue replies too (`unanswered`), whatever it says: the station
+// answers a call by itself, and when it has not (the entry gone, the queue full, a decode the main board
+// did not take) the operator can still pick the QSO up, from the message it was sent.
+function decodeRowReplyable(d, slot, nowMs, st, unanswered) {
   // A decode read from the heard ring is given no ID here (heardRowEvent(), op_poll.js), so it is not offered.
-  if (!d.id || !slotReplyOpen(slot, nowMs) || !isReplyableDecode(d)) return false;
+  if (!d.id || !slotReplyOpen(slot, nowMs) || !(isReplyableDecode(d) || (d.me && unanswered))) return false;
   return !st || st.phase === 'refused';
+}
+
+// Whether a message to us is from a station the queue holds no entry for.
+function toMeUnanswered(d, queued) {
+  if (!d.me) return false;
+  var from = extractSenderCall(d.x);
+  return !!from && queued.indexOf(from) < 0;
 }
 
 // What a tap on a decode row does: on a callsign or grid link it is the link's ('link': the card,
@@ -695,7 +707,7 @@ function flushDeferredDecodes() {
 
 // What a draw of the decode list reads, the same for the live two minutes and the history under it.
 function decodeDrawCtx(nowMs) {
-  return { nowMs: nowMs, actRefs: SettingsUi.parseActRefs(lastCfg), qcalls: showQueueMarks ? queuedCalls() : [], myCall: lastCfg.call,
+  return { nowMs: nowMs, actRefs: SettingsUi.parseActRefs(lastCfg), qcalls: showQueueMarks ? queuedCalls() : [], queued: queuedCalls(), myCall: lastCfg.call,
            viewNow: decodeViewInForce(decodeView, lastCfg, showWorkedMarks), bothModes: decodeModeFilterOn(lastCfg) };
 }
 // The slots as the view shows them, each with the rows its filters keep; `hidden` counts the rest.
@@ -769,7 +781,7 @@ function decodeEntriesHtml(entries, ctx, leadingDivider) {
       var inv = queueInvolvementAt(d.x, qcalls, myCall, slot.ts);
       if (inv && inv.kind === 'you') inv = null;
       var st = replyState[d.id];
-      var tap = decodeRowReplyable(d, slot, nowMs, st);
+      var tap = decodeRowReplyable(d, slot, nowMs, st, toMeUnanswered(d, ctx.queued));
       var phase = st && st.phase !== 'refused' ? (st.undo ? 'Cancelling…' : st.phase === 'sending' ? 'Sending…' : 'Queued') : '';
       var cls = 'drow' + (tap ? ' tap' : '') + (phase ? ' queued' : '') + (inv ? ' involved' : '') +
         (!tap && !phase && !d.me && !(st && st.phase === 'refused') ? ' quiet' : '');
