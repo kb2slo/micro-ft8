@@ -489,8 +489,11 @@ function renderRadioBar() {
   bar.querySelector('#rbSub .glyph').textContent = st.glyph;
   document.getElementById('rbSubText').textContent = st.sub;
   var label = document.getElementById('rbLabel');
-  label.textContent = drawerOpen ? 'Close' : st.label;
-  label.hidden = !!st.stop;
+  // With the drawer open the bar has no label: the chevron closes it (maintainer, 2026-12-25). It read Close, in
+  // the place Stop takes while something is on the air, and a tap aimed at Close as a transmission started
+  // landed on Stop TX (on the air, 2026-12-25: it cut a call 4 s in).
+  label.textContent = st.label;
+  label.hidden = !!st.stop || drawerOpen;
   var stop = document.getElementById('rbStop');
   stop.hidden = !st.stop;
   stop.textContent = st.stop || 'Stop TX';
