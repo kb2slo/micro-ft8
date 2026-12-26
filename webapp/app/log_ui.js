@@ -571,7 +571,9 @@ async function refreshLogHead() {
   if (logRefreshing) { logRefreshAgain = true; return; }
   if (!logLoadedOnce || logLoading) return;
   if (currentView !== 'log') return;
-  if (!logRenderedAny && !logDone) return; // the first page has not come yet
+  // The first page has not come: its read failed, and nothing else asks for it again, since the end of the
+  // list never comes into view under "no reply". A read still in flight returned above.
+  if (!logRenderedAny && !logDone) { loadMoreLog(); return; }
   logRefreshing = true;
   try {
     var got = await readLogPages('', '', 0, logShownIds);
