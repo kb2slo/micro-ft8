@@ -192,6 +192,8 @@ function mapShown() {
 // For the page's PSKReporter listener (tools_ui.js): whether the map's layer wants it, and a spot for it.
 function mapPskWanted() { return !!window.MapUi && window.MapUi.pskWanted(); }
 function mapPskChanged() { if (window.MapUi) window.MapUi.pskChanged(); }
+// A station was heard (op_cues.js, noteHeardRows()): the map's Decodes layer draws from it.
+function mapDecodesChanged() { if (window.MapUi) window.MapUi.decodesChanged(); }
 // The station's grid changed (config_ui.js): the map draws from it.
 function mapRedraw() { if (window.MapUi) window.MapUi.render(); }
 // A menu and its pages inside one tab (webapp.md, Settings; Tools): one .setpage of the tab shows at a

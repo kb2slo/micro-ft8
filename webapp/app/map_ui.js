@@ -745,7 +745,7 @@ function drawGreatCirclePath(ctx, w, h, a, b, band, lonOffset) {
 // of them. A showing reads what was logged since the last one, down to a QSO already held, then carries on
 // back from the oldest row read while the filter reaches past it. A read that fails keeps what it has, and
 // the next carries on from there. ----
-var qsoLocations = [];      // [{call, grid, myGrid, ts}], newest first, deduped by grid at render
+var qsoLocations = [];      // [{call, grid, myGrid, ts, band}], newest first, deduped by grid at render
 var qsoHeld = {};           // record id -> true, for every QSO read
 var qsoLoadState = 'idle';  // 'idle' | 'loading' | 'loading:N' | 'loading:N/M' | 'done' | 'error'
 var qsoBusy = false, qsoAgain = false;
@@ -763,7 +763,8 @@ function qsoLocationsOf(rows) {
     qsoHeld[q.id] = true;
     var qGrid = (q.grid || '').toUpperCase(), qMyGrid = (q.my_grid || '').toUpperCase();
     if (qGrid && qMyGrid && gridToLatLon(qGrid) && gridToLatLon(qMyGrid)) {
-      locs.push({ call: q.call, grid: qGrid, myGrid: qMyGrid, ts: LogUi.qsoEpochMs(q.date || '', q.time) });
+      locs.push({ call: q.call, grid: qGrid, myGrid: qMyGrid, ts: LogUi.qsoEpochMs(q.date || '', q.time),
+                  band: String(q.band || '').toLowerCase() });
     }
     // A logged QSO's grid is at least as good as a decode's, and the QSOs tab may never have listed this one.
     CallInfo.learnGrid(q.call, q.grid);
@@ -818,19 +819,30 @@ async function loadQsoLocations() {
 
 
 
-// ---- Decodes: the callsign->grid cache Operate builds from what it decodes
-// (localStorage), read each time the tab is shown with the layer on. No path
-// drawn (unlike QSOs): a decode isn't a completed contact, just "heard from
-// roughly here". ----
-var decodeLocations = []; // [{call, grid, ts}]
-function loadDecodeLocations() {
-  var cache = loadCallsignGridCache();
-  decodeLocations = Object.keys(cache)
+// ---- Decodes: every station heard whose grid is known, where the callsign->grid cache says it is
+// (localStorage), dated and banded by its newest decode (callinfo.js, heardLast()): read when the tab is shown
+// with the layer on, and again as stations are heard while the map is on screen (decodesChanged()). A call the
+// cache knows from before heardLast() was kept is dated by the cache and is on no band. No path drawn (unlike
+// QSOs): a decode isn't a completed contact, just "heard from roughly here". ----
+var decodeLocations = []; // [{call, grid, ts, band}]
+function decodeLocationsOf(cache, last) {
+  return Object.keys(cache)
     .map(function (call) {
-      var entry = cache[call];
-      return { call: call, grid: cacheGridOf(entry).toUpperCase(), ts: cacheTsOf(entry) };
+      var entry = cache[call], heard = last[call];
+      var band = heard && heard[1] ? khzToBand(heard[1]) : null;
+      return { call: call, grid: cacheGridOf(entry).toUpperCase(), ts: heard ? heard[0] : cacheTsOf(entry),
+               band: band ? band.name : '' };
     })
     .filter(function (d) { return d.grid && gridToLatLon(d.grid); });
+}
+function loadDecodeLocations() {
+  decodeLocations = decodeLocationsOf(loadCallsignGridCache(), CallInfo.heardLast());
+}
+function decodesChanged() {
+  if (!layerState.decodes || !mapOnScreen()) return;
+  loadDecodeLocations();
+  renderLogMap();
+  updateMapNote();
 }
 
 // ---- POTA/SOTA spots (docs/architecture/webapp.md, Tools: online-required; SOTA's is its api-db2
@@ -1106,19 +1118,88 @@ function saveMapTimeWindow() {
   try { localStorage.setItem(MAP_TIME_WINDOW_KEY, mapTimeWindowMs == null ? '' : String(mapTimeWindowMs)); }
   catch (e) { /* applies live even if not persisted */ }
 }
+// Other's number and unit as a length, 0 for none: a whole number of the unit, 1 or more, to a year.
+var MAP_TIME_UNITS_MS = [86400000, 3600000, 60000], MAP_TIME_OTHER_MAX_MS = 366 * 86400000;
+function mapWindowMsOf(n, unitMs) {
+  var count = Math.floor(Number(n)), unit = Number(unitMs);
+  if (!(count >= 1) || MAP_TIME_UNITS_MS.indexOf(unit) < 0) return 0;
+  return Math.min(count * unit, MAP_TIME_OTHER_MAX_MS);
+}
+// A length as Other shows it: the largest unit it is a whole number of ("90 minutes", "3 hours", "2 days").
+function mapWindowParts(ms) {
+  for (var i = 0; i < MAP_TIME_UNITS_MS.length; i++) {
+    if (ms >= MAP_TIME_UNITS_MS[i] && ms % MAP_TIME_UNITS_MS[i] === 0) return { n: ms / MAP_TIME_UNITS_MS[i], unitMs: MAP_TIME_UNITS_MS[i] };
+  }
+  return { n: Math.max(1, Math.round(ms / 60000)), unitMs: 60000 };
+}
 function withinMapTimeWindow(ts) {
   if (mapTimeWindowMs == null) return true;
   if (ts == null || isNaN(ts)) return false;
   return ts >= Date.now() - mapTimeWindowMs;
 }
-function visibleQsoLocations() { return qsoLocations.filter(function (l) { return withinMapTimeWindow(l.ts); }); }
-function visibleDecodeLocations() { return decodeLocations.filter(function (d) { return withinMapTimeWindow(d.ts); }); }
+// ---- "On <band>": one band or all of them, across the same layers the time filter covers (maintainer,
+// 2026-12-26: watching where one band is open). Kept as the time window is. A location on no known band shows
+// only under all bands. The menu lists the bands the layers that are on hold within the time window, in band
+// order, and the chosen one while it is chosen. ----
+var MAP_BAND_KEY = 'microft8_map_band_v1';
+var mapBand = '';
+function loadMapBand() {
+  try { mapBand = localStorage.getItem(MAP_BAND_KEY) || ''; } catch (e) { /* all bands */ }
+}
+function saveMapBand() {
+  try { localStorage.setItem(MAP_BAND_KEY, mapBand); } catch (e) { /* applies live even if not persisted */ }
+}
+function onMapBand(name) { return !mapBand || name === mapBand; }
+function spotBandName(r) { return r.band ? r.band.name : ''; }
+function inWindowQsos() { return qsoLocations.filter(function (l) { return withinMapTimeWindow(l.ts); }); }
+function inWindowDecodes() { return decodeLocations.filter(function (d) { return withinMapTimeWindow(d.ts); }); }
+function inWindowSpots() {
+  return spotLocations.filter(function (r) {
+    // Live spots show in *either* non-off state ('spots' and 'all' both
+    // want them) -- only the static-location fetch/render below cares
+    // about the distinction between the two.
+    return withinMapTimeWindow(parseUtcIso(r.ts)) && (r.program === 'POTA' ? layerState.pota : layerState.sota) !== 'off';
+  });
+}
+function inWindowPskSpots() {
+  var state = PskrLive.state();
+  return state ? state.spots.filter(function (sp) { return withinMapTimeWindow(sp.t); }) : [];
+}
+function mapBandsPresent() {
+  var seen = {};
+  if (mapBand) seen[mapBand] = true;
+  if (layerState.qsos) inWindowQsos().forEach(function (l) { if (l.band) seen[l.band] = true; });
+  if (layerState.decodes) inWindowDecodes().forEach(function (d) { if (d.band) seen[d.band] = true; });
+  if (layerState.psk) inWindowPskSpots().forEach(function (sp) { if (sp.band) seen[sp.band] = true; });
+  inWindowSpots().forEach(function (r) { if (r.band) seen[r.band.name] = true; });
+  var known = BANDS.map(function (b) { return b.name; }).filter(function (n) { return seen[n]; });
+  var other = Object.keys(seen).filter(function (n) { return known.indexOf(n) < 0; }).sort();
+  return known.concat(other);
+}
+function refreshMapBandMenu() {
+  var sel = document.getElementById('mapBandSelect');
+  if (!sel) return;
+  var want = [''].concat(mapBandsPresent());
+  var have = Array.prototype.map.call(sel.options, function (o) { return o.value; });
+  if (want.join('|') !== have.join('|')) {
+    sel.innerHTML = '';
+    want.forEach(function (n) {
+      var o = document.createElement('option');
+      o.value = n;
+      o.textContent = n || 'all bands';
+      sel.appendChild(o);
+    });
+  }
+  sel.value = mapBand;
+}
+function visibleQsoLocations() { return inWindowQsos().filter(function (l) { return onMapBand(l.band); }); }
+function visibleDecodeLocations() { return inWindowDecodes().filter(function (d) { return onMapBand(d.band); }); }
 // One per receiver: its newest spot in the time window (the stored spots are newest first).
 function visiblePskReceivers() {
   var state = PskrLive.state(), byRx = {};
   if (!state) return [];
   state.spots.forEach(function (sp) {
-    if (byRx[sp.rx] || !withinMapTimeWindow(sp.t)) return;
+    if (byRx[sp.rx] || !withinMapTimeWindow(sp.t) || !onMapBand(sp.band)) return;
     var grid = sp.grid.slice(0, 6), pt = gridToLatLon(grid);
     if (pt) byRx[sp.rx] = { call: sp.rx, grid: grid, pt: pt };
   });
@@ -1129,12 +1210,7 @@ function visiblePskReceivers() {
 // folding it into the one shared filter keeps that one definition instead
 // of two places that could drift.
 function visibleSpotLocations() {
-  return spotLocations.filter(function (r) {
-    // Live spots show in *either* non-off state ('spots' and 'all' both
-    // want them) -- only the static-location fetch/render below cares
-    // about the distinction between the two.
-    return withinMapTimeWindow(parseUtcIso(r.ts)) && (r.program === 'POTA' ? layerState.pota : layerState.sota) !== 'off';
-  });
+  return inWindowSpots().filter(function (r) { return onMapBand(spotBandName(r)); });
 }
 
 
@@ -1208,6 +1284,7 @@ function updateMapNote() {
   }
   if (logMapZoom >= LOG_MAP_TAP_ZOOM_MIN) parts.push('tap a station for info');
   note.textContent = parts.join(' · ');
+  refreshMapBandMenu();
 }
 function uniqueGridCount(locs) {
   var seen = {};
@@ -1755,13 +1832,51 @@ function init() {
   }
 
   loadMapTimeWindow();
+  // The menu's lengths, or Other: a number and a unit of the operator's own (maintainer, 2026-12-26: the menu
+  // steps from 1 hour to 6). A stored length the menu does not list opens as Other.
   var mapTimeSelectEl = document.getElementById('mapTimeSelect');
-  mapTimeSelectEl.value = mapTimeWindowMs == null ? '' : String(mapTimeWindowMs);
-  mapTimeSelectEl.onchange = function () {
-    mapTimeWindowMs = mapTimeSelectEl.value ? parseInt(mapTimeSelectEl.value, 10) : null;
+  var mapTimeOtherEl = document.getElementById('mapTimeOther');
+  var mapTimeNEl = document.getElementById('mapTimeN'), mapTimeUnitEl = document.getElementById('mapTimeUnit');
+  var listed = mapTimeWindowMs == null ? '' : String(mapTimeWindowMs);
+  var isListed = Array.prototype.some.call(mapTimeSelectEl.options, function (o) { return o.value === listed; });
+  mapTimeSelectEl.value = isListed ? listed : 'other';
+  mapTimeOtherEl.hidden = isListed;
+  var asOther = mapWindowParts(isListed && mapTimeWindowMs == null ? MAP_TIME_WINDOW_DEFAULT_MS : mapTimeWindowMs);
+  mapTimeNEl.value = asOther.n;
+  mapTimeUnitEl.value = String(asOther.unitMs);
+  function mapTimeApply(ms) {
+    mapTimeWindowMs = ms;
     saveMapTimeWindow();
     if (layerState.qsos) loadQsoLocations();  // a longer window reaches further back in the log
     renderLogMap();
+    updateMapNote();
+  }
+  function mapTimeOtherApply() {
+    var ms = mapWindowMsOf(mapTimeNEl.value, mapTimeUnitEl.value);
+    if (ms) mapTimeApply(ms);  // an empty or bad number leaves the window as it was
+  }
+  mapTimeSelectEl.onchange = function () {
+    var other = mapTimeSelectEl.value === 'other';
+    mapTimeOtherEl.hidden = !other;
+    if (!other) { mapTimeApply(mapTimeSelectEl.value ? parseInt(mapTimeSelectEl.value, 10) : null); return; }
+    // Other starts from the length in force, so choosing it changes nothing until a number is typed.
+    var parts = mapWindowParts(mapTimeWindowMs == null ? MAP_TIME_WINDOW_DEFAULT_MS : mapTimeWindowMs);
+    mapTimeNEl.value = parts.n;
+    mapTimeUnitEl.value = String(parts.unitMs);
+    mapTimeOtherApply();
+    mapTimeNEl.focus();
+  };
+  mapTimeNEl.oninput = mapTimeOtherApply;
+  mapTimeUnitEl.onchange = mapTimeOtherApply;
+
+  loadMapBand();
+  var mapBandSelectEl = document.getElementById('mapBandSelect');
+  refreshMapBandMenu();
+  mapBandSelectEl.onchange = function () {
+    mapBand = mapBandSelectEl.value;
+    saveMapBand();
+    renderLogMap();
+    updateMapNote();
   };
 
   document.getElementById('layerQsos').onclick = function () {
@@ -1822,7 +1937,15 @@ function init() {
   refreshLayerBtns();
 
   window.addEventListener('resize', function () { renderLogMap(); });
-  setInterval(function () { renderLogMap(); }, 60000); // the terminator drifts
+  // The terminator drifts, and what is older than the time window falls off the map as it is watched: every
+  // minute, and every slot under a window of an hour or less, where a minute late is a tenth of the window.
+  var mapTicks = 0;
+  setInterval(function () {
+    mapTicks++;
+    if (mapTicks % 4 && !(mapTimeWindowMs != null && mapTimeWindowMs <= 3600000)) return;
+    renderLogMap();
+    updateMapNote();
+  }, 15000);
 
   document.getElementById('mapPopupClose').onclick = function () {
     document.getElementById('mapPopup').hidden = true;
@@ -1860,6 +1983,9 @@ function shown(opts) {
 
 return {
   init: init, shown: shown, render: renderLogMap, pskWanted: pskWanted, pskChanged: pskChanged,
+  decodesChanged: decodesChanged, decodeLocationsOf: decodeLocationsOf, mapWindowMsOf: mapWindowMsOf, mapWindowParts: mapWindowParts,
+  band: function () { return mapBand; }, timeWindowMs: function () { return mapTimeWindowMs; },
+  visibleDecodes: function () { return visibleDecodeLocations(); }, visibleQsos: function () { return visibleQsoLocations(); },
   // For the browser tests and the site's captures (webapp/tools/site_shots.mjs): whether the basemap is in,
   // where the view is, the layers, and the pins as last drawn.
   drawn: function () { return !!logMapGeo; },

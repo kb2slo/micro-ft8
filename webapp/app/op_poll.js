@@ -146,6 +146,7 @@ function applyEvent(e) {
     open.decodes.push({ id: e.id, dt: e.dt, hz: e.hz, snr: e.snr, x: e.x,
                           me: !!e.me, cq: !!e.cq, rq: !!e.rq, wk: e.wk,
                           fq: e.fq ? Math.round(e.fq / 100) / 10 : 0 });
+    noteHeardRows([e]);     // when and where its sender was heard, for the map
     learnCallsignGrid(e.x); // opportunistic, regardless of who this was addressed to
     // A CQ POTA/SOTA is an activation whether or not it is spotted (callinfo.js, learnCq()).
     if (typeof CallInfo !== 'undefined') CallInfo.learnCq(e.x, e.fq ? e.fq / 1000 : 0, (e.sl || 0) === 75 ? 'FT4' : 'FT8',
