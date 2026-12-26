@@ -92,3 +92,31 @@ const flatYs = (flat.match(/<path d="([^"]+)"/)[1]).split(/ L|M/).filter(Boolean
 assert.ok(flatYs.every((y) => y === flatYs[0]) && flatYs[0] > 2 && flatYs[0] < 18, 'a steady station is a level line mid-chart');
 
 console.log('test_callinfo_heard: ok');
+
+// Which heard row the card's Call names (webapp.md, the callsign card: Call): the newest, but never a message to
+// us from an exchange that is over, which the station would answer as if it had just been sent.
+{
+  const now = Date.UTC(2026, 11, 26, 16, 0, 0);
+  const si = (agoS) => Math.floor((now / 1000 - agoS) / 15);       // an FT8 slot that started agoS seconds ago
+  const row = (s, x, agoS) => ({ s, x, si: si(agoS), sl: 150, fq: 7074000 });
+  const pick = (rows) => { const r = C.heardCallPick(rows, 'KB2SLO', now); return r ? r.s : null; };
+  assert.strictEqual(C.heardRowToMe({ x: 'CQ KI5DXY EM12' }, 'KB2SLO'), 'no');
+  assert.strictEqual(C.heardRowToMe({ x: 'KD5ZNO KI5DXY +03' }, 'KB2SLO'), 'no', 'a report to someone else');
+  assert.strictEqual(C.heardRowToMe({ x: 'KB2SLO KI5DXY EM12' }, 'KB2SLO'), 'call', 'a call to us with its locator');
+  assert.strictEqual(C.heardRowToMe({ x: '<KB2SLO> KI5DXY' }, 'kb2slo'), 'call', 'a bare call to us, hashed, any case');
+  assert.strictEqual(C.heardRowToMe({ x: 'KB2SLO KI5DXY +04' }, 'KB2SLO'), 'exchange');
+  assert.strictEqual(C.heardRowToMe({ x: 'KB2SLO KI5DXY RR73' }, 'KB2SLO'), 'exchange', 'RR73 is not a locator');
+  assert.strictEqual(C.heardRowToMe({ x: 'KB2SLO KI5DXY 73' }, 'KB2SLO'), 'exchange');
+  assert.strictEqual(C.heardRowToMe({ x: 'KB2SLO KI5DXY +04' }, ''), 'no', 'no call of our own: nothing is to us');
+
+  assert.strictEqual(pick([row(9, 'CQ KI5DXY EM12', 3600), row(8, 'CQ KI5DXY EM12', 3630)]), 9, 'the newest, an hour old');
+  assert.strictEqual(pick([row(9, 'KD5ZNO KI5DXY +03', 240)]), 9, 'working someone else: still called');
+  assert.strictEqual(pick([row(9, 'KB2SLO KI5DXY +04', 20)]), 9, 'a report to us just sent: answered');
+  assert.strictEqual(pick([row(9, 'KB2SLO KI5DXY +04', 30)]), 9, 'its slot ended 15 s ago: within two slots');
+  assert.strictEqual(pick([row(9, 'KB2SLO KI5DXY +04', 45)]), null, 'its slot ended 30 s ago: over');
+  assert.strictEqual(pick([row(9, 'KB2SLO KI5DXY RR73', 600), row(8, 'KB2SLO KI5DXY R-05', 630), row(7, 'CQ KI5DXY EM12', 700)]), 7,
+    'an exchange that is over: passed over for the CQ before it');
+  assert.strictEqual(pick([row(9, 'KB2SLO KI5DXY 73', 600)]), null, 'nothing but an old exchange: no row to call from');
+  assert.strictEqual(pick([row(9, 'KB2SLO KI5DXY EM12', 3600)]), 9, 'an old call to us: answered with a report');
+  assert.strictEqual(pick([]), null);
+}

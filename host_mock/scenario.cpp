@@ -66,7 +66,6 @@ static void emit_decode(Scenario& s, const UiRxLine& rx)
     porta_decode_event_t ev;
     memset(&ev, 0, sizeof(ev));
     ev.epoch_secs = s.epoch_secs;
-    ev.decode_id = s.next_decode_id++;
     snprintf(ev.text, sizeof(ev.text), "%s", rx.text.c_str());
     ev.snr = (int8_t)(rx.snr < -128 ? -128 : (rx.snr > 127 ? 127 : rx.snr));
     ev.offset_hz = (uint16_t)(rx.offset_hz < 0 ? 0 : (rx.offset_hz > 65535 ? 65535 : rx.offset_hz));
@@ -81,17 +80,19 @@ static void emit_decode(Scenario& s, const UiRxLine& rx)
     for (const SimLogEntry& q : s.log) {
         if (!rx.field2.empty() && q.call == rx.field2) ev.worked = PORTA_WORKED_DUPE | PORTA_WORKED_BAND | PORTA_WORKED_EVER;
     }
+    ev.decode_id = s.decode_id_of ? s.decode_id_of(ev, rx.field2) : s.next_decode_id++;
     char row[1024];
     const size_t n = porta_event_json_decode(row, sizeof(row), s.next_seq, &ev);
     if (n > 0) {
         push_raw(s, row);
     }
     s.decodes[ev.decode_id] = rx;
-    if (s.on_decode) s.on_decode(ev, rx.field2);
 }
 
 // A made-up band on a channel the script does not play on: a few stations calling CQ each slot, so a second band
 // has decodes to show. Not kept for a reply: the script's QSOs are on its own channel.
+static const uint32_t kFillerDecodeIdBase = 0x40000000u;
+
 void scenario_emit_band_filler(Scenario& s, uint32_t dial_hz, uint32_t wall_slot)
 {
     static const char* calls[] = {"K1ABC FN42", "W7XYZ CN87", "VE3QRP FN03", "JA1NUT PM95", "DL2KQ JO31", "G4FON IO91",
@@ -102,7 +103,8 @@ void scenario_emit_band_filler(Scenario& s, uint32_t dial_hz, uint32_t wall_slot
         porta_decode_event_t ev;
         memset(&ev, 0, sizeof(ev));
         ev.epoch_secs = s.epoch_secs;
-        ev.decode_id = s.next_decode_id++;
+        // Numbered apart from the script's decodes, whose ids the live server takes from its heard ring.
+        ev.decode_id = kFillerDecodeIdBase + s.next_decode_id++;
         snprintf(ev.text, sizeof(ev.text), "CQ %s", calls[(wall_slot * 5u + (unsigned)k * 7u + band) % 12u]);
         ev.snr = (int8_t)(-18 + (int)((wall_slot + (unsigned)k * 5u) % 24));
         ev.offset_hz = (uint16_t)(400 + ((wall_slot * 131u + (unsigned)k * 397u) % 2300u));

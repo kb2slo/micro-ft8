@@ -557,6 +557,8 @@ function highlightCallInText(text, calls, strong) {
 function showCallInfo(call) {
   if (!call) return;
   CallInfo.show(call.toUpperCase(), { myGrid: lastCfg.grid, qsoLog: true, heardLog: true,
+                                      callStation: { mycall: String(lastCfg.call || '').toUpperCase(),
+                                                     refusal: cardCallRefusal, send: cardCall },
                                       heardUs: function (c) { return PskrCore.heardBy(PskrLive.state(), c); } });
 }
 
