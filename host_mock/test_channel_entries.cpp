@@ -29,6 +29,7 @@
 #include "queue_event.h"
 #include "station.h"
 #include "station_channel.h"
+#include "to_me_gate.h"
 #include "tx_timing.h"
 
 static int s_failed = 0;
@@ -396,6 +397,40 @@ static void test_lead_channel() {
     check(lead({}) == 0, "no channel");
 }
 
+// An answer on one channel whose decode is applied while a transmission is on the air on another
+// (autoseq.md, Where entries come from): the station that answered is worked next, and the entry on the
+// air keeps its try. On the air, 2026-12-25: such answers were dropped, four slots running.
+static void test_answer_while_keyed_on_another_channel() {
+    const ToMeGate idle = to_me_gate(true, false), keyed = to_me_gate(true, true), off = to_me_gate(false, false);
+    check(idle.queue && idle.arm, "not keyed: decodes reach the queue and the next transmission is armed");
+    check(keyed.queue && !keyed.arm, "keyed: decodes still reach the queue, and arming waits for the tick");
+    check(!off.queue && !off.arm, "a channel the station does not listen to reaches nothing");
+
+    reset();
+    // An opening call to K1ABC on FT4 uses its tries unanswered, and the entry is dropped.
+    autoseq_on_touch(line("CQ", "K1ABC", "FN42", kFt4, 0));
+    for (int i = 0; i < 3; ++i) check(transmit() == "K1ABC KB2SLO EM10", "an opening call to K1ABC");
+    check(count("K1ABC", kFt4) == 0, "K1ABC's entry ended unanswered");
+
+    // The station is calling K2DEF on FT8 when K1ABC's report, heard on FT4 before the key went down, is applied.
+    autoseq_on_touch(line("CQ", "K2DEF", "EM12", kFt8, 0));
+    AutoseqTxEntry on_air;
+    check(autoseq_fetch_pending_tx(on_air) && on_air.dxcall == "K2DEF", "K2DEF's call is armed");
+    autoseq_on_tx_starting();
+    decode(line("KB2SLO", "K1ABC", "-12", kFt4, 0));
+    QsoContext k1;
+    check(count("K1ABC", kFt4, &k1) == 1 && k1.state == AutoseqState::ROGER_REPORT,
+          "K1ABC's report starts its QSO while K2DEF's call is on the air");
+    check(autoseq_transmitting_entry_id() == on_air.entry_id, "the entry on the air is still K2DEF's");
+    autoseq_mark_sent(0);
+    autoseq_tick(0, 0, 0);
+    QsoContext k2;
+    check(count("K2DEF", kFt8, &k2) == 1 && k2.tries_sent == 1, "K2DEF's try is counted");
+    check(count("K1ABC", kFt4, &k1) == 1 && k1.tries_sent == 0, "and K1ABC's are untouched");
+    RxChannel c;
+    check(transmit(&c) == "K1ABC KB2SLO R-8" && c == kFt4, "K1ABC is answered next, on FT4");
+}
+
 int main() {
     test_lead_channel();
     test_station_plan();
@@ -412,6 +447,7 @@ int main() {
     test_cq_offset_on_its_channel();
     test_ft8_cq_unchanged();
     test_recent_per_channel();
+    test_answer_while_keyed_on_another_channel();
     if (s_failed) return 1;
     printf("channel entries: OK\n");
     return 0;

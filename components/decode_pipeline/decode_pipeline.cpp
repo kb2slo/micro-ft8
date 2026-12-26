@@ -1,3 +1,4 @@
+#include "to_me_gate.h"
 #include "dial_history.h"
 #include "decode_pipeline.h"
 #include "decode_limits.h"
@@ -639,11 +640,12 @@ static void apply_slot_result(DecodeSlotResult& r) {
   // ---- Autoseq: build small to_me vector at boundary (only to_me entries) ----
   // Each decode addressed to us goes to autoseq on its channel, the dial it was heard on and its mode, while
   // the station listens to that channel (docs/architecture/autoseq.md, The queue): not while the radio is off
-  // the station's dial. Not while transmitting, as ever.
+  // the station's dial. While a transmission is on the air too; only the arming waits for it (to_me_gate.h).
   const RxMode rx_mode = rx_mode_of(r.mode);
   const RxChannel rx_channel{dial_history_at(now_ms) + (uint32_t)r.dial_offset_hz, rx_mode};
   const bool listened = s_channel_listened ? s_channel_listened(rx_channel) : true;
-  if (listened && !decode_tx_state_get_was_txing()) {
+  const ToMeGate gate = to_me_gate(listened, decode_tx_state_get_was_txing());
+  if (gate.queue) {
     std::vector<UiRxLine> to_me_auto;
     for (int i = 0; i < r.count; ++i) {
       if (!r.dec[i].is_to_me) break;  // sorted, so once we pass to_me we're done
@@ -669,7 +671,9 @@ static void apply_slot_result(DecodeSlotResult& r) {
       autoseq_on_decodes(to_me_auto);
     }
 
-    arm_from_autoseq();
+    if (gate.arm) {
+      arm_from_autoseq();
+    }
   }
 
   // ---- Hand the sorted list to the sidekick link ----
