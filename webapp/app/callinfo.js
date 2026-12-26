@@ -465,6 +465,53 @@ function learnGrids(pairs) {
     localStorage.setItem('microft8_callsign_grids_v1', JSON.stringify(cache));
   } catch (e) { /* localStorage unavailable -- cache just stays cold */ }
 }
+// ---- When and where each call was last heard (docs/architecture/webapp.md, Map: the Decodes layer) ----
+// The grid cache above says where a station is, and its ts is when that pairing was last learned: a station
+// sending reports is heard and teaches nothing, and a wake's history is all learned at once. The map's Decodes
+// layer is what was heard lately, by band, so it wants the decode's own time and dial: {call: [endMs, khz]},
+// the newest decode of each call, from the live decodes and the heard ring's rows alike (op_cues.js,
+// noteHeardRows()). Kept in localStorage as the grid cache is, written at most every few seconds, and held to
+// the newest HEARD_LAST_MAX calls.
+var HEARD_LAST_KEY = 'microft8_heard_last_v1', HEARD_LAST_MAX = 4000, HEARD_LAST_SAVE_MS = 5000;
+var heardLastMap = null, heardLastTimer = null;
+function heardLast() {
+  if (!heardLastMap) {
+    try { heardLastMap = JSON.parse(localStorage.getItem(HEARD_LAST_KEY)) || {}; } catch (e) { heardLastMap = {}; }
+  }
+  return heardLastMap;
+}
+function heardLastPruned(map, max) {
+  var calls = Object.keys(map);
+  if (calls.length <= max) return map;
+  calls.sort(function (a, b) { return map[b][0] - map[a][0]; });
+  var kept = {};
+  calls.slice(0, max).forEach(function (k) { kept[k] = map[k]; });
+  return kept;
+}
+// rows: [{call, ts, khz}]. True when any was newer than what was held.
+function noteHeard(rows) {
+  var map = heardLast(), changed = false;
+  (rows || []).forEach(function (r) {
+    if (!r || !r.call || !(r.ts > 0)) return;
+    var cur = map[r.call];
+    if (cur && cur[0] >= r.ts) return;
+    map[r.call] = [r.ts, r.khz || 0];
+    changed = true;
+  });
+  if (changed && !heardLastTimer && typeof setTimeout === 'function') {
+    heardLastTimer = setTimeout(heardLastSave, HEARD_LAST_SAVE_MS);
+  }
+  return changed;
+}
+function heardLastSave() {
+  if (!heardLastTimer) return;
+  clearTimeout(heardLastTimer);
+  heardLastTimer = null;
+  heardLastMap = heardLastPruned(heardLastMap, HEARD_LAST_MAX);
+  try { localStorage.setItem(HEARD_LAST_KEY, JSON.stringify(heardLastMap)); } catch (e) { /* held for this load */ }
+}
+// What is waiting to be written goes out as the page is hidden or left, or a reload within the delay loses it.
+if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', heardLastSave);
 // The locator `call` sent in a message: its last word, when the word before it is the call ("CQ K1ABC FN42",
 // "CQ POTA K1ABC FN42", "W9XYZ K1ABC FN42"). '' for a report, RR73, or a message another station sent.
 function gridSentBy(call, text) {
@@ -1006,4 +1053,7 @@ window.CallInfo = { logSummaryText: logSummaryText, heardGroupText: heardGroupTe
   heardRowParts: heardRowParts, heardRowAge: heardRowAge,
   heardLabelText: heardLabelText, heardSparkSvg: heardSparkSvg, callSummaryText: callSummaryText, callQsoText: callQsoText,
                     setDistUnit: setDistUnit, learnCq: learnCq, heardCqFor: heardCqFor, loadActiveSpots: loadActiveSpots, activeSpotFor: activeSpotFor, show: show, hide: hide, learnGrid: learnGrid, learnGrids: learnGrids, gridSentBy: gridSentBy, heardGrid: heardGrid, cachedGrid: cachedGrid, shortLocation: shortLocation, countryCode: countryCode, gridLink: gridLink, qrzUrl: qrzUrl };
+window.CallInfo.noteHeard = noteHeard;
+window.CallInfo.heardLast = heardLast;
+window.CallInfo.heardLastPruned = heardLastPruned;
 })();

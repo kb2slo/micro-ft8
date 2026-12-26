@@ -21,7 +21,9 @@ const ctx = vm.createContext({ setInterval() {}, fetch: () => Promise.reject(new
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'callinfo.js'), 'utf8'), ctx);
 const CI = ctx.window.CallInfo;
 
-const sb = { CallInfo: CI };
+// The map is told at most once a second, on a timer this sandbox holds and never runs.
+let mapTold = 0;
+const sb = { CallInfo: CI, setTimeout(fn) { sb.pending = fn; return 1; }, mapDecodesChanged() { mapTold++; } };
 vm.createContext(sb);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app', 'op_cues.js'), 'utf8'), sb);
 
@@ -57,3 +59,21 @@ assert.strictEqual(CI.cachedGrid('BAD'), '', 'a bad grid is not stored');
 assert.strictEqual(CI.cachedGrid('W4SFX'), 'EM94', 'what was there stays');
 
 console.log('grid from history: ok');
+
+// The same rows say when and where each sender was last heard (callinfo.js, noteHeard()), for the map's Decodes
+// layer: the newest decode of a call, dated by its slot's end and banded by its dial, whatever the message.
+const si = 119886700;  // an FT8 slot: it ends at (si + 1) * 15 s
+sb.learnHistoryGrids([
+  { x: 'KB2SLO KI5DXY +04', si: si, sl: 150, fq: 7074000 },      // a report: no grid in it
+  { x: 'CQ KI5DXY EM12', si: si - 40, sl: 150, fq: 14074000 },   // older, on another band
+  { x: 'CQ KB2SLO EM10', si: si, sl: 150, fq: 7074000, tx: 1 },  // our own
+]);
+assert.deepStrictEqual(Array.from(CI.heardLast().KI5DXY), [(si + 1) * 15000, 7074], 'the newest decode of a call, a report though it is');
+assert.strictEqual(CI.heardLast().KB2SLO, undefined, 'not our own sent line');
+assert.ok(CI.heardLast().K0TFW[0] > 0, 'a row with no clock is dated now');
+sb.pending();
+assert.strictEqual(mapTold, 1, 'the map is told once for a page of rows');
+const big = {};
+for (let i = 0; i < 10; i++) big['K' + i + 'AA'] = [1000 + i, 14074];
+assert.deepStrictEqual(Object.keys(CI.heardLastPruned(big, 3)).sort(), ['K7AA', 'K8AA', 'K9AA'], 'past the cap the oldest go');
+

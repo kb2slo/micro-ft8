@@ -64,6 +64,7 @@ function freshSandbox() {
     ageIntoOlder: function (dropped) { sandbox.aged = sandbox.aged.concat(dropped); },
     resetOlderDecodes: function () {},
     learnCallsignGrid: function () {},
+    noteHeardRows: function () {},
     band: {},
     noteBandEvent: function () {},
     barChannels: function () { return {}; },

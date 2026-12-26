@@ -273,6 +273,25 @@ function learnHistoryGrids(rows) {
     if (pair) pairs.push(pair);
   }
   CallInfo.learnGrids(pairs);
+  noteHeardRows(rows);
+}
+
+// When and where each sender was last heard (callinfo.js, noteHeard()), from decodes as /api/events and
+// /api/heard give them: the slot's end and the dial. A row with no clock is dated now. Tells the map, which
+// draws its Decodes layer from it, at most once a second.
+var heardNoteTimer = null;
+function noteHeardRows(rows) {
+  var list = [];
+  (rows || []).forEach(function (r) {
+    if (!r || r.tx) return;
+    var call = extractSenderCall(r.x);
+    if (!call) return;
+    var len = (r.sl || 150) / 10;
+    list.push({ call: call, ts: r.si ? (r.si * len + len) * 1000 : (r.t ? r.t * 1000 : Date.now()),
+                khz: r.fq ? r.fq / 1000 : 0 });
+  });
+  if (!CallInfo.noteHeard(list) || heardNoteTimer) return;
+  heardNoteTimer = setTimeout(function () { heardNoteTimer = null; mapDecodesChanged(); }, 1000);
 }
 
 // What ran as app.html's script loaded, run from there at the same place.
