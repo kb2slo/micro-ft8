@@ -554,8 +554,10 @@ async function loadMoreLog() {
   }
   if (logMoreInView && !logDone && logRenderedAny) setTimeout(loadMoreLog, 0);
 }
-// The line at the end of the list: in view, or within a screen of it, the next page loads.
+// The line at the end of the list: in view, or within a screen of it, the next page loads. The list scrolls in
+// its tab or in Operate's QSOs pane, whichever holds it, so each is watched: logMoreSeen, by scroller.
 var logMoreInView = false;
+var logMoreSeen = {};
 // The line at the top of QSOs: how many QSOs, over what dates, on how many days, from the summary every page
 // of the whole log carries (webapp.md, QSOs). Hidden with no QSO, and until the first page.
 function renderLogSummary(total, summary) {
@@ -566,11 +568,15 @@ function renderLogSummary(total, summary) {
 }
 
 // QSOs logged since the list was read: the newest pages down to a QSO already shown, on top. Only while the
-// QSOs tab is the one showing; Operate follows today's with refreshOpLog().
+// list is on the screen; Operate follows today's with refreshOpLog().
+// Whether the list is on the screen: its tab, or Operate with a QSOs pane open (op_clock.js, Operate's panes).
+function logOnScreen() {
+  return currentView === 'log' || (currentView === 'operate' && !document.getElementById('opQsoPane').hidden);
+}
 async function refreshLogHead() {
   if (logRefreshing) { logRefreshAgain = true; return; }
   if (!logLoadedOnce || logLoading) return;
-  if (currentView !== 'log') return;
+  if (!logOnScreen()) return;
   // The first page has not come: its read failed, and nothing else asks for it again, since the end of the
   // list never comes into view under "no reply". A read still in flight returned above.
   if (!logRenderedAny && !logDone) { loadMoreLog(); return; }
@@ -641,10 +647,13 @@ function logShown() {
 
 function init() {
   if (typeof IntersectionObserver === 'function') {
-    new IntersectionObserver(function (entries) {
-      logMoreInView = entries.some(function (e) { return e.isIntersecting; });
-      if (logMoreInView && logLoadedOnce) loadMoreLog();
-    }, { root: document.getElementById('view-log'), rootMargin: '0px 0px 100% 0px' }).observe(document.getElementById('logMore'));
+    ['view-log', 'paneQsoBox'].forEach(function (id) {
+      new IntersectionObserver(function (entries) {
+        logMoreSeen[id] = entries[entries.length - 1].isIntersecting;
+        logMoreInView = !!(logMoreSeen['view-log'] || logMoreSeen.paneQsoBox);
+        if (logMoreInView && logLoadedOnce) loadMoreLog();
+      }, { root: document.getElementById(id), rootMargin: '0px 0px 100% 0px' }).observe(document.getElementById('logMore'));
+    });
   }
   document.getElementById('logDownloadAll').onclick = function (ev) {
     ev.preventDefault();

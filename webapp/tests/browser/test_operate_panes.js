@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Operate's panes (docs/architecture/webapp.md, Operate's panes), in one browser on a simulated station listening to
 // 40 m, 20 m (FT8 and FT4) and 15 m. A phone's width has no plus. Where two of the page's columns fit, the list
-// starts as one column with a plus beside it; the plus offers Decodes and Map; a new column takes the channels
+// starts as one column with a plus beside it; the plus offers Decodes, QSOs and Map (test_qso_pane.js has the QSOs); a new column takes the channels
 // ticked for it, its slots and its bars, and the first keeps the rest; Channels moves a channel; Close gives a
 // column's channels back to the first, and the next new column starts with them ticked. On a wider screen Map opens
 // the map beside the columns, in the room they leave, drawn; the Map tab still has the map, and Operate has it back;
@@ -61,8 +61,8 @@ run(async (st) => {
     return a.left >= l.right - 1 && a.right <= innerWidth && a.height >= 44 && a.width >= 44;
   }));
   await A.click('#paneAdd');
-  check('the plus offers Decodes and Map', (await A.evaluate(() =>
-    [...document.querySelectorAll('#panePop [data-pane-new]')].map((b) => b.querySelector('b').textContent).join())) === 'Decodes,Map');
+  check('the plus offers Decodes, QSOs and Map', (await A.evaluate(() =>
+    [...document.querySelectorAll('#panePop [data-pane-new]')].map((b) => b.querySelector('b').textContent).join())) === 'Decodes,QSOs,Map');
   await A.click('#panePop [data-pane-cancel]');
   await is('Cancel closes the menu and changes nothing', (s) => !s.pop && s.add && !s.cols.length);
 
@@ -123,8 +123,8 @@ run(async (st) => {
   }));
   await is('the plus is in the map\'s strip: room for one more column', (s) => !s.add && s.addMap);
   await A.click('#paneAddMap');
-  check('with a map open the plus offers Decodes alone', (await A.evaluate(() =>
-    [...document.querySelectorAll('#panePop [data-pane-new]')].map((b) => b.dataset.paneNew).join())) === 'decodes');
+  check('with a map open the plus offers Decodes and QSOs, no second map', (await A.evaluate(() =>
+    [...document.querySelectorAll('#panePop [data-pane-new]')].map((b) => b.dataset.paneNew).join())) === 'decodes,qsos');
   await A.click('#panePop [data-pane-cancel]');
 
   await A.evaluate(() => showView('map'));

@@ -23,7 +23,7 @@ const TWO = { channels: 'FT8@14074 FT4@14080 FT8@7074 FT4@7047.5' };  // the sta
 // Operate's panes. Automatic, before the operator arranges anything: a column per band for two to four bands on a
 // screen that fits them all, in band order whatever the list's; else one column.
 const lay = (cfg, fit, custom) => ctx.paneLayout(cfg, fit, custom || null);
-const shape = (l) => plain(l.panes).map((p) => (p.kind === 'map' ? 'map' : p.keys.join(' ')));
+const shape = (l) => plain(l.panes).map((p) => (p.kind !== 'decodes' ? p.kind : p.keys.join(' ')));
 const names = (cfg, fit) => { const l = lay(cfg, fit); return l.multi ? plain(l.decodes).map((p) => p.groups.map((g) => g.band.name).join('+')) : null; };
 const THREE = { channels: 'FT8@14074 FT8@7074 FT8@21074' }, FOUR = { channels: 'FT8@14074 FT8@7074 FT8@21074 FT8@28074' };
 const FIVE = { channels: 'FT8@14074 FT8@7074 FT8@21074 FT8@28074 FT8@10136' };
@@ -72,6 +72,21 @@ assert.strictEqual(lay({ channels: '' }, 4).canAdd, false, 'nothing listened to:
   assert.deepStrictEqual(shape(lay(FOURCH, 4, withMap)), [K.a, [K.c, K.d].join(' '), K.b, 'map'], 'a new column sits before the map');
   assert.deepStrictEqual(shape(lay(FOURCH, 4, [{ kind: 'decodes', keys: [] }, { kind: 'map' }])), [[K.a, K.b, K.c, K.d].join(' '), 'map'], 'one column and a map');
   assert.strictEqual(lay(FOURCH, 4, [{ kind: 'decodes', keys: [] }, { kind: 'map' }]).multi, true);
+  // The QSOs are one pane too; the two sit in the order they were added, and a column added later is before both.
+  let both = ctx.paneWith(ctx.paneWith(custom, 'qsos'), 'map');
+  assert.deepStrictEqual(shape(lay(FOURCH, 4, both)), [[K.a, K.b].join(' '), [K.c, K.d].join(' '), 'qsos', 'map'], 'the QSOs, then the map: as added');
+  assert.strictEqual(lay(FOURCH, 4, both).qsoFirst, true);
+  const swapped = ctx.paneWith(both, 'qsos');
+  assert.deepStrictEqual(shape(lay(FOURCH, 4, swapped)), [[K.a, K.b].join(' '), [K.c, K.d].join(' '), 'map', 'qsos'], 'added again, the QSOs are at the right: one of each');
+  assert.strictEqual(lay(FOURCH, 4, swapped).qsoFirst, false);
+  assert.deepStrictEqual(shape(lay(FOURCH, 3, swapped)), [[K.a, K.b].join(' '), [K.c, K.d].join(' '), 'map'], 'narrowed, the one at the right goes first');
+  assert.deepStrictEqual([lay(FOURCH, 4, both).qsos, lay(FOURCH, 4, both).map, lay(FOURCH, 4, both).canAdd], [true, true, false]);
+  assert.deepStrictEqual(shape(lay(FOURCH, 3, both)), [[K.a, K.b].join(' '), [K.c, K.d].join(' '), 'qsos'], 'narrowed, the map goes first');
+  assert.strictEqual(lay(FOURCH, 3, both).map, false);
+  assert.deepStrictEqual(shape(lay(FOURCH, 4, ctx.paneSetKeys(ctx.paneWith(ctx.paneCustomOf(lay(FOURCH, 2)), 'qsos'), -1, [K.d]))),
+    [[K.a, K.b, K.c].join(' '), K.d, 'qsos'], 'a new column sits before the QSOs');
+  assert.deepStrictEqual(shape(lay(FOURCH, 4, ctx.paneSetKeys(both, 1, []))), [[K.a, K.b, K.c, K.d].join(' '), 'qsos', 'map'], 'a column closed leaves both');
+  assert.strictEqual(lay(FOURCH, 2, [{ kind: 'decodes', keys: [] }, { kind: 'qsos' }]).multi, true, 'one column and the QSOs');
 }
 assert.strictEqual(ctx.DECODE_COL_REM, 26);
 assert(/@media \(min-width:52rem\)\{\s*body\.dcols/.test(fs.readFileSync(path.join(__dirname, '..', 'app', 'app.html'), 'utf8')),
