@@ -686,6 +686,31 @@ through 12 s of no network. The runs of 2026-12-22 above were also on a sidekick
 counts of pauses were not.
 
 
+### Slow-scan through an evening (2026-12-25 UTC, HL2, the sidekick's WiFi at −68 to −76 dBm)
+
+`tools/listen_sstv_soak/soak.js` ran the page itself, headless, against the station for 140 minutes from
+00:00 UTC in four runs, moving between slow-scan's frequencies and twice to a voice in use; it keeps every
+reply the page read, so `replay.js` can put the same audio through another build's decoder. Agent-run, from
+a workstation on the station's network.
+
+| Where | Time | Pictures | Drawn from no picture |
+| --- | --- | --- | --- |
+| 7,171 kHz LSB | 95 min | 5 | 0 |
+| 3,845 kHz LSB | 25 min | 0 | 0 |
+| 14,230 kHz USB (after dark) | 8 min | 0 | 0 |
+| A voice in use, 7,194 and 3,716 kHz LSB | 13 min | 0 | 0 |
+
+* **Five pictures, all Martin 2 from one station at S5 to S7 between 00:24 and 00:36 UTC, and none came out
+  in pieces.** One had its header (256 lines); four were joined part way, the page having read no header
+  through the noise (244, 233, 255 and 225 lines). The other 83 minutes on 7,171 kHz had no picture sent.
+* **Nothing was drawn from noise or speech.** The first three runs were on the build before speckle and
+  dial-offset refinement and the last 56 minutes on the build with them; the recorded replies of every
+  dwell, put through the newer decoder, gave the same five and no other.
+* **The audio lost 37 s of 8,421 (0.4%) in 29 gaps,** the longest 7.7 s, and none of them
+  fell inside a picture, so what a gap does to one on the air was not shown.
+* **A weak picture is still speckled.** With the speckle taken out, the callsign in a corner and large flat
+  shapes read; lettering a few lines tall at S6 does not.
+
 ## The simulator
 
 `host_mock/sim_listen.cpp` gives `sim_station` both routes, with a made-up band (two voices and a keyed
