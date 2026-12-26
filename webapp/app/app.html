@@ -307,7 +307,7 @@ body.heads #opDecodes .day{top:calc(var(--dvbar-h,2.45rem) + var(--colhead-h,2.2
 #paneAdd{position:fixed;left:calc(50% + var(--panes-w,26rem)/2 + .25rem);bottom:calc(var(--dock-h,0px) + 4.5rem);width:2.75rem;z-index:3;border:1.5px dashed var(--accent);border-radius:.6rem;background:transparent;color:var(--accent);font-size:1.5rem;font-weight:700;padding:0}
 body.dcols{--panes-w:calc(var(--dcols,2)*28rem)}
 body:not(.on-operate) #paneAdd,body:not(.on-operate) #panePop{display:none}
-#paneAdd[hidden],#panePop[hidden],#opMapPane[hidden]{display:none}
+#paneAdd[hidden],#panePop[hidden],#opMapPane[hidden],#opQsoPane[hidden]{display:none}
 #panePop{position:absolute;right:.5rem;top:calc(var(--optop-h,0px) + .6rem);z-index:7;width:17rem;max-width:calc(100% - 1rem);max-height:calc(100% - var(--optop-h,0px) - var(--dock-h,0px) - 1.2rem);overflow-y:auto;box-sizing:border-box;background:Canvas;color:CanvasText;border:1px solid color-mix(in srgb, GrayText 35%, transparent);border-radius:.75rem;box-shadow:0 .4rem 1.4rem rgba(0,0,0,.25);padding:.5rem;display:flex;flex-direction:column;gap:.3rem}
 #panePop p{margin:0;padding:.15rem .5rem}
 #panePop .panehd{font-weight:700;font-size:.9rem}
@@ -324,16 +324,24 @@ body:not(.on-operate) #paneAdd,body:not(.on-operate) #panePop{display:none}
 .colctl{display:flex;justify-content:flex-end;gap:.4rem;padding:0 1rem}
 .colctl button{min-height:1.75rem;padding:.1rem .7rem;font-size:.72rem;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
 #opMapPane{position:absolute;right:0;top:var(--optop-h,0px);bottom:var(--dock-h,0px);left:calc(var(--dcols,1)*27rem);z-index:1;overflow:hidden;border-left:1px solid color-mix(in srgb, GrayText 30%, transparent);background:Canvas}
-body:not(.on-operate) #opMapPane{display:none}
-#paneMapBar{display:flex;gap:.4rem;padding:.3rem .75rem;border-bottom:1px solid color-mix(in srgb, GrayText 25%, transparent)}
-#paneMapClose{margin-left:auto;min-height:1.75rem;padding:.1rem .7rem;font-size:.72rem;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
+body:not(.on-operate) #opMapPane,body:not(.on-operate) #opQsoPane{display:none}
+#paneMapBar,#paneQsoBar{display:flex;align-items:center;gap:.4rem;padding:.3rem .75rem;border-bottom:1px solid color-mix(in srgb, GrayText 25%, transparent)}
+#paneMapClose,#paneQsoClose{margin-left:auto;min-height:1.75rem;padding:.1rem .7rem;font-size:.72rem;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
 #paneMapBox{position:absolute;left:0;right:0;bottom:0;top:2.45rem;overflow:hidden}
-body.pmap.on-operate .wrap{max-width:none}
-body.pmap.on-operate #view-operate>*{max-width:calc(var(--dcols,1)*27rem - 1rem);margin-left:0;margin-right:0}
-body.pmap.on-operate #opDock .dockinner{max-width:calc(var(--dcols,1)*27rem);margin-left:0}
+body.pside.on-operate .wrap{max-width:none}
+body.pside.on-operate #view-operate>*{max-width:calc(var(--dcols,1)*27rem - 1rem);margin-left:0;margin-right:0}
+body.pside.on-operate #opDock .dockinner{max-width:calc(var(--dcols,1)*27rem);margin-left:0}
 /* Beside a map the plus is a small button in the map's strip, next to the columns. */
-#paneAddMap{min-height:1.75rem;min-width:2.2rem;padding:0 .7rem;font-size:1.05rem;font-weight:700;line-height:1;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
-#paneAddMap[hidden]{display:none}
+#paneAddMap,#paneAddQso{min-height:1.75rem;min-width:2.2rem;padding:0 .7rem;font-size:1.05rem;font-weight:700;line-height:1;border-radius:999px;border:1px solid color-mix(in srgb, GrayText 40%, transparent);background:transparent;color:var(--accent)}
+#paneAddMap[hidden],#paneAddQso[hidden]{display:none}
+/* The QSOs beside the decodes (body.pqso): one of the page's columns, next to the decodes (body.pqfirst) with the
+   map past it, or at the right with the map between. */
+#opQsoPane{position:absolute;width:27rem;top:var(--optop-h,0px);bottom:var(--dock-h,0px);left:calc(var(--dcols,1)*27rem);z-index:1;overflow:hidden;border-left:1px solid color-mix(in srgb, GrayText 30%, transparent);background:Canvas}
+body.pmap:not(.pqfirst) #opQsoPane{left:auto;right:0}
+body.pqfirst #opMapPane{left:calc((var(--dcols,1) + 1)*27rem)}
+body.pqso:not(.pqfirst) #opMapPane{right:27rem}
+#paneQsoBar span{font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:GrayText}
+#paneQsoBox{position:absolute;left:0;right:0;bottom:0;top:2.45rem;overflow-y:auto;overscroll-behavior:contain}
 /* Slot bars off in Rows, and nothing for them to say that the ring does not (slotBarsShown(), op_clock.js): the room is the decodes'. Operate's top
    keeps the activation line when there is one. */
 body.nobars #opSlotRow,body.nobars #opColHeads{display:none}
@@ -984,8 +992,9 @@ function bootDone() {
 <div id=viewport>
 <!-- Operate's panes (webapp.md, Operate's panes): the plus where one more fits, its menu, and the map's place
      beside the decodes. Outside #viewTrack, as #opTop is. -->
-<button id=paneAdd type=button aria-label="Add a column or a map" hidden>+</button>
+<button id=paneAdd type=button aria-label="Add a column, the QSOs or a map" hidden>+</button>
 <div id=panePop role=dialog aria-label="Operate's panes" hidden></div>
+<div id=opQsoPane hidden><div id=paneQsoBar><button id=paneAddQso type=button aria-label="Add a column or a map">+</button><span>QSOs</span><button id=paneQsoClose type=button>Close QSOs</button></div><div id=paneQsoBox></div></div>
 <div id=opMapPane hidden><div id=paneMapBar><button id=paneAddMap type=button aria-label="Add a column">+</button><button id=paneMapClose type=button>Close map</button></div><div id=paneMapBox></div></div>
 <!-- The pinned top, on every tab (webapp.md, Operate's pinned regions): on Operate the slot bar with
      the parity of the slot now, on every other tab a ring, and at an activation each reference against its target. Outside
@@ -1075,10 +1084,13 @@ function bootDone() {
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.34 1.87l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.87-.34 1.7 1.7 0 00-1 1.55V21a2 2 0 01-4 0v-.09A1.7 1.7 0 009 19.4a1.7 1.7 0 00-1.87.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.7 1.7 0 004.6 15a1.7 1.7 0 00-1.55-1H3a2 2 0 010-4h.09A1.7 1.7 0 004.6 9a1.7 1.7 0 00-.34-1.87l-.06-.06a2 2 0 112.83-2.83l.06.06A1.7 1.7 0 009 4.6a1.7 1.7 0 001-1.55V3a2 2 0 014 0v.09A1.7 1.7 0 0015 4.6a1.7 1.7 0 001.87-.34l.06-.06a2 2 0 112.83 2.83l-.06.06A1.7 1.7 0 0019.4 9a1.7 1.7 0 001.55 1H21a2 2 0 010 4h-.09a1.7 1.7 0 00-1.55 1z"/></svg>
       </button>
     </div>
+    <!-- The list itself, which Operate's QSOs pane borrows while it is open (op_clock.js, paneQsoPlace()). -->
+    <div id=logBody>
     <div id=logSummary hidden></div>
     <div id=logFree hidden></div>
     <div id=logList></div>
     <div id=logMore hidden>Loading older QSOs…</div>
+    </div>
   </section>
 
   <!-- ================= MAP ================= -->
