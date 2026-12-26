@@ -428,6 +428,7 @@ function opQueueInit() {
     document.getElementById(CQ_CALL_BUTTONS[mode]).onclick = function () {
       var chan = cqCallModel(lastCfg)[mode];
       if (!chan) { failMsg('No band yet'); return; }
+      if (!swrStopAsk(swrTrack, confirm)) return;
       radioPost('/api/cq', cqCallBody(chan), 'Calling CQ in ' + mode + '…')
         .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
     };
@@ -531,6 +532,7 @@ function opQueueInit() {
     up: true,
     fill: function () {
       fillChannelMenu('cqCallRows', 'cqCallNote', function (r) {
+        if (!swrStopAsk(swrTrack, confirm)) return;
         radioPost('/api/cq', r.body, 'Calling CQ on ' + r.band + ' ' + r.mode + '…')
           .catch(function (e) { failMsg(String(e && e.message ? e.message : e)); });
       });

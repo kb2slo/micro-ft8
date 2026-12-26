@@ -43,6 +43,29 @@ int main()
     expect(swr_trip_operator_start(locked), "and the operator's start clears the lock");
     expect(swr_trip_on_trip(locked) == SwrTripAction::Retry, "and the count starts again");
 
+    // A tap on its way when the station stopped does not start it again: Call CQ and a reply are refused for
+    // kSwrStopHoldMs after a transmission's trip stops the station, and no longer.
+    SwrTrip held;
+    expect(!swr_trip_start_held(held, 1000), "a running station holds nothing");
+    swr_trip_on_trip(held);
+    expect(!swr_trip_start_held(held, 1000), "one trip, retried, holds nothing");
+    expect(swr_trip_on_trip(held) == SwrTripAction::Stop, "the second stops the station");
+    swr_trip_note_stopped(held, 10000);
+    expect(swr_trip_start_held(held, 10000) && swr_trip_start_held(held, 10000 + kSwrStopHoldMs - 1),
+           "a start is held from the stop until the hold is over");
+    expect(!swr_trip_start_held(held, 10000 + kSwrStopHoldMs), "and not once it is");
+    expect(held.stopped, "the station is still stopped then: the operator's start is what clears it");
+    expect(swr_trip_operator_start(held) && !swr_trip_start_held(held, 10001),
+           "a start made after the hold clears the stop, and its time");
+    SwrTrip latched;
+    swr_trip_on_locked_before_tx(latched);
+    swr_trip_note_stopped(latched, 500);
+    expect(swr_trip_start_held(latched, 600), "a radio's latch on a transmission holds a start too");
+    SwrTrip at_connect;
+    swr_trip_on_locked_before_tx(at_connect);
+    expect(!swr_trip_start_held(at_connect, 600), "a lock found set at connect holds nothing: no tap is racing it");
+    expect(kSwrStopHoldMs == 5000, "the hold is 5 s");
+
     // Tune: stopped above the limit, never on no reading.
     expect(!swr_tune_over(-1.f), "no reading yet does not stop Tune");
     expect(!swr_tune_over(1.4f), "a matched antenna does not stop Tune");

@@ -366,6 +366,7 @@ function noteTxHud(track, hud) {
     if (!track.cur) track.cur = { tripped: false };
     if (hud.aborted && /swr/i.test(hud.reason || '') && !TUNE_SWR_STOP.test(hud.reason) && !track.cur.tripped) {
       track.cur.tripped = true;
+      track.acked = false;
       track.latched = SWR_LATCHED.test(hud.reason);
       track.count += track.latched ? 2 : 1;
     }
@@ -374,7 +375,18 @@ function noteTxHud(track, hud) {
     track.cur = null;
   }
 }
-var swrTrack = { count: 0, cur: null, latched: false };
+var swrTrack = { count: 0, cur: null, latched: false, acked: false };
+
+// Before a tap that starts the station again after it stopped on high SWR (Call CQ, a reply): the operator's
+// start is what clears the stop (radio.md, SWR protection trips on a QMX), so it is asked for, once for each
+// stop, where the bar's red line could be missed. True to go on. The main board also refuses a start for the
+// first seconds after a stop (swr_trip.h, kSwrStopHoldMs), which covers a tap made before this page knew.
+function swrStopAsk(track, ask) {
+  if ((track.count | 0) < 2 || track.acked) return true;
+  if (!ask('The station stopped on high SWR, and transmitting starts it again.\n\nCheck the antenna first. Transmit?')) return false;
+  track.acked = true;
+  return true;
+}
 
 // The stops radioBarState() keeps saying after their slot (its ctx.held). A single SWR trip is not
 // one: its QSO tries again next slot, and its state is over when its slot is.

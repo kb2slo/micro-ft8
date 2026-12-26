@@ -456,6 +456,15 @@ void tx_scheduler_swr_operator_start(bool clear_anyway) {
     }
 }
 
+const char *tx_scheduler_swr_hold_refusal(void) {
+    if (!swr_trip_start_held(s_swr_trip, esp_timer_get_time() / 1000)) {
+        return nullptr;
+    }
+    static char s_why[96];
+    snprintf(s_why, sizeof s_why, "Just stopped (%s): check the antenna, then try again", s_stopped_reason);
+    return s_why;
+}
+
 bool tx_scheduler_swr_tripped(void) {
     return swr_lock_set();
 }
@@ -535,6 +544,7 @@ static void tx_swr_tripped(void) {
     }
     ESP_LOGE(TAG, "TX tripped the radio's SWR protection twice in a row: lock left set, station stopped");
     debug_log_line("TX tripped SWR protection twice in a row: stopped, CQ ended and QSOs cancelled");
+    swr_trip_note_stopped(s_swr_trip, esp_timer_get_time() / 1000);
     stop_station();
 }
 
@@ -567,6 +577,7 @@ static void tx_radio_stopped(const radio_tx_status_t &status) {
     }
     ESP_LOGE(TAG, "the radio stopped the transmission at tone %d (%s): station stopped", s_tx_tone_idx, reason);
     debug_log_line(std::string("TX stopped by the radio (") + reason + "): stopped, CQ ended and QSOs cancelled");
+    swr_trip_note_stopped(s_swr_trip, esp_timer_get_time() / 1000);
     stop_station();
 }
 

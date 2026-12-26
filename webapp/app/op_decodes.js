@@ -847,6 +847,7 @@ function tryReply(id) {
     alert(why);
     return;
   }
+  if (!swrStopAsk(swrTrack, confirm)) return;
   sendReply(id);
 }
 

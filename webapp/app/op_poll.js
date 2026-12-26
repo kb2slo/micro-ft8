@@ -566,6 +566,7 @@ function resetLiveState(restarted) {
     swrTrack.count = 0;
     swrTrack.cur = null;
     swrTrack.latched = false;
+    swrTrack.acked = false;
     lastTxHudEventMs = 0;
     usbState = null;
     everCatUp = false;
