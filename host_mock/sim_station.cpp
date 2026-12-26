@@ -532,7 +532,7 @@ static std::vector<HeardCallSlot> g_heard_calls(1024);
 static std::vector<uint16_t> g_heard_scratch(4096);
 static HeardRing g_heard;
 
-static void heard_note(const porta_decode_event_t& ev, const std::string& sender)
+static uint32_t heard_note(const porta_decode_event_t& ev, const std::string& sender)
 {
     HeardDecode d{};
     d.text = ev.text;
@@ -544,7 +544,7 @@ static void heard_note(const porta_decode_event_t& ev, const std::string& sender
     d.snr = ev.snr;
     d.slot_len_ds = ev.slot_len_ds;
     d.is_cq = ev.is_cq;
-    heard_ring_add(&g_heard, d);
+    return heard_ring_add(&g_heard, d);
 }
 
 static void heard_note_tx(const std::string& text, uint32_t slot_idx, uint16_t offset_hz)
@@ -1345,7 +1345,7 @@ int main(int argc, char** argv)
     heard_ring_init(&g_heard, {g_heard_records.data(), g_heard_records.size(), g_heard_calls.data(),
                                g_heard_calls.size(), g_heard_scratch.data()});
     scenario_begin(g_scenario, td);
-    g_scenario.on_decode = heard_note;
+    g_scenario.decode_id_of = heard_note;
     g_scenario.on_tx = heard_note_tx;
     g_scenario.wall_slots = true;
     g_scenario.check_expect = false;

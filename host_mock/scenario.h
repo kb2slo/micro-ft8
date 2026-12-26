@@ -49,9 +49,10 @@ struct Scenario {
     std::vector<uint16_t> last_ids;
     std::vector<SimLogEntry> log;
     int failures = 0;
-    // Each decode as it is emitted, with its sender (field2): the live server keeps a heard ring of them,
-    // as the main board does. Unset in host_test.
-    std::function<void(const porta_decode_event_t&, const std::string& sender)> on_decode;
+    // Each decode as it is emitted, with its sender (field2): the live server keeps a heard ring of them, as
+    // the main board does, and answers the decode's id, its record's seq there, so a heard row names a decode a
+    // reply can name (decode_pipeline's find_decode_for_reply()). Unset in host_test, which counts its own.
+    std::function<uint32_t(const porta_decode_event_t&, const std::string& sender)> decode_id_of;
     // Each transmission as it goes out, sent whole: the live server keeps it in the ring too, as the main board does.
     std::function<void(const std::string& text, uint32_t slot_idx, uint16_t offset_hz)> on_tx;
 };

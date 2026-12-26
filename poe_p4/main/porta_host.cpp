@@ -1940,6 +1940,12 @@ const char *porta_host_queue_reply(uint32_t decode_id) {
     if (!find_decode_for_reply(decode_id, &msg)) {
         return "unknown decode";
     }
+    // The ring holds hours of decodes and the card calls from any of them (webapp.md, the callsign card: Call),
+    // so the channel one was heard on may have left the receive plan since. A QSO goes out on its entry's
+    // channel: refused here, as a CQ on such a channel is, whatever the page checked.
+    if (rx_plan_channel_of(msg.channel) < 0) {
+        return "not a channel the station listens to";
+    }
     if (const char *why = porta_p4_station_rx_only_refusal(msg.channel.dial_hz)) {
         return why;
     }

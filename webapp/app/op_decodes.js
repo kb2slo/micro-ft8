@@ -910,18 +910,20 @@ function queueHasCall(call) {
   return Object.keys(queue).some(function (id) { return queue[id].dxcall === call; });
 }
 
-async function sendReply(id) {
+// Resolves to why the reply was not taken, or '' when it was. `ofCall` names the station when the decode is not
+// among those on screen (the card's Call).
+async function sendReply(id, ofCall) {
   if (mainBoardAway()) {
     failMsg(noMainText());
-    return;
+    return noMainText();
   }
   if (!MicroFT8Pairing.getToken()) {
     failMsg('Press the button on the sidekick first.');
     MicroFT8Pairing.needsReauth();
-    return;
+    return 'Press the button on the sidekick first.';
   }
   var d = decodeById(id);
-  var call = (d && extractSenderCall(d.x)) || '';
+  var call = ofCall || (d && extractSenderCall(d.x)) || '';
   replyState[id] = { phase: 'sending', call: call, reason: '', ts: Date.now(), seen: false };
   renderDecodes(true);
   var reason = '';
@@ -940,7 +942,7 @@ async function sendReply(id) {
   if (reason) {
     replyState[id] = { phase: 'refused', call: call, reason: reason, ts: Date.now(), seen: false };
     renderDecodes(true);
-    return;
+    return reason;
   }
   // Accepted. A call already in the queue is highlighted instead of getting a placeholder, and
   // gets no Undo: cancelling would end the QSO that was already there.
@@ -949,6 +951,26 @@ async function sendReply(id) {
   else showUndoToast(id, call || 'reply');
   renderDecodes(true);
   renderQueue();
+  return '';
+}
+
+// ---- The callsign card's Call (webapp.md, the callsign card: Call; callinfo.js, fillCallRow()) ----
+// Why a station cannot be called from a heard row now, or ''. A call goes out on the channel the row was heard
+// on, so one the station no longer listens to is refused here, as replyFrequencyMismatch() refuses a decode row.
+function cardCallRefusal(r) {
+  if (!writesEnabled) return 'Press the button on the sidekick to call';
+  var mode = r.sl === 75 ? 'FT4' : 'FT8', khz = (r.fq || 0) / 1000;
+  var chans = listenedChannels(lastCfg);
+  if (!khz || !chans.length) return '';
+  if (chans.some(function (c) { return c.mode === mode && Math.abs(c.khz - khz) < 0.05; })) return '';
+  var hb = khzToBand(khz);
+  return 'Not listening on ' + (hb ? hb.name + ' ' : '') + mode + ' now';
+}
+// Sends it, as a tap on a decode row does: the question after a high-SWR stop, then the reply. Resolves to why
+// not, or ''.
+function cardCall(r, call) {
+  if (!swrStopAsk(swrTrack, confirm)) return Promise.resolve('Not sent');
+  return sendReply(r.s, call);
 }
 
 // Placeholders: one per call that has an accepted reply and no queue entry yet.

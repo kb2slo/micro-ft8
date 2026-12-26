@@ -329,6 +329,63 @@ function heardSparkSvg(hourly) {
     '<g fill=none stroke=currentColor stroke-width=1.5 stroke-linejoin=round stroke-linecap=round>' + paths.join('') +
     '</g><g fill=currentColor stroke=none>' + dots.join('') + '</g></svg>';
 }
+// ---- Calling a station from its card (docs/architecture/webapp.md, the callsign card: Call) ----
+// A heard row's id (`s`) is a decode the main board can still answer (decode.md, The heard ring), so the card
+// calls a station by naming one of its rows to POST /api/queue/reply, as a tap on a decode row does. Which row:
+// the newest, unless it is a message to us from an exchange that is over. The main board answers a message to us
+// as the next step of that exchange, so a report or an RR73 from an hour ago would be answered as if just sent;
+// such a row is passed over for the newest that is not one. A call to us with a locator is answered with a
+// report at any age, which is what answering it means.
+var CALL_FRESH_SLOTS = 2;  // as a decode row's reply window (op_decodes.js, slotReplyOpen())
+function heardRowToMe(r, mycall) {
+  var t = String((r && r.x) || '').trim().toUpperCase().split(/\s+/);
+  var first = (t[0] || '').replace(/^<|>$/g, '');
+  if (!mycall || first !== String(mycall).toUpperCase()) return 'no';
+  var last = t.length > 2 ? t[t.length - 1] : '';
+  return (!last || (/^[A-R]{2}[0-9]{2}$/.test(last) && last !== 'RR73')) ? 'call' : 'exchange';
+}
+function heardCallPick(rows, mycall, nowMs) {
+  for (var i = 0; i < (rows || []).length; i++) {
+    var r = rows[i], to = heardRowToMe(r, mycall);
+    if (to !== 'exchange') return r;
+    var p = heardRowParts(r), lenMs = (r.sl || 150) * 100;
+    if (p.endMs && nowMs - p.endMs < CALL_FRESH_SLOTS * lenMs) return r;
+  }
+  return null;
+}
+// The Call row, from the first page of what the station heard: a button, and where and how long ago the station
+// was heard, or why it cannot be called now. Hidden with no row to call from. `cs` is the page's (page.js,
+// showCallInfo()): mycall, refusal(row) -> why not, or '', and send(row, call) -> a promise of why not, or ''.
+function fillCallRow(call, rows, cs) {
+  var row = document.getElementById('ciCall');
+  if (!row || !cs) return;
+  var pick = heardCallPick(rows, cs.mycall, Date.now());
+  if (!pick) { row.hidden = true; return; }
+  var p = heardRowParts(pick), why = cs.refusal(pick);
+  row.innerHTML = '<button type=button id=ciCallBtn class=ci-call' + (why ? ' disabled' : '') + '>Call</button>' +
+    '<span id=ciCallNote>' + (why ? esc(why)
+      : esc(p.band) + ' \u00b7 heard <span class=hage data-ts="' + p.endMs + '">' + esc(heardRowAge(p.endMs)) + '</span> ago') +
+    '</span>';
+  row.hidden = false;
+  var btn = document.getElementById('ciCallBtn'), note = document.getElementById('ciCallNote');
+  btn.onclick = function () {
+    btn.disabled = true;
+    note.className = '';
+    note.textContent = 'Calling\u2026';
+    // The newest now, not the newest when the card opened.
+    fetchCallHeard(call, 0).then(function (j) {
+      var now = heardCallPick(j.decodes || [], cs.mycall, Date.now()) || pick;
+      return cs.refusal(now) || cs.send(now, call);
+    }, function () { return 'No reply from the station'; }).then(function (whyNot) {
+      var modal = document.getElementById('callInfoModal');
+      if (modal.hidden || document.getElementById('callInfoCallName').textContent !== call) return;
+      if (!whyNot) { hide(); return; }
+      note.className = 'ci-callfail';
+      note.textContent = whyNot;
+      btn.disabled = false;
+    });
+  };
+}
 var CALL_HEARD_PAGE = 10;
 async function fetchCallHeard(call, before) {
   var ac = new AbortController();
@@ -348,7 +405,7 @@ async function fetchCallHeard(call, before) {
 // on the same call. `onGrid(grid)` is called once, with the first locator the rows show the call sending: the
 // station heard it though this browser may not have (asleep, or opened since), so the card must not say no grid
 // was seen above a list that shows one.
-function fillCallHeard(call, onGrid) {
+function fillCallHeard(call, onGrid, onFirstRows) {
   var shown = 0, cursor = 0, lastBand = null;
   function stillOpen() {
     var modal = document.getElementById('callInfoModal');
@@ -361,6 +418,7 @@ function fillCallHeard(call, onGrid) {
       var section = document.getElementById('ciHeard');
       var rows = j.decodes || [];
       var total = j.total || 0;
+      if (!shown && onFirstRows) onFirstRows(rows);
       if (!shown) {
         var groups = (j.groups || []).map(function (g) {
           return '<div class=ci-heard>' + esc(heardGroupText(g)) + '</div>' + heardSparkSvg(g.hourly);
@@ -802,6 +860,10 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
   '#callInfoCallName{font-family:ui-monospace,monospace;font-weight:700;font-size:1.2rem}' +
   '#callInfoClose{border:0;background:transparent;font-size:1.5rem;line-height:1;padding:.2rem .6rem;color:GrayText}' +
   '.ci-row{padding:.5rem 0;border-top:1px solid color-mix(in srgb, GrayText 20%, transparent);font-size:.85rem}' +
+  // Call: a button a thumb finds, and beside it where the station was heard or why it cannot be called.
+  '#ciCall{display:flex;align-items:center;gap:.7rem}#ciCall[hidden]{display:none}' +
+  '.ci-call{font:inherit;font-weight:700;padding:.5rem 1.1rem;border-radius:.5rem;border:1px solid currentColor;background:transparent;color:inherit}' +
+  '.ci-call:disabled{color:GrayText}.ci-callfail{color:#b3261e}' +
   '.ci-label{font-size:.7rem;color:GrayText;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.15rem}' +
   '.ci-heard{font-family:ui-monospace,monospace;font-size:.75rem;padding:.15rem 0}' +
   // A heard decode on one line: its age and SNR in fixed columns, the message the rest, cut with … if long.
@@ -850,6 +912,7 @@ function hide() { var m = document.getElementById('callInfoModal'); if (m) m.hid
 //   myGrid            operator's own grid (string)
 //   qsoLog            true: the section of this call's QSOs, read from the station's whole log (fillCallQsos())
 //   heardLog          true: the section of what the station heard of this call (fillCallHeard())
+//   callStation       {mycall, refusal(row), send(row, call)}: with heardLog, the Call row (fillCallRow())
 //   heardUs(call)     -> [{band, snr, t, count, grid}]: PSKReporter reports of this station hearing us
 //                        (PskrCore.heardBy(), docs/architecture/webapp.md, Who hears me); the section shows only
 //                        when there are some
@@ -891,6 +954,9 @@ async function show(call, opts) {
   }
   document.getElementById('callInfoCallName').textContent = call;
   var body = '';
+  // Call (fillCallRow()): filled once the station says what it heard, and never for the station's own call.
+  var cs = opts.heardLog && opts.callStation && opts.callStation.mycall !== call ? opts.callStation : null;
+  if (cs) body += '<div class=ci-row id=ciCall hidden></div>';
   body += '<div class=ci-row id=ciGrid>' + gridRowHtml(grid, opts.myGrid) + '</div>';
 
   if (opts.qsoLog) {
@@ -938,7 +1004,7 @@ async function show(call, opts) {
       if (row) row.innerHTML = gridRowHtml(heard, opts.myGrid);
       if (country) country.innerHTML = '<div class=ci-label>Country / DXCC</div><span style="color:GrayText">checking…</span>';
       fillCountry(call, heard);
-    });
+    }, cs ? function (rows) { fillCallRow(call, rows, cs); } : null);
   }
 
   if (grid) fillCountry(call, grid);
@@ -979,7 +1045,7 @@ setInterval(function () {
   modal.querySelectorAll('.ci-heard .ago[data-ts]').forEach(function (el) {
     el.textContent = fmtAgo(parseInt(el.getAttribute('data-ts'), 10));
   });
-  modal.querySelectorAll('.ci-hrow .hage[data-ts]').forEach(function (el) {
+  modal.querySelectorAll('.hage[data-ts]').forEach(function (el) {
     el.textContent = heardRowAge(parseInt(el.getAttribute('data-ts'), 10));
   });
 }, 5000);
@@ -1003,7 +1069,7 @@ if (document.readyState === 'loading') {
 loadGeoData();
 
 window.CallInfo = { logSummaryText: logSummaryText, heardGroupText: heardGroupText, heardRowText: heardRowText,
-  heardRowParts: heardRowParts, heardRowAge: heardRowAge,
+  heardRowParts: heardRowParts, heardRowAge: heardRowAge, heardCallPick: heardCallPick, heardRowToMe: heardRowToMe,
   heardLabelText: heardLabelText, heardSparkSvg: heardSparkSvg, callSummaryText: callSummaryText, callQsoText: callQsoText,
                     setDistUnit: setDistUnit, learnCq: learnCq, heardCqFor: heardCqFor, loadActiveSpots: loadActiveSpots, activeSpotFor: activeSpotFor, show: show, hide: hide, learnGrid: learnGrid, learnGrids: learnGrids, gridSentBy: gridSentBy, heardGrid: heardGrid, cachedGrid: cachedGrid, shortLocation: shortLocation, countryCode: countryCode, gridLink: gridLink, qrzUrl: qrzUrl };
 })();
