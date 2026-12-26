@@ -63,7 +63,7 @@ run(async (st) => {
   check('the sidekick\'s own pairing.js is fetched each load, as before',
     st.served.filter((l) => l === 'GET /pairing.js 200').length >= 2);
 
-  // The Map tab's code is fetched when the tab is first opened, and it draws from five data files. The app has
+  // The Map tab's code is fetched when the tab is first opened, and it draws from six data files. The app has
   // read three of them already, for the card's place names.
   const mapOpened = () => {
     let tapped = false;
@@ -78,7 +78,7 @@ run(async (st) => {
   };
   const map1 = await load(st, A, 'app.html', mapOpened());
   check('the map\'s first opening fetches its code and the data the browser does not hold yet',
-    map1.ok && notPage(map1.files).map((f) => f.split('?')[0]).sort().join() === 'map_ui.js,ne_110m_lakes.json,ne_110m_land.json', map1.files);
+    map1.ok && notPage(map1.files).map((f) => f.split('?')[0]).sort().join() === 'map_ui.js,ne_110m_lakes.json,ne_110m_land.json,ne_50m_islands.json', map1.files);
   check('each by its tag', notPage(map1.files).every((f) => /\?v=[0-9a-f]{16}$/.test(f)), map1.files);
   const map2 = await load(st, A, 'app.html', mapOpened());
   check('in a later load the tab draws the map', map2.ok);

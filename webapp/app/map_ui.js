@@ -34,6 +34,14 @@ function activeBandFilter() {
 
 // ===================== basemap =====================
 var LOG_MAP_LAND_URL = 'ne_110m_land.json';
+// The islands the 110m land leaves out, from Natural Earth's 1:50m land (webapp/tools/map_islands.py, which says
+// what is taken): the 110m draws almost no island, so a station in the Canaries, Bermuda or Guam was a dot on open
+// water (maintainer, 2026-12-26). Shapes only, drawn as land with the land; without the file the map is the 110m's.
+var LOG_MAP_ISLANDS_URL = 'ne_50m_islands.json';
+// An island under this many pixels across is not drawn, nor one outside the view: their points are three times the
+// land's, and drawn whole they made a redraw four times as long (measured 2026-12-26, a phone's screen, the
+// processor slowed four times: 233 ms against 55).
+var LOG_MAP_ISLAND_MIN_PX = 2;
 var LOG_MAP_COUNTRIES_URL = 'ne_110m_countries.json';
 var LOG_MAP_US_STATES_URL = 'ne_110m_us_states.json';
 // World's 24 largest lakes (Natural Earth ne_110m_lakes, same source/tier
@@ -72,6 +80,7 @@ var LOG_MAP_PLACES_URL = 'ne_110m_places.json';
 // third party's.
 var LOG_MAP_PLACES_FINE_URL = 'https://micro-ft8.kalikstein.com/data/ne_10m_places.json';
 var LOG_MAP_PLACES_FINE_ZOOM_MIN = 6; // comfortably before the bundled tier's own rank range (0-8) is exhausted at zoom 9, so the handoff feels smooth rather than a visible gap
+var logMapIslands = [], logMapIslandsDrawn = 0;   // [{ rings, span, lon, lat }]: its longer side in degrees, and its middle
 var logMapGeo = null, logMapCountriesGeo = null, logMapUsStatesGeo = null, logMapLakesGeo = null;
 var logMapPlaces = [];         // [{name, rank, lat, lon}], flattened from the raw GeoJSON at load time
 var logMapPlacesFine = null;   // same shape, only set once the finer tier has actually loaded
@@ -202,6 +211,23 @@ function computeCountryBBoxes(geo) {
   });
 }
 
+// The islands file as the map draws it: each island's rings and how many degrees across it is.
+function islandShapes(geo) {
+  return !geo ? [] : geo.features.map(function (f) {
+    var ring = f.geometry.coordinates[0], x0 = 180, x1 = -180, y0 = 90, y1 = -90;
+    ring.forEach(function (pt) {
+      if (pt[0] < x0) x0 = pt[0];
+      if (pt[0] > x1) x1 = pt[0];
+      if (pt[1] < y0) y0 = pt[1];
+      if (pt[1] > y1) y1 = pt[1];
+    });
+    return { rings: f.geometry.coordinates, span: Math.max(x1 - x0, y1 - y0), lon: (x0 + x1) / 2, lat: (y0 + y1) / 2 };
+  });
+}
+// Those worth drawing at `scale`, in pixels a degree.
+function islandsAtScale(islands, scale) {
+  return islands.filter(function (s) { return s.span * scale >= LOG_MAP_ISLAND_MIN_PX; });
+}
 async function loadLogMapBasemap() {
   var note = document.getElementById('mapNote');
   note.textContent = 'loading basemap…';
@@ -210,12 +236,14 @@ async function loadLogMapBasemap() {
     fetchLogMapLayer(LOG_MAP_COUNTRIES_URL),
     fetchLogMapLayer(LOG_MAP_US_STATES_URL),
     fetchLogMapLayer(LOG_MAP_PLACES_URL),
-    fetchLogMapLayer(LOG_MAP_LAKES_URL)
+    fetchLogMapLayer(LOG_MAP_LAKES_URL),
+    fetchLogMapLayer(LOG_MAP_ISLANDS_URL)
   ]);
   logMapGeo = results[0];
   logMapCountriesGeo = results[1];
   logMapUsStatesGeo = results[2];
   var placesGeo = results[3];
+  logMapIslands = islandShapes(results[5]);
   logMapLakesGeo = results[4]; // optional overlay -- absence just means no lake fill, same as country/state borders' own degrade
   logMapPlaces = placesGeo ? placesGeo.features.map(function (f) {
     return { name: f.properties.name, rank: f.properties.rank, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
@@ -396,16 +424,24 @@ function drawLogMapBasemap(ctx, w, h, bands) {
   ctx.fillStyle = pal.land;
   ctx.strokeStyle = pal.coast;
   ctx.lineWidth = 1;
+  var scale = logMapScale(), islands = islandsAtScale(logMapIslands, scale);
+  logMapIslandsDrawn = 0;
   forEachBandOffset(bands, function (band, lonOffset) {
     ctx.beginPath();
-    logMapGeo.features.forEach(function (f) {
-      f.geometry.coordinates.forEach(function (ring) {
-        ring.forEach(function (pt, i) {
-          var p = bandProject(band, pt[1], pt[0], lonOffset, w, h);
-          if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
-        });
-        ctx.closePath();
+    var trace = function (ring) {
+      ring.forEach(function (pt, i) {
+        var p = bandProject(band, pt[1], pt[0], lonOffset, w, h);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
       });
+      ctx.closePath();
+    };
+    logMapGeo.features.forEach(function (f) { f.geometry.coordinates.forEach(trace); });
+    islands.forEach(function (s) {
+      // Its middle within its own size of the view: this pass of the map shows it.
+      var p = bandProject(band, s.lat, s.lon, lonOffset, w, h), r = s.span * scale;
+      if (p.x < -r || p.x > w + r || p.y < -r || p.y > h + r) return;
+      logMapIslandsDrawn++;
+      s.rings.forEach(trace);
     });
     ctx.fill();
     if (pal.coast) ctx.stroke();
@@ -1863,6 +1899,9 @@ return {
   // For the browser tests and the site's captures (webapp/tools/site_shots.mjs): whether the basemap is in,
   // where the view is, the layers, and the pins as last drawn.
   drawn: function () { return !!logMapGeo; },
+  islands: function () { return { held: logMapIslands.length, drawn: logMapIslandsDrawn }; },
+  islandShapes: islandShapes, islandsAtScale: islandsAtScale,
+  xy: function (lon, lat) { var c = document.getElementById('mapCanvas'); return projectLonLat(lon, lat, c.clientWidth, c.clientHeight); },
   pins: function () { return logMapPins; },
   view: function () { return { lon: logMapCenterLon, lat: logMapCenterLat, zoom: logMapZoom }; },
   layers: function () { return layerState; },
