@@ -212,6 +212,24 @@ assert.strictEqual(bar('ready', tx({ nk: true, reason: 'SWR protection' })).stat
   'a slot skipped for SWR protection is the stopped state');
 assert.strictEqual(bar('ready', null, { swrTrips: 2 }).state, 'trip2', 'stopped stays said until the next transmission');
 assert.strictEqual(bar('ready', null, { swrTrips: 1 }).state, 'ready', 'one trip is over when its slot is');
+// The tap that starts a stopped station again is asked for, once for each stop (swrStopAsk()).
+{
+  let asked = 0;
+  const yes = () => { asked++; return true; }, no = () => { asked++; return false; };
+  const t = { count: 0, cur: null, latched: false, acked: false };
+  assert(sb.swrStopAsk(t, no) && asked === 0, 'a station that is not stopped asks nothing');
+  t.count = 1;
+  assert(sb.swrStopAsk(t, no) && asked === 0, 'nor one trip, which the station retries');
+  t.count = 2;
+  assert(!sb.swrStopAsk(t, no) && asked === 1, 'stopped: the start is asked for, and No sends nothing');
+  assert(!sb.swrStopAsk(t, no) && asked === 2, 'and is asked again');
+  assert(sb.swrStopAsk(t, yes) && asked === 3, 'Yes goes on');
+  assert(sb.swrStopAsk(t, no) && asked === 3, 'and the taps after it are not asked: several stations queued are one decision');
+  // The next stop is asked for again.
+  sb.noteTxHud(t, { active: false });
+  sb.noteTxHud(t, { active: true, aborted: true, reason: 'SWR protection: latched' });
+  assert(t.count >= 2 && !t.acked && !sb.swrStopAsk(t, no) && asked === 4, 'a new stop is asked for anew');
+}
 // A radio with a latch of its own (an HL2) stops the station at its first trip: never "tries next slot".
 s = bar('ready', tx({ aborted: true, reason: 'SWR protection: latched' }), { swrTrips: 2, swrLatched: true });
 assert.strictEqual(s.state, 'trip2');

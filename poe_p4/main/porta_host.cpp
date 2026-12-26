@@ -1828,6 +1828,9 @@ const char *porta_host_cq_call(uint32_t dial_hz, uint8_t mode) {
     if (const char *why = tx_refusal()) {
         return why;
     }
+    if (const char *why = tx_scheduler_swr_hold_refusal()) {
+        return why;
+    }
     // Any channel of the receive plan, on whichever band: the page offers every channel on a band that is not
     // receive only.
     const RxMode rx_mode = mode == PORTA_QUEUE_MODE_FT4 ? RxMode::FT4 : RxMode::FT8;
@@ -1928,6 +1931,9 @@ const char *porta_host_queue_reply(uint32_t decode_id) {
         return "link test";
     }
     if (const char *why = tx_refusal()) {
+        return why;
+    }
+    if (const char *why = tx_scheduler_swr_hold_refusal()) {
         return why;
     }
     UiRxLine msg;

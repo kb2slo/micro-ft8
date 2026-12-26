@@ -13,7 +13,16 @@ constexpr int kSwrTripLimit = 2;  // tripped transmissions in a row that stop th
 struct SwrTrip {
     int trips_in_row = 0;
     bool stopped = false;  // slots are skipped until the operator starts something
+    int64_t stopped_at_ms = -1;  // when a transmission's trip stopped the station (uptime), -1: none did
 };
+
+// For this long after a transmission's trip stops the station, Call CQ and a reply are refused
+// (swr_trip_start_held()). The operator's next start is what clears the stop, and a tap already on its
+// way when the station stopped, or made before the page showed the stop, is not that decision: it keyed
+// into the fault 30 s after the page said Stopped (on the air, 2026-12-25). Long enough for a page to
+// show the stop (its events are a second behind at most) and be read; short enough to be over before an
+// operator who has looked at the antenna comes back.
+constexpr int64_t kSwrStopHoldMs = 5000;
 
 enum class SwrTripAction {
     Retry,  // clear the lock; the entry goes out in its next slot
@@ -41,12 +50,24 @@ inline void swr_trip_on_locked_before_tx(SwrTrip& t) {
     t.stopped = true;
 }
 
+// A transmission's trip has just stopped the station (swr_trip_on_trip() said Stop, or the radio latched).
+inline void swr_trip_note_stopped(SwrTrip& t, int64_t now_ms) {
+    t.stopped_at_ms = now_ms;
+}
+
+// Whether a Call CQ or a reply is refused now: the station stopped on a transmission's trip less than
+// kSwrStopHoldMs ago. Never for a lock found set at connect, which no tap could be racing.
+inline bool swr_trip_start_held(const SwrTrip& t, int64_t now_ms) {
+    return t.stopped && t.stopped_at_ms >= 0 && now_ms - t.stopped_at_ms < kSwrStopHoldMs;
+}
+
 // The operator called CQ, replied or pressed Tune. True when the station was stopped,
 // which is when the caller must clear the radio's lock.
 inline bool swr_trip_operator_start(SwrTrip& t) {
     const bool was_stopped = t.stopped;
     t.trips_in_row = 0;
     t.stopped = false;
+    t.stopped_at_ms = -1;
     return was_stopped;
 }
 

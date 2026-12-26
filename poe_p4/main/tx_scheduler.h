@@ -35,6 +35,9 @@ bool tx_scheduler_on_air_channel(RxChannel *out);
 // called CQ, replied or pressed Tune: leave the stopped state, clearing the radio's lock when
 // it was set (`clear_anyway`: Tune, since its own trip leaves the lock set).
 void tx_scheduler_swr_operator_start(bool clear_anyway);
+// Why Call CQ and a reply are refused now, or null: a transmission's trip stopped the station a moment ago
+// (swr_trip.h, kSwrStopHoldMs), so a tap already on its way is not the operator's decision to start again.
+const char *tx_scheduler_swr_hold_refusal(void);
 // The radio's lock is set now (the latest SR reply).
 bool tx_scheduler_swr_tripped(void);
 // Tune ended on a trip: the TX HUD shows it for the rest of the slot.
