@@ -55,6 +55,8 @@ An architecture doc has two readers. The first is a developer reading the repo w
 3. **Terms:** a bulleted list, one sentence each, of every term a newcomer would not know, linked to the doc that owns it. Terms every doc shares are defined in full in [system.md](architecture/system.md), **Terms**.
 4. One paragraph telling the flow end to end, then a mermaid diagram of it if it has more than three parts.
 
+The opening is sized to its doc. It stays under about 700 words before the diagram, and its Terms are the ones the whole doc uses: a term only one section uses is defined in that section. A doc under about 3,000 words gets a shorter one, about 400 words: the paragraph, at most six Terms, and the flow, with the ideas and the diagram only where the flow paragraph does not already say them.
+
 **Each section:**
 
 - Opens with a sentence or two on what it covers and why it matters, and names its one main function or type there, so a reader can search from the page.
