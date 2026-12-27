@@ -350,6 +350,21 @@ function queueModeTag(cfg, q) {
   return '<span class=qmode>' + esc((bands.length > 1 && band ? band.name + ' ' : '') + mode + freq) + '</span>';
 }
 
+// The queue for the map's Queue layer (map_ui.js): each station once, in the sequencer's order, the first marked
+// as the lead, the one it works now or next. The CQ is not a station.
+function queueMapStations() {
+  var ids = queueOrder.filter(function (id) { return !!queue[id]; });
+  Object.keys(queue).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+  var seen = {}, out = [];
+  ids.forEach(function (id) {
+    var call = queue[id].dxcall;
+    if (!call || call === 'CQ' || seen[call]) return;
+    seen[call] = true;
+    out.push({ call: call, lead: !out.length });
+  });
+  return out;
+}
+
 function renderQueue() {
   // The CQ is not a station -- it gets its own static row (#opCqRow,
   // webapp.md, The CQ row) instead of one of these.
@@ -396,6 +411,7 @@ function renderQueue() {
       showCallInfo(el.getAttribute('data-call'));
     };
   });
+  mapQueueChanged();
 }
 
 // How many queue rows are scrolled out of sight above and below, shown as a fade and a count
