@@ -199,7 +199,7 @@ Clearing the log, from **Clear all ADI files** on the QSOs tab or a factory rese
 
 ### Sizes
 
-The store's buffers are static in PSRAM ([memory.md](memory.md)). The journal's buffer is sized to the `storage` partition, 7,875 KB ([main_board.md](main_board.md), **Flash layout**). The flash therefore fills before the buffer does, and the free-space line on the QSOs tab is the limit's warning.
+The store's buffers are static in PSRAM ([memory.md](memory.md)). The journal's buffer is sized to the `storage` partition, 7.875 MB ([main_board.md](main_board.md), **Flash layout**). The flash therefore fills before the buffer does, and the free-space line on the QSOs tab is the limit's warning.
 
 On a board whose partition table has not grown, the partition is smaller than the buffer, and the journal's limit is the partition's size. A journal larger than the limit is not loaded and is left as it is.
 
