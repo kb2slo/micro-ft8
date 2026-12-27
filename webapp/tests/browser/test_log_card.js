@@ -20,7 +20,7 @@ run(async (st) => {
   check('the card reads the call\'s QSO from the station', read, card);
   check('with its summary', /20m FT8 ×1/.test(card), card);
   check('and the QSO itself', /\d{4}-\d{2}-\d{2} \d{2}:\d{2} · 20m FT8 · 14\.074 MHz/.test(card), card);
-  check('no Show more for one QSO', !(await A.$('#ciQsoMore')));
+  check('no line saying more is coming for one QSO', !(await A.$('#ciQsoMore')));
 
   await A.evaluate(() => CallInfo.hide());
   await A.evaluate(() => showCallInfo('DL1AA'));

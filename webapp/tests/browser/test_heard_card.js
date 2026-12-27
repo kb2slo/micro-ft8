@@ -4,7 +4,7 @@
 // for that call lists those decodes newest first with a line and a trend for the band and mode, a page at a time;
 // a page opened after the decodes went by still shows them; and a call never heard says none.
 'use strict';
-const { run, check, until } = require('./harness');
+const { run, check, until, sleep } = require('./harness');
 
 const PARTNER = 'N6HAN';  // host_mock/test_qso.json: the station the simulator decodes and works
 
@@ -55,13 +55,24 @@ run(async (st) => {
   // more by the time it is asked (rows 3 of 4 in one run on a busy runner, 2026-12-21).
   const total = +(/Heard \((\d+)\)/.exec(await A.textContent('#ciHeard')) || [])[1];
   const rows = async () => A.evaluate(() => document.querySelectorAll('#ciHeardRows .ci-hrow').length);
+  // The list reads on as it is scrolled, with no button: a page of ten in a box of its own, the next when its
+  // end is scrolled into sight, and so on to the last row.
   if (total > 10) {
-    check('a page of ten', (await rows()) === 10, await rows());
-    await A.click('#ciHeardMore');
-    check('Show more reads the next page from the last row', await until(async () => (await rows()) === Math.min(total, 20), 10000), await rows());
+    await sleep(600);
+    check('a page of ten, and no more until the list is scrolled', (await rows()) === 10, await rows());
+    check('the list scrolls in a box of its own, the rest of the card under it in reach', await A.evaluate(() => {
+      const l = document.getElementById('ciHeardRows'), c = document.getElementById('ciCountry');
+      return l.scrollHeight > l.clientHeight + 4 && c.getBoundingClientRect().top < innerHeight;
+    }));
+    check('no Show more button', await A.evaluate(() => !/Show more/.test(document.getElementById('ciHeard').textContent)));
+    const toEnd = () => A.evaluate(() => { const l = document.getElementById('ciHeardRows'); l.scrollTop = l.scrollHeight; });
+    await toEnd();
+    check('scrolled to its end, it reads the next page from the last row', await until(async () => (await rows()) === Math.min(total, 20), 10000), await rows());
+    check('and on to the last row, where the line that says more is coming goes',
+          await until(async () => { await toEnd(); return (await rows()) === total && !(await A.$('#ciHeardMore')); }, 20000), { rows: await rows(), total });
   } else {
     check('every decode on one page', (await rows()) === total, { rows: await rows(), total });
-    check('no Show more', !(await A.$('#ciHeardMore')));
+    check('no line saying more is coming', !(await A.$('#ciHeardMore')));
   }
   const ages = await A.evaluate(() => Array.from(document.querySelectorAll('#ciHeardRows .ci-hrow .hage')).map((e) => +e.getAttribute('data-ts')));
   check('newest first', ages.every((t, i) => i === 0 || ages[i - 1] >= t), ages);

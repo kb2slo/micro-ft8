@@ -186,7 +186,7 @@ The card's parts that read the station are described here and in the next three 
 1. a heading with the count, "QSOs in log (4)";
 2. the summary, "20m FT8 ×3 · 40m FT4 ×1 · first Nov 11, 2026, last Nov 25, 2026";
 3. each QSO, "2026-11-25 21:54 · 20m FT8 · 14.074 MHz · -8/+3";
-4. **Show more (N)** while there are more, each page asked from the last row of the one before.
+4. The next page as the list is scrolled to its end, each page asked from the last row of the one before (**The card's lists read on as they are scrolled**, below).
 
 The section reads "reading the log…" until the station answers, "No QSOs with this callsign in the log" when there are none, and "No reply from the station" when the station has not answered in 10 s. QSOs imported from QRZ are in it too ([webapp_settings.md](webapp_settings.md), **QRZ sync**, Import from QRZ).
 
@@ -211,6 +211,24 @@ Everything here is in `webapp/app/callinfo.js` unless the row names another file
 | The two-column card | `.ci-two`, set by `show()` from `opts.heardLog` |
 | Tests of the QSO section | `webapp/tests/test_callinfo_log.js`; `webapp/tests/browser/test_log_card.js` |
 | The browser test of the wide card | `webapp/tests/browser/test_card_wide.js` |
+
+### The card's lists read on as they are scrolled
+
+The callsign card's two lists, its QSOs and its heard decodes, load their next page when the reader scrolls to the end, with no button to press (maintainer, 2026-12-27: "instead of a 'show more' button, I would prefer an 'infinite' scroll paradigm"). One function, `moreLine()`, makes the line at a list's end that does this.
+
+Each list sits in a box of its own about ten rows tall, with the last row cut short to say there is more. A long list therefore never pushes the card's other rows out of reach.
+
+While there is more, the list ends in a quiet line, "Loading more…". The next page is asked for when that line scrolls into sight, one page at a time, and at the last row the line goes. The line is a button, so a tap or a keyboard reads on too. A page that does not come leaves the rows already read and puts "No reply from the station. Tap to try again" on the line.
+
+On a wide screen the heard column is the box that scrolls, and the list fills it page by page before waiting.
+
+**In the code**
+
+| What | Where |
+| --- | --- |
+| The line at a list's end, and its `IntersectionObserver` | `moreLine()`, `webapp/app/callinfo.js` |
+| The two boxes, 11.5rem tall | `#ciQsoRows`, `#ciHeardRows` |
+| The browser test | `webapp/tests/browser/test_card_scroll.js` |
 
 ### Sheets close by a drag down
 
@@ -283,7 +301,7 @@ From top to bottom, the section shows:
 1. **A label** that counts the decodes and says where the history starts: "Heard (46) · since 14:02z". The start is the main board's restart, or its oldest decode once the ring has wrapped. It carries a date when it is not today.
 2. **A line for each band and mode:** "20m FT8 ×40 · 14:02–16:41z · -7 dB now, median -12, best -3".
 3. **A small trend line under each of those** (**The trend line**).
-4. **The decodes, newest first**, 10 at a time with **Show more (N)**. Each page is asked from the last row's `s`.
+4. **The decodes, newest first**, 10 at a time. Each page is asked from the last row's `s`, the next as the list is scrolled to its end (**The card's lists read on as they are scrolled**, above).
 
 **The trend line** plots the median SNR of each UTC hour, for the last ten hours, and breaks where an hour had nothing. It is 120 × 20 px, and its values are in its label for a screen reader. It is drawn only once two hours have decodes, since one point is no trend. It was chosen over the values as text and over one chart for the busiest band (maintainer, 2026-11-27).
 
