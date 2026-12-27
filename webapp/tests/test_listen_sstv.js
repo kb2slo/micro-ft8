@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // listen_sstv.js (docs/architecture/listen.md, The page): a picture sent here (sstv_encode.js) in each mode,
 // off the dial, by a clock that is not ours, in noise and with samples missing, read back as that picture; one
-// joined part way, known by its lines; and noise, a voice's tones, Morse and a teleprinter, read as none.
+// joined part way, known by its lines, weak or strong; and noise, a voice's tones, Morse and a teleprinter, read as none.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -35,7 +35,7 @@ function pixel(x, y) {
 // The audio in pieces as a page gets it, with `holes` ({ at, n } in samples) taken out and told as gaps.
 function read(audio, holes) {
   const d = S.newDecoder(RATE);
-  let i = 0, gap = 0, changes = 0;
+  let i = 0, gap = 0, changes = 0, told = 0;
   holes = (holes || []).slice();
   while (i < audio.length) {
     let n = Math.min(audio.length - i, 400 + Math.floor(rnd() * 3000));
@@ -43,10 +43,11 @@ function read(audio, holes) {
       if (holes[0].at > i) n = holes[0].at - i;
       else { gap = holes[0].n; i += gap; holes.shift(); continue; }
     }
-    if (S.push(d, audio.subarray(i, i + n), gap)) changes++;
+    if (S.push(d, audio.subarray(i, i + n), gap)) { changes++; if (!S.picture(d)) told++; }
     gap = 0;
     i += n;
   }
+  check(!told, 'a change is never told with no picture to show');
   return { d, pic: S.picture(d), changes };
 }
 
@@ -248,6 +249,33 @@ for (const [code, name, lineS, opts, sigma] of [[60, 'Scottie 1', 0.42822, {}, 0
   check(n === 4, 'joined in noise, four tunings: each joined (' + n + ')');
   check(n > 0 && last / n < 25 && last < 0.8 * first, 'joined in noise: how far off the dial is nearer by the end (' +
     (first / n).toFixed(0) + ' Hz out at the join, ' + (last / n).toFixed(0) + ' at the end)');
+}
+
+// Where that edge is through lines y0 up to y1 of a picture too rough for edge(): where the blue falls most,
+// from the six pixels before to the six from there.
+function step(pic, y0, y1) {
+  const col = (x) => { let s = 0; for (let y = y0; y < y1; y++) s += pic.rgba[(y * 320 + x) * 4 + 2]; return s; };
+  let best = -1, most = -Infinity;
+  for (let x = 20; x < 60; x++) {
+    let fall = 0;
+    for (let k = 1; k <= 6; k++) fall += col(x - k) - col(x + k - 1);
+    if (fall > most) { most = fall; best = x; }
+  }
+  return best;
+}
+
+// A weak one tuned in part way, 1 dB under the noise in 3 kHz: no four pulses running pass alone, and it is
+// known by its lines laid over each other, drawn from where it was joined to its end and no further. One
+// under the noise altogether is not shown: its lines would be snow.
+for (const [code, name, lineS] of [[60, 'Scottie 1', 0.42822], [56, 'Scottie 2', 0.277692], [44, 'Martin 1', 0.446446], [40, 'Martin 2', 0.226798]]) {
+  const clean = enc.encode(code, pixel, { lead: 0.5, tail: 20 }).subarray(Math.round((0.5 + 0.91 + 60.3 * lineS) * RATE));
+  const r = read(noisy(clean, 0.35));
+  check(r.pic && r.pic.joined && r.pic.name === name, name + ' weak, joined: the mode is known from its lines (' + (r.pic && r.pic.name) + ')');
+  if (r.pic && r.pic.name === name) {
+    check(r.pic.done && r.pic.lines >= 256 - 76 && r.pic.lines <= 256 - 60, name + ' weak, joined: drawn from the join, or a few lines after, to the picture\'s end and not past it (' + r.pic.lines + ' lines)');
+    check(Math.abs(step(r.pic, 0, 60) - 40) <= 3 && Math.abs(step(r.pic, r.pic.lines - 60, r.pic.lines) - 40) <= 3, name + ' weak, joined: in place at its top and its end (' + step(r.pic, 0, 60) + ', ' + step(r.pic, r.pic.lines - 60, r.pic.lines) + ')');
+  }
+  check(!read(noisy(clean, 1)).pic, name + ' under the noise: not shown');
 }
 
 // What is not a picture: noise, a voice's tones coming and going, a steady 1,900 Hz carrier, a header whose

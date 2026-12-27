@@ -76,6 +76,25 @@ var ListenSstv = (function () {
   // of an eighth of a second is part of one line, not a shear); more than GAP_MOST_S, or an unknown number,
   // ends the picture.
   var GAP_MOST_S = 5;
+  // A weak picture's pulses do not pass that test one at a time, let alone four running: at S6 in noise a
+  // picture went on for 43 s unjoined. Laid over each other a line apart they add up: the last FOLD_S of
+  // frequencies, cut into a mode's lines, the middle value taken down each column (noise is as often above
+  // as below; every FOLD_STEP-th sample is enough), and the lowest stretch a pulse long looked at. It is the
+  // picture's pulse if it is near 1,200 Hz (noise pulls a weak tone's reading toward the middle, so
+  // FOLD_HIGH_HZ further up is allowed), FOLD_DIP_HZ under both its flanks, FOLD_MARGIN_HZ under everything
+  // else in the line, and each half of the lines alone shows it within FOLD_TOL_MS of the same place. Looked
+  // for every FOLD_EVERY_S with no picture going; the picture is drawn from the first of those lines. A
+  // picture going whose line's pulse is not found alone is held the same way: every FOLD_LINES lines, the
+  // lines before laid over each other, and the pulse within FOLD_NEAR_MS of where it should be says the
+  // picture is still there, when the later half of them alone shows it too (but for the last few lines, which
+  // may be past its end), and where.
+  // A picture found only this way is not shown until SURE_ROWS lines have had their pulse found alone, the
+  // second running or later: what is under the noise altogether draws snow, and is nobody's picture (off the
+  // air, 2026-12-25, the weakest pictures that could be made out had 14 such lines or more, and snow 6 or
+  // fewer). One joined by four pulses needs JOIN_SURE_ROWS: a keyed tone near 1,200 Hz gave the four once,
+  // and none after.
+  var FOLD_S = 3.3, FOLD_STEP = 2, FOLD_EVERY_S = 1, FOLD_HIGH_HZ = 150, FOLD_DIP_HZ = 150, FOLD_MARGIN_HZ = 80, FOLD_TOL_MS = 1;
+  var FOLD_LINES = 4, FOLD_NEAR_MS = 2.5, SURE_ROWS = 8, JOIN_SURE_ROWS = 2;
   // A weak signal's picture is speckled: where noise outweighs the tone for a sample the frequency read is
   // anywhere, a dot of any colour, and a fade's worth of them is a streak. Both are taken out where they stand
   // out, and nothing else is touched, so a strong picture keeps its detail: a sample CLICK_HZ or more from the
@@ -103,7 +122,8 @@ var ListenSstv = (function () {
       f: new Float32Array(Math.round(HELD_S * rate)), base: 0, n: 0,   // f[i] is the frequency at sample base + i
       hop: Math.max(1, Math.round(HOP_S * rate)), bit: Math.round(BIT_S * rate), leader: Math.round(LEADER_S * rate),
       next: 0, found: null, pic: null,
-      scan: 0, runs: [null, null], pulses: [[], []]   // joining: how far it has looked, and each family's pulses
+      scan: 0, runs: [null, null], pulses: [[], []],   // joining: how far it has looked, and each family's pulses
+      foldNext: 0, scan0: 0, shown: null                        // when the lines are next laid over each other; the last picture shown
     };
   }
 
@@ -208,12 +228,13 @@ var ListenSstv = (function () {
   function begin(d, h) {
     var m = MODES[h.code], r = d.rate / 1000, joined = h.at !== undefined;
     if (d.pic && !d.pic.done) cut(d.pic);
+    if (d.pic && d.pic.sure) d.shown = d.pic;
     d.pic = {
       code: h.code, name: m.name, width: WIDTH, height: LINES, rgba: new Uint8ClampedArray(WIDTH * LINES * 4),
       read: new Uint8ClampedArray(WIDTH * LINES * 4),   // the lines as read; rgba is them mended
       lines: 0, done: false, lost: false, joined: joined,
       m: m, off: h.off, s: joined ? h.at : h.end + m.first * r, T: m.line * r, locked: joined, miss: 0, good: 0, row: 0,
-      maybe: -1
+      maybe: -1, clean: 0, need: h.folded ? SURE_ROWS : joined ? JOIN_SURE_ROWS : 0, sure: !joined
     };
     d.runs = [null, null];
     d.pulses = [[], []];
@@ -244,6 +265,90 @@ var ListenSstv = (function () {
     }
     list.push({ x: x, hz: hz });
     return false;
+  }
+
+  // `lines` lines of T samples from sample `from`, laid over each other: the lowest stretch a pulse long,
+  // { phase (samples into the line), hz }, with `other` (the lowest elsewhere) when it passes for a pulse;
+  // null when it does not, unless `loose`.
+  function foldOne(d, code, from, lines, T, loose) {
+    var r = d.rate / 1000 / FOLD_STEP, bins = Math.ceil(T / FOLD_STEP), n = Math.max(2, Math.round(MODES[code].sync * r));
+    var guard = Math.max(1, Math.round(JOIN_GUARD_MS * r)), flank = Math.max(2, Math.round(JOIN_FLANK_MS * r));
+    var acc = new Float32Array(bins), col = new Float32Array(lines), i, j, k, q, v, s, best = -1, low = Infinity, a, b, other = Infinity, dj;
+    for (j = 0; j < bins; j++) {
+      for (q = 0, k = 0; k < lines; k++) {
+        i = Math.floor(from + k * T + j * FOLD_STEP) - d.base;
+        if (i < 0 || i >= d.n) continue;
+        v = d.f[i];
+        for (s = q++; s > 0 && col[s - 1] > v; s--) col[s] = col[s - 1];   // kept in order: a dozen values
+        col[s] = v;
+      }
+      acc[j] = !q ? MID_HZ : q % 2 ? col[(q - 1) / 2] : (col[q / 2 - 1] + col[q / 2]) / 2;
+    }
+    var box = new Float32Array(bins);
+    for (s = 0, k = 0; k < n; k++) s += acc[k];
+    for (j = 0; j < bins; j++) {
+      box[j] = s / n;
+      if (box[j] < low) { low = box[j]; best = j; }
+      s += acc[(j + n) % bins] - acc[j];
+    }
+    if (loose) return { phase: best * FOLD_STEP, hz: low };
+    if (low < SYNC_HZ - OFF_MOST_HZ || low > SYNC_HZ + OFF_MOST_HZ + FOLD_HIGH_HZ) return null;
+    for (a = 0, b = 0, k = 0; k < flank; k++) { a += acc[(best - guard - 1 - k + 2 * bins) % bins]; b += acc[(best + n + guard + k) % bins]; }
+    if (a / flank < low + FOLD_DIP_HZ || b / flank < low + FOLD_DIP_HZ) return null;
+    for (j = 0; j < bins; j++) {
+      dj = Math.abs(j - best);
+      if (Math.min(dj, bins - dj) > n + guard && box[j] < other) other = box[j];
+    }
+    if (other < low + FOLD_MARGIN_HZ) return null;
+    return { phase: best * FOLD_STEP, hz: low, other: other };
+  }
+  // How far phase a is from phase b in a line of T samples, the short way round.
+  function apart(a, b, T) {
+    var e = Math.abs(a - b) % T;
+    return Math.min(e, T - e);
+  }
+
+  // With no picture going and no pulses found alone: the last FOLD_S looked through for a weak one's.
+  function fold(d) {
+    var end = d.base + d.n, span = Math.round(FOLD_S * d.rate), r = d.rate / 1000, tol = FOLD_TOL_MS * r + FOLD_STEP;
+    var code, T, N, half, from, o, h, pick = null;
+    if (d.n < span || end < d.foldNext || end - span < d.scan0) return false;
+    d.foldNext = end + Math.round(FOLD_EVERY_S * d.rate);
+    for (code in MODES) {
+      T = MODES[code].line * r;
+      N = Math.floor(span / T);
+      half = N >> 1;
+      from = end - Math.round(N * T);
+      o = foldOne(d, code, from, N, T);
+      if (!o) continue;
+      h = foldOne(d, code, from, half, T);
+      if (!h || apart(h.phase, o.phase, T) > tol) continue;
+      h = foldOne(d, code, from + half * T, N - half, T);
+      if (!h || apart(h.phase, o.phase, T) > tol) continue;
+      if (!pick || o.other - o.hz > pick.depth) pick = { at: Math.round(from + o.phase + T), code: +code, off: o.hz - SYNC_HZ, depth: o.other - o.hz };
+    }
+    if (!pick) return false;
+    begin(d, { at: pick.at, code: pick.code, off: Math.max(-OFF_MOST_HZ, Math.min(OFF_MOST_HZ, pick.off)), folded: true });
+    return true;
+  }
+
+  // The picture going, its line's pulse not found alone where S says: how far from S the lines before show
+  // it, { by (samples), back (the lines it does not speak for) }, or null if they do not show it there.
+  function refold(d, p, S) {
+    var r = d.rate / 1000, tail = Math.round((p.m.sync + JOIN_GUARD_MS + JOIN_FLANK_MS) * r);
+    var N = Math.min(Math.floor(FOLD_S * d.rate / p.T), Math.floor((S + tail - d.base) / p.T)), from, o, e, half, h;
+    if (N < 6) return null;
+    from = S + tail - N * p.T;
+    o = foldOne(d, p.code, from, N, p.T);
+    if (!o) return null;
+    e = (o.phase - (S - from)) % p.T;
+    if (e > p.T / 2) e -= p.T; else if (e < -p.T / 2) e += p.T;
+    if (Math.abs(e) > FOLD_NEAR_MS * r) return null;
+    // The later half alone must show it too: lines past the picture's end are noise, and soon outnumber it there.
+    half = N >> 1;
+    h = foldOne(d, p.code, from + (N - half) * p.T, half, p.T);
+    if (!h || apart(h.phase, o.phase, p.T) > FOLD_NEAR_MS * r) return null;
+    return { by: e, back: Math.max(2, half >> 1) };
   }
 
   // With no picture going, the new samples looked through for the pulses of one already under way.
@@ -334,8 +439,16 @@ var ListenSstv = (function () {
     // Two pulses in a row count, since noise passes for one now and then, more often the higher the sender is
     // of the dial; and so does a tone through the line.
     there = alive(d, S, Math.round(nominal * 0.9));
+    if (p.row >= 2 && ++p.clean >= p.need) p.sure = true;
     if (p.row >= 2 || there) { p.good = p.lines + 1; p.miss = Math.max(0, p.miss - (p.row >= 2 ? FOUND_WORTH : 1)); }
-    else p.miss++;
+    else {
+      p.miss++;
+      if (p.lines % FOLD_LINES === 0 && (far = refold(d, p, S)) !== null) {
+        p.good = Math.max(p.good, p.lines + 1 - far.back);
+        p.miss = Math.max(0, p.miss - 2 * FOLD_LINES);
+        S += PULL * far.by;
+      }
+    }
     for (c = 0; c < 3; c++) {
       a = S + m.at[c] * r;
       for (i = 0; i < WIDTH; i++) {
@@ -368,18 +481,19 @@ var ListenSstv = (function () {
     }
     if (d.pic && !d.pic.done) {
       while (!d.pic.done && line(d)) changed = true;
-      d.scan = d.base + d.n;   // what was heard of a picture is not looked through for another
-    } else if (seek(d)) {
+      d.scan = d.scan0 = d.base + d.n;   // what was heard of a picture is not looked through for another
+    } else if (seek(d) || fold(d)) {
       changed = true;
       while (!d.pic.done && line(d)) { /* the lines already heard */ }
     }
-    return changed;
+    return changed && d.pic.sure;   // one not yet shown changes nothing anyone sees
   }
 
   // Room for more: what neither a header still arriving nor the line being drawn needs is let go.
   function room(d, more) {
     var p = d.pic, keep = d.base + d.n - (d.leader + 12 * d.bit), drop;
     if (d.n + more <= d.f.length) return;
+    keep = Math.min(keep, d.base + d.n - Math.round((FOLD_S + 0.1) * d.rate));   // what is laid over itself
     if (p && !p.done) keep = Math.min(keep, Math.floor(p.s - p.T) - 2);   // a line back: a Scottie line's first colours, and wide()
     drop = Math.max(0, Math.min(d.n, keep - d.base));
     d.f.copyWithin(0, drop, d.n);
@@ -393,7 +507,7 @@ var ListenSstv = (function () {
     var going = !!d.pic && !d.pic.done;
     if (going) cut(d.pic);
     d.found = null;
-    return going;
+    return going && d.pic.sure;
   }
 
   // samples: audio at the decoder's rate. gap: how many went missing before them, or under 0 for unknown.
@@ -427,8 +541,9 @@ var ListenSstv = (function () {
   }
 
   // The picture going or last finished, or null: { name, width, height, rgba, lines, done, lost, joined }.
+  // One found by its lines laid over each other is not that until it is sure, and push() says nothing of it.
   // Lines not yet drawn are clear; `joined` is one begun part way, its first line the first heard.
-  function picture(d) { return d.pic; }
+  function picture(d) { return d.pic && d.pic.sure ? d.pic : d.shown; }
 
   return { MODES: MODES, WIDTH: WIDTH, LINES: LINES, newDecoder: newDecoder, push: push, end: end, picture: picture };
 })();
