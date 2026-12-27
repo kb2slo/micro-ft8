@@ -210,8 +210,10 @@
   <p class="eyebrow"><a href="/">micro-FT8</a> · Downloads</p>
   <h1>Downloads</h1>
   <p class="lead">
-    Beta firmware, looking for testers. <strong>Stable</strong> is the latest release.
-    <strong>Dev</strong> is the newest build from development: more recent, less tested.
+    Firmware for the two boards of a micro-FT8 station. A new station is flashed once, over
+    USB from a computer; after that it updates itself from the app. It is a beta, looking
+    for testers. <strong>Stable</strong> is the latest release. <strong>Dev</strong> is the
+    newest build from development: more recent, less tested.
   </p>
   <p class="channels" id="channels" hidden>
     <button type="button" data-channel="stable" aria-pressed="false">Stable</button>
@@ -224,34 +226,37 @@
   <p class="warn" id="status">Loading…</p>
 
   <section>
-    <h2>How to set up</h2>
+    <h2>Setting up a new station</h2>
     <ol class="setup">
       <li>
-        <strong>Flash the radio host</strong> — the <strong>PoE-P4</strong>, on
-        its USB-C port next to the RJ45 (Ethernet) jack, the same port that
-        powers it. Use <strong>Flash in browser</strong> below (Chrome/Edge) or
-        the CLI commands.
+        <strong>Have ready</strong> a computer with Chrome or Edge, a USB-C cable that
+        carries data (one that only charges will not work), and both boards: the
+        <strong>main board</strong> (M5Stack Unit PoE-P4) and the <strong>sidekick</strong>
+        (M5Stack AtomS3&nbsp;Lite, the small cube).
       </li>
       <li>
-        <strong>Flash the Atom separately</strong> — the
-        <strong>AtomS3&nbsp;Lite</strong> is its own USB-C flash. Do this before
-        you hang it off Grove; the host does not program it over the cable for
-        first install.
+        <strong>Flash the main board.</strong> Plug the cable into its <em>PROG</em> port,
+        the USB-C beside the network jack. Under <strong>Main board</strong> below, click
+        <strong>Flash in browser</strong>, pick the port the browser offers, and wait for
+        <em>Done</em>.
       </li>
       <li>
-        <strong>Then follow Getting started</strong>,
+        <strong>Flash the sidekick</strong> the same way, with the cable in the sidekick’s
+        own USB-C port. Each board is flashed by itself: the main board cannot do a
+        sidekick’s first install for it.
+      </li>
+      <li>
+        <strong>Join the two</strong> with the short cable from the main board’s box, then
+        follow Getting started,
         <a href="getting-started.html">with a QMX</a> or
         <a href="getting-started-hl2.html">with a Hermes‑Lite&nbsp;2</a>:
-        connecting the radio, joining the Atom’s own network, pairing, and your
-        first QSO. A newly flashed Atom serves the app at once; one flashed with
-        the 0.1.0 release has only its setup pages at first, and they say how to
-        install it.
+        connecting the radio, opening the app on your phone, pairing, and your first QSO.
       </li>
     </ol>
   </section>
 
   <section>
-    <h2>Assets</h2>
+    <h2>Firmware and setup sheets</h2>
     <p class="warn">
       <strong>Flashing over USB erases the board.</strong> Flashed this way, the sidekick
       forgets its WiFi and pairing and starts as a new unit, and the main board can lose
@@ -260,19 +265,31 @@
       <strong>QSOs</strong>, tap <strong>Download full ADI</strong>.
     </p>
     <p class="note" id="serial-note">
-      <strong>Flash in browser</strong> uses the Web Serial API (Chrome or Edge on
-      desktop). Safari and Firefox: use the <code>esptool.py</code> commands below.
-      Hold the device’s reset/boot as needed if the port does not appear.
+      <strong>Flash in browser</strong> needs Chrome or Edge on a computer. In Safari or
+      Firefox, use <strong>Download</strong> and the commands under
+      <strong>From a command line</strong>, below.
+    </p>
+    <p class="note">
+      <strong>If the browser offers no port,</strong> try another cable: many USB-C cables
+      only charge. For the main board, check that the cable is in the <em>PROG</em> port and
+      not the <em>Host</em> port on its side. For the sidekick, hold the button on its side
+      for about two seconds, until its light turns green, let go, and try again.
     </p>
     <ul class="assets" id="assets"></ul>
   </section>
 
   <section>
-    <h2>Flash (CLI)</h2>
-    <p class="note">Merged images at <code>0x0</code>. Use a data-capable USB-C cable.</p>
-    <p><strong>PoE-P4 (U213)</strong> — flash/power on the USB-C next to RJ45</p>
+    <h2>From a command line</h2>
+    <p class="note">
+      For a browser other than Chrome or Edge, or if you would sooner use a terminal. Install
+      <a href="https://docs.espressif.com/projects/esptool/en/latest/esp32/installation.html">esptool</a>,
+      download both firmware files above, and run one command for each board, with that board
+      plugged in as in the steps above. Each file is a whole image, written from the start of
+      the board’s flash, which is the <code>0x0</code> in the command.
+    </p>
+    <p><strong>Main board</strong> (M5Stack Unit PoE-P4), on its <em>PROG</em> port</p>
     <pre id="cmd-p4">esptool.py --chip esp32p4 write_flash 0x0 microft8-poe-p4-dev.bin</pre>
-    <p><strong>AtomS3 Lite</strong></p>
+    <p><strong>Sidekick</strong> (M5Stack AtomS3&nbsp;Lite)</p>
     <pre id="cmd-sk">esptool.py --chip esp32s3 write_flash 0x0 microft8-sidekick-dev.bin</pre>
   </section>
 
@@ -298,20 +315,21 @@ const serialNote = document.getElementById("serial-note");
 const serialOk = typeof navigator !== "undefined" && !!navigator.serial;
 if (!serialOk) {
   serialNote.innerHTML =
-    "<strong>Flash in browser</strong> needs Chrome or Edge (Web Serial). " +
-    "This browser does not support it — use the <code>esptool.py</code> commands below.";
+    "<strong>Flash in browser</strong> needs Chrome or Edge on a computer, and this " +
+    "browser cannot do it. Use <strong>Download</strong> and the commands under " +
+    "<strong>From a command line</strong>, below.";
 }
 
 const LABELS = {
   poe_p4: {
-    title: "PoE-P4 (U213)",
-    desc: "Headless radio host (esp32p4), merged 16 MB image.",
+    title: "Main board",
+    desc: "For the M5Stack Unit PoE-P4: the decoder, the transmitter and the log. Flash it by its PROG port.",
     chip: "ESP32-P4",
     flashSize: "16MB",
   },
   sidekick: {
-    title: "AtomS3 Lite",
-    desc: "Wi‑Fi companion (esp32s3), merged 0x0 image. Flash over USB-C separately from the host.",
+    title: "Sidekick",
+    desc: "For the M5Stack AtomS3 Lite: the Wi‑Fi and the app. Flash it by its own USB-C port.",
     chip: "ESP32-S3",
     flashSize: "8MB",
   },
@@ -328,7 +346,7 @@ const LABELS = {
 let busy = false;
 const flashButtons = [];
 // Each asset card owns its own log <pre> -- one shared terminal for three
-// unrelated targets (P4/Atom) read as "which one is this even about"
+// unrelated targets (main board, sidekick) read as "which one is this even about"
 // once you'd flashed more than one, operator-reported. Keyed by asset key.
 const logEls = {};
 
@@ -457,7 +475,7 @@ async function flashTarget(key, asset, label) {
     const msg = e && e.message ? e.message : String(e);
     log("Error: " + msg);
     if (/CHIP magic|autodetect chip/i.test(msg)) {
-      log("Hint: use the USB-C next to RJ45 (PROG), not the Host port. CLI: esptool.py --chip esp32p4 …");
+      log("Hint: use the PROG port, the USB-C beside the network jack, not the Host port.");
     }
     console.error(e);
   } finally {

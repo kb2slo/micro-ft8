@@ -579,6 +579,9 @@ Static responses get their headers from **`webapp/_headers`** (one rule per path
 * **No comparison with other apps or radios, and no list of what is not done yet.** The page says what the station does and lists what was checked on the air. The one limit it keeps stating is decode depth against WSJT-X ([release-1-0.md](../roadmap/release-1-0.md), **Constraints**), under **Coming soon**.
 * **Transmit safety is not a selling point.** The radio protects itself, and a licensed operator knows the equipment, so the transmit watchdog and the SWR stops are not headlines.
 * **The page loads nothing from another host.** Its clip is a file of ours, made by the tool below; the older narrated walkthrough is a link, marked as showing an earlier version of the app.
+* **Each board has one name across the site: the main board and the sidekick.** The hardware (M5Stack Unit PoE-P4, AtomS3 Lite) is named only where a reader buys or flashes it: the parts table, the downloads page, and the opening of each Getting started sheet.
+* **A newcomer's terms are defined once,** in the hero's **New to FT8?** paragraph (FT8 and FT4, CQ, QSO, RR73, WSJT-X, POTA and SOTA, an activation), and used bare after it.
+* **How it is built is one block under the parts,** for a developer: which chip does what, and a link to [system.md](system.md). It holds no detail of its own.
 * **The drawing beside the first section is inline SVG,** a sketch and not a photo, so nothing claims a place we were not.
 
 ### The landing page's screenshots
