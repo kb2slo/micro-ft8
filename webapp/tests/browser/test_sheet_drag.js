@@ -13,7 +13,8 @@ run(async (st) => {
   const A = await st.browser('A', { context: { hasTouch: true, isMobile: true } });
   await A.setViewportSize({ width: 390, height: 844 });
   const cdp = await A.context().newCDPSession(A);
-  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  // `t`, seconds, is the time the page reads on the event: given, a gesture's speed is the test's and not the machine's.
+  const touch = (type, x, y, t) => cdp.send('Input.dispatchTouchEvent', Object.assign({ type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }, t === undefined ? {} : { timestamp: t }));
   // A finger down at (x, y0), moved to y1 in `steps` moves `ms` apart, then lifted (or held, for a look mid-drag).
   const drag = async (x, y0, y1, o) => {
     o = Object.assign({ steps: 8, ms: 30, lift: true }, o);
@@ -67,7 +68,11 @@ run(async (st) => {
 
   await openCard();
   head = await at('#callInfoCallName');
-  await drag(head.x, head.y, head.y + 70, { steps: 4, ms: 12 });
+  // 70 px in 48 ms by the events' own times, however long this machine takes to send them.
+  const t0 = Date.now() / 1000;
+  await touch('touchStart', head.x, head.y, t0);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', head.x, head.y + 70 * i / 4, t0 + i * 0.012);
+  await touch('touchEnd', 0, 0, t0 + 0.06);
   check('a flick down closes it', await until(async () => !(await cardOpen()), 3000));
 
   await openCard();
