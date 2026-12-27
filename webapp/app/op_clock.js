@@ -625,6 +625,9 @@ function renderColHeads(bars, now, live, onAir, readout, cue) {
       }).join('|');
     }).join('/');
   if (key !== colHeadsKey) {
+    // Whether one more pane fits (the plus) changes the heads' chrome and nothing in the list: no redraw of it.
+    // The first config reply turns the plus on, and a forced redraw there cut short a settle already waiting.
+    var listSame = key.replace('+|', '|') === colHeadsKey.replace('+|', '|');
     colHeadsKey = key;
     el.hidden = !cols && !groups.length;
     el.innerHTML = !cols ? groups.map(colHeadHtml).join('') : layout.decodes.map(function (p, i) {
@@ -636,7 +639,7 @@ function renderColHeads(bars, now, live, onAir, readout, cue) {
     }).join('');
     measureColHeads();
     paneChrome(layout);
-    renderDecodes(true);  // the list is one column or several, and its slots' headers sit under the heads
+    if (!listSame) renderDecodes(true);  // the list is one column or several, and its slots' headers sit under the heads
   }
   if (!groups.length) return;
   var tune = yn(lastCfg.tune) === 'yes' || (txHud && txHud.x === 'TUNE');

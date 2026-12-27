@@ -32,6 +32,11 @@ run(async (st) => {
     window.__frames = [];
     const orig = window.renderDecodesNow;
     window.renderDecodesNow = function () { window.__redraws.push(performance.now()); return orig.apply(this, arguments); };
+    // A decode arriving asks for a redraw of its own (renderDecodes() with no settle, from the poll), and when it
+    // comes is the simulator's to say: held off while the taps are counted, so every redraw counted is the taps'
+    // or a forced one, which nothing should make here.
+    window.__ask = window.renderDecodes;
+    window.renderDecodes = function (force, settleMs) { if (force || settleMs) return window.__ask.apply(this, arguments); };
     const sw = document.querySelector('#dvRowsSheet [data-pref=show_bearing]');
     // On the sheet, capturing: it runs before the switch's own handler, so the tap's time is before anything it does.
     document.getElementById('dvRowsSheet').addEventListener('click', (ev) => {
@@ -40,18 +45,24 @@ run(async (st) => {
       requestAnimationFrame((t) => { window.__frames.push(t); window.__checkedInTap = sw.getAttribute('aria-checked'); });
     }, true);
   });
-  await A.click('#dvRowsSheet [data-pref=show_bearing]');
   // The second tap right after, before the first one's re-read is back; a third, and back, on another switch.
-  await A.click('#dvRowsSheet [data-pref=queue_marks]');
-  await A.click('#dvRowsSheet [data-pref=show_sent]');
-  await A.click('#dvRowsSheet [data-pref=show_sent]');
-  const lastTap = await A.evaluate(() => performance.now());
+  // All four in one turn of the page, not a click each from here: a click is a round trip, so how far apart the
+  // taps came was the runner's to decide, and the burst is the page's to time. It also lands before this page's
+  // first config reply, held 1.5 s, which turns Operate's plus on: that once forced a redraw of the list, which
+  // on a slow runner fell among the taps and failed the count below (CI, 2026-12-27), and must redraw nothing.
+  const lastTap = await A.evaluate(() => {
+    ['show_bearing', 'queue_marks', 'show_sent', 'show_sent'].forEach((k) =>
+      document.querySelector('#dvRowsSheet [data-pref=' + k + ']').click());
+    return performance.now();
+  });
   await sleep(800);
   const t = await A.evaluate(() => ({ tap: window.__tapAt, frame: window.__frames[0], redraws: window.__redraws.slice(),
     checked: window.__checkedInTap }));
+  await A.evaluate(() => { window.renderDecodes = window.__ask; renderDecodes(); });
   check('the switch is on in the first frame after the tap', t.checked === 'true', t);
   const after = t.redraws.filter((r) => r >= t.tap);
-  check('four quick taps redraw the list once, after the last', after.length === 1 && after[0] > lastTap, { after, lastTap });
+  check('four quick taps redraw the list once, the settle time after the last',
+        after.length === 1 && after[0] - lastTap >= 290 && after[0] - lastTap < 700, { after, lastTap });
 
   // Neither switch jumps back while the re-reads come in late.
   const seen = [];
