@@ -65,7 +65,7 @@ its board (**Public Cloudflare mirror**).
 ## Public Cloudflare mirror (anonymous downloads)
 
 `release-main` publishes the dev channel, and `release` the stable one, to Cloudflare **R2** bucket
-`micro-ft8-downloads`, served under the site origin by [`webapp/worker.js`](../webapp/worker.js), whose `/download/*` route is the only one that runs the Worker ([webapp.md](architecture/webapp.md), **Serving the site**):
+`micro-ft8-downloads`, served under the site origin by [`webapp/worker.js`](../webapp/worker.js), whose `/download/*` route is the only one that runs the Worker ([site.md](architecture/site.md), **Serving the site**):
 
 | Stable URL | Contents |
 | --- | --- |
@@ -130,7 +130,7 @@ name, or one under `ota/`, and nothing else nested (`webapp/tests/test_worker.js
 
 ### Download counts
 
-The Worker counts each file it serves ([webapp.md](architecture/webapp.md), **Download counts**). To read
+The Worker counts each file it serves ([site.md](architecture/site.md), **Download counts**). To read
 them, open the dataset in the Cloudflare dashboard: **Analytics Engine**, **Studio**, table
 `micro_ft8_downloads`. The table lists each point, `blob1` the file and `blob2` `usb` or `download`, and
 its **Query** tab takes SQL, here the last 30 days by file and by `usb` or `download`:
@@ -233,7 +233,7 @@ nothing.
   (`release_day()`), left out when the tag is not in the clone. All of them, while there are few: a cap would need a rule for a
   station older than the oldest carried. Revisit when the manifest grows. The dev manifest carries none.
 * **Shown in the review before an update, and all of them at any time** on the app's **Release notes**
-  page and the site's `release-notes.html`, both read from that manifest ([webapp.md](architecture/webapp.md),
+  page and the site's `release-notes.html`, both read from that manifest ([webapp_settings.md](architecture/webapp_settings.md),
   **Settings › Software update**), and opening the GitHub release's text (`docs/releases/<number>.md` and then what each file is,
   written by the tag's job).
 * `v0.1.0` has no note: it was cut before this, and nothing goes back to add one.
