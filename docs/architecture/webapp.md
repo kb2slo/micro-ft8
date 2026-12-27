@@ -212,6 +212,29 @@ Everything here is in `webapp/app/callinfo.js` unless the row names another file
 | Tests of the QSO section | `webapp/tests/test_callinfo_log.js`; `webapp/tests/browser/test_log_card.js` |
 | The browser test of the wide card | `webapp/tests/browser/test_card_wide.js` |
 
+### Sheets close by a drag down
+
+A sheet closes by a drag down from its header, as a phone's own sheets do (maintainer, 2026-12-27: "this drawer should be able to be closed by dragging down from the header, and there should be a visual cue for it. It should be a standard paradigm"). The cue is a grabber, a short pill at the top of the sheet. Every other way of closing stays.
+
+A finger down on the header and moved down 6 px starts a drag, and the sheet follows it. Let go a third of the sheet's height down (160 px on a tall one), or moving down faster than half a pixel a millisecond having gone 24 px, and it closes. Short of that it goes back. The header alone starts a drag: the body keeps its taps and its scrolling, and a button in the header keeps its press. The tap that ends a drag is not taken for a tap on the header. A mouse is left alone.
+
+One piece of code, `SheetDrag.attach()`, holds the rule and the pointer handling. What moving means is the sheet's own:
+
+- **The callsign card as a sheet.** Its header is the grabber and the row with the callsign, both kept at the sheet's top as its body scrolls. The grabber is a button, and a tap on it closes the card. The card slides with the finger and the backdrop clears with it, then slides out or back in 0.18 s, or at once under reduced motion. The wide screen's dialog has no grabber and is not dragged.
+- **The radio drawer.** Its header is the radio bar, with a grabber drawn on it while the drawer is open, on a screen a finger points at (`pointer: coarse`). The drawer is not slid: its height shrinks under the finger, so the bar comes down with it, and on letting go its own transition takes it shut or back open. Stop keeps its press. A drag on the bar of a closed drawer does nothing, since there is no drag up to open.
+
+Two kinds of panel are not sheets and are not dragged. The panels that hang from a pill or a button (Sort, Filter, Rows, what the CQ sends, Call CQ, Tune) close by a tap outside. The dialogs in the middle of the screen (the software update, the app's reload, the ask after a high-SWR stop, the references list) are left as they are.
+
+**In the code**
+
+| What | Where |
+| --- | --- |
+| The drag rule and the pointer handling | `SheetDrag.attach()`, `webapp/app/sheet_drag.js` |
+| Whether a release closes the sheet (pure) | `closes()`; `webapp/tests/test_sheet_drag.js` |
+| The callsign card's grabber and drag | `injectDrag()`, `callinfo.js`; `#callInfoGrab` |
+| The radio drawer's drag | `opRadioInitBar()`, `op_radio.js` |
+| The browser test, with a finger | `webapp/tests/browser/test_sheet_drag.js` |
+
 ### The callsign card calls the station
 
 A **Call** button sits at the top of the card, beside where and how long ago the station was last heard: "40m FT8 · heard 4m ago". One function, `fillCallRow()`, draws it, on every card, the map's included (maintainer, 2026-12-26). The button exists because a decode row is a tap target for only two slots ([webapp_decodes.md](webapp_decodes.md), **Tap a row to reply**), so without it a station found on the card, the map or Who hears me can be seen and not called.

@@ -836,6 +836,32 @@ function opRadioInitBar() {
     if (radioBarShown === 'sweep') { location.href = 'swr.html'; return; }  // the way back to a running sweep
     setDrawerOpen(!drawerOpen);
   };
+  // The open drawer closes by a drag down on the bar, its header (sheet_drag.js; webapp.md, Sheets close by a
+  // drag). The drawer is not slid: its height shrinks, the grid row its own transition moves, here set in px by
+  // the finger, so the bar comes down under the finger and the decodes get their room back as it goes. Let go,
+  // the row is taken on to nothing or back to the height it had, in px since a length does not ease into a
+  // fraction, and then given back to the stylesheet. Stop and the bar's other buttons keep their own press.
+  var drawer = document.getElementById('opDrawer'), dragFrom = 0, dragDone = null;
+  SheetDrag.attach(document.getElementById('opRadioBar'), {
+    height: function () {
+      clearTimeout(dragDone);
+      dragFrom = drawer.querySelector('.drawerclip').getBoundingClientRect().height;
+      return dragFrom;
+    },
+    enabled: function () { return drawerOpen; },
+    skip: function (t) { var b = t.closest('button'); return !!b && b.id !== 'rbToggle'; },
+    move: function (dy) {
+      drawer.style.transition = 'none';
+      drawer.style.gridTemplateRows = Math.max(0, dragFrom - dy).toFixed(1) + 'px';
+    },
+    end: function (close) {
+      void drawer.offsetHeight;   // the height the finger left it at is where the transition starts
+      drawer.style.transition = '';
+      drawer.style.gridTemplateRows = (close ? 0 : dragFrom) + 'px';
+      if (close) setDrawerOpen(false);
+      dragDone = setTimeout(function () { drawer.style.gridTemplateRows = ''; }, 300);
+    }
+  });
   // Tune: a carrier until tapped again (tuneTap()). While every channel that transmits is on one band, on the first of
   // them (tuneChannel()), as a QMX always has; once they span more than one band, Tune opens a pick list of them, Call
   // CQ's drop-down and its rows (fillChannelMenu()), and tunes the one picked. Tune: On stops it, whichever.

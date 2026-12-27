@@ -903,7 +903,11 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
   '#callInfoModal[hidden]{display:none}' +
   '#callInfoBackdrop{position:absolute;inset:0;background:rgba(0,0,0,.4)}' +
   '#callInfoCard{position:relative;width:100%;max-width:26rem;max-height:80vh;overflow-y:auto;background:Canvas;color:CanvasText;border-radius:.75rem .75rem 0 0;padding:1rem;box-shadow:0 -2px 16px rgba(0,0,0,.25);box-sizing:border-box}' +
-  '#callInfoHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem}' +
+  // The sheet's header stays at its top as the body scrolls: the grabber, a pill that says the sheet drags shut
+  // (and closes it on a tap), over the row with the callsign. Neither scrolls the page under a finger.
+  '#callInfoGrab{position:sticky;top:-1rem;z-index:2;display:block;width:calc(100% + 2rem);height:1.4rem;margin:-1rem -1rem -.4rem;padding:0;border:0;border-radius:0;background:Canvas;touch-action:none}' +
+  '#callInfoGrab::before{content:"";display:block;width:2.25rem;height:.3rem;margin:.45rem auto 0;border-radius:999px;background:color-mix(in srgb, GrayText 55%, transparent)}' +
+  '#callInfoHead{position:sticky;top:.4rem;z-index:2;display:flex;justify-content:space-between;align-items:center;margin:0 -1rem .4rem;padding:.4rem 1rem 0;background:Canvas;touch-action:none}' +
   '#callInfoCallName{font-family:ui-monospace,monospace;font-weight:700;font-size:1.2rem}' +
   '#callInfoClose{border:0;background:transparent;font-size:1.5rem;line-height:1;padding:.2rem .6rem;color:GrayText}' +
   '.ci-row{padding:.5rem 0;border-top:1px solid color-mix(in srgb, GrayText 20%, transparent);font-size:.85rem}' +
@@ -935,6 +939,7 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
   // as tall as the facts on the left and scrolling in itself, so a long list never pushes the facts off.
   '@media (min-width:60rem) and (min-height:32rem){' +
     '#callInfoModal{align-items:center}' +
+    '#callInfoGrab{display:none}#callInfoHead{position:static;margin:0 0 .4rem;padding:0;touch-action:auto}' +
     '#callInfoCard{width:calc(100% - 4rem);max-width:30rem;max-height:88vh;border-radius:.75rem;padding:1.25rem 1.5rem;box-shadow:0 4px 28px rgba(0,0,0,.3)}' +
     '#callInfoCard.ci-two{max-width:60rem}' +
     '.ci-two #callInfoBody{position:relative;padding-right:calc(56% + 1.5rem);min-height:min(26rem,56vh)}' +
@@ -946,6 +951,7 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
 var HTML = '<div id=callInfoModal hidden>' +
   '<div id=callInfoBackdrop></div>' +
   '<div id=callInfoCard>' +
+    '<button id=callInfoGrab type=button aria-label="Close"></button>' +
     '<div id=callInfoHead><span id=callInfoCallName></span>' +
       '<button id=callInfoClose type=button aria-label=Close>&times;</button></div>' +
     '<div id=callInfoBody></div>' +
@@ -961,6 +967,41 @@ function inject() {
   document.body.appendChild(wrap.firstChild);
   document.getElementById('callInfoClose').onclick = hide;
   document.getElementById('callInfoBackdrop').onclick = hide;
+  document.getElementById('callInfoGrab').onclick = hide;
+  injectDrag();
+}
+// The sheet closes by a drag down from its header (sheet_drag.js; webapp.md, Sheets close by a drag): the grabber
+// and the row the callsign is on, kept at the sheet's top as its body scrolls. The card follows the finger and the
+// backdrop clears with it; let go, it slides the rest of the way out or back. Only as a sheet: the wide screen's
+// dialog has no grabber and is not dragged.
+function injectDrag() {
+  if (typeof SheetDrag === 'undefined') return;   // a page that does not load sheet_drag.js: no drag
+  var card = document.getElementById('callInfoCard'), back = document.getElementById('callInfoBackdrop');
+  var asSheet = function () { return getComputedStyle(document.getElementById('callInfoGrab')).display !== 'none'; };
+  var settle = function (to, then) {
+    var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    card.style.transition = still ? 'none' : 'transform .18s ease-out';
+    back.style.transition = still ? 'none' : 'opacity .18s ease-out';
+    card.style.transform = to ? 'translateY(' + to + 'px)' : '';
+    back.style.opacity = to ? '0' : '';
+    setTimeout(function () {
+      card.style.transition = back.style.transition = card.style.transform = back.style.opacity = '';
+      if (then) then();
+    }, still ? 0 : 190);
+  };
+  var opts = {
+    height: function () { return card.offsetHeight; },
+    enabled: asSheet,
+    skip: function (t) { return !!t.closest('#callInfoClose'); },
+    move: function (dy) {
+      card.style.transition = back.style.transition = 'none';
+      card.style.transform = 'translateY(' + dy + 'px)';
+      back.style.opacity = String(Math.max(0, 1 - dy / card.offsetHeight));
+    },
+    end: function (close) { settle(close ? card.offsetHeight : 0, close ? hide : null); }
+  };
+  SheetDrag.attach(document.getElementById('callInfoGrab'), opts);
+  SheetDrag.attach(document.getElementById('callInfoHead'), opts);
 }
 // Nothing to hide before inject() has put the card in: app.html's hash route opens the map while the page is still
 // parsing (the return from the location page), and a throw there stopped the rest of its script.

@@ -408,6 +408,14 @@ body.nobars #opActLine{margin-top:0}
 #opRadioBar.open #rbChevron{background:var(--accent);color:Canvas;border-color:var(--accent)}
 #opRadioBar.open #rbChevron::before{content:"\2304"}
 #opRadioBar.open #rbLabel{color:var(--accent)}
+/* The open drawer's bar is its header, and drags it shut (sheet_drag.js): a grabber says so where a finger is
+   what points, and the bar does not scroll the page under one. */
+#opRadioBar{position:relative}
+#opRadioBar.open{touch-action:none}
+#opRadioBar.open #rbToggle{touch-action:none}
+@media (pointer:coarse){
+  #opRadioBar.open::before{content:"";position:absolute;top:.2rem;left:50%;width:2.25rem;height:.3rem;margin-left:-1.125rem;border-radius:999px;background:color-mix(in srgb, var(--accent) 55%, transparent);pointer-events:none}
+}
 /* Opens and closes by animating its one grid row from 0fr to 1fr, so no height is measured;
    the clip hides the body while the row is shorter than it. */
 #opDrawer{display:grid;grid-template-rows:0fr;transition:grid-template-rows .25s ease;font-size:.8rem}
@@ -2168,6 +2176,7 @@ function bootDone() {
 <script src=bands.js></script>
 <script src=radio_settings.js></script>
 <script src=fields.js></script>
+<script src=sheet_drag.js></script>
 <script src=callinfo.js></script>
 <script src=app_name.js></script>
 <script src=helpers.js></script>
