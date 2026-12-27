@@ -36,7 +36,8 @@ constexpr int kStationAmpPtt5v = 2;      // TX PTT +5V
 // hl2_power_mw='s values: the output an HL2 is asked for, in milliwatts (docs/architecture/hl2.md, Transmit).
 // A list, not a range, so every level is one somebody has looked at; the first is the bench level, which is
 // under what the HL2's standing-wave protection can see. Anything else keeps the value it had.
-constexpr int kStationHl2PowerMw[] = {2, 100, 500, 1000, 2000, 3000, 4000, 5000};
+// From 0.5 W up the levels are half a watt apart (maintainer, 2026-12-26: an amplifier's drive wants finer steps than a watt).
+constexpr int kStationHl2PowerMw[] = {2, 100, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000};
 constexpr int kStationHl2PowerDefaultMw = 2;
 bool station_hl2_power_ok(int milliwatts);
 

@@ -38,10 +38,10 @@ check('no control for a QMX, or for an HL2 whose firmware does not transmit', ()
 
 check('an HL2 that transmits: every level up to full power, the setting shown', () => {
   const m = hl2PowerModel({ radio: '6', hl2_tx_max_mw: '5000', hl2_power_mw: '500' });
-  assert.deepStrictEqual(mws(m), [2, 100, 500, 1000, 2000, 3000, 4000, 5000]);
+  assert.deepStrictEqual(mws(m), [2, 100, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000]);
   assert.strictEqual(m.inForce, 500);
   assert.deepStrictEqual(Array.from(m.levels.map((l) => l.label)),
-    ['Bench level (about 2 mW)', '0.1 W', '0.5 W', '1 W', '2 W', '3 W', '4 W', '5 W']);
+    ['Bench level (about 2 mW)', '0.1 W', '0.5 W', '1 W', '1.5 W', '2 W', '2.5 W', '3 W', '3.5 W', '4 W', '4.5 W', '5 W']);
 });
 
 check('a firmware cap: nothing over it is offered, and a setting over it shows as the cap', () => {

@@ -176,7 +176,7 @@ function radioKeptText(cfg) {
 // ---- Settings › Radio & bands: an HL2's transmit power (hl2.md, Transmit) ----
 // The levels the station takes, in milliwatts: kStationHl2PowerMw (components/station/include/station.h), held to
 // it by webapp/tests/test_hl2_power.js. The first is the bench level, under what the HL2's SWR protection reads.
-var HL2_POWERS_MW = [2, 100, 500, 1000, 2000, 3000, 4000, 5000];
+var HL2_POWERS_MW = [2, 100, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000];
 function hl2PowerLabel(mw) {
   return mw < 100 ? 'Bench level (about ' + mw + ' mW)' : (mw / 1000) + ' W';
 }
