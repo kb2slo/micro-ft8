@@ -929,7 +929,20 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
   // class instead of literally reusing .callink (app.html's click-handler
   // rebinding for that class expects a data-call attribute this isn't).
   '.gridlink{text-decoration:underline;text-decoration-style:dotted;cursor:pointer;color:inherit}' +
-  '#callInfoQrz{display:block;text-align:center;margin-top:.8rem;padding:.6rem;background:ButtonFace;color:var(--accent, #1d4ed8);border:1px solid GrayText;border-radius:.4rem;text-decoration:none;font-weight:700}';
+  '#callInfoQrz{display:block;text-align:center;margin-top:.8rem;padding:.6rem;background:ButtonFace;color:var(--accent, #1d4ed8);border:1px solid GrayText;border-radius:.4rem;text-decoration:none;font-weight:700}' +
+  // A wide screen (docs/architecture/webapp.md, The callsign card): a dialog in the middle of the window, not a
+  // sheet at its foot. With what the station heard (.ci-two), that list is a column of its own on the right,
+  // as tall as the facts on the left and scrolling in itself, so a long list never pushes the facts off.
+  '@media (min-width:60rem) and (min-height:32rem){' +
+    '#callInfoModal{align-items:center}' +
+    '#callInfoCard{width:calc(100% - 4rem);max-width:30rem;max-height:88vh;border-radius:.75rem;padding:1.25rem 1.5rem;box-shadow:0 4px 28px rgba(0,0,0,.3)}' +
+    '#callInfoCard.ci-two{max-width:60rem}' +
+    '.ci-two #callInfoBody{position:relative;padding-right:calc(56% + 1.5rem);min-height:min(26rem,56vh)}' +
+    '.ci-two #ciHeard{position:absolute;top:0;right:0;bottom:0;width:56%;box-sizing:border-box;overflow-y:auto;' +
+      'border-top:0;border-left:1px solid color-mix(in srgb, GrayText 20%, transparent);padding:0 0 0 1.5rem}' +
+    '.ci-two #callInfoBody>.ci-row:first-child,.ci-two #callInfoBody>#ciCall[hidden]+.ci-row{border-top:0;padding-top:0}' +
+    '.ci-two #callInfoQrz{width:calc(44% - 1.5rem);box-sizing:border-box}' +
+  '}';
 var HTML = '<div id=callInfoModal hidden>' +
   '<div id=callInfoBackdrop></div>' +
   '<div id=callInfoCard>' +
@@ -1042,6 +1055,7 @@ async function show(call, opts) {
     '<span style="color:GrayText">checking spots…</span>' + heardCqHtml(heard) + '</div>';
 
   document.getElementById('callInfoBody').innerHTML = body;
+  document.getElementById('callInfoCard').classList.toggle('ci-two', !!opts.heardLog);
   document.getElementById('callInfoQrz').href = qrzUrl(call);
   document.getElementById('callInfoModal').hidden = false;
   if (opts.qsoLog) fillCallQsos(call);
