@@ -388,6 +388,15 @@
           Beta. It has completed FT8 and FT4 QSOs on the air with a QMX and with a Hermes‑Lite&nbsp;2, and 1.0 is planned
           for December 2026.
         </p>
+        <p class="fine" id="terms" style="margin-top:0.9rem">
+          <strong>New to FT8?</strong> FT8 and FT4 are digital modes for licensed radio amateurs:
+          stations trade short, timed messages that get through on a few watts, FT4 at twice
+          FT8’s pace. A <em>CQ</em> is a call to anyone, a <em>QSO</em> is one contact, and
+          <em>RR73</em> or <em>73</em> signs it off. <em>WSJT-X</em> is the desktop program most
+          operators use for both. <em>POTA</em> and <em>SOTA</em>, Parks on the Air and Summits on
+          the Air, are award programmes for operating from a park or a summit, and one such
+          outing is an <em>activation</em>.
+        </p>
       </div>
       <figure class="phone">
         <img src="img/ui-operate.jpeg" alt="Operate on a phone: an FT8 and an FT4 slot bar, a line for the report just sent in FT4, a decode addressed to KB2SLO marked ME, and two contacts in the queue, one FT4 and one FT8" width="804" height="1748">
@@ -490,6 +499,32 @@
   </div>
 </section>
 
+<section class="alt" id="walkthrough">
+  <div class="wrap">
+    <div class="split narrow-media flip">
+      <div>
+        <p class="kicker">Watch it work</p>
+        <h2>One tap, one contact, and a look around.</h2>
+        <p class="lede">
+          A real FT4 contact on 20 m, from the tap on a CQ to the 73, at about four times
+          speed. Then a look around: the log, a station’s card, the map, a change to
+          40 m, the decode filters and an SWR sweep. Under two minutes, no sound.
+        </p>
+        <p class="small">
+          A longer walkthrough is <a href="https://youtu.be/40ImE_t9rfw">on YouTube</a>. It shows
+          an earlier version of the app; a new one is coming soon.
+        </p>
+      </div>
+      <figure class="phone clip">
+        <video id="clip" controls muted playsinline preload="metadata" width="540" height="1174" poster="img/ui-reply-1.jpeg">
+          <source src="img/reply-clip.mp4" type="video/mp4">
+        </video>
+        <button type="button" id="clip-play" class="clip-play" hidden aria-label="Play the clip"></button>
+      </figure>
+    </div>
+  </div>
+</section>
+
 <section class="deep">
   <div class="wrap">
     <div class="split narrow-media">
@@ -531,13 +566,77 @@
   </div>
 </section>
 
+<section>
+  <div class="wrap">
+    <div class="split flip">
+      <div>
+        <p class="kicker">Made for the summit</p>
+        <h2>Tune your antenna from your phone.</h2>
+        <p class="lede">
+          Stand at the wire, not at the radio. Tick the bands and run an SWR sweep: the
+          station sends a short carrier at each point and plots the whole curve, with the
+          lowest point on each band named.
+        </p>
+        <p>
+          Adjust the wire and run it again. Your last run stays faintly behind the new one.
+        </p>
+        <p class="small">
+          It reads SWR through the radio’s own meter, inside the bands your radio has. For a
+          true reading, set a QMX’s Tune power to 25% or more, or a Hermes‑Lite&nbsp;2’s Transmit
+          power to 0.5&nbsp;W or more; each run is labelled with it.
+        </p>
+      </div>
+      <figure class="wide">
+        <img src="img/ui-swr.jpeg" alt="An SWR sweep plotted across 40, 30, 20, 17 and 15 m: about 1.1 on 40 m, 1.4 on 20 m and 15 m, 1.9 on 17 m, and 2.8 on 30 m drawn in amber above a dashed line at 2, each band’s lowest point labelled" width="1748" height="804" loading="lazy">
+        <figcaption>A 40 m end-fed half-wave, swept on five bands in 51 seconds: low on 40, 20 and 15 m, 1.9 on 17 m, and 2.8 on 30 m, a band it is not cut for.</figcaption>
+      </figure>
+    </div>
+
+    <div class="split narrow-media" style="margin-top:4rem">
+      <div>
+        <h2>And the rest of an activation.</h2>
+        <ul class="points">
+          <li>
+            <h3>Four for the summit, ten for the park</h3>
+            <p>A summit activation takes four contacts and a park ten. Set your summit or
+              park and Operate counts the day’s contacts toward it and flags stations you
+              have already worked.</p>
+          </li>
+          <li>
+            <h3>Nothing on the summit needs a network</h3>
+            <p>The station runs its own Wi‑Fi: no router, no internet, no app store. The
+              app and the map are served by the station, so even the first setup needs no
+              network.</p>
+          </li>
+          <li>
+            <h3>One power bank, or your phone</h3>
+            <p>The boards run over USB‑C from the same power bank as the radio, or straight
+              from your phone’s USB‑C port.</p>
+          </li>
+          <li>
+            <h3>Logs ready to upload</h3>
+            <p>SOTA logs carry the summit reference. POTA logs download as <code>.adi</code>
+              files, one per park, with a two-fer (two parks at once) split the way POTA asks, and have been
+              accepted by pota.app for credit.</p>
+          </li>
+        </ul>
+      </div>
+      <figure class="phone">
+        <img src="img/ui-summit.jpeg" alt="Operate with a summit reference set: under the slot bars a line reads 9N/KH-001 3/4, and the radio bar reads QMX ready, 1 ref, with the time to 0000Z" width="804" height="1748" loading="lazy">
+        <figcaption>Three of the four contacts a summit needs. The reference is our stand-in for
+          Mount Everest; we were not there.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
 <section class="alt" id="hl2">
   <div class="wrap">
     <div class="split">
       <figure class="photo-real wide">
         <img
           src="img/hl2-station.jpeg"
-          alt="A Hermes-Lite 2 seen from its connector end, with the PoE-P4 and the AtomS3 Lite beside it: one Ethernet cable runs from the board to the radio, and a USB-C cable powers the board"
+          alt="A Hermes-Lite 2 seen from its connector end, with the main board and the sidekick beside it: one Ethernet cable runs from the main board to the radio, and a USB-C cable powers the main board"
           width="1200"
           height="900"
           loading="lazy">
@@ -580,76 +679,13 @@
   </div>
 </section>
 
-<section>
-  <div class="wrap">
-    <div class="split flip">
-      <div>
-        <p class="kicker">Made for the summit</p>
-        <h2>Tune your antenna from your phone.</h2>
-        <p class="lede">
-          Stand at the wire, not at the radio. Tick the bands and run an SWR sweep: the
-          station sends a short carrier at each point and plots the whole curve, with the
-          lowest point on each band named.
-        </p>
-        <p>
-          Adjust the wire and run it again. Your last run stays faintly behind the new one.
-        </p>
-        <p class="small">
-          It reads SWR through the radio’s own meter, inside the bands your radio has. For a
-          true reading, set a QMX’s Tune power to 25% or more, or a Hermes‑Lite&nbsp;2’s Transmit
-          power to 0.5&nbsp;W or more; each run is labelled with it.
-        </p>
-      </div>
-      <figure class="wide">
-        <img src="img/ui-swr.jpeg" alt="An SWR sweep plotted across 40, 30, 20, 17 and 15 m: about 1.1 on 40 m, 1.4 on 20 m and 15 m, 1.9 on 17 m, and 2.8 on 30 m drawn in amber above a dashed line at 2, each band’s lowest point labelled" width="1748" height="804" loading="lazy">
-        <figcaption>A 40 m end-fed half-wave, swept on five bands in 51 seconds: low on 40, 20 and 15 m, 1.9 on 17 m, and 2.8 on 30 m, a band it is not cut for.</figcaption>
-      </figure>
-    </div>
-
-    <div class="split narrow-media" style="margin-top:4rem">
-      <div>
-        <h2>And the rest of an activation.</h2>
-        <ul class="points">
-          <li>
-            <h3>Four for the summit, ten for the park</h3>
-            <p>Set your summit or park and Operate counts the day’s contacts toward the
-              activation and flags stations you have already worked.</p>
-          </li>
-          <li>
-            <h3>Nothing on the summit needs a network</h3>
-            <p>The station runs its own Wi‑Fi: no router, no internet, no app store. The
-              app and the map are served by the station, so even the first setup needs no
-              network.</p>
-          </li>
-          <li>
-            <h3>One power bank, or your phone</h3>
-            <p>The boards run over USB‑C from the same power bank as the radio, or straight
-              from your phone’s USB‑C port.</p>
-          </li>
-          <li>
-            <h3>Logs ready to upload</h3>
-            <p>SOTA logs carry the summit reference. POTA logs download as <code>.adi</code>
-              files, one per park, with a two-fer split the way POTA asks, and have been
-              accepted by pota.app for credit.</p>
-          </li>
-        </ul>
-      </div>
-      <figure class="phone">
-        <img src="img/ui-summit.jpeg" alt="Operate with a summit reference set: under the slot bars a line reads 9N/KH-001 3/4, and the radio bar reads QMX ready, 1 ref, with the time to 0000Z" width="804" height="1748" loading="lazy">
-        <figcaption>Three of the four contacts a summit needs. The reference is our stand-in for
-          Mount Everest; we were not there.</figcaption>
-      </figure>
-    </div>
-  </div>
-</section>
-
-<section class="alt" id="parts">
+<section id="parts">
   <div class="wrap">
     <div class="split">
       <figure class="photo-real">
         <img
           src="img/p4-sidekick-scale.jpeg"
-          alt="PoE-P4 and AtomS3 Lite on a scale reading 34.9 grams, with a US quarter for size"
+          alt="The main board and the sidekick on a scale reading 34.9 grams, with a US quarter for size"
           width="480"
           height="640"
           loading="lazy">
@@ -659,8 +695,9 @@
         <p class="kicker">35 grams in the pack</p>
         <h2>Two stock boards and one cable to the radio.</h2>
         <p>
-          No screen, no keyboard, no soldering. The two boards plug into each other with
-          the cable that ships with the first, and into the QMX with one USB‑C cable.
+          No screen, no keyboard, no soldering. The <strong>main board</strong> does the
+          radio work and the <strong>sidekick</strong> is the Wi‑Fi. They plug into each other
+          with the cable that ships with the main board, and into the QMX with one USB‑C cable.
         </p>
         <table>
           <thead>
@@ -668,13 +705,13 @@
           </thead>
           <tbody>
             <tr>
-              <td><a href="https://shop.m5stack.com/products/unit-poe-with-esp32-p4">M5Stack Unit PoE‑P4</a></td>
-              <td>The station: decodes, transmits, sequences and logs. Its cable to the other board is in the box.</td>
+              <td>Main board: <a href="https://shop.m5stack.com/products/unit-poe-with-esp32-p4">M5Stack Unit PoE‑P4</a></td>
+              <td>Decodes, transmits, sequences each QSO and keeps the log. Its cable to the sidekick is in the box.</td>
               <td class="price">$21.50</td>
             </tr>
             <tr>
-              <td><a href="https://shop.m5stack.com/products/atoms3-lite-esp32s3-dev-kit">M5Stack AtomS3&nbsp;Lite</a></td>
-              <td>The Wi‑Fi: serves the app to your browser.</td>
+              <td>Sidekick: <a href="https://shop.m5stack.com/products/atoms3-lite-esp32s3-dev-kit">M5Stack AtomS3&nbsp;Lite</a></td>
+              <td>Runs the Wi‑Fi and serves the app to your browser.</td>
               <td class="price">$7.50</td>
             </tr>
             <tr class="total">
@@ -693,31 +730,24 @@
         </p>
       </div>
     </div>
-  </div>
-</section>
-
-<section id="walkthrough">
-  <div class="wrap">
-    <div class="split narrow-media flip">
-      <div>
-        <p class="kicker">Watch it work</p>
-        <h2>One tap, one contact, and a look around.</h2>
-        <p class="lede">
-          A real FT4 contact on 20 m, from the tap on a CQ to the 73, at about four times
-          speed. Then a look around: the log, a station’s card, the map, a change to
-          40 m, the decode filters and an SWR sweep. Under two minutes, no sound.
-        </p>
-        <p class="small">
-          A longer walkthrough is <a href="https://youtu.be/40ImE_t9rfw">on YouTube</a>. It shows
-          an earlier version of the app; a new one is coming soon.
-        </p>
-      </div>
-      <figure class="phone clip">
-        <video id="clip" controls muted playsinline preload="metadata" width="540" height="1174" poster="img/ui-reply-1.jpeg">
-          <source src="img/reply-clip.mp4" type="video/mp4">
-        </video>
-        <button type="button" id="clip-play" class="clip-play" hidden aria-label="Play the clip"></button>
-      </figure>
+    <div class="prose" id="built" style="margin-top:3.5rem">
+      <h2>How it’s built.</h2>
+      <p>
+        The main board is an ESP32‑P4. It takes the radio’s audio, over USB from a QMX or
+        Ethernet from a Hermes‑Lite&nbsp;2, decodes it with
+        <a href="https://github.com/kgoba/ft8_lib">ft8_lib</a>, times and sends each
+        transmission, sequences each QSO and keeps the log in its own flash. The sidekick is
+        an ESP32‑S3: it runs the Wi‑Fi and a small web server, serves the app, and passes each
+        request to the main board over the cable between them. The app is a web page, and holds
+        nothing but the screen, which is why a locked phone costs you nothing.
+      </p>
+      <p>
+        The firmware is C and C++ on ESP‑IDF, MIT licensed, with tests that run without the
+        hardware. To read how it works, start with the
+        <a href="https://github.com/kb2slo/micro-ft8/blob/main/docs/architecture/system.md">system overview</a>;
+        the <a href="https://github.com/kb2slo/micro-ft8">source</a> is on GitHub, and
+        contributions are welcome.
+      </p>
     </div>
   </div>
 </section>
@@ -803,8 +833,8 @@
       </div>
       <div>
         <h3>Listen by ear (experimental)</h3>
-        <p>Tools shows a waterfall of a band and plays the voice or CW signal you tap, reading CW as text and drawing a slow-scan (SSTV) picture it hears, on
-          either radio, with AM for broadcast stations, noise reduction you can turn off, and on a Hermes-Lite 2 a signal meter. It keeps playing with the phone locked. FT8 stops while it runs. It is still being tried, and may change or go.</p>
+        <p>Tools shows a waterfall of a band and plays the voice or CW signal you tap. FT8
+          stops while it runs, and it may change or go.</p>
       </div>
     </div>
   </div>
@@ -818,9 +848,9 @@
       <p>Each of these was checked on the air, on real hardware.</p>
     </div>
     <ul class="checks yes cols">
-      <li>Real FT8 QSOs on the headless PoE-P4 build.</li>
+      <li>FT8 QSOs completed on the air and logged.</li>
       <li>
-        The SWR sweep, on a PoE‑P4 with a QMX and a 40&nbsp;m end-fed half-wave: 40, 20
+        The SWR sweep, with a QMX and a 40&nbsp;m end-fed half-wave: 40, 20
         and 15&nbsp;m read 1.1 to 1.6, and 30 and 17&nbsp;m read higher, about 1.9 to 2.8,
         as that antenna should.
       </li>
