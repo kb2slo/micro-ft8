@@ -493,7 +493,11 @@ body:not(.on-operate) #opDock{display:none}
 
 /* ---- operate: queue ---- */
 /* Only the QSO rows scroll, about two of them, so the CQ row below never takes their space. */
-#opQueueRows{max-height:5.4rem;overflow-y:auto}
+#opQueueRows{max-height:5.4rem;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(22rem,100%),1fr));column-gap:1.5rem}
+/* Beside a map or the QSOs (body.pside) the dock's other rows keep the decode columns' width, and the queue
+   takes the window's: its rows in as many columns as fit, in order left to right then down, so the room under
+   the panes shows more of the queue before any of it is behind "+N more". */
+body.pside.on-operate #opQueueBox{width:calc(100vw - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right))}
 /* Rows hidden past an edge: a fade into the background and a count, over the edge row. They
    take no taps, so the row under them still works. */
 #opQueueBox{position:relative}
