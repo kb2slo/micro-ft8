@@ -1,58 +1,288 @@
 # Memory on the P4
 
-Where the P4's RAM goes, who owns each large piece, and how a change adds to it without silencing the station. The board's facts (PSRAM on; the waterfall, decode working sets and capture path there): [main_board.md](main_board.md), **P4**. The decoder that owns most of it: [decode.md](decode.md). The sidekick's RAM is in [sidekick.md](sidekick.md).
+The main board, an ESP32-P4, has two kinds of RAM, and the station goes silent when the scarce kind runs out: with no room for a buffer, nothing decodes. This document says where the P4's RAM goes, who owns each large piece, and how a change adds to it safely. The board's own facts are in [main_board.md](main_board.md), **P4**, and the decoder that owns most of the memory is in [decode.md](decode.md). The sidekick's RAM is in [sidekick.md](sidekick.md).
+
+**Terms.** The main board, the sidekick, Port A, PSRAM, FT8 and FT4, slot, channel, QSO, the QMX and the HL2 are defined in [system.md](system.md), **Terms**. This document also relies on:
+
+- **Internal RAM** is the P4's on-chip RAM, which static data, the heap and some code share. PSRAM is the larger, slightly slower RAM beside it.
+- The **budget** is the build-time ceiling on static data in internal RAM.
+- **Capture** turns a channel's incoming audio into a waterfall, and **decode** searches that waterfall for messages once a slot ([decode.md](decode.md)).
+- A **waterfall** is a slot's table of signal strength over time and frequency. The decoder library's **monitor** builds it.
+- A **front end** turns a radio's I/Q samples into one channel's audio ([decode.md](decode.md), **I/Q front end**).
+- `BDRY` and `SLOT` are the console lines the main board prints at each slot boundary and for each decoded slot, with their timings ([decode.md](decode.md), **The time budget**).
+
+Memory is settled in four steps. At build time the linker places every static buffer, in internal RAM or, when the buffer is marked for it, in PSRAM, and a script fails the build when the internal statics pass the budget. A large, long-lived buffer is therefore a static with one owner, so that a shortage shows at build time and not on the air. At boot, the internal RAM that statics and code leave becomes the heap, and ESP-IDF's drivers, the task stacks and the network stack allocate from it. What only the CPU works on, such as decode's data and the QSO log, is in PSRAM to leave them that room. When a channel starts, the pipeline checks that the channel's configuration fits its static buffers and refuses the channel if it does not: nothing falls back to the heap. While the station runs, the console prints the heap's free space and largest block as the pipeline starts and after each QMX disconnect.
 
 ## Adding a buffer
 
-Read this before adding any buffer over about 1 KB to the P4 image.
+Read this before adding any buffer over about 1 KB to the P4 image. Seven rules decide whether the buffer is static or heap, and whether it lives in internal RAM or PSRAM. One macro, `DECODE_PSRAM_BSS`, marks a static for PSRAM.
 
-1. **Long-lived and large: static, with one owner.** A buffer that lives as long as its feature runs goes in BSS. The linker places it or the build fails, it shows in `nm`, and heap fragmentation cannot take it away. Mark decode data for PSRAM with `DECODE_PSRAM_BSS` (`components/ft8_lib/common/decode_psram.h`); it lands in `.ext_ram.bss` and does **not** count in the internal-RAM budget.
-2. **Small or short-lived: heap.** Allocate it where it is used and free it there. Prefer `MALLOC_CAP_INTERNAL` when the buffer must stay out of PSRAM; the build uses `CONFIG_SPIRAM_USE_CAPS_ALLOC`, so plain `malloc` stays internal.
+1. **Long-lived and large: static, with one owner.** A buffer that lives as long as its feature runs goes in BSS. The linker places it or the build fails, it shows in `nm`, and heap fragmentation cannot take it away. Mark decode data for PSRAM with `DECODE_PSRAM_BSS`: it lands in `.ext_ram.bss` and does **not** count in the internal-RAM budget.
+2. **Small or short-lived: heap.** Allocate it where it is used and free it there. Because the build uses `CONFIG_SPIRAM_USE_CAPS_ALLOC`, plain `malloc` stays internal. Prefer `MALLOC_CAP_INTERNAL` when the buffer must stay out of PSRAM.
 3. **DMA buffers: internal RAM.** USB and other DMA targets stay in internal RAM ([main_board.md](main_board.md)), even though this P4's PSRAM is DMA-capable in silicon.
-4. **No size-conditional fallback.** Never "use the static buffer if it fits, else `malloc`". When the configuration outgrows the static buffer, nothing fails: the buffer goes quiet and stays in the image. Refuse the configuration and log both sizes instead (`monitor_init_buffers()` does).
-5. **No library that brings hidden statics.** A header can pull in far more than its call: check the budget's figure before and after. C++ streams (`<sstream>`, `<iostream>`) are out: any one of them links the C++ locale machinery. Format with `snprintf` and append to a `std::string` (`station_serialize()`).
-6. **Static growth in internal RAM spends heap.** Internal statics and the heap share internal RAM. `tools/check_ram_budget.py` fails the build above `BUDGET_BYTES`, the one place that number lives; raising it is a decision recorded here, not a side effect of a change. PSRAM statics do not spend that budget. After SPIRAM (2026-10-31) internal statics were 176,756 bytes and `BUDGET_BYTES` was lowered to 200,000.
-7. **Name the owner in the comment** and why it is static or heap (and internal or PSRAM), and keep it true. A stale comment naming a user that no longer links the file is how an unused buffer looks needed.
+4. **No size-conditional fallback.** Never "use the static buffer if it fits, else `malloc`". When the configuration outgrows the static buffer, nothing fails: the buffer goes quiet and stays in the image. Refuse the configuration and log both sizes instead, as `monitor_init_buffers()` does (**A channel's buffers**, Use is checked at start).
+5. **No library that brings hidden statics.** A header can pull in far more than its call, so check the budget's figure before and after. C++ streams (`<sstream>`, `<iostream>`) are out: any one of them links the C++ locale machinery. Format with `snprintf` and append to a `std::string`.
+6. **Static growth in internal RAM spends heap.** Internal statics and the heap share internal RAM, so the build fails when the statics pass the budget (**How it is checked**, At build time). Raising the budget is a decision recorded in this document, not a side effect of a change. PSRAM statics do not spend it.
+7. **Name the owner in the comment.** Say who owns the buffer and why it is static or heap, internal or PSRAM, and keep the comment true. A stale comment naming a user that no longer links the file is how an unused buffer looks needed.
+
+`DECODE_PSRAM_BSS` is ESP-IDF's `EXT_RAM_BSS_ATTR` in the P4 build and empty elsewhere, so the same source builds for host tools. Code outside the decoder uses `EXT_RAM_BSS_ATTR` directly.
+
+**In the code**
+
+| What | Where |
+| --- | --- |
+| The PSRAM mark for decode data | `DECODE_PSRAM_BSS`, `components/ft8_lib/common/decode_psram.h` |
+| Plain `malloc` staying internal | `CONFIG_SPIRAM_USE_CAPS_ALLOC`, `poe_p4/sdkconfig.defaults` |
+| Formatting with `snprintf` into a `std::string` | `station_serialize()`, `components/station/station.cpp` |
 
 ## Who owns the large pieces
 
-Sizes come from the build: `check_ram_budget.py` prints the total, and `riscv32-esp-elf-nm -S --size-sort -C poe_p4/build/poe_p4.elf` the symbols.
+Every large piece of the P4's RAM has one owner, listed here with its placement and the reason for it. Sizes come from the build: the budget check prints the internal total, and `riscv32-esp-elf-nm -S --size-sort -C poe_p4/build/poe_p4.elf` prints every symbol with its size.
 
-| Piece | Where | Static or heap, and why |
+| Piece | Placement | Size |
 | --- | --- | --- |
-| A channel's capture buffers | `s_channel_buffers`, `components/ft8_audio_pipeline/ft8_audio_pipeline.cpp` | Static in PSRAM (`DECODE_PSRAM_BSS`), one set per channel (**A channel's buffers**, below): two waterfalls (161,076 bytes each: capture fills one while decode reads the other, [decode.md](decode.md), **Channels**), the FFT plan, window, frame and FFT scratch (nfft 1920), the ingest ring (16,384 samples, holding audio while the capture task waits for its core: [decode.md](decode.md), **The time budget**; the CPU copies into it, so no DMA reaches it), the block being filled and each waterfall's block gains. 446,864 bytes a channel, two channels (`RX_MAX_CHANNELS`): 893,728 bytes. Touched every block, and PSRAM costs that about 0.6%: BDRY `mon` 323.0 against 324.8 ms a slot on 20 m (2026-10-31, the same build both ways). |
-| A channel's decode state | `s_channels`, `components/decode_pipeline/decode_pipeline.cpp` | Static in PSRAM (`DECODE_PSRAM_BSS`), one per channel: the slot's decode in progress (`decode_core_t`: candidates, retry, SNR slot, the payload table, the search's subtraction log) and the list it builds, 14,772 bytes a channel, 29,544 for two. Used only by the CPU during decode. `test_apps/decode_bench` has its own `decode_core_t` and monitor buffers, the same size and placement, and in PSRAM beside them the decodes it can run ahead (`s_ahead`, `bench_core.c`). |
-| The Ethernet driver's receive buffers | `CONFIG_ETH_DMA_RX_BUFFER_NUM` and `CONFIG_ETH_DMA_BUFFER_SIZE`, `poe_p4/sdkconfig.defaults` | Heap, internal (DMA), allocated by IDF's driver when the HL2's interface starts: 30 buffers of 1,600 bytes, 48 KB. One HL2 packet fits one buffer, so they hold the 30 packets that arrive while a settings save to flash stalls every task; the default 20 of 512 bytes held six, and two receivers lost packets at every save |
-| The QSO log's journal and index | `s_image`, `s_entries`, `s_call_slots`, `components/qso_log/qso_log_store.cpp` | Static in PSRAM (`EXT_RAM_BSS_ATTR`): the journal whole (7,875 KB, sized to `storage` so the flash fills first; on a board whose table still gives `storage` 3 MB the limit is the partition's, read at the start), its index (40,960 entries of 48 bytes) and the call table (131,072 slots), 10,747,904 bytes. Read by the main loop for each log read and QSO, never by decode, and loaded at boot before decoding starts ([logging.md](logging.md), **The store on the main board**). |
-| The heard ring | `s_heard_records`, `s_heard_calls`, `s_heard_scratch`, `components/decode_pipeline/decode_pipeline.cpp` | Static in PSRAM (`DECODE_PSRAM_BSS`): every decode since boot, 65,536 records of 64 bytes (4 MB, about 9 h of a busy FT8 band), a table of 16,384 sender calls (320 KB) and 128 KB that a summary sorts SNRs in (`components/heard_ring/include/heard_ring.h`). Written and read by the main loop only, which adds each decode as it goes to the sidekick; RAM only, so a restart starts it empty. |
-| Port A's outbound queue | `s_out`, `components/porta/porta.cpp` | Static, sized for a busy slot's frames (`porta_out_queue.h`). |
-| A slot's decode results | `s_result` and `decode_pipeline_apply()`'s `result`, `components/decode_pipeline/decode_pipeline.cpp` | Static in PSRAM (`DECODE_PSRAM_BSS`): one hand-off per channel and the main loop's one copy, 4,680 bytes each, copied by the CPU once a slot. |
-| The heard-grid table | `table()`, `components/decode_pipeline/heard_grid.cpp` | Heap, on first use; null when there is no RAM, and then nothing is noted. |
-| The HL2's packet buffers and its half-second ring | `s_rx`, `s_tx`, `s_iq`, `s_ring_storage` in `poe_p4/main/hl2_transport.cpp` | Static in PSRAM (`EXT_RAM_BSS_ATTR`): the ring is 576 KB, half a second of three receivers, filled as packets arrive and read by the ingest task; the reader's chunk (`s_read_frames`, `s_one_frames`) is beside it. The EMAC's DMA buffers (20 receive and 10 transmit of 512 bytes) are heap, internal, allocated only when the HL2 path first starts ([main_board.md](main_board.md), **Ethernet**). |
-| The QMX's front ends past the first, the HL2's, and the ingest task's read buffers | `s_iq_frontend_more` in `poe_p4/main/qmx_transport.cpp`, one fewer than `RX_MAX_CHANNELS`, and `s_frontends` in `hl2_transport.cpp`, `RX_MAX_CHANNELS` of them (7,528 bytes each), `s_ingest_tmp` (4,096) and the capture task's `s_drain_tmp` (2,048) in `ft8_audio_pipeline.cpp` | Static in PSRAM: the channels beside the first, such as FT4 beside FT8 ([decode.md](decode.md), **FT4**), placed as the HL2's front ends are; the QMX's first front end stays internal, as it was. |
-| Task stacks | `xTaskCreate*` calls in `poe_p4/main` and `components` | Heap, at task creation. |
-| Code in internal RAM | ESP-IDF's `*_IN_IRAM` placements | Not ours to size. It comes from the same memory as the data (`idf.py size` shows how much). |
+| A channel's capture buffers | Static, PSRAM (`DECODE_PSRAM_BSS`) | 446,864 bytes a channel; 1,787,456 in all |
+| A channel's decode state | Static, PSRAM (`DECODE_PSRAM_BSS`) | 14,772 bytes a channel; 59,088 in all |
+| A slot's decode results | Static, PSRAM (`DECODE_PSRAM_BSS`) | 4,680 bytes each |
+| The QSO log's journal and index | Static, PSRAM (`EXT_RAM_BSS_ATTR`) | 10,747,904 bytes |
+| The heard ring | Static, PSRAM (`DECODE_PSRAM_BSS`) | 4 MB of records, 320 KB of calls, 128 KB of scratch |
+| The HL2's packet buffers and half-second ring | Static, PSRAM (`EXT_RAM_BSS_ATTR`) | The ring is 576 KB |
+| Front ends and read buffers | Static, PSRAM, except the QMX's first front end | 7,528 bytes a front end |
+| Port A's outbound queue | Static, internal | Sized for a busy slot's frames |
+| The Ethernet driver's buffers | Heap, internal (DMA), when the HL2's interface starts | 48 KB of receive buffers |
+| The heard-grid table | Heap, on first use | |
+| Task stacks | Heap, at task creation | |
+| Code in internal RAM | Internal, placed by ESP-IDF | Shown by `idf.py size` |
+
+### A channel's capture buffers
+
+Each channel has one set of capture buffers (**A channel's buffers**, below). A set holds:
+
+- two waterfalls of 161,076 bytes each, because capture fills one while decode reads the other ([decode.md](decode.md), **Channels**);
+- the FFT plan, the window, the frame and the FFT scratch, for an FFT of 1,920 points;
+- the ingest ring of 16,384 samples, which holds audio while the capture task waits for its core ([decode.md](decode.md), **The time budget**);
+- the block being filled, and for each waterfall the gain applied to each of its blocks.
+
+A block is one symbol period of audio, the unit capture works in. Ingest is the task that reads samples from the radio. Its ring can be in PSRAM because the CPU copies into it, so no DMA reaches it. Capture touches these buffers on every block, and PSRAM costs it little (Measured, below; `mon` is the time capture took in a slot).
+
+### A channel's decode state and results
+
+Each channel has one decode state. It holds the slot's decode in progress and the list of messages that decode builds. The decode in progress is the candidates, the retry, the SNR slot, the payload table and the search's subtraction log. Only the CPU uses the state, and only during decode.
+
+A slot's decode results are handed from the decode task to the main loop. There is one hand-off copy for each channel, and one more copy that the main loop works on. The CPU copies one once a slot.
+
+The bench image, `test_apps/decode_bench`, has a decode in progress and monitor buffers of its own, the same size and placement as the firmware's. Beside them in PSRAM it keeps the decodes it can run ahead.
+
+### The QSO log's journal and index
+
+The QSO store keeps three buffers ([logging.md](logging.md), **The store on the main board**):
+
+- the whole journal, 7.875 MB;
+- its index, 40,960 entries of 48 bytes;
+- the call table, 131,072 slots.
+
+The journal's buffer is sized to the `storage` flash partition, so the flash fills before the buffer does. On a board whose partition table gives `storage` 3 MB, the journal's limit is the partition's size, which is read at the start.
+
+The main loop reads these buffers for each log read and each QSO. Decode never touches them, and they are loaded at boot before decoding starts.
+
+### The heard ring
+
+The heard ring keeps every decode since boot ([decode.md](decode.md), **The heard ring**) in three buffers:
+
+- 65,536 records of 64 bytes, about 9 h of a busy FT8 band;
+- a table of 16,384 sender calls;
+- scratch in which a summary sorts SNRs.
+
+Only the main loop writes and reads the ring, adding each decode as it goes to the sidekick. The ring is in RAM only, so a restart starts it empty.
+
+### The HL2's buffers and the Ethernet driver's
+
+The HL2's transport keeps its packet buffers and a ring of samples. The ring holds half a second of three receivers. It is filled as packets arrive and read by the ingest task, and the chunk the reader works in is beside it.
+
+The Ethernet driver's DMA buffers are a different matter: they are heap, in internal RAM, and ESP-IDF's driver allocates them only when the HL2's interface first starts ([main_board.md](main_board.md), **Ethernet**). There are 30 receive buffers and 10 transmit buffers, of 1,600 bytes each; the transmit count is ESP-IDF's default.
+
+The receive buffers are sized for a settings save. A save to flash stalls every task, and the packets that arrive meanwhile wait in the driver. Because one HL2 packet fits one buffer of this size, they hold the 30 packets that arrive during a save. ESP-IDF's default of 20 buffers of 512 bytes held six packets, and two receivers lost packets at every save.
+
+### Front ends and read buffers
+
+The QMX's first front end is in internal RAM. Its others, one fewer than `RX_MAX_CHANNELS`, are static in PSRAM: they serve the channels beside the first, such as FT4 beside FT8 ([decode.md](decode.md), **FT4**). All of the HL2's front ends, `RX_MAX_CHANNELS` of them, are static in PSRAM.
+
+Two read buffers are static in PSRAM with them: the ingest task's, 2,048 bytes for each channel, and the capture task's, 2,048 bytes.
+
+### The smaller pieces
+
+The heard-grid table holds the grid of each station heard, which the sequencer reads when a QSO is logged. It is allocated on first use. When there is no RAM for it the table is null, and then nothing is noted.
+
+Code in internal RAM is placed by ESP-IDF's `*_IN_IRAM` options and is not ours to size. It comes from the same memory as the data.
+
+### Measured
+
+Capture in PSRAM against capture in internal RAM, from `BDRY`'s `mon` on 20 m, with the same build run both ways (2026-10-31):
+
+| Capture buffers in | `mon`, a slot |
+| --- | --- |
+| Internal RAM | 323.0 ms |
+| PSRAM | 324.8 ms |
+
+PSRAM therefore costs capture about 0.6%.
+
+**In the code**
+
+| What | Where |
+| --- | --- |
+| A channel's capture buffers | `s_channel_buffers`, `components/ft8_audio_pipeline/ft8_audio_pipeline.cpp` |
+| A channel's decode state | `s_channels`, `components/decode_pipeline/decode_pipeline.cpp` |
+| The decode in progress | `decode_core_t`, `components/decode_pipeline/include/decode_core.h` |
+| A slot's decode results | `s_result`, and `result` in `decode_pipeline_apply()`, `decode_pipeline.cpp` |
+| The bench's decodes run ahead | `s_ahead`, `test_apps/decode_bench/main/bench_core.c` |
+| The QSO log's journal, index and call table | `s_image`, `s_entries`, `s_call_slots`, `components/qso_log/qso_log_store.cpp` |
+| The heard ring's records, calls and scratch | `s_heard_records`, `s_heard_calls`, `s_heard_scratch`, `decode_pipeline.cpp`; `components/heard_ring/include/heard_ring.h` |
+| The HL2's packet buffers and ring | `s_rx`, `s_tx`, `s_iq`, `s_ring_storage`, `poe_p4/main/hl2_transport.cpp` |
+| The HL2 reader's chunk | `s_read_frames`, `s_one_frames`, `hl2_transport.cpp` |
+| The Ethernet driver's receive buffers | `CONFIG_ETH_DMA_RX_BUFFER_NUM`, `CONFIG_ETH_DMA_BUFFER_SIZE`, `poe_p4/sdkconfig.defaults` |
+| The QMX's front ends past the first | `s_iq_frontend_more`, `poe_p4/main/qmx_transport.cpp` |
+| The HL2's front ends | `s_frontends`, `hl2_transport.cpp` |
+| The ingest task's and the capture task's read buffers | `s_ingest_tmp`, `s_drain_tmp`, `ft8_audio_pipeline.cpp` |
+| Port A's outbound queue | `s_out`, `components/porta/porta.cpp`; `components/porta/include/porta_out_queue.h` |
+| The heard-grid table | `table()`, `components/decode_pipeline/heard_grid.cpp` |
+| Task stacks | the `xTaskCreate*` calls in `poe_p4/main` and `components` |
 
 ## A channel's buffers
 
-Each channel's buffers are fixed at build time; what a channel uses of them is worked out when it starts ([decode.md](decode.md), **Channels**).
+Each channel's buffers are fixed at build time, and what a channel uses of them is worked out when it starts ([decode.md](decode.md), **Channels**). One struct, `ChannelBuffers`, is a channel's set of capture buffers.
 
-* **A channel's buffers take no internal RAM,** static or heap: its capture buffers, its decode state and its slot's results are all static in PSRAM, where decode runs within about 0.2% of internal RAM and capture within 0.6% ([decode.md](decode.md), **Measured (2026-09-23/24)**), and a run of the pipeline allocates nothing for a channel. So the number of channels is a question of PSRAM and CPU, and internal RAM stays for what must be there: DMA buffers, task stacks, the network stack. What a channel still takes of internal RAM is its state on the capture task's stack, about 1 KB, and the QMX's FT8 front end. The decode queue's storage, which grows with the channels, is in PSRAM with them (`queue_storage`, `ft8_audio_pipeline.cpp`; no interrupt touches the queue), so raising `RX_MAX_CHANNELS` from 2 to 4 cost no static internal RAM: 84,924 bytes of the 85,000 budget with HL2 transmit built in (2026-12-15). Keep it so: a new per-channel buffer goes in `ChannelBuffers` or beside `s_channels`.
-* **Capacity is a build constant.** `RX_MAX_CHANNELS` (`components/protocol/include/channel_limits.h`) sets how many sets there are, and each set is sized for the largest configuration a channel runs: FT8 at t2/f2, and FT4's 156 blocks a slot (`kChannelWaterfallBytes`, `kChannelNfftMax`, `kChannelBlocksMax` in `ft8_audio_pipeline.cpp`). Another channel, or a larger search such as t4 (row [n2e7](../ROADMAP.md#n2e7)), is a change to those constants, and the build places it or fails.
-* **Use is checked at start.** `monitor_init_buffers()` (`components/ft8_lib/common/monitor.c`) works out from the channel's mode and subdivisions what it needs (`monitor_sizes()`), and refuses a channel its set cannot hold, logging both sizes, as `channel_start()` does for the block and its gains; the pipeline then does not start, and the radio bar says so (`decode_failed`). It never falls back to the heap (**Adding a buffer**, rule 4). A smaller mode in a larger set, FT4 in an FT8-sized one, uses part of it.
-* **Nothing is shared between channels' capture.** Each has its own FFT plan and window as well as its waterfall: kiss_fft's plan carries scratch it writes during a transform, so two channels on two tasks could not share one, and two modes have different FFT sizes. Host tools call `monitor_init()`, which `malloc`s each buffer to size, so they can run any configuration.
+### A channel takes no internal RAM
+
+A channel's capture buffers, its decode state and its slot's results are all static in PSRAM, and a run of the pipeline allocates nothing for a channel. So a channel's buffers take no internal RAM, static or heap. Decode runs there within about 0.2% of its time in internal RAM, and capture within the figure given above under **Who owns the large pieces** ([decode.md](decode.md), **Measured (2026-09-23/24)**).
+
+The number of channels is therefore a question of PSRAM and CPU. Internal RAM stays for what must be there: DMA buffers, task stacks and the network stack.
+
+What a channel does take from internal RAM is two things: its state on the capture task's stack, about 1 KB, and, for a QMX's FT8 channel, the first front end.
+
+The decode queue's storage grows with the number of channels, and it is in PSRAM with them, which it can be because no interrupt touches the queue. Doubling the channel count from 2 therefore cost no static internal RAM (Measured, below).
+
+Keep it so: a new per-channel buffer goes in `ChannelBuffers`, or beside the channels' decode state.
+
+### Capacity is a build constant
+
+`RX_MAX_CHANNELS` sets how many sets of buffers the image has, and it is 4. Each set is sized for the largest configuration a channel runs: FT8 at t2/f2, and FT4's 156 blocks a slot. Here t2/f2 is a waterfall subdivided by 2 in time and by 2 in frequency ([decode.md](decode.md), **Settings**).
+
+Another channel, or a larger search, is a change to those constants, and the build places it or fails. The roadmap's t4 decode search, which subdivides time by 4, is one such change (row [n2e7](../ROADMAP.md#n2e7)).
+
+### Use is checked at start
+
+When a channel starts, the monitor's set-up works out what the channel needs from its mode and its subdivisions. It refuses a channel that its set cannot hold, and logs both sizes. The channel's start does the same for the block and its gains.
+
+The pipeline then does not start, and the radio bar, the web app's line for the radio's state, says so from the `decode_failed` flag. Nothing falls back to the heap (**Adding a buffer**, rule 4).
+
+A smaller mode in a larger set uses part of it: FT4 runs in a set sized for FT8.
+
+### Nothing is shared between channels' capture
+
+Each channel has an FFT plan and a window of its own, as well as its waterfalls. There are two reasons. kiss_fft's plan carries scratch that it writes during a transform, so two channels on two tasks could not share one. And two modes have different FFT sizes.
+
+Host tools take another path: they call `monitor_init()`, which allocates each buffer to size with `malloc`, so they can run any configuration.
+
+### Measured
+
+With the channel count doubled and HL2 transmit built in, the internal statics were 84,924 bytes, just inside the budget (2026-12-15; **How it is checked**, At build time).
+
+**In the code**
+
+| What | Where |
+| --- | --- |
+| The number of channels | `RX_MAX_CHANNELS`, `components/protocol/include/channel_limits.h` |
+| One channel's set of capture buffers | `ChannelBuffers`, `components/ft8_audio_pipeline/ft8_audio_pipeline.cpp` |
+| The sizes a set is built for | `kChannelWaterfallBytes`, `kChannelNfftMax`, `kChannelBlocksMax`, `ft8_audio_pipeline.cpp` |
+| The decode queue's storage | `queue_storage`, `ft8_audio_pipeline.cpp` |
+| Checking a channel against its set | `monitor_init_buffers()`, `components/ft8_lib/common/monitor.c` |
+| What a configuration needs | `monitor_sizes()`, `monitor.c` |
+| Checking the block and its gains | `channel_start()`, `ft8_audio_pipeline.cpp` |
+| Host tools' buffers | `monitor_init()`, `monitor.c` |
 
 ## How it is checked
 
-* **At build time:** `check_ram_budget.py` runs after every `poe_p4` build, local and CI, and prints the total and the 15 largest statics. It counts static **internal** DRAM only (`.dram0` / `.dram1`); PSRAM `.ext_ram.bss` is outside that figure, and the code in internal RAM is not in it either. A buffer nobody uses passes the budget, so read the list when a change adds to it.
-* **On the device:** the boot log's `HEAP:` lines (`log_heap()`, `components/debug_log`) give free, minimum-free and largest-block figures for internal RAM (`int`) and free and largest-block for PSRAM (`psram`) at `AUDIO_PIPE_BEFORE_MONITOR_INIT`, `AUDIO_PIPE_AFTER_MONITOR_INIT` and `AUDIO_PIPE_AFTER_SAMPLE_BUFFERS`. They are read apart because `MALLOC_CAP_8BIT` spans both with `CONFIG_SPIRAM_USE_CAPS_ALLOC`. Measured 2026-10-30 on `continuous-8-g47a542d`, before the split (one `MALLOC_CAP_8BIT` figure), QMX attached: `free` 172,264 at BEFORE_MONITOR_INIT and 165,848 at AFTER_SAMPLE_BUFFERS, with the largest block 90,112 and 86,016; `monitor_init()` takes 132 bytes of heap. After a QMX power-cycle the pipeline restarted with `free` 154,960 and the largest block 65,536: the heap fragments across reconnects, which the static waterfall does not need to survive.
-* **Across QMX reconnects:** `USBC gone n<count> int <free>/<largest> ps <free>/<largest>` on the Port A log and the console, 2 s after the USB host drops the device (`log_heap_after_usb_gone()`, `poe_p4/main/qmx_transport.cpp`). The host core frees a device only once every client has closed it, so the reading follows both the CDC and the UAC close. Compare cycles by this line, not by the pipeline's `HEAP:` lines: those also hold what the session before allocated on first use (the heard-grid table), so the first reconnect looks like a loss that does not repeat.
-* **Free heap and the largest block are different numbers.** Internal RAM is several regions (the boot log's `heap_init` lines), so the largest block is about half the free heap or less. A heap allocation over about 64 KB can fail with plenty free.
+Memory is checked once at build time and read in two places on the running device. The build-time check is one script, `tools/check_ram_budget.py`.
+
+### At build time
+
+The script runs after every `poe_p4` build, local and CI. It prints the total of the internal statics and the 15 largest, and fails the build when the total is above `BUDGET_BYTES`. The script is the only place that number is set.
+
+The budget is 85,000 bytes. It was set about 24 KB above the roughly 61,000 bytes the build used once the capture path had moved to PSRAM (2026-10-31), and that margin is for small internal statics.
+
+The script counts static **internal** DRAM only, the `.dram0` and `.dram1` sections. PSRAM's `.ext_ram.bss` is outside that figure, and so is the code in internal RAM.
+
+A buffer nobody uses passes the budget, so read the list when a change adds to it.
+
+### On the device
+
+The console's `HEAP:` lines give the heap's state as the pipeline starts. Each line gives the free, minimum-free and largest-block figures for internal RAM (`int`), and the free and largest-block figures for PSRAM (`psram`). They are printed at three points: `AUDIO_PIPE_BEFORE_MONITOR_INIT`, `AUDIO_PIPE_AFTER_MONITOR_INIT` and `AUDIO_PIPE_AFTER_SAMPLE_BUFFERS`.
+
+The two kinds of RAM are read apart because, with `CONFIG_SPIRAM_USE_CAPS_ALLOC`, `MALLOC_CAP_8BIT` spans both.
+
+Measured on 2026-10-30, on build `continuous-8-g47a542d` with a QMX attached. These readings are from before the line reported the two kinds apart, so each is one `MALLOC_CAP_8BIT` figure:
+
+| When | `free` | Largest block |
+| --- | --- | --- |
+| At `AUDIO_PIPE_BEFORE_MONITOR_INIT` | 172,264 | 90,112 |
+| At `AUDIO_PIPE_AFTER_SAMPLE_BUFFERS` | 165,848 | 86,016 |
+| At the pipeline's restart after a QMX power cycle | 154,960 | 65,536 |
+
+In that run `monitor_init()` took 132 bytes of heap. The third row shows that the heap fragments across reconnects, which a static waterfall does not need to survive.
+
+### Across QMX reconnects
+
+Two seconds after the USB host drops the QMX, the main board logs `USBC gone n<count> int <free>/<largest> ps <free>/<largest>` on the Port A log and on the console. The host core frees a device only once every client has closed it, so the reading follows both the CDC close and the UAC close.
+
+Compare reconnect cycles by this line, not by the pipeline's `HEAP:` lines. Those also hold what the session before allocated on first use (the heard-grid table), so the first reconnect looks like a loss that does not repeat.
+
+### Free heap and the largest block are different numbers
+
+Internal RAM is several regions, which the boot log's `heap_init` lines list. The largest block is therefore about half the free heap or less, and a heap allocation over about 64 KB can fail with plenty free.
+
+**In the code**
+
+| What | Where |
+| --- | --- |
+| The budget check and its ceiling | `tools/check_ram_budget.py`; `BUDGET_BYTES` |
+| The `HEAP:` lines | `log_heap()`, `components/debug_log/debug_log.cpp` |
+| The `USBC gone` line | `log_heap_after_usb_gone()`, `poe_p4/main/qmx_transport.cpp` |
 
 ## Why not
 
-* **The waterfall on the heap, allocated when audio starts.** It needed one contiguous block, and statics shrank the heap it came from, so a few KB of new statics stopped every decode at runtime, with nothing at build time (2026-10-24). Freed at each stop, the block was also split by small allocations made while the radio was away, and decoding did not restart after a power cycle. Kept for the program's life, it still hid from every build-time tool.
-* **A static buffer for the small configuration, `malloc` for the large.** The firmware's configuration outgrew the static buffer and the `malloc` always ran, so 80,538 bytes of BSS sat unused in the image while docs described them as the decoder's arena.
-* **C++ streams for parsing and formatting.** One `istringstream` in the decoder and one `ostringstream` in `station_serialize()` linked the C++ locale machinery: removing both took 4,624 bytes of statics and about 172 KB of flash out of the image (2026-10-30).
-* **FreeRTOS's functions in flash (`CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`).** It takes 16,564 bytes of code out of internal RAM, which the heap gets, and adds 15,826 to flash (`idf.py size` with the option added to `sdkconfig.defaults`: internal `.text` 94,432 to 77,868, 2026-11-23). Left off: it spends CPU to buy RAM, and what the P4 is short of is CPU before a slot's boundary, not internal RAM ([decode.md](decode.md), **The work budget**). The functions it moves are the queue and semaphore calls ingest, USB and Ethernet make on every read and packet, and nothing has timed them from flash. ESP-IDF 6.0 does this with no option, so a move to 6.x brings it. Turn it on when internal RAM is what is short, with `SLOT` and `BDRY` timed both ways.
-* **Freeing a large buffer to lend its space to another mode.** The same fragmentation: a small allocation lands in the freed hole before the next large one. Two modes that never run together share one static buffer, with one owner at a time.
+Approaches tried or turned down, and why.
+
+### The waterfall on the heap, allocated when audio starts
+
+The waterfall needed one contiguous block, and statics shrank the heap it came from. A few KB of new statics therefore stopped every decode at runtime, with nothing to show it at build time (2026-10-24).
+
+Freeing the block at each stop was no better. Small allocations made while the radio was away split the space, and decoding did not restart after a power cycle. Kept for the program's life, the block was hidden from every build-time tool all the same.
+
+### A static buffer for the small configuration, `malloc` for the large
+
+The firmware's configuration outgrew the static buffer, and the `malloc` always ran. So 80,538 bytes of BSS sat unused in the image, while docs described them as the decoder's arena.
+
+### C++ streams for parsing and formatting
+
+One `istringstream` in the decoder and one `ostringstream` in `station_serialize()` linked the C++ locale machinery. Removing both took 4,624 bytes of statics and about 172 KB of flash out of the image (2026-10-30).
+
+### FreeRTOS's functions in flash
+
+The option `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` moves code out of internal RAM, and the heap gets the space. It is left off, because it spends CPU to buy RAM, and what the P4 is short of is CPU before a slot's boundary, not internal RAM ([decode.md](decode.md), **The work budget**).
+
+The functions it moves are the queue and semaphore calls that ingest, USB and Ethernet make on every read and every packet, and nothing has timed them from flash.
+
+ESP-IDF 6.0 does this with no option, so a move to 6.x brings it. Turn the option on when internal RAM is what is short, with `SLOT` and `BDRY` timed both ways.
+
+Measured with `idf.py size`, with the option added to `sdkconfig.defaults` (2026-11-23):
+
+| What | Bytes |
+| --- | --- |
+| Internal `.text` without the option | 94,432 |
+| Internal `.text` with it | 77,868 |
+| Code taken out of internal RAM | 16,564 |
+| Added to flash | 15,826 |
+
+### Freeing a large buffer to lend its space to another mode
+
+This fails by the same fragmentation: a small allocation lands in the freed hole before the next large one. Two modes that never run together share one static buffer instead, with one owner at a time.
