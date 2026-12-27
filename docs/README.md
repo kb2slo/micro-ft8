@@ -44,6 +44,36 @@ Each document answers one question. Put content where its question is answered.
 
 **Docs point at what exists.** `tools/check_docs.py` (part of `tools/check.sh`) fails on a relative link or a repo path in `code` that no longer resolves, and on a row ID that newly dangles. A file in another repo is written as a link to it.
 
+## Writing an architecture doc
+
+An architecture doc has two readers. The first is a developer reading the repo who knows C++ and JavaScript but not this codebase and not amateur radio. The second is an agent about to change the area. Write for the first, and lose nothing the second needs. This shape was chosen by test (2026-12-27): `logging.md` was rewritten three ways, and three blind readers each ranked this one first, with no fact lost and no drop in an agent's answers from it.
+
+**The opening,** in this order, with no function or file name before the flow paragraph:
+
+1. One paragraph: what the area does for the station and its operator, and what the doc covers.
+2. At most three ideas that organise the area, a bold phrase and a sentence or two each.
+3. **Terms:** a bulleted list, one sentence each, of every term a newcomer would not know, linked to the doc that owns it. Terms every doc shares are defined in full in [system.md](architecture/system.md), **Terms**.
+4. One paragraph telling the flow end to end, then a mermaid diagram of it if it has more than three parts.
+
+The opening is sized to its doc. It stays under about 700 words before the diagram, and its Terms are the ones the whole doc uses: a term only one section uses is defined in that section. A doc under about 3,000 words gets a shorter one, about 400 words: the paragraph, at most six Terms, and the flow, with the ideas and the diagram only where the flow paragraph does not already say them.
+
+**Each section:**
+
+- Opens with a sentence or two on what it covers and why it matters, and names its one main function or type there, so a reader can search from the page.
+- Explains in prose, nearly free of identifiers: what happens, in what order, why, and where the limits are.
+- Is cut into subsections short enough to find again.
+- Ends with an **In the code** table of `What` and `Where`: one row per behaviour, the function or constant, then its file. No line numbers. Fewer than three rows go in a parenthesis at the end of the paragraph instead.
+
+**Paragraphs explain, lists enumerate, tables compare.** A bullet is one to three sentences. Measurements go in a **Measured** block at the end of the section they support, with the date, the tool and the hardware. What is decided but not built goes at the end of its section, under its **not yet built** label ([AGENTS.md](../AGENTS.md), **Architecture docs match the code too**). **Why not** keeps every approach turned down, and the reason.
+
+**Sentences:** whole, subject first, one idea each, present tense. At most one parenthesis in a sentence. A fact is stated once, at its home. A reason sits beside what it justifies. A decision keeps its date and whose it was, at the end of its sentence. A roadmap row is named by what it is, then linked.
+
+**A number the code sets is not restated.** Nothing checks a doc's numbers against the build, so a size, a count or a timeout copied from a constant goes wrong silently when the constant changes. Name the constant and say what it bounds; give a rounded magnitude where a reader needs the scale. Three kinds of number do belong in a doc, each exact: a measurement, with its date; a decision, such as a budget, with its date and reason; and a figure the reasoning turns on, beside that reasoning.
+
+**Appending is how these docs decay.** A change adds its fact where a reader would look for it, in the section's prose and its table, and never as one more parenthesis on an existing sentence. It writes what the code does today, not what changed: no "now", "still", "as before" or "no longer".
+
+**A heading other files cite is kept word for word.** Docs and code comments cite a section as a link to its file and the section's name in bold. Before renaming a heading, search for its name and change every citation in the same commit.
+
 ## The app's name
 
 **micro-FT8**: a lowercase m, the mode in capitals, as the wordmark is, at the start of a sentence too. FT8 is a mode's name and is written in capitals everywhere it is used; the lowercase m makes it a name of its own (maintainer, 2026-11-23). **micro-ft8** is the slug, where the name is an address or an identifier: the domain, `micro-ft8.local`, the repo, a directory, the Worker. `MicroFT8` is a code identifier (`MicroFT8Pairing`, `X-MicroFT8-Token`), not the name.
