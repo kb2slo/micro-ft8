@@ -190,6 +190,11 @@ run(async (st) => {
   check('and it stays: nothing else is asked for through two dwells', !(await until(() => asked.slice(stayed).some((b) => !/ 14200000 usb$/.test(b)), 13000)), asked.slice(stayed));
 
   // Save: what was just heard comes down as a sound file named for the frequency.
+  // The tape starts over after half a second with no sound from the station (tapePush()), which a busy runner
+  // can make at any moment: Save is tapped once the tape holds two seconds, not whenever the checks above end
+  // (CI, 2026-12-27: a file of 0.6 s).
+  check('the tape holds what was heard', await until(() => A.evaluate(() => ListenCore.tapeSeconds(tape) >= 2), WAIT),
+        await A.evaluate(() => ListenCore.tapeSeconds(tape)));
   const [saved] = await Promise.all([A.waitForEvent('download'), A.click('#save')]);
   const wav = require('fs').readFileSync(await saved.path());
   check('Save downloads the last seconds as a WAV named for the frequency',
