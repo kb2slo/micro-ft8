@@ -120,7 +120,7 @@ None of this applies while the station itself moves the dial: during a transmiss
 
 Decodes keep their true frequency throughout ([radio.md](radio.md), **The dial a decode was heard on**). Once the radio is back on the dial, a parked QSO is revived by its station's next decode, if that comes before the entry expires. **The main board never retunes back by itself:** the QMX reports its dial after our commands as well as after a knob turn, and the radio's report stays the truth.
 
-**A channel the operator removes from the list** ends its entries by the same check ([webapp.md](webapp.md), **Band and frequency**). The app also cancels those entries itself, after asking. Entries on every channel that stays are left alone.
+**A channel the operator removes from the list** ends its entries by the same check ([webapp_operate.md](webapp_operate.md), **Band and frequency**). The app also cancels those entries itself, after asking. Entries on every channel that stays are left alone.
 
 **A transmission on the air on a channel removed is cut at once,** whatever the page did first (maintainer, 2026-12-17). A `channels` or `rx_only_bands` write can take the channel on the air out of the channels listened to, or make its band receive only. Such a write ends that entry and unkeys the radio, as a drop of the entry on the air does, and logs "TX on 14.080 MHz stopped: the channel is no longer transmitted on". The same write does two more things:
 
@@ -147,7 +147,7 @@ The amplifier prime is never on such a band, and a prime in flight on a band tha
 
 A call to us on a receive-only band is decoded and shown, and starts no QSO. An entry already queued on a band made receive only ends as an entry on a removed channel does, and a transmission on the air there ends at once (**The station's channels**, above).
 
-The page sets the key from each band's **TX** / **RX only** chip in the radio drawer ([webapp.md](webapp.md), **Band and frequency**).
+The page sets the key from each band's **TX** / **RX only** chip in the radio drawer ([webapp_operate.md](webapp_operate.md), **Band and frequency**).
 
 **In the code**
 
@@ -333,7 +333,7 @@ An entry already queued when the radio is lost is ended at that moment: the CQ e
 
 Call CQ arrives as Port A's `CQ_CALL`, which names a channel by its mode and dial. It queues one CQ entry on that channel, in the slots of the channel's mode, with the CQ default's tries (**Tries**).
 
-- **Which channel.** The channel is any of the list's, on whichever band. The page offers each channel on a band that is not receive only ([webapp.md](webapp.md), **The CQ row**), and nothing else about the CQ is configured.
+- **Which channel.** The channel is any of the list's, on whichever band. The page offers each channel on a band that is not receive only ([webapp_operate.md](webapp_operate.md), **The CQ row**), and nothing else about the CQ is configured.
 - **Refusals.** A channel the station does not listen to is refused: with "FT4 is not decoded", or with "not a channel the station listens to" for a dial that a page holds from before a band change.
 - **One CQ.** Only one CQ is ever queued, on any channel. A second Call CQ is refused and leaves the first as it is.
 - **FT4.** An FT4 CQ counts its tries as an FT8 one does, one try for each transmission, so its tries end in half the time.
@@ -345,7 +345,7 @@ A CQ is `CQ [modifier] call grid`, which is a standard message whatever the modi
 
 The modifier is the Station key `cq_mod`. It is empty for a plain CQ, and otherwise one to four letters or three digits, which is what the message can carry. The main board refuses any other value, so every CQ carries our call and grid.
 
-Settings › Station offers DX, POTA, SOTA and QRP by name and takes any other valid modifier ([webapp.md](webapp.md), **Settings › Station**). Starting an activation sets POTA or SOTA ([logging.md](logging.md), **The CQ's modifier follows the activation**). An end-to-end test round-trips `CQ DX`, `CQ HI` and `CQ 123` through the encoder and the decoder.
+Settings › Station offers DX, POTA, SOTA and QRP by name and takes any other valid modifier ([webapp_settings.md](webapp_settings.md), **Settings › Station**). Starting an activation sets POTA or SOTA ([logging.md](logging.md), **The CQ's modifier follows the activation**). An end-to-end test round-trips `CQ DX`, `CQ HI` and `CQ 123` through the encoder and the decoder.
 
 **No free-text CQ and no free-text message.** A free-text CQ sends its text alone, with no call or grid, so it cannot be answered and does not identify the station. The engine has neither it nor a one-shot free-text entry, which nothing could enqueue. **Differs from Wei's Mini-FT8,** which has both: do not port them back. A one-shot message would return with the SOTAmat self-spotting idea (row [zdk3](../roadmap/ideas.md#zdk3)).
 
@@ -541,7 +541,7 @@ The start keys the radio before it tells autoseq that a transmission is starting
 - is not tried again in that slot;
 - writes one line, `TX slot <n> skipped, not counted: <reason>`, to the console and the sidekick's log.
 
-The web app shows a skipped slot as Not keyed for the rest of that slot ([webapp.md](webapp.md), **The radio bar**).
+The web app shows a skipped slot as Not keyed for the rest of that slot ([webapp_operate.md](webapp_operate.md), **The radio bar**).
 
 Two cases are not skips:
 

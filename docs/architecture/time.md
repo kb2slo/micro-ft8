@@ -173,7 +173,7 @@ When the station listens to FT4 alone ([decode.md](decode.md), **Channels**), de
 
 ### It fixes fine error, never gross error
 
-Auto-sync needs decodes, and a clock off by more than a couple of seconds produces none. Gross error needs a full set. What makes gross error visible is the slot bar's clock cue ([webapp.md](webapp.md), **The slot bar's activity trace**).
+Auto-sync needs decodes, and a clock off by more than a couple of seconds produces none. Gross error needs a full set. What makes gross error visible is the slot bar's clock cue ([webapp_decodes.md](webapp_decodes.md), **The slot bar's activity trace**).
 
 ### Where it settles
 

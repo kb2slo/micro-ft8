@@ -24,7 +24,7 @@ The flow, end to end: the browser reads the manifest of the station's channel ov
 | The sidekick | The request, the download, the checks, staging, the trial, and the transfer down Port A; `/update`, the way back when the app will not load | [sidekick.md](sidekick.md), **Firmware updates** |
 | The sidekick's flash | Its flash layout | [sidekick.md](sidekick.md), **Hardware** |
 | The main board | HELLO, the receiver, what `FW_END` checks, the trial, and the hold on transmit | [main_board.md](main_board.md), **Firmware updates** |
-| The web app | Settings › Software update, from the plan to the result | [webapp.md](webapp.md), **Settings › Software update** |
+| The web app | Settings › Software update, from the plan to the result | [webapp_settings.md](webapp_settings.md), **Settings › Software update** |
 | Publishing | The channels, the manifests, the images and release notes | [RELEASE_PROCESS.md](../RELEASE_PROCESS.md) |
 | First install and recovery | The Web Serial flasher on the downloads page, which writes a full merged image over USB | [sidekick.md](sidekick.md), **First install**; [main_board.md](main_board.md), **Two USB-C ports** |
 

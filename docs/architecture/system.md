@@ -1,6 +1,6 @@
 # System architecture: the phone is the UI, the sidekick is a peripheral
 
-micro-FT8 is a headless FT8 and FT4 station: two small boards beside a radio, with a phone's browser as the only screen. This document covers how the boards, the phone and the internet divide the work, who may key the transmitter, and which outside services the station uses. Each area has a doc with the detail: [sidekick.md](sidekick.md), [webapp.md](webapp.md), [radio.md](radio.md), [hl2.md](hl2.md), [autoseq.md](autoseq.md), [decode.md](decode.md), [ft8_lib.md](ft8_lib.md), [main_board.md](main_board.md), [memory.md](memory.md), [time.md](time.md), [logging.md](logging.md), [updates.md](updates.md), [listen.md](listen.md).
+micro-FT8 is a headless FT8 and FT4 station: two small boards beside a radio, with a phone's browser as the only screen. This document covers how the boards, the phone and the internet divide the work, who may key the transmitter, and which outside services the station uses. Each area has a doc with the detail: [sidekick.md](sidekick.md), [webapp.md](webapp.md) and the five files it links, [site.md](site.md), [radio.md](radio.md), [hl2.md](hl2.md), [autoseq.md](autoseq.md), [decode.md](decode.md), [ft8_lib.md](ft8_lib.md), [main_board.md](main_board.md), [memory.md](memory.md), [time.md](time.md), [logging.md](logging.md), [updates.md](updates.md), [listen.md](listen.md).
 
 Three ideas organise this area:
 
@@ -58,14 +58,14 @@ These are the terms the architecture docs share. Each links to the doc that owns
 - **AP mode** and **station mode** are the sidekick's two WiFi modes. In AP mode it runs an access point that the phone joins. In station mode it joins an existing network, such as home WiFi or the phone's hotspot; "station" there is the WiFi term, not the radio station ([sidekick.md](sidekick.md), **The access point**).
 - **PSRAM** is external RAM beside a chip's internal RAM. The P4 has 32 MB of it and the sidekick has none ([memory.md](memory.md)).
 - The **release host** is `micro-ft8.kalikstein.com`, the project's site, which also serves firmware images and the manifests that list them ([updates.md](updates.md)).
-- **The Worker** is the script on the release host, a Cloudflare Worker. It runs only for firmware downloads and for the routes that relay to services a browser cannot call directly ([webapp.md](webapp.md), **Serving the site**).
+- **The Worker** is the script on the release host, a Cloudflare Worker. It runs only for firmware downloads and for the routes that relay to services a browser cannot call directly ([site.md](site.md), **Serving the site**).
 - The **bench push** installs the web app alone on a sidekick from a workstation ([sidekick.md](sidekick.md), **The bench push**).
 
 ### On the air
 
 - **FT8** and **FT4** are the two digital modes the station works. Each transmission is one short, fixed-format message, sent as shifting tones that a decoder recovers from signals too weak to hear. FT4 is the faster of the two ([decode.md](decode.md), **FT4**).
 - A **slot** is one transmit or receive period: 15 s in FT8 and 7.5 s in FT4, starting on UTC boundaries. The two stations of a QSO transmit in alternate slots ([autoseq.md](autoseq.md), **The slot cycle**; [time.md](time.md)).
-- A **call**, or callsign, is the identifier a licensing authority issues a station, such as `K1ABC`. A **grid** is a Maidenhead locator, a short code for a rectangle of the Earth, such as `FN42`. The station's call and grid are settings ([webapp.md](webapp.md), **Settings › Station**).
+- A **call**, or callsign, is the identifier a licensing authority issues a station, such as `K1ABC`. A **grid** is a Maidenhead locator, a short code for a rectangle of the Earth, such as `FN42`. The station's call and grid are settings ([webapp_settings.md](webapp_settings.md), **Settings › Station**).
 - A **CQ** is a general call that invites any station to answer, such as `CQ K1ABC FN42`.
 - A **QSO** is one completed two-way contact. In these modes it is a fixed exchange: a call with the grid, a report each way, and a sign-off ([autoseq.md](autoseq.md), **States and messages**).
 - A **report** is the signal report the two stations exchange: the signal-to-noise ratio each measured for the other, in whole dB on WSJT-X's scale ([decode.md](decode.md), **SNR**).
@@ -91,9 +91,9 @@ These are the terms the architecture docs share. Each links to the doc that owns
 - **POTA** (Parks on the Air) and **SOTA** (Summits on the Air) are award programmes. An operator **activates** a park or a summit by making QSOs from it, and that outing is an **activation**.
 - A **reference** names the park or summit of an activation, such as `US-1234` or `W7O/CC-001` ([logging.md](logging.md), **What POTA and SOTA require**).
 - A **spot** is a notice that a station was heard or is on the air: a reception report on PSKReporter, or an activator's listing on POTA or SOTA.
-- **QRZ** is a callsign directory and an online logbook that operators upload QSOs to ([webapp.md](webapp.md), **QRZ sync**).
+- **QRZ** is a callsign directory and an online logbook that operators upload QSOs to ([webapp_settings.md](webapp_settings.md), **QRZ sync**).
 - **LoTW** (Logbook of The World) is the ARRL's online logbook, which confirms QSOs for awards ([logging.md](logging.md)).
-- **PSKReporter** collects reception reports from stations worldwide and maps who hears whom (**Third-party services**, below; [webapp.md](webapp.md), **Who hears me** and **Spotting**).
+- **PSKReporter** collects reception reports from stations worldwide and maps who hears whom (**Third-party services**, below; [webapp_tools.md](webapp_tools.md), **Who hears me** and **Spotting**).
 
 ### Other software
 
@@ -166,7 +166,7 @@ The phone's hotspot is the other route. The sidekick joins it, and the phone has
 
 ### With no cell signal
 
-With no cell signal at all, the operator is offline on either route. What works then is the offline-derived tier ([webapp.md](webapp.md), **Tools**).
+With no cell signal at all, the operator is offline on either route. What works then is the offline-derived tier ([webapp_tools.md](webapp_tools.md), **Tools**).
 
 ### What was seen
 
@@ -272,13 +272,13 @@ This section covers each outside service the station uses: how the app reaches i
 
 ### Called directly from the browser when the source sends CORS
 
-QRZ's XML API sends `Access-Control-Allow-Origin: *` (measured 2026-09-10). Each operator's QRZ credentials therefore go from their browser to QRZ and never touch our infrastructure, which is right for terms of service, privacy and liability. The same holds for solar.w5mmw.net, which serves band conditions worked out from NOAA SWPC's data, and for POTA and SOTA ([webapp.md](webapp.md), **Tools**).
+QRZ's XML API sends `Access-Control-Allow-Origin: *` (measured 2026-09-10). Each operator's QRZ credentials therefore go from their browser to QRZ and never touch our infrastructure, which is right for terms of service, privacy and liability. The same holds for solar.w5mmw.net, which serves band conditions worked out from NOAA SWPC's data, and for POTA and SOTA ([webapp_tools.md](webapp_tools.md), **Tools**).
 
 ### A Worker route only when a source has no CORS
 
 A Worker route **filters rather than relays**. It re-serves the small subset the app needs as JSON, because a phone on cellular must not pay for a full upstream payload: one PSKReporter query returned 1.25 MB of XML.
 
-Each route is also named in the site's `run_worker_first` list, and those are the only paths that run the Worker ([webapp.md](webapp.md), **Serving the site**).
+Each route is also named in the site's `run_worker_first` list, and those are the only paths that run the Worker ([site.md](site.md), **Serving the site**).
 
 ### QRZ's Logbook API
 
@@ -298,7 +298,7 @@ QRZ sends about 1,250 bytes a record, with the other operator's name, email, tow
 
 **Why not the sidekick.** It would mean a TLS handshake on a board with about 87 KB free and no PSRAM, and the sidekick has no uplink at all on its AP ([sidekick.md](sidekick.md), **Why the sidekick has no TLS**).
 
-**What it costs.** The route is public and nothing tells our app from another caller. Anyone can therefore spend the free plan's 100,000 Worker requests a day, which `/download/*` and `/pskr/report` share. Past that limit all three routes answer 429 until midnight UTC, so updates and spotting stop with the sync. No rate limit stands in front of the route yet. The app holds itself to a budget of calls ([webapp.md](webapp.md), **QRZ sync**). The way out, when a peak day passes 50,000 requests, is the paid plan: 10 million requests a month and no daily limit.
+**What it costs.** The route is public and nothing tells our app from another caller. Anyone can therefore spend the free plan's 100,000 Worker requests a day, which `/download/*` and `/pskr/report` share. Past that limit all three routes answer 429 until midnight UTC, so updates and spotting stop with the sync. No rate limit stands in front of the route yet. The app holds itself to a budget of calls ([webapp_settings.md](webapp_settings.md), **QRZ sync**). The way out, when a peak day passes 50,000 requests, is the paid plan: 10 million requests a month and no daily limit.
 
 **What QRZ does.** These were read from a logbook on 2026-11-19; QRZ's [API page](https://www.qrz.com/docs/logbook/QRZLogbookAPI.html) says less.
 
@@ -321,7 +321,7 @@ PSKReporter is used the way its author asks ([pskdev.html](https://pskreporter.i
 - Reports for many receivers may arrive over TCP from one address, each receiver's stream under a separate observation domain ID.
 - Reports older than about an hour are dropped.
 
-**Listening.** The app listens to the feed and never queries it ([webapp.md](webapp.md), **Who hears me**). It connects as `micro-FT8-<call>-<random>`, the form of client id the feed's terms ask for: the program's name first, then a callsign ([mqtt.pskreporter.info](https://www.mqtt.pskreporter.info/), Terms of use).
+**Listening.** The app listens to the feed and never queries it ([webapp_tools.md](webapp_tools.md), **Who hears me**). It connects as `micro-FT8-<call>-<random>`, the form of client id the feed's terms ask for: the program's name first, then a callsign ([mqtt.pskreporter.info](https://www.mqtt.pskreporter.info/), Terms of use).
 
 **Sending.** The station's receptions go to PSKReporter through a Worker, over TCP (**Reporting**, below). The ingest takes IPFIX, a binary export format, on `report.pskreporter.info:4739`, over UDP or over TCP, which is WSJT-X's `use_tcpip`. Its rules for a sender are:
 
@@ -336,7 +336,7 @@ The ingest caches a sender's templates by source address and port. Its test list
 
 ### Reporting
 
-The Worker's `/pskr/report` route takes the decodes a page saw and sends PSKReporter what is new in them. The page's side is in [webapp.md](webapp.md), **Spotting**.
+The Worker's `/pskr/report` route takes the decodes a page saw and sends PSKReporter what is new in them. The page's side is in [webapp_settings.md](webapp_settings.md), **Spotting**.
 
 **The post.** A page posts `{ call, grid, app, spots }` as JSON in plain text, which makes it a simple request. The route's check keeps the valid spots, one per sender, and refuses a post with no call or locator.
 
@@ -362,7 +362,7 @@ A message that PSKReporter does not take is not sent again. The gate has counted
 
 ### What reporting costs and records
 
-**Cost.** Each page posts about once a window, whether or not the window brings a sender not yet reported. A station with two pages open therefore costs about 30 Worker requests an hour and as many Durable Object requests, with one stored write per message ([webapp.md](webapp.md), **Spotting**). The limit that binds is the Worker's daily requests, at about 3,000 station-hours a day. The route shares them with `/download/*` and `/qrz/*`, and what happens past them is under **QRZ's Logbook API**, above.
+**Cost.** Each page posts about once a window, whether or not the window brings a sender not yet reported. A station with two pages open therefore costs about 30 Worker requests an hour and as many Durable Object requests, with one stored write per message ([webapp_settings.md](webapp_settings.md), **Spotting**). The limit that binds is the Worker's daily requests, at about 3,000 station-hours a day. The route shares them with `/download/*` and `/qrz/*`, and what happens past them is under **QRZ's Logbook API**, above.
 
 **Record.** Each post that passes the check is one data point in Cloudflare's Analytics Engine, in the dataset `micro_ft8_pskr_reports`. It holds:
 

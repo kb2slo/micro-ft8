@@ -292,7 +292,7 @@ A member of the file is read through the line of its key. The file and a CONFIG 
 
 #### A write of the channel list
 
-**`channels` is written whole or refused whole.** A CONFIG write of it, in `porta_host_config_set()`, passes two sets of checks, and each refusal names the entry and the reason ([webapp.md](webapp.md), **Band and frequency**).
+**`channels` is written whole or refused whole.** A CONFIG write of it, in `porta_host_config_set()`, passes two sets of checks, and each refusal names the entry and the reason ([webapp_operate.md](webapp_operate.md), **Band and frequency**).
 
 1. **Its shape:** whether the value is a well-formed list of channels.
 2. **What the station can carry:**
@@ -350,7 +350,7 @@ A file that does not parse is never renamed over a copy that does. A start reads
 
 #### Reading the file whole
 
-The web app reads the whole file over Port A with the `STATION_FILE` message ([sidekick.md](sidekick.md), **Port A: the link to the main board**). It uses it for the settings download and for the help email ([webapp.md](webapp.md), **Settings › Help & about**).
+The web app reads the whole file over Port A with the `STATION_FILE` message ([sidekick.md](sidekick.md), **Port A: the link to the main board**). It uses it for the settings download and for the help email ([webapp_settings.md](webapp_settings.md), **Settings › Help & about**).
 
 The reply is the settings in force, on one line. It includes a default that has never been saved. The QRZ key is masked as it is in an open read.
 

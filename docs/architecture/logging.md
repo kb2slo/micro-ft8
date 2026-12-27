@@ -185,7 +185,7 @@ For each decode, as it goes to the sidekick, the main board asks the log about t
 2. worked on the band the decode was heard on;
 3. a dupe: worked on that band today, and during an activation at the station's references.
 
-Each bit is one lookup through the call table, about 11 µs each. The lookups cover the whole log, imported QSOs included, and count FT8 and FT4 as one mode. While the clock is unset there is no "today", so the third bit is never set. The bits ride the `DECODE` message ([webapp.md](webapp.md), **Worked and activation cues on decodes**).
+Each bit is one lookup through the call table, about 11 µs each. The lookups cover the whole log, imported QSOs included, and count FT8 and FT4 as one mode. While the clock is unset there is no "today", so the third bit is never set. The bits ride the `DECODE` message ([webapp_decodes.md](webapp_decodes.md), **Worked and activation cues on decodes**).
 
 ### Setting fields on a record
 
@@ -373,7 +373,7 @@ An activation starts at exactly one transition: `act_refs` going from empty to n
 
 The main board detects the transition while it applies the settings write, and sets the modifier in the same write, before the station's settings go to autoseq. The path that already hands a changed setting to autoseq picks it up, with no extra plumbing.
 
-A later add or remove never works the modifier out again, so it cannot overwrite a switch the operator made with the Type control in Settings › Station ([webapp.md](webapp.md), **Settings › Station**).
+A later add or remove never works the modifier out again, so it cannot overwrite a switch the operator made with the Type control in Settings › Station ([webapp_settings.md](webapp_settings.md), **Settings › Station**).
 
 A transmission already armed for the current slot picks up a switch. Before the trigger, autoseq's head check refreshes an armed transmission's text in place when the queue head's identity has not changed ([autoseq.md](autoseq.md)).
 
