@@ -95,4 +95,29 @@ run(async (st) => {
     return w(false, null, 7 * day, t) && w(false, t - 6 * day, 7 * day, t) && !w(false, t - 8 * day, 7 * day, t)
       && w(false, t - 400 * day, null, t) && !w(true, t - day, null, t) && !w(true, null, 7 * day, t);
   }));
+
+  // ---- callsigns beside the dots ----
+  // A hundred neighbouring squares on a phone, zoomed out: some get their callsign, where there is room.
+  const labels = await A.evaluate(() => {
+    const r = document.getElementById('mapCanvas').getBoundingClientRect();
+    const q = MapUi.pins().filter((p) => p.source === 'QSO');
+    const named = q.filter((p) => p.labelBox);
+    const over = named.some((a, i) => named.some((b, j) => j > i &&
+      a.labelBox.x0 < b.labelBox.x1 && a.labelBox.x1 > b.labelBox.x0 && a.labelBox.y0 < b.labelBox.y1 && a.labelBox.y1 > b.labelBox.y0));
+    const tap = named.filter((p) => p.labelBox.x1 < r.width - 4 && p.labelBox.x0 > 0 && document.elementFromPoint(r.left + p.labelBox.x0 + 2, r.top + p.y) === document.getElementById('mapCanvas'))[0];
+    const inside = named.filter((p) => p.x > 0 && p.x < r.width).every((p) => p.labelBox.x1 <= r.width + 4);
+    return { all: q.length, named: named.length, over, inside, at: named.map((p) => [Math.round(p.x), Math.round(p.y), Math.round(p.labelBox.x1)]), w: r.width, h: r.height, zoom: MapUi.view().zoom,
+             tap: tap && { call: tap.call, x: r.left + (tap.labelBox.x0 > tap.x ? tap.labelBox.x1 - 2 : tap.labelBox.x0 + 2), y: r.top + tap.y,
+                    far: Math.abs((tap.labelBox.x0 > tap.x ? tap.labelBox.x1 - 2 : tap.labelBox.x0 + 2) - tap.x) } };
+  });
+  check('some QSOs have their callsign beside the dot, not all, and none over another',
+        labels.named > 0 && labels.named < labels.all && !labels.over, labels);
+  check('a callsign that would run off the map\'s right edge is on its dot\'s left', labels.inside, labels);
+  check('zoomed out, the note says a callsign takes a tap', labels.zoom < 4 && /tap a callsign for info/.test(await note()), await note());
+  if (labels.tap) {
+    await A.mouse.click(labels.tap.x, labels.tap.y);
+    check('a tap on the callsign\'s text, well off the dot, opens that station\'s card',
+          labels.tap.far > 22 && await until(() => A.evaluate((c) => !document.getElementById('callInfoModal').hidden &&
+            document.getElementById('callInfoCallName').textContent === c, labels.tap.call), 5000), labels.tap);
+  } else check('a callsign in view to tap', false, labels);
 });

@@ -90,8 +90,8 @@ var logMapCountryBBoxes = [];  // [{programPrefix, name, lonMin, lonMax, latMin,
 var logMapStateLabels = [];    // same, for logMapUsStatesGeo
 
 var LOG_MAP_PALETTE = {
-  light: { ocean: '#ffffff', land: '#ffffff', coast: '#000000', countryBorder: 'rgba(0,0,0,.55)', stateBorder: 'rgba(0,0,0,.3)', grid: 'rgba(0,0,0,.15)', gridLabel: 'rgba(0,0,0,.4)', path: 'rgba(0,0,0,.35)', own: '#ea580c', qso: '#1d4ed8', decode: '#7c3aed', spot: '#059669', psk: '#be185d', pskPath: 'rgba(190,24,93,.35)', place: 'rgba(0,0,0,.55)', terminator: '#ca8a04' },
-  dark: { ocean: '#000000', land: '#000000', coast: '#ffffff', countryBorder: 'rgba(255,255,255,.55)', stateBorder: 'rgba(255,255,255,.3)', grid: 'rgba(255,255,255,.15)', gridLabel: 'rgba(255,255,255,.4)', path: 'rgba(255,255,255,.35)', own: '#fb923c', qso: '#7aa2f7', decode: '#c4b5fd', spot: '#34d399', psk: '#f472b6', pskPath: 'rgba(244,114,182,.4)', place: 'rgba(255,255,255,.55)', terminator: '#fbbf24' }
+  light: { ocean: '#ffffff', land: '#ffffff', coast: '#000000', countryBorder: 'rgba(0,0,0,.55)', stateBorder: 'rgba(0,0,0,.3)', grid: 'rgba(0,0,0,.15)', gridLabel: 'rgba(0,0,0,.4)', path: 'rgba(0,0,0,.35)', own: '#ea580c', qso: '#1d4ed8', decode: '#7c3aed', spot: '#059669', psk: '#be185d', pskPath: 'rgba(190,24,93,.35)', queue: '#0e7490', queuePath: 'rgba(14,116,144,.6)', place: 'rgba(0,0,0,.55)', terminator: '#ca8a04' },
+  dark: { ocean: '#000000', land: '#000000', coast: '#ffffff', countryBorder: 'rgba(255,255,255,.55)', stateBorder: 'rgba(255,255,255,.3)', grid: 'rgba(255,255,255,.15)', gridLabel: 'rgba(255,255,255,.4)', path: 'rgba(255,255,255,.35)', own: '#fb923c', qso: '#7aa2f7', decode: '#c4b5fd', spot: '#34d399', psk: '#f472b6', pskPath: 'rgba(244,114,182,.4)', queue: '#22d3ee', queuePath: 'rgba(34,211,238,.6)', place: 'rgba(255,255,255,.55)', terminator: '#fbbf24' }
 };
 function logMapDarkMode() {
   if (themePref === 'dark') return true;
@@ -291,6 +291,7 @@ var logMapZoom = 1, logMapBaseScale = 1;
 // ceiling sits.
 var LOG_MAP_MAX_ZOOM = 150;
 var LOG_MAP_TAP_ZOOM_MIN = 4;
+var LOG_MAP_LABEL_TAP_PAD_PX = 8;
 var logMapPins = []; // rebuilt every render; hit-tested on tap -- {x,y,call,grid,lat,lon,source,...}
 
 function computeLogMapBaseScale(w, h) { return Math.max(w / 360, h / 180); }
@@ -1260,7 +1261,7 @@ function visibleSpotLocations() {
 // location, the heavy per-country/per-region fetch) -> back to 'off'.
 // 'spots' exists specifically so an operator can see current activity
 // without paying for the static-location fetch/render at all.
-var layerState = { qsos: true, decodes: false, pota: 'off', sota: 'off', places: false, grid: false, psk: false };
+var layerState = { qsos: true, decodes: false, pota: 'off', sota: 'off', places: false, grid: false, psk: false, queue: false };
 function setLayerBtn(id, on) {
   document.getElementById(id).classList.toggle('on', on);
 }
@@ -1283,6 +1284,7 @@ function refreshLayerBtns() {
   setLayerBtn('layerPlaces', layerState.places);
   setLayerBtn('layerGrid', layerState.grid);
   setLayerBtn('layerPsk', layerState.psk);
+  setLayerBtn('layerQueue', layerState.queue);
 }
 
 function updateMapNote() {
@@ -1315,10 +1317,15 @@ function updateMapNote() {
       parts.push(pn + ' station' + (pn === 1 ? '' : 's') + ' heard ' + pskState.call + (pskNote ? ' (PSKReporter ' + pskNote + ')' : ''));
     }
   }
+  if (layerState.queue) {
+    var qs = queueStations(), qn = qs.filter(function (q) { return !q.pt; }).length;
+    parts.push(qs.length ? qs.length + ' queued' + (qn ? ', ' + qn + ' with no grid yet' : '') : 'nothing queued');
+  }
   if (lastPoiCapStats) {
     parts.push(lastPoiCapStats.shown + ' of ' + lastPoiCapStats.total + ' POI' + (lastPoiCapStats.total === 1 ? '' : 's'));
   }
   if (logMapZoom >= LOG_MAP_TAP_ZOOM_MIN) parts.push('tap a station for info');
+  else if (logMapPins.some(function (p) { return p.call && p.labelBox; })) parts.push('tap a callsign for info');
   note.textContent = parts.join(' · ');
   refreshMapBandMenu();
 }
@@ -1379,13 +1386,15 @@ function renderLogMap() {
   // drawn from the QSO's own my_grid since that can differ QSO to QSO
   // (portable/mobile operation) even though it's usually the operator's
   // current grid.
+  // Callsigns beside station dots (the QSOs here, placed after the Queue's below): [{pin, text, x, y}], in the
+  // order they are offered room, the newest QSO first.
+  var callLabelCandidates = [];
   var visibleQsos = layerState.qsos ? visibleQsoLocations() : [];
   if (visibleQsos.length) {
     var byGrid = {};
     visibleQsos.forEach(function (loc) {
       if (!byGrid[loc.grid]) byGrid[loc.grid] = { grid: loc.grid, myGrid: loc.myGrid, calls: {}, lastCall: loc.call };
-      byGrid[loc.grid].calls[loc.call] = true;
-      byGrid[loc.grid].lastCall = loc.call;
+      byGrid[loc.grid].calls[loc.call] = true;   // lastCall stays the first seen: the list is newest first
     });
     var uniqueGrids = Object.keys(byGrid).map(function (g) { return byGrid[g]; });
 
@@ -1410,7 +1419,9 @@ function renderLogMap() {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
         ctx.fill();
-        logMapPins.push({ x: p.x, y: p.y, call: g.lastCall, grid: g.grid, lat: b.lat, lon: b.lon, source: 'QSO' });
+        var qsoPin = { x: p.x, y: p.y, call: g.lastCall, grid: g.grid, lat: b.lat, lon: b.lon, source: 'QSO' };
+        logMapPins.push(qsoPin);
+        callLabelCandidates.push({ pin: qsoPin, text: g.lastCall, x: p.x + 6, y: p.y });
       });
     });
   }
@@ -1461,6 +1472,87 @@ function renderLogMap() {
         ctx.fill();
         logMapPins.push({ x: p.x, y: p.y, call: r.call, grid: r.grid, lat: r.pt.lat, lon: r.pt.lon, source: 'PSKReporter' });
       });
+    });
+  }
+
+  // Queue: each queued station whose grid is known, with a path from our own grid and its call beside it. The
+  // one the sequencer puts first is drawn larger with a ring, its path heavier. Drawn over the layers above, so
+  // the station being worked is never under a decode's dot.
+  queueDrawnSig = layerState.queue ? queueSig() : '';
+  var visibleQueue = layerState.queue ? queueStations().filter(function (q) { return !!q.pt; }) : [];
+  var callLabelPlaced = [];   // the boxes of the callsigns drawn so far: a queued station's always, then what fits
+  if (visibleQueue.length) {
+    var queueOwn = lastCfg.grid ? gridToLatLon(lastCfg.grid) : null;
+    // The lead last, so its dot and label are on top.
+    visibleQueue.sort(function (a, b) { return (a.lead ? 1 : 0) - (b.lead ? 1 : 0); });
+    ctx.font = 'bold ' + LOG_MAP_PLACE_FONT;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    visibleQueue.forEach(function (q) {
+      if (queueOwn) {
+        ctx.strokeStyle = pal.queuePath;
+        ctx.lineWidth = q.lead ? 2.5 : 1;
+        forEachBandOffset(bands, function (band, lonOffset) { drawGreatCirclePath(ctx, cssW, cssH, queueOwn, q.pt, band, lonOffset); });
+      }
+      forEachBandOffset(bands, function (band, lonOffset) {
+        var p = bandProject(band, q.pt.lat, q.pt.lon, lonOffset, cssW, cssH);
+        if (p.x < -20 || p.x > cssW + 20 || p.y < -20 || p.y > cssH + 20) return;
+        var r = q.lead ? 5 : 3.5;
+        ctx.fillStyle = pal.queue;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        if (q.lead) {
+          ctx.strokeStyle = pal.queue;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // The call on the map's own ground first, so it reads over a coast, a path or other dots.
+        // To the dot's right, or its left where the right would run off the map's edge.
+        var tw = ctx.measureText(q.call).width, tgap = r + (q.lead ? 7 : 4);
+        var tx = p.x + tgap + tw + 2 > cssW ? p.x - tgap - tw : p.x + tgap;
+        ctx.fillStyle = pal.ocean;
+        ctx.globalAlpha = 0.8;
+        ctx.fillRect(tx - 2, p.y - 7, tw + 4, 14);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = pal.queue;
+        ctx.fillText(q.call, tx, p.y);
+        var queueBox = { x0: tx - 2, x1: tx + tw + 2, y0: p.y - 7, y1: p.y + 7 };
+        callLabelPlaced.push(queueBox);
+        logMapPins.push({ x: p.x, y: p.y, call: q.call, grid: q.grid, lat: q.pt.lat, lon: q.pt.lon, source: 'Queue', lead: q.lead,
+                          labelBox: queueBox });
+      });
+    });
+    ctx.lineWidth = 1;
+  }
+
+  // A QSO's callsign beside its dot, where there is room: the newest first, never over a queued station's call
+  // or another's already drawn, and never the call the Queue layer already wrote at that dot. A dense log at
+  // world zoom shows a few; zooming in shows more. Its box is the pin's labelBox, so the text takes a tap too.
+  if (callLabelCandidates.length) {
+    ctx.font = LOG_MAP_PLACE_FONT;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    var queuedCalls = {};
+    visibleQueue.forEach(function (q) { queuedCalls[q.call] = true; });
+    callLabelCandidates.forEach(function (c) {
+      if (queuedCalls[c.text]) return;
+      var cw = ctx.measureText(c.text).width;
+      if (c.x + cw + 2 > cssW) c.x = c.pin.x - 6 - cw;   // off the map's right edge: to the dot's left instead
+      var box = labelBox(c.x, c.y, cw, false);
+      for (var i = 0; i < callLabelPlaced.length; i++) {
+        if (boxesOverlap(box, callLabelPlaced[i])) return;
+      }
+      callLabelPlaced.push(box);
+      ctx.fillStyle = pal.ocean;
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(c.x - 1, c.y - 6, cw + 2, 12);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = pal.qso;
+      ctx.fillText(c.text, c.x, c.y);
+      c.pin.labelBox = box;
     });
   }
 
@@ -1691,11 +1783,14 @@ function showMapPopup(pin) {
 // pin wins a tap near two candidates (still nearest-within-range), only how
 // forgiving "in range" is.
 function handleLogMapTap(clientX, clientY) {
-  if (logMapZoom < LOG_MAP_TAP_ZOOM_MIN) return;
+  // Zoomed out past LOG_MAP_TAP_ZOOM_MIN the dots are too close to tell apart by a finger, so only a station
+  // whose callsign is written beside it takes a tap there: the text says which one it is.
+  var named = logMapZoom < LOG_MAP_TAP_ZOOM_MIN;
   var rect = document.getElementById('mapCanvas').getBoundingClientRect();
   var x = clientX - rect.left, y = clientY - rect.top;
   var best = null, bestD = 22;
   logMapPins.forEach(function (p) {
+    if (named && !(p.call && p.labelBox)) return;
     var d = Math.hypot(p.x - x, p.y - y);
     if (d < bestD) { bestD = d; best = p; }
   });
@@ -1709,7 +1804,10 @@ function handleLogMapTap(clientX, clientY) {
   if (!best) {
     logMapPins.forEach(function (p) {
       var box = p.labelBox;
-      if (box && x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1) best = p;
+      if (named && !p.call) return;
+      // A finger is wider than 11 px text: the box takes a tap LOG_MAP_LABEL_TAP_PAD_PX beyond the text.
+      if (box && x >= box.x0 - LOG_MAP_LABEL_TAP_PAD_PX && x <= box.x1 + LOG_MAP_LABEL_TAP_PAD_PX &&
+          y >= box.y0 - LOG_MAP_LABEL_TAP_PAD_PX && y <= box.y1 + LOG_MAP_LABEL_TAP_PAD_PX) best = p;
     });
   }
   if (best) showMapPopup(best);
@@ -1861,6 +1959,27 @@ function pskChanged() {
   updateMapNote();
 }
 
+// ---- The Queue layer (docs/architecture/webapp.md, The map): where the stations in Operate's queue are.
+// The queue is the page's (op_queue.js, queueMapStations()); a station's place is the callsign-grid cache's.
+// It is what is being worked now, so neither "Over the last" nor "On" filters it.
+function queueStations() {
+  return queueMapStations().map(function (q) {
+    var grid = CallInfo.cachedGrid(q.call);
+    return { call: q.call, lead: q.lead, grid: grid, pt: grid ? gridToLatLon(grid) : null };
+  });
+}
+// The queue is re-sent every second whether or not it changed (op_queue.js), so the map is redrawn only when
+// what it would draw is different: a call, its grid, or which one leads.
+var queueDrawnSig = '';
+function queueSig() {
+  return queueStations().map(function (q) { return q.call + '/' + q.grid + (q.lead ? '*' : ''); }).join(' ');
+}
+function queueChanged() {
+  if (!layerState.queue || !mapOnScreen()) return;
+  if (queueSig() === queueDrawnSig) return;
+  renderLogMap();
+}
+
 // Once, when the file has loaded (page.js, mapShown()): the handlers, the timers and the basemap.
 function init() {
   if (window.matchMedia) {
@@ -1970,6 +2089,11 @@ function init() {
     renderLogMap();
     updateMapNote();
   };
+  document.getElementById('layerQueue').onclick = function () {
+    layerState.queue = !layerState.queue;
+    refreshLayerBtns();
+    renderLogMap();
+  };
   refreshLayerBtns();
 
   window.addEventListener('resize', function () { renderLogMap(); });
@@ -2019,7 +2143,7 @@ function shown(opts) {
 
 return {
   init: init, shown: shown, render: renderLogMap, pskWanted: pskWanted, pskChanged: pskChanged,
-  decodesChanged: decodesChanged, decodeLocationsOf: decodeLocationsOf, mapWindowMsOf: mapWindowMsOf, mapWindowParts: mapWindowParts,
+  decodesChanged: decodesChanged, queueChanged: queueChanged, decodeLocationsOf: decodeLocationsOf, mapWindowMsOf: mapWindowMsOf, mapWindowParts: mapWindowParts,
   band: function () { return mapBand; }, timeWindowMs: function () { return mapTimeWindowMs; },
   visibleDecodes: function () { return visibleDecodeLocations(); }, visibleQsos: function () { return visibleQsoLocations(); },
   // For the browser tests and the site's captures (webapp/tools/site_shots.mjs): whether the basemap is in,
