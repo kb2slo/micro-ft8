@@ -68,6 +68,8 @@ The opening is sized to its doc. It stays under about 700 words before the diagr
 
 **Sentences:** whole, subject first, one idea each, present tense. At most one parenthesis in a sentence. A fact is stated once, at its home. A reason sits beside what it justifies. A decision keeps its date and whose it was, at the end of its sentence. A roadmap row is named by what it is, then linked.
 
+**A number the code sets is not restated.** Nothing checks a doc's numbers against the build, so a size, a count or a timeout copied from a constant goes wrong silently when the constant changes. Name the constant and say what it bounds; give a rounded magnitude where a reader needs the scale. Three kinds of number do belong in a doc, each exact: a measurement, with its date; a decision, such as a budget, with its date and reason; and a figure the reasoning turns on, beside that reasoning.
+
 **Appending is how these docs decay.** A change adds its fact where a reader would look for it, in the section's prose and its table, and never as one more parenthesis on an existing sentence. It writes what the code does today, not what changed: no "now", "still", "as before" or "no longer".
 
 **A heading other files cite is kept word for word.** Docs and code comments cite a section as a link to its file and the section's name in bold. Before renaming a heading, search for its name and change every citation in the same commit.

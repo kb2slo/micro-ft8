@@ -37,17 +37,19 @@ Read this before adding any buffer over about 1 KB to the P4 image. Seven rules 
 
 ## Who owns the large pieces
 
-Every large piece of the P4's RAM has one owner, listed here with its placement and the reason for it. Sizes come from the build: the budget check prints the internal total, and `riscv32-esp-elf-nm -S --size-sort -C poe_p4/build/poe_p4.elf` prints every symbol with its size.
+Every large piece of the P4's RAM has one owner, listed here with its placement and the reason for it.
 
-| Piece | Placement | Size |
+**Exact sizes are not written here, because they live in the code and the build.** A size in this document is a rounded magnitude, enough to say where the RAM goes, and each section names the constant that sets it. For the exact figure, read the build: the budget check prints the internal total, and `riscv32-esp-elf-nm -S --size-sort -C poe_p4/build/poe_p4.elf` prints every symbol with its size. A figure given to the byte below is a measurement, and carries its date.
+
+| Piece | Placement | About |
 | --- | --- | --- |
-| A channel's capture buffers | Static, PSRAM (`DECODE_PSRAM_BSS`) | 446,864 bytes a channel; 1,787,456 in all |
-| A channel's decode state | Static, PSRAM (`DECODE_PSRAM_BSS`) | 14,772 bytes a channel; 59,088 in all |
-| A slot's decode results | Static, PSRAM (`DECODE_PSRAM_BSS`) | 4,680 bytes each |
-| The QSO log's journal and index | Static, PSRAM (`EXT_RAM_BSS_ATTR`) | 10,747,904 bytes |
-| The heard ring | Static, PSRAM (`DECODE_PSRAM_BSS`) | 4 MB of records, 320 KB of calls, 128 KB of scratch |
-| The HL2's packet buffers and half-second ring | Static, PSRAM (`EXT_RAM_BSS_ATTR`) | The ring is 576 KB |
-| Front ends and read buffers | Static, PSRAM, except the QMX's first front end | 7,528 bytes a front end |
+| A channel's capture buffers | Static, PSRAM (`DECODE_PSRAM_BSS`) | 0.45 MB a channel |
+| A channel's decode state | Static, PSRAM (`DECODE_PSRAM_BSS`) | 15 KB a channel |
+| A slot's decode results | Static, PSRAM (`DECODE_PSRAM_BSS`) | 5 KB each |
+| The QSO log's journal and index | Static, PSRAM (`EXT_RAM_BSS_ATTR`) | 10 MB, most of it the journal |
+| The heard ring | Static, PSRAM (`DECODE_PSRAM_BSS`) | 4.5 MB, most of it the records |
+| The HL2's packet buffers and half-second ring | Static, PSRAM (`EXT_RAM_BSS_ATTR`) | 0.6 MB, most of it the ring |
+| Front ends and read buffers | Static, PSRAM, except the QMX's first front end | 8 KB a front end |
 | Port A's outbound queue | Static, internal | Sized for a busy slot's frames |
 | The Ethernet driver's buffers | Heap, internal (DMA), when the HL2's interface starts | 48 KB of receive buffers |
 | The heard-grid table | Heap, on first use | |
@@ -58,9 +60,9 @@ Every large piece of the P4's RAM has one owner, listed here with its placement 
 
 Each channel has one set of capture buffers (**A channel's buffers**, below). A set holds:
 
-- two waterfalls of 161,076 bytes each, because capture fills one while decode reads the other ([decode.md](decode.md), **Channels**);
-- the FFT plan, the window, the frame and the FFT scratch, for an FFT of 1,920 points;
-- the ingest ring of 16,384 samples, which holds audio while the capture task waits for its core ([decode.md](decode.md), **The time budget**);
+- two waterfalls (`kWaterfalls`), because capture fills one while decode reads the other ([decode.md](decode.md), **Channels**). The waterfalls are most of the set, each `kChannelWaterfallBytes`;
+- the FFT plan, the window, the frame and the FFT scratch, for the largest FFT a channel runs (`kChannelNfftMax` points);
+- the ingest ring (`kIngestRingSamples` samples), which holds audio while the capture task waits for its core ([decode.md](decode.md), **The time budget**);
 - the block being filled, and for each waterfall the gain applied to each of its blocks.
 
 A block is one symbol period of audio, the unit capture works in. Ingest is the task that reads samples from the radio. Its ring can be in PSRAM because the CPU copies into it, so no DMA reaches it. Capture touches these buffers on every block, and PSRAM costs it little (Measured, below; `mon` is the time capture took in a slot).
@@ -77,9 +79,9 @@ The bench image, `test_apps/decode_bench`, has a decode in progress and monitor 
 
 The QSO store keeps three buffers ([logging.md](logging.md), **The store on the main board**):
 
-- the whole journal, 7.875 MB;
-- its index, 40,960 entries of 48 bytes;
-- the call table, 131,072 slots.
+- the whole journal (`kImageBytes`, the size of the `storage` partition);
+- its index, one entry for each QSO it can hold (`kEntries`);
+- the call table (`kCallSlots` slots).
 
 The journal's buffer is sized to the `storage` flash partition, so the flash fills before the buffer does. On a board whose partition table gives `storage` 3 MB, the journal's limit is the partition's size, which is read at the start.
 
@@ -89,9 +91,9 @@ The main loop reads these buffers for each log read and each QSO. Decode never t
 
 The heard ring keeps every decode since boot ([decode.md](decode.md), **The heard ring**) in three buffers:
 
-- 65,536 records of 64 bytes, about 9 h of a busy FT8 band;
-- a table of 16,384 sender calls;
-- scratch in which a summary sorts SNRs.
+- the records (`kHeardRecords` of them), about 9 h of a busy FT8 band;
+- a table of sender calls (`kHeardCalls`);
+- scratch in which a summary sorts SNRs, one entry for each record.
 
 Only the main loop writes and reads the ring, adding each decode as it goes to the sidekick. The ring is in RAM only, so a restart starts it empty.
 
@@ -107,7 +109,7 @@ The receive buffers are sized for a settings save. A save to flash stalls every 
 
 The QMX's first front end is in internal RAM. Its others, one fewer than `RX_MAX_CHANNELS`, are static in PSRAM: they serve the channels beside the first, such as FT4 beside FT8 ([decode.md](decode.md), **FT4**). All of the HL2's front ends, `RX_MAX_CHANNELS` of them, are static in PSRAM.
 
-Two read buffers are static in PSRAM with them: the ingest task's, 2,048 bytes for each channel, and the capture task's, 2,048 bytes.
+Two read buffers are static in PSRAM with them: the ingest task's, one block (`kIngestBlock` samples) for each channel, and the capture task's, one block.
 
 ### The smaller pieces
 
@@ -136,13 +138,16 @@ PSRAM therefore costs capture about 0.6%.
 | A slot's decode results | `s_result`, and `result` in `decode_pipeline_apply()`, `decode_pipeline.cpp` |
 | The bench's decodes run ahead | `s_ahead`, `test_apps/decode_bench/main/bench_core.c` |
 | The QSO log's journal, index and call table | `s_image`, `s_entries`, `s_call_slots`, `components/qso_log/qso_log_store.cpp` |
+| Their sizes | `kImageBytes`, `kEntries`, `kCallSlots`, `qso_log_store.cpp` |
 | The heard ring's records, calls and scratch | `s_heard_records`, `s_heard_calls`, `s_heard_scratch`, `decode_pipeline.cpp`; `components/heard_ring/include/heard_ring.h` |
+| Their sizes | `kHeardRecords`, `kHeardCalls`, `decode_pipeline.cpp` |
 | The HL2's packet buffers and ring | `s_rx`, `s_tx`, `s_iq`, `s_ring_storage`, `poe_p4/main/hl2_transport.cpp` |
+| The ring's size | `kRingBytes`, `hl2_transport.cpp` |
 | The HL2 reader's chunk | `s_read_frames`, `s_one_frames`, `hl2_transport.cpp` |
 | The Ethernet driver's receive buffers | `CONFIG_ETH_DMA_RX_BUFFER_NUM`, `CONFIG_ETH_DMA_BUFFER_SIZE`, `poe_p4/sdkconfig.defaults` |
 | The QMX's front ends past the first | `s_iq_frontend_more`, `poe_p4/main/qmx_transport.cpp` |
 | The HL2's front ends | `s_frontends`, `hl2_transport.cpp` |
-| The ingest task's and the capture task's read buffers | `s_ingest_tmp`, `s_drain_tmp`, `ft8_audio_pipeline.cpp` |
+| The ingest task's and the capture task's read buffers | `s_ingest_tmp`, `s_drain_tmp`, `kIngestBlock`, `ft8_audio_pipeline.cpp` |
 | Port A's outbound queue | `s_out`, `components/porta/porta.cpp`; `components/porta/include/porta_out_queue.h` |
 | The heard-grid table | `table()`, `components/decode_pipeline/heard_grid.cpp` |
 | Task stacks | the `xTaskCreate*` calls in `poe_p4/main` and `components` |
@@ -165,7 +170,7 @@ Keep it so: a new per-channel buffer goes in `ChannelBuffers`, or beside the cha
 
 ### Capacity is a build constant
 
-`RX_MAX_CHANNELS` sets how many sets of buffers the image has, and it is 4. Each set is sized for the largest configuration a channel runs: FT8 at t2/f2, and FT4's 156 blocks a slot. Here t2/f2 is a waterfall subdivided by 2 in time and by 2 in frequency ([decode.md](decode.md), **Settings**).
+`RX_MAX_CHANNELS` sets how many sets of buffers the image has. Each set is sized for the largest configuration a channel runs: FT8 at t2/f2 for the waterfall and the FFT, and FT4 for the count of blocks in a slot (`kChannelBlocksMax`). Here t2/f2 is a waterfall subdivided by 2 in time and by 2 in frequency ([decode.md](decode.md), **Settings**).
 
 Another channel, or a larger search, is a change to those constants, and the build places it or fails. The roadmap's t4 decode search, which subdivides time by 4, is one such change (row [n2e7](../ROADMAP.md#n2e7)).
 
@@ -185,7 +190,7 @@ Host tools take another path: they call `monitor_init()`, which allocates each b
 
 ### Measured
 
-With the channel count doubled and HL2 transmit built in, the internal statics were 84,924 bytes, just inside the budget (2026-12-15; **How it is checked**, At build time).
+With the channel count doubled from 2 to 4 and HL2 transmit built in, the internal statics were 84,924 bytes, just inside the budget of 85,000 (2026-12-15; **How it is checked**, At build time).
 
 **In the code**
 
@@ -193,7 +198,7 @@ With the channel count doubled and HL2 transmit built in, the internal statics w
 | --- | --- |
 | The number of channels | `RX_MAX_CHANNELS`, `components/protocol/include/channel_limits.h` |
 | One channel's set of capture buffers | `ChannelBuffers`, `components/ft8_audio_pipeline/ft8_audio_pipeline.cpp` |
-| The sizes a set is built for | `kChannelWaterfallBytes`, `kChannelNfftMax`, `kChannelBlocksMax`, `ft8_audio_pipeline.cpp` |
+| The sizes a set is built for | `kChannelWaterfallBytes`, `kWaterfalls`, `kChannelNfftMax`, `kChannelBlocksMax`, `kIngestRingSamples`, `ft8_audio_pipeline.cpp` |
 | The decode queue's storage | `queue_storage`, `ft8_audio_pipeline.cpp` |
 | Checking a channel against its set | `monitor_init_buffers()`, `components/ft8_lib/common/monitor.c` |
 | What a configuration needs | `monitor_sizes()`, `monitor.c` |
@@ -208,7 +213,7 @@ Memory is checked once at build time and read in two places on the running devic
 
 The script runs after every `poe_p4` build, local and CI. It prints the total of the internal statics and the 15 largest, and fails the build when the total is above `BUDGET_BYTES`. The script is the only place that number is set.
 
-The budget is 85,000 bytes. It was set about 24 KB above the roughly 61,000 bytes the build used once the capture path had moved to PSRAM (2026-10-31), and that margin is for small internal statics.
+The budget is a decision, and this is where it is recorded: 85,000 bytes, set on 2026-10-31. That was about 24 KB above the roughly 61,000 bytes the build used once the capture path had moved to PSRAM, and that margin is for small internal statics. A change that raises `BUDGET_BYTES` changes this paragraph with it, and says why.
 
 The script counts static **internal** DRAM only, the `.dram0` and `.dram1` sections. PSRAM's `.ext_ram.bss` is outside that figure, and so is the code in internal RAM.
 
