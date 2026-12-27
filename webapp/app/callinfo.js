@@ -180,11 +180,50 @@ async function fetchCallQsos(call, before) {
     clearTimeout(timer);
   }
 }
+// A list that reads on as it is scrolled (webapp.md, the callsign card; maintainer, 2026-12-27: "instead of a
+// 'show more' button, I would prefer an 'infinite' scroll paradigm"): a quiet line at the end of `list` while
+// there is more, and the next page is asked for when that line scrolls into sight, whichever box does the
+// scrolling (the list's own on a phone, the heard column on a wide screen). It is a button, so a keyboard or a
+// tap reads on too, and it is what says so when a page does not come. load: reads the next page, or null at
+// the list's end. One page is asked for at a time.
+function moreLine(list, id, load) {
+  var old = document.getElementById(id);
+  if (old) { if (old._seen) old._seen.disconnect(); old.remove(); }
+  if (!load) return;
+  var line = document.createElement('button');
+  line.type = 'button';
+  line.id = id;
+  line.className = 'ci-moreline';
+  line.textContent = 'Loading more\u2026';
+  var asked = false;
+  var go = function () {
+    if (asked) return;
+    asked = true;
+    line.textContent = 'Loading more\u2026';
+    line._retry = function () { asked = false; };
+    load();
+  };
+  line.onclick = go;
+  list.appendChild(line);
+  if (typeof IntersectionObserver === 'function') {
+    line._seen = new IntersectionObserver(function (es) {
+      if (es.some(function (e) { return e.isIntersecting; })) go();
+    });
+    line._seen.observe(line);
+  }
+}
+// The page asked for did not come: the line says so, and a tap asks again, or scrolling it out of sight and back.
+function moreLineFailed(id) {
+  var line = document.getElementById(id);
+  if (!line) return;
+  line.textContent = 'No reply from the station. Tap to try again';
+  if (line._retry) line._retry();
+}
 function callQsoCursor(q) {
   return (q.date || '0') + '.' + (String(q.time || '').replace(/\D/g, '').slice(0, 4) || '0') + '.' + q.id;
 }
-// Fills the card's QSO section for `call` once the station answers: the summary, then a page of QSOs and
-// Show more while there are more. Touches the card only while it is still open on the same call.
+// Fills the card's QSO section for `call` once the station answers: the summary, then a page of QSOs, and
+// the next as the list is scrolled to its end (moreLine()). Touches the card only while it is still open on the same call.
 function fillCallQsos(call) {
   var shown = 0, cursor = '';
   function stillOpen() {
@@ -213,18 +252,9 @@ function fillCallQsos(call) {
       });
       shown += rows.length;
       if (rows.length) cursor = callQsoCursor(rows[rows.length - 1]);
-      var old = document.getElementById('ciQsoMore');
-      if (old) old.remove();
-      if (rows.length && shown < total) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'ciQsoMore';
-        btn.className = 'ci-more';
-        btn.textContent = 'Show more (' + (total - shown) + ')';
-        btn.onclick = function () { btn.disabled = true; more(); };
-        section.appendChild(btn);
-      }
+      moreLine(list, 'ciQsoMore', rows.length && shown < total ? more : null);
     }, function () {
+      if (stillOpen() && shown) moreLineFailed('ciQsoMore');
       if (!stillOpen() || shown) return;
       document.getElementById('ciQsos').innerHTML = '<div class=ci-label>QSOs in log</div>' +
         '<span style="color:GrayText">No reply from the station</span>';
@@ -401,7 +431,7 @@ async function fetchCallHeard(call, before) {
   }
 }
 // Fills the card's heard section for `call` once the station answers: the label, a line and a trend per band and
-// mode, then a page of decodes and Show more while there are more. Touches the card only while it is still open
+// mode, then a page of decodes, and the next as the list is scrolled to its end (moreLine()). Touches the card only while it is still open
 // on the same call. `onGrid(grid)` is called once, with the first locator the rows show the call sending: the
 // station heard it though this browser may not have (asleep, or opened since), so the card must not say no grid
 // was seen above a list that shows one.
@@ -454,18 +484,9 @@ function fillCallHeard(call, onGrid, onFirstRows) {
       if (rows.length) cursor = rows[rows.length - 1].s;
       var sent = onGrid ? heardGrid(call, rows) : '';
       if (sent) { learnGrid(call, sent); onGrid(sent); onGrid = null; }
-      var old = document.getElementById('ciHeardMore');
-      if (old) old.remove();
-      if (rows.length && (j.more || j.cut) && shown < total) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'ciHeardMore';
-        btn.className = 'ci-more';
-        btn.textContent = 'Show more (' + (total - shown) + ')';
-        btn.onclick = function () { btn.disabled = true; more(); };
-        section.appendChild(btn);
-      }
+      moreLine(list, 'ciHeardMore', rows.length && (j.more || j.cut) && shown < total ? more : null);
     }, function () {
+      if (stillOpen() && shown) moreLineFailed('ciHeardMore');
       if (!stillOpen() || shown) return;
       document.getElementById('ciHeard').innerHTML = '<div class=ci-label>Heard</div>' +
         '<span style="color:GrayText">No reply from the station</span>';
@@ -919,7 +940,10 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
   '.ci-hrow span:nth-child(1),.ci-hrow span:nth-child(2){text-align:right}' +
   '.ci-hrow span:last-child{overflow:hidden;text-overflow:ellipsis}' +
   '.ci-hband{font-size:.68rem;color:GrayText;padding:.35rem 0 .05rem}' +
-  '.ci-more{margin-top:.35rem;font-size:.8rem;padding:.3rem .7rem}' +
+  // The card's two lists each scroll in a box about ten rows tall, the last row cut short to say there is more,
+  // and read on as they are scrolled (moreLine()); the rest of the card stays in reach under them.
+  '#ciQsoRows,#ciHeardRows{max-height:11.5rem;overflow-y:auto}' +
+  '.ci-moreline{display:block;width:100%;margin:0;padding:.35rem 0;border:0;background:transparent;color:GrayText;font:inherit;font-size:.72rem;text-align:left}' +
   '.ci-spark{display:block;color:var(--accent, #1d4ed8);margin:.05rem 0 .25rem}' +
   '.ci-link{display:inline-block;margin-top:.3rem;color:var(--accent, #1d4ed8);font-size:.8rem}' +
   // Same affordance app.html's own .callink already uses for a clickable
@@ -941,6 +965,7 @@ var STYLE = '#callInfoModal{position:fixed;inset:0;z-index:20;display:flex;align
     '.ci-two #ciHeard{position:absolute;top:0;right:0;bottom:0;width:56%;box-sizing:border-box;overflow-y:auto;' +
       'border-top:0;border-left:1px solid color-mix(in srgb, GrayText 20%, transparent);padding:0 0 0 1.5rem}' +
     '.ci-two #callInfoBody>.ci-row:first-child,.ci-two #callInfoBody>#ciCall[hidden]+.ci-row{border-top:0;padding-top:0}' +
+    '.ci-two #ciHeardRows{max-height:none;overflow:visible}' +
     '.ci-two #callInfoQrz{width:calc(44% - 1.5rem);box-sizing:border-box}' +
   '}';
 var HTML = '<div id=callInfoModal hidden>' +
